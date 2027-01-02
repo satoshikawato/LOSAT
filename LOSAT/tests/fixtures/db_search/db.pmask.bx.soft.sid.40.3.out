@@ -1,0 +1,71 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: sid_a; sid_b
+Masked using: 'repeat', options: 'x'
+           2 sequences; 240 total letters
+
+
+
+Query= q1 query
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.1 first record                                               248     6e-92
+AAA00001.1 second record                                              241     6e-89
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1     1    LCMRNWDKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYIWQDYYEKDWNYRVESWFL  180
+AAA00001.1  1    ............................................................  60
+AAA00001.1  1    .....A............................................A.........  60
+
+Query_1     181  PYPKIGQGNYITSLPIVNDTFQLCSFRNWYLLKVSYPNNHSNRIYPIMKAPKQVDSREIC  360
+AAA00001.1  61   ............................................................  120
+AAA00001.1  61   ...............a........................A...................  120
+
+For reading frame -3 of query sequence:
+
+Query_1     106  YTNDHA  89
+AAA00001.1  96   .P.N..  101
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 20808
+
+
+  Database: sid_a
+  Masked using: 'repeat', options: 'x'
+    Posted date:  Jan 1, 2027  12:20 PM
+  Number of letters in database: 120
+  Number of sequences in database:  1
+
+  Database: sid_b
+  Masked using: 'repeat', options: 'x'
+    Posted date:  Jan 1, 2027  12:20 PM
+  Number of letters in database: 120
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

@@ -3,18 +3,16 @@
 // The records are written by the test, which keeps
 // their letters (support/fasta-writer.ts); the readers are the fakes, or stubs that show what they were given.
 import { describe, expect, it, vi } from 'vitest';
-import { sha256Hex } from 'losat';
 import { recordColumns, recordKeyAt, recordKeyList, type FastaReader } from 'losat/domain';
 import type { LettersRequest, RecordLetterReader, RecordLetters } from 'losat/ports';
 import { residues } from '../../src/application/residues';
 import type { Interval } from '../../src/domain/coordinates';
 import { extractionFasta, extractionTarget, planExtraction, sequenceHeader, type ReadResidues, type RunRef } from '../../src/domain/extraction';
-import { DataService, type DataServiceDeps } from '../../src/infra/data/data-service';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { DataService } from '../../src/infra/data/data-service';
+import { FakeLetterReader } from '../../src/infra/fake/fake-fasta';
 import type { ResidueRead, RunInput } from '../../src/ports/data';
 import { between, FastaWriter, pick, randomLetters, seeded, type LineEnd } from './support/fasta-writer';
-import { NodeInflater } from './support/node-inflater';
+import { testData } from './support/services';
 import { until } from './support/wait';
 
 const text = (bytes: Uint8Array) => new TextDecoder('latin1').decode(bytes);
@@ -22,21 +20,6 @@ const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders:
 const PROTEIN: FastaReader = { program: 'blastp', role: 'query', dataLoaders: true, parseDeflines: false };
 const DNA = 'ACGTUNRYKMSWBDHV';
 const AMINO = 'ACDEFGHIKLMNPQRSTVWY*';
-
-function service(overrides: Partial<DataServiceDeps> & { readonly store?: MemoryBlockStore } = {}) {
-  let token = 0;
-  const { store = new MemoryBlockStore(), ...deps } = overrides;
-  return new DataService({
-    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    inflater: new NodeInflater(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-    ...deps,
-  });
-}
 
 /** The record table of a text, as the page adds a file. */
 async function source(data: DataService, content: string, reader = NUCLEOTIDE): Promise<string> {
@@ -115,7 +98,7 @@ describe('where the records of a run input are in its bytes', () => {
   const textsOf = (writer: FastaWriter, content = writer.toString()) => writer.records.map(({ start, end, letters }) => ({ text: content.slice(start, end), letters }));
 
   it('keeps the places of one file whose records are all included, whatever stands before the first', async () => {
-    const data = service({ readChunkBytes: 16 });
+    const data = testData({ readChunkBytes: 16 });
     const random = seeded(11);
     const writer = new FastaWriter(random, 1).raw('; leading comment\n\n');
     writer.record('dup first', randomLetters(random, 37, DNA, 0.5), { width: [2, 9], eol: '\n', noise: true });
@@ -128,7 +111,7 @@ describe('where the records of a run input are in its bytes', () => {
   });
 
   it('starts a first record without a defline at the first byte of its file', async () => {
-    const data = service({ readChunkBytes: 16 });
+    const data = testData({ readChunkBytes: 16 });
     const random = seeded(29);
     const writer = new FastaWriter(random, 2).raw('; a comment\n\n');
     writer.record(null, randomLetters(random, 30, AMINO, 0.2), { width: [3, 8], eol: '\n', noise: true });
@@ -143,7 +126,7 @@ describe('where the records of a run input are in its bytes', () => {
   it('counts the records left out and the line ends added between files, of LF, CR LF and CR', async () => {
     const random = seeded(47);
     for (let round = 0; round < 60; round++) {
-      const data = service({ readChunkBytes: 32 });
+      const data = testData({ readChunkBytes: 32 });
       // Files of lone CRs are joined with a CR only where no file has an LF; such files are not mixed with the others here.
       const eols: readonly LineEnd[] = round % 3 === 0 ? ['\r'] : ['\n', '\r\n'];
       const revisions: string[] = [];
@@ -164,7 +147,7 @@ describe('where the records of a run input are in its bytes', () => {
   });
 
   it("keeps the places of the records before the reader's error", async () => {
-    const data = service();
+    const data = testData();
     const revision = await source(data, '>a\nACGT\n>b\nAC\n>c\n$$$$\n>d\nACGT\n');
     await check(data, [revision], [{ text: '>a\nACGT\n', letters: 'ACGT' }, { text: '>b\nAC\n', letters: 'AC' }]);
     await check(data, [(await data.reviseDataset(revision, [0])).revisionId], [{ text: '>b\nAC\n', letters: 'AC' }]);
@@ -173,7 +156,7 @@ describe('where the records of a run input are in its bytes', () => {
 
 describe('the records of a run input as one reading finds them', () => {
   it('gives the number of letters and the place of each, in the bytes of the whole input', async () => {
-    const data = service({ readChunkBytes: 5 });
+    const data = testData({ readChunkBytes: 5 });
     const input = 'AC\n>b one\nGG\n>?3\nTT\r\n>c\n>d\nA';
     const { records, recordStarts, recordEnds } = await data.indexInput(NUCLEOTIDE, new Blob([input]));
     expect(recordKeyList(records)).toEqual([{ id: '', length: 2 }, { id: 'b', length: 7 }, { id: 'c', length: 0 }, { id: 'd', length: 1 }]);
@@ -181,7 +164,7 @@ describe('the records of a run input as one reading finds them', () => {
   });
 
   it("gives the records before the reader's error, as the run has them", async () => {
-    const data = service();
+    const data = testData();
     const text = '>a\nACGT\n>b\n%%%%%%%%%%\n>c\nTT\n';
     const input = await data.buildRunInput([await source(data, text)]);
     expect(input.records.count).toBe(1);
@@ -190,7 +173,7 @@ describe('the records of a run input as one reading finds them', () => {
 
   it('refuses a scan whose records are not in their order in the input', async () => {
     const record = { index: 0, id: 'a', header_offset: 0, sequence_offset: 3, end_offset: 9, length: 4, residue_counts: {} };
-    const data = service({ scanner: { scan: async () => ({ records: recordColumns([record]) }) } });
+    const data = testData({ scanner: { scan: async () => ({ records: recordColumns([record]) }) } });
     await expect(data.indexInput(NUCLEOTIDE, new Blob(['>a\nACGT\n']))).rejects.toThrow('invalid record table');
   });
 });
@@ -203,7 +186,7 @@ describe('the letters of records', () => {
     const amino = new FastaWriter(random, 2);
     const protein = amino.record('p', randomLetters(random, 500, AMINO), { width: 60, eol: '\n' });
     for (const [readChunkBytes, chunkLetters] of [[7, 1], [64, 13], [4096, 100], [undefined, undefined]] as const) {
-      const data = service({ ...(readChunkBytes === undefined ? {} : { readChunkBytes }), letters: new FakeLetterReader(chunkLetters) });
+      const data = testData({ ...(readChunkBytes === undefined ? {} : { readChunkBytes }), letters: new FakeLetterReader(chunkLetters) });
       const input = await data.buildRunInput([await source(data, writer.toString())]);
       const other = await data.buildRunInput([await source(data, amino.toString(), PROTEIN)]);
       const reads: Reading[] = [];
@@ -231,7 +214,7 @@ describe('the letters of records', () => {
     for (let i = 0; i < 9; i++) writer.record(`r${i}`, i === 4 ? '' : randomLetters(random, between(random, 1, 900), DNA, 0.2), { width: [40, 80], eol: '\n' });
     const content = writer.toString();
     for (const [readChunkBytes, chunkLetters] of [[7, 1], [64, 13], [4096, 100], [undefined, undefined]] as const) {
-      const data = service({ ...(readChunkBytes === undefined ? {} : { readChunkBytes }), letters: new FakeLetterReader(chunkLetters) });
+      const data = testData({ ...(readChunkBytes === undefined ? {} : { readChunkBytes }), letters: new FakeLetterReader(chunkLetters) });
       const bytes = new CountingBlob([content]);
       // Record 4 has no letters, records 0, 2 and 7 are not asked for.
       const records = [1, 3, 4, 5, 6, 8].map((record) => {
@@ -254,7 +237,7 @@ describe('the letters of records', () => {
         }
       },
     };
-    const data = service({ letters: reader });
+    const data = testData({ letters: reader });
     const lines = (mib: number) => '\n'.repeat(mib * 1024 * 1024);
     const one = [{ from: 1, to: 1 }];
     const wide: Reading = { reader: NUCLEOTIDE, bytes: new Blob(['A', lines(3), 'C', lines(14), 'G', lines(1), 'T', lines(8)]), records: [0, 3, 5, 8].map((record) => ({ record, length: 1, intervals: one })) };
@@ -271,7 +254,7 @@ describe('the letters of records', () => {
   });
 
   it('reads readings that follow one another in a Blob in one pass, and a reading that steps back from its start', async () => {
-    const data = service({ readChunkBytes: 16 });
+    const data = testData({ readChunkBytes: 16 });
     const bytes = new CountingBlob(['>a\nAC\n', '>b\nGTT\n', '>c\nTTTT\n']);
     const read = (start: number, end: number, length: number) => ({ reader: NUCLEOTIDE, start, end, records: [{ record: 0, length, intervals: [{ from: 1, to: length }] }] });
     const letters = async (reads: readonly ResidueRead[]) => {
@@ -286,7 +269,7 @@ describe('the letters of records', () => {
   });
 
   it('gives a gap line of the record as the letters that the reader counts for it', async () => {
-    const data = service();
+    const data = testData();
     const input = await data.buildRunInput([await source(data, '>a\nACGT\n>?6\nuu\n>b\nGG\n')]);
     expect(input.records.lengths[0]).toBe(12);
     expect(await lettersOf(data, [recordRead(input, 0, [{ from: 3, to: 6 }, { from: 10, to: 12 }])])).toBe('GTNNNTT');
@@ -297,7 +280,7 @@ describe('the letters of records', () => {
     const random = seeded(17);
     const writer = new FastaWriter(random, 1);
     const { letters } = writer.record('chromosome', randomLetters(random, 600_000, 'ACGT'), { width: 60, eol: '\n' });
-    const data = service({ readChunkBytes: 64 * 1024 });
+    const data = testData({ readChunkBytes: 64 * 1024 });
     const input = await data.buildRunInput([await source(data, writer.toString())]);
     const many = Array.from({ length: 1000 }, (_, i): Interval => ({ from: i * 600 + 11, to: i * 600 + 110 }));
     for (const intervals of [many.slice(500, 501), many]) {
@@ -312,7 +295,7 @@ describe('the letters of records', () => {
     const MIB = 1024 * 1024;
     const chunk = 256 * 1024;
     const reader = new LineReader();
-    const data = service({ readChunkBytes: chunk, letters: reader });
+    const data = testData({ readChunkBytes: chunk, letters: reader });
     const line = `${'ACGTTGCA'.repeat(8)}\n`;
     const bytes = new CountingBlob([`>big\n${line.repeat(5 * 16 * 1024)}`]);
     const length = 64 * 5 * 16 * 1024;
@@ -335,7 +318,7 @@ describe('the letters of records', () => {
   });
 
   it('gives a short interval without the rest of the chunk that it was cut from', async () => {
-    const data = service();
+    const data = testData();
     const input = await data.buildRunInput([await source(data, `>a\n${'ACGT'.repeat(1000)}\n`)]);
     const part = await data.nextResidues(await data.openResidues(...oneBlob([recordRead(input, 0, [{ from: 6, to: 8 }])])));
     // A view of a larger buffer would cross to the page with the whole of it.
@@ -344,7 +327,7 @@ describe('the letters of records', () => {
 
   it('ends the reading of a record when the caller leaves the letters, or closes the reading', async () => {
     const reader = new LineReader();
-    const data = service({ readChunkBytes: 256 * 1024, letters: reader });
+    const data = testData({ readChunkBytes: 256 * 1024, letters: reader });
     const length = 3 * 1024 * 1024;
     const bytes = new CountingBlob([`>a\n${'A'.repeat(length)}\n`]);
     const read: Reading = { reader: NUCLEOTIDE, bytes, records: [{ record: 0, length, intervals: [{ from: 1, to: length }] }] };
@@ -365,7 +348,7 @@ describe('the letters of records', () => {
   it('stops within a pass over a record when the reading is closed while a part of it is awaited', async () => {
     const reader = new LineReader();
     const chunk = 64 * 1024;
-    const data = service({ readChunkBytes: chunk, letters: reader });
+    const data = testData({ readChunkBytes: chunk, letters: reader });
     const length = 1024 * 1024;
     let closed: Promise<void> | undefined;
     /** A record that is closed while its third range of bytes is read. */
@@ -411,7 +394,7 @@ describe('the letters of records', () => {
   });
 
   it('keeps no listener on its signal', async () => {
-    const data = service();
+    const data = testData();
     const input = await data.buildRunInput([await source(data, '>a\nAAAA\n')]);
     const { signal } = new AbortController();
     const [add, remove] = [vi.spyOn(signal, 'addEventListener'), vi.spyOn(signal, 'removeEventListener')];
@@ -422,7 +405,7 @@ describe('the letters of records', () => {
   });
 
   it('keeps readings that go on at the same time apart', async () => {
-    const data = service();
+    const data = testData();
     const input = await data.buildRunInput([await source(data, '>a\nAAAA\n>b\nCCC\n')]);
     const [a, b] = [await data.openResidues(...oneBlob([recordRead(input, 0)])), await data.openResidues(...oneBlob([recordRead(input, 1)]))];
     const parts = await Promise.all([data.nextResidues(b), data.nextResidues(a)]);
@@ -431,7 +414,7 @@ describe('the letters of records', () => {
   });
 
   it('refuses a record that is not read with its length in the record table, and ends the reading', async () => {
-    const data = service();
+    const data = testData();
     const input = await data.buildRunInput([await source(data, '>a\nACGT\n>b\nAC\n')]);
     for (const length of [1, 3]) {
       const reading = await data.openResidues(...oneBlob([recordRead(input, 0), { ...recordRead(input, 1), records: [{ record: 0, length, intervals: [{ from: 1, to: 1 }] }] }]));
@@ -444,7 +427,7 @@ describe('the letters of records', () => {
 describe('an extraction from the bytes of its runs', () => {
   it('writes the letters that the test wrote, for pieces of several records, inputs and runs in any order', async () => {
     const random = seeded(101);
-    const data = service({ readChunkBytes: 512, letters: new FakeLetterReader(97) });
+    const data = testData({ readChunkBytes: 512, letters: new FakeLetterReader(97) });
     const inputs: { run: RunRef; subject: RunInput; query: RunInput; letters: { subject: readonly string[]; query: readonly string[] } }[] = [];
     for (const number of [1, 2]) {
       const [subject, query] = [new FastaWriter(random, 1), new FastaWriter(random, 1)];

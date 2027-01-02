@@ -7,12 +7,13 @@
 // without letters has Query Cover N/A, as NCBI's tabular qcovs without -query_loc, and no number
 // to sort by), its
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
-// engine's order. A check box marks a subject, as NCBI's, for the band's "Download" (the subjects' sequences as FASTA),
+// engine's order. A check box marks a subject, as NCBI's, for the band's "Download": the subjects' sequences as FASTA,
 // which takes every HSP of a marked subject that the table lists, also those that a view filter hides, of a search of
-// FASTA subjects and of a database (-db) alike. In a PHI-BLAST round each pattern occurrence's table has marks and a
-// Download of its own, and its HSPs are the occurrence's.
+// FASTA subjects and of a database (-db) alike, or their rows of this table as CSV. In a PHI-BLAST round each pattern
+// occurrence's table has marks and a Download of its own, and its HSPs are the occurrence's.
 import { computed, nextTick, ref, watch } from 'vue';
 import type { OccurrenceEntry, ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
+import { VALUE_COLUMNS } from '../domain/descriptions-csv';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { announce } from './announcer';
@@ -40,11 +41,11 @@ const MAX_ROWS = 10;
 const subjects = computed(() => props.occurrence?.subjects ?? props.state.subjects);
 const selectedPosition = computed(() => subjects.value.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
-const scroller = ref<HTMLElement>();
+const scroller = ref<HTMLElement | null>(null);
 /** The band of the heading, which useColumnWidths watches: shown and hidden with the table, beside the scroller. */
-const band = ref<HTMLElement>();
+const band = ref<HTMLElement | null>(null);
 /** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
-const samples = ref<HTMLElement>();
+const samples = ref<HTMLElement | null>(null);
 const gutter = ref(0);
 // The rows keep their place while the reader is at the table, as the notice above the results changes: a click chooses the
 // row that the pointer rests on.
@@ -84,7 +85,7 @@ async function markAll(on: boolean): Promise<void> {
 
 const markedSIdxs = computed(() => marked.value.map((subject) => subject.sIdx));
 /** NCBI's "Download" of the marked subjects' sequences: its button gets the focus back from the file's Cancel. */
-const download = ref<{ focus(): void }>();
+const download = ref<{ focus(): void } | null>(null);
 
 // The descriptions are read from outfmt 0 for the subjects in view (and a screenful more): the run's stored outfmt 0,
 // else the text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).
@@ -97,14 +98,10 @@ function onScroll(position: number): void {
   props.results.requestHeadings(subjects.value.slice(position, position + 2 * MAX_ROWS).map((s) => s.sIdx));
 }
 
-/** The cells of the values of NCBI's table: the `data-field` of each and its value in `text`. */
-const SCORE_CELLS = [
-  ['maxscore', 'max_score'],
-  ['totalscore', 'total_score'],
-  ['querycover', 'query_cover'],
-  ['evalue', 'e_value'],
-  ['pident', 'percent_identity'],
-] as const;
+/** The `data-field` of the cells of the values of NCBI's table, in the order of `VALUE_COLUMNS`. */
+const SCORE_FIELDS = ['maxscore', 'totalscore', 'querycover', 'evalue', 'pident'];
+/** Those cells: the `data-field` of each, its value in `text` and its header. */
+const SCORE_CELLS = VALUE_COLUMNS.map((column, i) => [SCORE_FIELDS[i]!, column] as const);
 /** The title of those cells, and their words for screen readers, where NCBI's table has no row for the subject (`text` null). */
 const NO_ROW = "No value: NCBI's table writes no row for this subject.";
 
@@ -121,7 +118,7 @@ const NO_ROW = "No value: NCBI's table writes no row for this subject.";
  */
 const MEASURED: readonly MeasuredColumn<SubjectEntry>[] = [
   { field: 'order', text: (subject) => String(subject.order), num: true },
-  ...SCORE_CELLS.map(([field, key]) => ({ field, text: (subject: SubjectEntry) => subject.values?.text?.[key], num: true })),
+  ...SCORE_CELLS.map(([field, { key }]) => ({ field, text: (subject: SubjectEntry) => subject.values?.text?.[key], num: true })),
   { field: 'length', text: (subject) => formatCount(subject.length), num: true },
   { field: 'sseqid', text: (subject) => subject.first.sseqid, num: false },
 ];
@@ -179,6 +176,7 @@ function description(subject: SubjectEntry): string {
           :place="place"
           :s-idxs="markedSIdxs"
           :occurrence="occurrence?.occurrence"
+          descriptions
           testid="subject-download"
         />
       </div>
@@ -200,44 +198,15 @@ function description(subject: SubjectEntry): string {
         <SortButton class="num-head" data-col="order" label="#" sort-key="order" :sort="state.subjectSort" scope="subject" @sort="sortBy" />
         <span data-col="description" role="columnheader">Description</span>
         <SortButton
+          v-for="[field, { key, label }] in SCORE_CELLS"
+          :key="field"
           class="num-head"
-          data-col="maxscore"
-          label="Max Score"
-          sort-key="max_score"
+          :data-col="field"
+          :label="label"
+          :sort-key="key"
           :sort="state.subjectSort"
           scope="subject"
-          first-descending
-          @sort="sortBy"
-        />
-        <SortButton
-          class="num-head"
-          data-col="totalscore"
-          label="Total Score"
-          sort-key="total_score"
-          :sort="state.subjectSort"
-          scope="subject"
-          first-descending
-          @sort="sortBy"
-        />
-        <SortButton
-          class="num-head"
-          data-col="querycover"
-          label="Query Cover"
-          sort-key="query_cover"
-          :sort="state.subjectSort"
-          scope="subject"
-          first-descending
-          @sort="sortBy"
-        />
-        <SortButton class="num-head" data-col="evalue" label="E value" sort-key="e_value" :sort="state.subjectSort" scope="subject" @sort="sortBy" />
-        <SortButton
-          class="num-head"
-          data-col="pident"
-          label="Per. Ident"
-          sort-key="percent_identity"
-          :sort="state.subjectSort"
-          scope="subject"
-          first-descending
+          :first-descending="key !== 'e_value'"
           @sort="sortBy"
         />
         <SortButton
@@ -301,7 +270,7 @@ function description(subject: SubjectEntry): string {
               >{{ description(subject) }}</span
             >
             <span
-              v-for="[field, key] in SCORE_CELLS"
+              v-for="[field, { key }] in SCORE_CELLS"
               :key="field"
               role="gridcell"
               class="num"

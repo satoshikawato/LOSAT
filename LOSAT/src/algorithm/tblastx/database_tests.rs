@@ -137,16 +137,6 @@ fn hit_on(ordinal: u32) -> TblastxHsp {
     }
 }
 
-// DBID hr2c3 review 1 (S1): how far the HSPs of each rank reach on its bases, in one pass over
-// the reported hits (subjects named by rank): the highest base of their places, on either strand.
-#[test]
-fn the_reach_of_each_rank_is_its_highest_base_in_one_pass() {
-    let mut minus = hit_on(0);
-    (minus.hit.s_start, minus.hit.s_end) = (40, 12);
-    let reaches = held_reaches(&[minus, hit_on(0), hit_on(2)], 3);
-    assert_eq!(reaches, [40, 0, 30]);
-}
-
 // DBID item T: a batch's prefetch looks up the sequences that its reported hits name, once
 // per volume and taxid over the batches of a run, and opens the taxonomy database at the
 // run's first lookup; nothing without `taxdb.bti`. `x16_ntaxid_99990` (two sequences of
@@ -168,7 +158,11 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             &ordered,
             0,
             Default::default(),
-            (&mut titles, &mut Default::default()),
+            (
+                &mut titles,
+                &mut Default::default(),
+                &mut Default::default(),
+            ),
         )
         .unwrap();
         String::from_utf8(prefetch_messages(database, &ordered, &titles).unwrap()).unwrap()
@@ -178,9 +172,9 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     // A batch without reported hits fetches nothing: the taxonomy database is not opened.
     assert_eq!(text(&database, &[]), "");
     // Two hits on sequence 1 and one on sequence 0, all of taxid 99990: one lookup.
-    let offset = "Error: [tblastx] Error: Offset error at end of taxdb file.\n";
-    assert_eq!(text(&database, &[1, 1, 0]), offset);
-    // The same volume and taxid in a later batch.
+    let warned = crate::seqdb::taxdb::tests::short_btd_fixture("tblastx");
+    assert_eq!(text(&database, &[1, 1, 0]), warned);
+    // Once a run: nothing in a later batch.
     assert_eq!(text(&database, &[0, 1]), "");
     let database = open_with_taxdb("x16_ntaxid", Some("bad_magic"), &cwd);
     assert_eq!(
@@ -191,6 +185,36 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     assert!(!database.taxdb_found());
     assert_eq!(text(&database, &[0, 1]), "");
     std::fs::remove_dir_all(&cwd).unwrap();
+}
+
+// `lcl|777 ^A gi|777` (`nrefuse_v5` 0) has a Seq-id that NCBI's lookup gives no sequence for, and
+// NCBI BLAST+ 2.17.0 asks for its length at an alignment of the query's minus strand with its plus
+// strand (blast_aux.cpp:1111-1141): it writes `Error pre-fetching sequence data`. TBLASTX reads the
+// hit's own record and has nothing to warn of (BLASTN, which still looks the id up, writes the line:
+// `common::database`'s test of the same database).
+#[test]
+fn the_prefetch_warns_of_no_hit_that_a_lookup_by_id_does_not_find() {
+    let cwd = crate::utils::test_dir::temp_dir();
+    let database = open_with_taxdb("ids/nrefuse_v5", None, &cwd);
+    let mut minus = hit_on(0);
+    minus.hit.query_frame = -1;
+    let ordered = [minus, hit_on(0)];
+    let mut titles = DatabaseTitles::new();
+    read_titles(
+        &database,
+        &ordered,
+        0,
+        Default::default(),
+        (
+            &mut titles,
+            &mut Default::default(),
+            &mut Default::default(),
+        ),
+    )
+    .unwrap();
+    let queries = shared::PrefetchQueries::without_queries(0, None);
+    let posts = batch_prefetch(&database, &ordered, None, &titles, &queries).unwrap();
+    assert_eq!(String::from_utf8(posts.text()).unwrap(), "");
 }
 
 // Review 2 of line DBID pfoff-3, L5: TBLASTX's model of what one query's pairwise report reads
@@ -253,19 +277,13 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         &ordered,
         Some(&identities),
         &queries,
-        &subjects,
         SubjectLetters::Records(&subjects),
-        Default::default(),
         &[super::super::blast_engine::TblastxQueryStats::default()],
         &code,
         &code,
         &placements,
         &[],
-        (
-            &placements,
-            crate::blastinput::seq_range::KeptSearched::none(),
-        ),
-        Default::default,
+        &placements,
         None,
     );
     let titles = DatabaseTitles::new();
@@ -326,153 +344,4 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
             }
         }
     }
-}
-
-// Line WPUB SORT22 (review 3 of #2167, B2 and S7): TBLASTX's walk gives one report per query of
-// the call, a query without hits one without entries, so that the number by which the writer asks
-// a query-anchored section's rows (`report::pairwise`'s `HitRows`: the call's query index)
-// names that query's report, as BLASTP's, BLASTN's and TBLASTN's walks do. `ids/nsort_so` holds
-// gb|JHT00001.1| (0) and the held gb|JHT00001| (1); the call's queries are [q0 without hits, q1,
-// q2], each with hits on both, one batch each: q0's and q1's prefetch (0 and 2 Seq-aligns at
-// limit 2), q2's reads one by one (3, as if a third were reported). The held sequence is a Bioseq
-// of its own in q1's report, whose prefetch loaded the subjects, and the hit's in q2's (NCBI
-// 2.17.0, `-db nsort_so` with `PRE_FETCH_SEQS_LIMIT=3`, outfmt 1 and `-out`: two Bioseqs where
-// the batch was prefetched, one where it was read one by one). With the reports of the queries
-// with hits alone ([q1, q2]), report 1 was q2's: q1's held sequence took the hit's row (0).
-#[test]
-fn a_query_without_hits_keeps_the_numbers_of_the_reports_after_it() {
-    let cwd = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-tblastx-db-numbers-{}-{:?}",
-        crate::utils::test_dir::process_id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir_all(&cwd).unwrap();
-    let database = open_with_taxdb("ids/nsort_so", None, &cwd);
-    let ordered: Vec<TblastxHsp> = [(1, 0), (1, 1), (2, 0), (2, 1)]
-        .into_iter()
-        .map(|(query, ordinal)| {
-            let mut hsp = hit_on(ordinal);
-            hsp.hit.q_idx = query;
-            hsp
-        })
-        .collect();
-    let mut titles = DatabaseTitles::new();
-    let mut subjects = shared::BatchSubjects::default();
-    let read = (&mut titles, &mut subjects);
-    read_titles(&database, &ordered, 0, Default::default(), read).unwrap();
-    let counts: [usize; 3] = [0, 2, 3];
-    let prefetch = shared::BatchPrefetch::at(
-        Some(2),
-        shared::PrefetchFormat::of(1, false),
-        counts.len(),
-        0,
-        &[0..1, 1..2, 2..3],
-        (
-            |span: std::ops::Range<usize>| counts[span].iter().sum(),
-            |_| false,
-        ),
-    );
-    let reading = crate::report::pairwise::PairwiseReading {
-        sort: crate::report::hit_sort::ReportSort {
-            hits: None,
-            hsps: None,
-        },
-        joining_sorts: [None; 2],
-        shown: crate::report::db_subject::Shown {
-            descriptions: 500,
-            alignments: 250,
-        },
-    };
-    let (loads, _) = hit_loads(
-        &database.db,
-        &ordered,
-        (&prefetch, Default::default()),
-        (
-            after_throw(["1"], &[], false),
-            Some(reading),
-            crate::report::db_subject::LoadsBefore::none(),
-            (counts.len(), 0),
-        ),
-        &titles,
-        &|hsp| hsp.hit.num_ident,
-    );
-    // The row that each report's loads note for the held sequence, its own where they note none.
-    let row = |report| loads.anchored_row_in(report, 1).flatten().unwrap_or(1);
-    assert_eq!([row(1), row(2)], [1, 0]);
-    std::fs::remove_dir_all(&cwd).unwrap();
-}
-
-// The number of a report in the walk of the call's loads is its query in the call: of three
-// queries, each a batch, the first has no hit, the second's report throws at `npig1`'s sequence,
-// whose Seq-id's lookup throws, and the scope of the third's batch finds it as that query.
-#[test]
-fn the_number_of_a_report_is_its_query() {
-    use crate::blastinput::fasta_reader::believed::BelievedIds;
-    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
-    let cwd = crate::utils::test_dir::temp_dir();
-    let database = open_with_taxdb("t5/npig1", None, &cwd);
-    let ordered: &[TblastxHsp] = &[1, 2].map(|query| {
-        let mut hsp = hit_on(0);
-        hsp.hit.q_idx = query;
-        hsp
-    });
-    let mut titles = DatabaseTitles::new();
-    let read = (&mut titles, &mut shared::BatchSubjects::default());
-    read_titles(&database, ordered, 0, Default::default(), read).unwrap();
-    let id = crate::seqid::parse::parse_ids(b"gnl|PIG|x001", 0, &mut |_| {})
-        .unwrap()
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    let mut own = Vec::new();
-    for id in &id {
-        crate::seqid::defline_set::scope_keys(id, &mut own);
-    }
-    let query = BelievedIds::new(id, crate::report::archive::bioseq::SeqLocStrand::Unknown);
-    let record = |holder: usize| {
-        (holder == 2).then_some(QueryRecordRef {
-            believed: Some(&query),
-            local_id: "",
-            title: b"other query",
-            length: 360,
-            letters: &[],
-            source: None,
-        })
-    };
-    let keys = crate::seqid::relation::ReportedKeys {
-        own,
-        ..Default::default()
-    };
-    let mut found = FoundShown::default();
-    found
-        .note(2, 0, (&keys, &query.ids[0]), 2..3, 2..3, record, false)
-        .unwrap();
-    let seen = found.numbered_from(0);
-    let prefetch = batches_prefetch(
-        shared::PrefetchFormat::of(6, false),
-        (ordered, &titles, seen),
-        3,
-        &[0..1, 1..2, 2..3],
-    );
-    let (loads, _) = hit_loads(
-        &database.db,
-        ordered,
-        (&prefetch, seen),
-        (
-            after_throw(["6 qseqid slen"], &[], false),
-            None,
-            crate::report::db_subject::LoadsBefore::none(),
-            (3, 0),
-        ),
-        &titles,
-        &|hsp| hsp.hit.num_ident,
-    );
-    for query in 0..3 {
-        let read = loads.prefetch_of_report(query).unwrap();
-        assert_eq!(read.batch, Some(query));
-    }
-    assert!(loads.prefetch_of_report(3).is_none());
-    assert!(loads.thrown_in(1, 0).is_some());
-    assert!(loads.found(2, 0) && !loads.found(1, 0));
-    assert!(loads.thrown_in(2, 0).is_none());
 }

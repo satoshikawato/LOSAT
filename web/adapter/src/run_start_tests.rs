@@ -79,12 +79,16 @@ fn run_on(
     (result.unwrap(), streams)
 }
 
-/// The result of `run` of a `-db` search `words` on the program's query fixture (`SEARCHES`,
-/// subject handle 0), and the bytes emitted on each stream.
+/// The result of `run` of a `-db` search `words` on the program's query fixture (`SEARCHES`, PSIBLAST
+/// on BLASTP's, subject handle 0), and the bytes emitted on each stream.
 fn run_db_of(words: &[&str]) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
+    let of = match words[0] {
+        "psiblast" => "blastp",
+        program => program,
+    };
     let (_, query, _) = SEARCHES
         .iter()
-        .find(|(program, _, _)| *program == words[0])
+        .find(|(program, _, _)| *program == of)
         .unwrap();
     let program = Program::parse(words[0]).unwrap();
     let (query, _) = crate::store::register(words[0], 0, true, false, &input(query)).unwrap();
@@ -1578,6 +1582,21 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         refusal("blastp", "taxonomy4blast.sqlite3"),
         "taxonomy4blast.sqlite3 shadowing BLASTDB: validate"
     );
+    // One that is not in NCBI's form ends the run with the command line's error.
+    let sqlite = tmp_dir.join("taxonomy4blast.sqlite3");
+    std::fs::write(&sqlite, b"no database").unwrap();
+    let mut other_form = sqlite_shadow_words[..sqlite_shadow_words.len() - 2].to_vec();
+    other_form[6] = "../../LOSAT/tests/db_search/taxfilter/tfp";
+    assert_eq!(
+        run_db_of(&other_form).0.unwrap_err(),
+        format!(
+            "{}: this file is damaged, or it is not taxonomy4blast.sqlite3 as NCBI distributes it; \
+             replace it with the one in https://ftp.ncbi.nlm.nih.gov/blast/db/taxdb.tar.gz",
+            sqlite.display()
+        ),
+        "taxonomy4blast.sqlite3 in another form: run"
+    );
+    std::fs::copy(&sqlite_fixture, &sqlite).unwrap();
     // When `taxdb.bti` exists in BLASTDB, every format of a search of a database refuses
     // `-logfile taxdb.bti`, which the run would find first, in place of BLASTDB's file (line WQA
     // D35).
@@ -1757,27 +1776,35 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
         .map(str::to_string)
         .to_vec()
     };
+    // The same words for TBLASTN, without BLASTN's `-task blastn`.
+    let for_tblastn = |mut words: Vec<String>| -> Vec<String> {
+        words.splice(..3, ["tblastn".to_string()]);
+        words
+    };
     let want = |path: &str| {
         format!(
             "a -logfile file '{path}' that is a file of the run's directory (LOSAT Web reads the \
              run's files and writes none of them) is not supported by LOSAT's BLASTN"
         )
     };
-    // A search opens the id indexes whose two files the volume has, for the lookups of the ids
-    // that the database holds (line WQA D26 part 2, with line WQA D41's rule: an id index is
-    // opened only where the other file of its pair is there, and for a `-logfile` that names a
-    // file of a pair only where the volume's headers hold an id of its kind; a version 4 volume
-    // has no LMDB file). v has none of them, so these names are the run's log.
+    // PSIBLAST and DELTABLAST open the id indexes whose two files the volume has, for the lookups of
+    // the ids that the database holds (line WQA D26 part 2, with line WQA D41's rule: an id index is
+    // opened only where the other file of its pair is there, and for a `-logfile` that names a file
+    // of a pair only where the volume's headers hold an id of its kind; a version 4 volume has no
+    // LMDB file); the other searches write a hit from its own record. v has none of them, so these
+    // names are the run's log.
     let id_indexes = ["v.nsd", "v.nsi", "v.nnd", "v.nni", "v.ntd", "v.nti"];
     for name in id_indexes {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
-        let owned = words(path);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} without the index: {error}"));
-        run_db_of(&words)
-            .0
-            .unwrap_or_else(|error| panic!("{name} without the index: run: {error}"));
+        for owned in [words(path), for_tblastn(words(path))] {
+            let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let what = format!("{} {name} without the index", words[0]);
+            validate(&words).unwrap_or_else(|error| panic!("{what}: {error}"));
+            run_db_of(&words)
+                .0
+                .unwrap_or_else(|error| panic!("{what}: run: {error}"));
+        }
     }
     // With a string and a GI index beside v (both pairs complete), these names stay allowed as
     // the run's log: v's headers hold only `gnl|BL_ORD_ID|n` ids (makeblastdb without
@@ -1794,26 +1821,33 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
     for name in placeholders.into_iter().chain(["v.ntd", "v.nti"]) {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
-        let owned = words(path);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} beside BL_ORD_ID ids: {error}"));
-        run_db_of(&words)
-            .0
-            .unwrap_or_else(|error| panic!("{name} beside BL_ORD_ID ids: run: {error}"));
+        for owned in [words(path), for_tblastn(words(path))] {
+            let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let what = format!("{} {name} beside BL_ORD_ID ids", words[0]);
+            validate(&words).unwrap_or_else(|error| panic!("{what}: {error}"));
+            run_db_of(&words)
+                .0
+                .unwrap_or_else(|error| panic!("{what}: run: {error}"));
+        }
     }
     for name in placeholders {
         std::fs::remove_file(tmp_dir.join(name)).unwrap();
     }
     // The same pairs beside a volume whose headers hold string ids and GIs (the database n4 of
-    // LOSAT/tests/fixtures/logfile_id_isam: makeblastdb -parse_seqids, GIs 1001..) are opened for
-    // the lookups of those ids, so their names are refused as on the command line; the absent
-    // trace-id pair stays allowed.
-    let held = format!(
-        "{}/../../LOSAT/tests/fixtures/logfile_id_isam/db/n4/db",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    for ext in ["nhr", "nin", "nsq", "nsi", "nsd", "nni", "nnd"] {
-        std::fs::copy(format!("{held}.{ext}"), tmp_dir.join(format!("g.{ext}"))).unwrap();
+    // LOSAT/tests/fixtures/logfile_id_isam: makeblastdb -parse_seqids, GIs 1001..) are opened by
+    // BLASTN and TBLASTN no more than these. Those of the protein database p4 beside it are opened
+    // for the lookups of its ids by PSIBLAST, so their names are refused there as on the command
+    // line. The absent trace-id pairs stay allowed.
+    let parts = ["hr", "in", "sq", "si", "sd", "ni", "nd"];
+    for (db, kind) in [("n4", 'n'), ("p4", 'p')] {
+        let held = format!(
+            "{}/../../LOSAT/tests/fixtures/logfile_id_isam/db/{db}/db",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        for part in parts {
+            let to = tmp_dir.join(format!("g.{kind}{part}"));
+            std::fs::copy(format!("{held}.{kind}{part}"), to).unwrap();
+        }
     }
     let g = tmp_dir.join("g");
     let g = g.to_str().unwrap();
@@ -1823,27 +1857,37 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             .map(|word| if word == db { g.to_string() } else { word })
             .collect()
     };
-    for name in ["g.nsi", "g.nsd", "g.nni", "g.nnd"] {
-        let path = tmp_dir.join(name);
+    let for_psiblast = |mut words: Vec<String>| -> Vec<String> {
+        words.splice(..3, ["psiblast".to_string()]);
+        words
+    };
+    for part in ["si", "sd", "ni", "nd", "td", "ti"] {
+        let path = tmp_dir.join(format!("g.n{part}"));
         let path = path.to_str().unwrap();
-        let owned = words_g(path);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        assert_eq!(
-            validate(&words).unwrap_err(),
-            want(path),
-            "{name}: validate"
-        );
-        assert_eq!(run_db_of(&words).0.unwrap_err(), want(path), "{name}: run");
+        for owned in [words_g(path), for_tblastn(words_g(path))] {
+            let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+            validate(&words).unwrap_or_else(|error| panic!("{} g.n{part}: {error}", words[0]));
+        }
     }
-    for name in ["g.ntd", "g.nti"] {
-        let path = tmp_dir.join(name);
+    for part in ["si", "sd", "ni", "nd"] {
+        let path = tmp_dir.join(format!("g.p{part}"));
         let path = path.to_str().unwrap();
-        let owned = words_g(path);
+        let owned = for_psiblast(words_g(path));
         let words: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&words).unwrap_or_else(|error| panic!("{name} without the pair: {error}"));
+        let want = want(path).replace("LOSAT's BLASTN", "LOSAT's PSIBLAST");
+        assert_eq!(validate(&words).unwrap_err(), want, "g.p{part}: validate");
+        assert_eq!(run_db_of(&words).0.unwrap_err(), want, "g.p{part}: run");
     }
-    for ext in ["nhr", "nin", "nsq", "nsi", "nsd", "nni", "nnd"] {
-        std::fs::remove_file(tmp_dir.join(format!("g.{ext}"))).unwrap();
+    for part in ["td", "ti"] {
+        let path = tmp_dir.join(format!("g.p{part}"));
+        let owned = for_psiblast(words_g(path.to_str().unwrap()));
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&words).unwrap_or_else(|error| panic!("g.p{part} without the pair: {error}"));
+    }
+    for part in parts {
+        for kind in ['n', 'p'] {
+            std::fs::remove_file(tmp_dir.join(format!("g.{kind}{part}"))).unwrap();
+        }
     }
     let plain_validate = |path: &str, name: &str| {
         let owned = words(path);
@@ -3000,8 +3044,8 @@ fn a_version_comes_before_the_configuration_and_the_help_after_it() {
 #[test]
 fn range_recorder_faults_when_hit_list_count_mismatches_parts() {
     let mut recorder = RangeRecorder::new(vec![6], vec![Arc::new(AtomicU64::new(0))]);
-    recorder.round_begin(0, 1);
-    recorder.round_begin(0, 2);
+    recorder.round_begin(0, 1, 0);
+    recorder.round_begin(0, 2, 0);
     assert_eq!(recorder.parts.len(), 2);
 
     // Zero hit lists (e.g. search that handed over no hit list) or exact match is valid.
@@ -3019,7 +3063,7 @@ fn range_recorder_faults_when_hit_list_count_mismatches_parts() {
 
     // More hit lists than parts also faults.
     let mut extra = RangeRecorder::new(vec![6], vec![Arc::new(AtomicU64::new(0))]);
-    extra.round_begin(0, 1);
+    extra.round_begin(0, 1, 0);
     extra.check_hit_lists(3);
     assert_eq!(
         extra.fault.as_deref(),
@@ -3138,13 +3182,57 @@ fn a_weak_id_family_is_in_every_output_of_a_run() {
 // Such a pair of which one record has no title: the registration takes it, and the run refuses it
 // in each output that makes titles (outfmt 0), as the CLI's run of that format does. Where the
 // argv asks for another format, stream 0 fails alone (abi_v2.md §5, stream 9) and the others hold
-// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run.
+// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run. BLASTN
+// (#2700), BLASTP (#2709), BLASTX (#2707), TBLASTN (#2736) and TBLASTX write them all: each hit is
+// the record that was hit.
 #[test]
 fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
     use super::tests::{registered_streams, try_registered_streams};
     const NUCLEOTIDES: &str =
         "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTGGGTATTCCGTAA";
     const PROTEIN: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
+    // The lines of the pairwise report of BLASTN, BLASTX, TBLASTN and TBLASTX that name a subject:
+    // those of NCBI BLAST+ 2.17.0 for the same search with ids that do not match (NP_000002.1, and
+    // NP_000007.1, for NP_000001.1), that id put back. For the ids as they are, its report leaves
+    // the titled record out.
+    const BLASTN_NAMES: [&str; 4] = [
+        "NP_000001.1                                                           145     2e-40",
+        "NP_000001 x                                                           145     2e-40",
+        ">NP_000001.1 ",
+        ">NP_000001 x",
+    ];
+    const BLASTX_NAMES: [&str; 4] = [
+        "NP_000001.1 unnamed protein product                                   57.4    5e-19",
+        "NP_000001 x                                                           57.4    5e-19",
+        ">NP_000001.1 unnamed protein product",
+        ">NP_000001 x",
+    ];
+    const TBLASTN_NAMES: [&str; 4] = [
+        "NP_000001.1                                                           57.4    5e-19",
+        "NP_000001 x                                                           57.4    5e-19",
+        ">NP_000001.1 ",
+        ">NP_000001 x",
+    ];
+    const TBLASTX_NAMES: [&str; 4] = [
+        "NP_000001.1                                                           68.4    4e-18  1",
+        "NP_000001 x                                                           68.4    4e-18  1",
+        ">NP_000001.1 ",
+        ">NP_000001 x",
+    ];
+    // BLASTP's, from NCBI BLAST+ 2.17.0's `blastp -outfmt 0` of the same search with the ids
+    // NP_000002.1 (for NP_000001 x) and NP_000007.1 (for NP_000001.1), those ids put back, on this
+    // laptop on 2027-01-01 (NCBI gives the untitled record a title of its own).
+    const BLASTP_NAMES: [&str; 4] = [
+        "NP_000001.1 unnamed protein product                                   108     4e-39",
+        "NP_000001 x                                                           108     4e-39",
+        ">NP_000001.1 unnamed protein product",
+        ">NP_000001 x",
+    ];
+    let names_of = |report: &[u8]| -> Vec<String> {
+        let named = |line: &&str| line.trim_start_matches('>').starts_with("NP_");
+        let report = text(report);
+        report.lines().filter(named).map(str::to_string).collect()
+    };
     for (program, query, letters) in [
         ("blastn", NUCLEOTIDES, NUCLEOTIDES),
         ("blastp", PROTEIN, PROTEIN),
@@ -3162,7 +3250,20 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
             registered_streams(&[&words[..], &["-outfmt", outfmt]].concat(), query, subject)
         };
         let (table, own_11) = (of("6"), of("11"));
+        let own_names = match program {
+            "blastn" => Some(BLASTN_NAMES),
+            "blastp" => Some(BLASTP_NAMES),
+            "blastx" => Some(BLASTX_NAMES),
+            "tblastn" => Some(TBLASTN_NAMES),
+            "tblastx" => Some(TBLASTX_NAMES),
+            _ => None,
+        };
         for (streams, argv) in [(&table, "-outfmt 6"), (&own_11, "-outfmt 11")] {
+            if let Some(names) = own_names {
+                assert_eq!(names_of(&streams[&0]), names, "{program} {argv}");
+                assert_eq!(streams.get(&STREAM_DISCARD), None, "{program} {argv}");
+                continue;
+            }
             assert!(
                 streams.get(&0).is_none_or(Vec::is_empty),
                 "{program} {argv}"
@@ -3179,6 +3280,8 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
                 1,
                 "{program} {argv}: {messages}"
             );
+        }
+        for (streams, argv) in [(&table, "-outfmt 6"), (&own_11, "-outfmt 11")] {
             for stream in [6, 7] {
                 let table = text(&streams[&stream]);
                 assert!(
@@ -3190,6 +3293,11 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         let archive = text(&own_11[&STREAM_CUSTOM]);
         assert!(archive.starts_with("Blast4-archive ::= {"), "{program}");
         assert_eq!(text(&table[&STREAM_ARCHIVE]), archive, "{program}");
+        if let Some(names) = own_names {
+            let own_0 = registered_streams(&words, query, subject);
+            assert_eq!(names_of(&own_0[&0]), names, "{program} -outfmt 0");
+            continue;
+        }
         let error = try_registered_streams(&words, query, subject).unwrap_err();
         assert!(error.contains(&refusal), "{program}: {error}");
     }
@@ -3267,7 +3375,10 @@ fn untitled_pair_refusal(program: &str) -> String {
 
 /// The same pair in a run of a file query, which has the subject handle alone: the untitled one is
 /// refused in the run's outfmt 0 and in an own format that makes titles, and runs in a table; the
-/// titled one runs.
+/// titled one runs. TBLASTN writes both, each hit as the record that was hit: the lines of its
+/// pairwise report that name a subject are those of NCBI BLAST+ 2.17.0 (2027-01-01) for the same
+/// search with ids that do not match (NP_000002.1, and NP_000007.1, for NP_000001.1), that id put
+/// back (`tests/fixtures/tblastn_own_records/pssm.pair.subj`).
 #[test]
 fn an_untitled_weak_pair_of_a_file_query_fails_the_outputs_that_make_titles() {
     use super::tests::try_registered_streams;
@@ -3276,7 +3387,9 @@ fn an_untitled_weak_pair_of_a_file_query_fails_the_outputs_that_make_titles() {
         path.to_string_lossy().into_owned()
     };
     let (pssm, msa) = (file("pssm/q1b_gi.asn"), file("msa/ps6_b_db_0.aln"));
-    let nucleotides = "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTG";
+    // The codons of the PSSM's query.
+    let nucleotides =
+        "ATGGTGCTGTCTCCTGCCGACAAGACCAACGTCAAGGCCGCCTGGGGTAAGGTCGGCGCGCACGCTGGCGAGTATGGTGCGGAGGCCCTG";
     let protein = "MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG";
     for (program, option, query, letters) in [
         ("psiblast", "-in_pssm", &pssm, protein),
@@ -3290,6 +3403,37 @@ fn an_untitled_weak_pair_of_a_file_query_fails_the_outputs_that_make_titles() {
             let own = if outfmt == "0" { &[][..] } else { &own };
             try_registered_streams(&[&words[..], own].concat(), b"", subject.as_bytes())
         };
+        if program == "tblastn" {
+            for (title, report) in [("", "untitled.out"), (" y", "titled.out")] {
+                let names = |report: &[u8]| -> Vec<String> {
+                    let named = |line: &&str| line.trim_start_matches('>').starts_with("NP_");
+                    let report = text(report);
+                    report.lines().filter(named).map(str::to_string).collect()
+                };
+                let ncbi = std::fs::read(file("tblastn_own_records/pssm.pair.subj/") + report);
+                let expected = names(&ncbi.unwrap());
+                assert_eq!(expected.len(), 4, "{report}: {expected:?}");
+                for outfmt in ["0", "5", "6"] {
+                    let context = format!("{program} {option} -outfmt {outfmt} {report}");
+                    let streams =
+                        run(outfmt, title).unwrap_or_else(|error| panic!("{context}: {error}"));
+                    assert_eq!(names(&streams[&0]), expected, "{context}");
+                    // The archive alone fails: LOSAT's TBLASTN has none of a PSSM query.
+                    let signal = [STREAM_ARCHIVE, STREAM_DIAGNOSTICS].map(u32::to_le_bytes);
+                    assert_eq!(
+                        streams.get(&STREAM_DISCARD),
+                        Some(&signal.concat()),
+                        "{context}"
+                    );
+                    let messages = text(&streams[&STREAM_DIAGNOSTICS]);
+                    assert!(
+                        messages.contains("output format 11 with -in_pssm is not supported"),
+                        "{context}: {messages}"
+                    );
+                }
+            }
+            continue;
+        }
         let refusal = untitled_pair_refusal(program);
         for outfmt in ["0", "5"] {
             let context = format!("{program} {option} -outfmt {outfmt}");

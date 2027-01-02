@@ -20,6 +20,7 @@
 //! `-subject` path. The opening of the database, the reader's errors and the rules for the
 //! stored titles are shared with BLASTN (`algorithm::common::database`).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::{bail, Result};
@@ -45,6 +46,7 @@ use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject, ShownBy};
 use crate::report::pairwise::PairwiseDatabase;
 use crate::report::query_bioseq::{HolderBeside, LoaderLoads};
+use crate::report::subject_titles::SubjectTitle;
 use crate::seqdb::{BlockRange, HeaderLoad, SeqDb, SeqType, SequenceBlock};
 use crate::stats::search_space::SearchSpace;
 use crate::stats::KarlinParams;
@@ -163,6 +165,11 @@ pub(crate) struct BlastpDatabase {
     taxdb: shared::TaxdbRun,
     /// The program that LOSAT's refusals name: BLASTP or PSIBLAST (`BlastpApp::name`).
     program: &'static str,
+    /// Whether the search shows every hit as its own sequence
+    /// (`ResolvedBlastpArgs::shows_own_records`, `showing_own_records`): the reads of its titles
+    /// then make the subjects their own (`ParsedSubjects::read`), and no other record is looked
+    /// for (`ListedTitles::own`).
+    own_records: bool,
     /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
     /// the check of the database's Seq-ids, whose only effect here is LOSAT's refusal, and the
     /// numbers the statistics read (`SeqDb::statistics`: a total that is not positive reads the
@@ -208,10 +215,14 @@ impl SearchDatabase for BlastpDatabase {
         &mut self.taxdb
     }
 
-    /// `program` and `rps_units` (none: the library runs no RPS-BLAST) are the opening's;
-    /// `rps_state` is made again, and so are the records of the block search's calls before
-    /// (`finds_before`, `shown_before`), which are one search's, also in a later query batch of the
-    /// run, as the records of its loads are (`shared::TaxdbRun::begin_search`).
+    /// `program` is the opening's. `rps_units` needs nothing here: each search puts in units of its
+    /// own options (`open_search_database`: `rps_hooks::with_units`). `rps_state` stays: it holds
+    /// what the searches before have checked of the profile files, and what those files were, so that
+    /// a search checks a changed one again (`RpsVolumeSetup::open`); each search opens the
+    /// files itself and gives their errors and warnings. The records of the block search's calls
+    /// before are made again (`finds_before`, `shown_before`), which are one search's, also in a
+    /// later query batch of the run, as the records of its loads are
+    /// (`shared::TaxdbRun::begin_search`).
     fn begin_own_fields(&mut self) {
         let Self {
             db: _,
@@ -219,12 +230,12 @@ impl SearchDatabase for BlastpDatabase {
             taxdb: _,
             formatter_reads: _,
             program: _,
+            own_records: _,
             rps_units: _,
-            rps_state,
+            rps_state: _,
             finds_before,
             shown_before,
         } = self;
-        *rps_state = Default::default();
         *finds_before = Default::default();
         *shown_before = Default::default();
     }
@@ -286,13 +297,25 @@ impl BlastpDatabase {
         self.taxdb.loads_write_texts(&self.db)
     }
 
+    /// The same, or LOSAT's warning of a short `taxdb.btd` (`shared::TaxdbRun::loads_can_post`): for
+    /// the loads that LOSAT does not model, which would lose it.
+    pub(super) fn loads_can_post(&self) -> bool {
+        self.taxdb.loads_can_post(&self.db)
+    }
+
+    /// The run's warning of a short `taxdb.btd` at the load of a sequence with the taxids `taxids`
+    /// that no model of the loads holds (`shared::TaxdbRun::short_btd_line`).
+    pub(super) fn short_btd_line(&self, taxids: &[i32]) -> Result<String> {
+        self.taxdb.short_btd_line(&self.db, taxids, self.program)
+    }
+
     /// Whether a load of a sequence can post a text in this run, which a run of the same search
     /// would post at another place: a load that writes a text or throws
-    /// (`shared::TaxdbRun::loads_write_texts`, which holds `load_throws`) or a UTF8String header
+    /// (`shared::TaxdbRun::loads_can_post`, which holds `load_throws`) or a UTF8String header
     /// that a read posts or noted (`SeqDb::scope_utf8_seen`, `SeqDb::utf8_posted`): (d) of the
     /// check of `archive_reads`.
     pub(super) fn loads_may_post(&self) -> bool {
-        self.loads_write_texts() || self.db.scope_utf8_seen() || self.db.utf8_posted()
+        self.loads_can_post() || self.db.scope_utf8_seen() || self.db.utf8_posted()
     }
 
     /// NCBI's posts of the titles that the failed batch of `failure` read where it made its
@@ -703,6 +726,12 @@ impl BlastpDatabase {
         self
     }
 
+    /// The database of a search that shows every hit as its own sequence, or not (`own_records`).
+    pub(super) fn showing_own_records(mut self, own: bool) -> Self {
+        self.own_records = own;
+        self
+    }
+
     /// Whether the search looks its subjects' names up (`shared::TaxdbRun::set_reads_tax_names`).
     pub(super) fn reading_tax_names(mut self, reads_tax_names: bool) -> Self {
         self.taxdb
@@ -717,21 +746,15 @@ impl BlastpDatabase {
         self
     }
 
-    /// Whether NCBI's formatter keeps its scope across query batches (`shared::TaxdbRun::
-    /// set_keeps_scope`, `SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5), and whether
-    /// XML2/JSON taxonomy reads belong to a secondary format
-    /// (`shared::TaxdbRun::set_separate_xml2`); one run record per throw answer of the run
+    /// Whether NCBI's formatter keeps its scope across query batches (`SeqDb::set_formatter_keeps_scope`: BLAST XML, outfmt 5); one run record per throw answer of the run
     /// (`report_prep::run_answers`), each keeping earlier batches' scopes as its formats alone do
     /// (`record_keeps`, by answer; `shared::TaxdbRun::set_record_keeps_scope`).
     pub(super) fn keeping_scope(
         mut self,
         keeps: bool,
-        separate_xml2: bool,
         record_keeps: impl IntoIterator<Item = Option<bool>>,
     ) -> Self {
-        self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
-        self.taxdb.set_separate_xml2(separate_xml2);
         self.taxdb.set_record_keeps_scope(record_keeps);
         self
     }
@@ -837,22 +860,26 @@ impl BlastpDatabase {
         profiles: crate::seqdb::SearchProfiles,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
-        let mut db = shared::open_database(name, Self::SEQTYPE, settings, program)?;
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            profiles,
+        let db = shared::open_restricted(
+            &shared::SearchOpening {
+                name,
+                seqtype: Self::SEQTYPE,
+                settings,
+                list,
+                mask,
+                profiles,
+                program,
+                app: program,
+            },
+            None,
             diagnostics,
-            program,
-            program,
         )?;
         Ok(Self {
             db,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             program,
+            own_records: false,
             formatter_reads: shared::FormatterReads::of(settings),
             rps_units: None,
             rps_state: Default::default(),
@@ -968,10 +995,9 @@ impl BlastpDatabase {
     }
 
     /// Whether a lookup of a `Hit`'s taxid in the taxonomy database may be refused, at any batch
-    /// (`shared::taxdb_may_refuse`, `shared::TaxdbRun::cache_may_refuse`).
+    /// (`shared::taxdb_may_refuse`).
     pub(super) fn hit_taxids_may_refuse(&self) -> bool {
-        self.taxdb_found()
-            && (self.taxdb.cache_may_refuse(&self.db) || shared::taxdb_may_refuse(&self.db))
+        self.taxdb_found() && shared::taxdb_may_refuse(&self.db)
     }
 
     /// The opened database: rpsblast reads its volume's path and its profiles' consensus
@@ -995,7 +1021,7 @@ impl BlastpDatabase {
     /// `model` in the state of NCBI's run alone of the formats of the throw answer `answer`, which
     /// prefetch by the other answer of `s_PreFetchSeqs` than the call's first format
     /// (`shared::TaxdbRun::as_answer_run`).
-    pub(super) fn as_answer_run<T>(&self, answer: (usize, bool), model: impl FnOnce() -> T) -> T {
+    pub(super) fn as_answer_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
         self.taxdb.as_answer_run(&self.db, answer, model)
     }
 
@@ -1013,6 +1039,14 @@ impl BlastpDatabase {
     pub(super) fn share_taxdb_of(&self, main: &BlastpDatabase) {
         self.db.share_taxdb_of(&main.db);
         self.taxdb.share_taxdb_of(&main.taxdb, &main.db);
+    }
+
+    /// The end of a search in which this database shared `-db`'s states (`share_utf8_post_of`,
+    /// `share_taxdb_of`): it has its own again, before the run's next search starts it
+    /// (`HeldDatabase::open`) and it shares `-db`'s of that search.
+    pub(super) fn end_sharing(&mut self) {
+        self.db.end_sharing();
+        self.taxdb.end_sharing();
     }
 
     /// The number of included sequences (`SeqDb::num_seqs`: the OIDs that the alias files'
@@ -1235,6 +1269,8 @@ fn block_subject(block: &SequenceBlock, i: usize) -> BlastpSubjectRef<'_> {
 /// over the sequence lengths of the index. A sequence without letters is not searched
 /// (blast_engine.c:1429-1432), so the offset does not move for it.
 ///
+/// (`diag_offset_over` on those lengths.)
+///
 /// No search result depends on this value: from a cleared table, every starting offset
 /// from `window` up to INT4_MAX / 4 gives the same decisions (a cleared entry reads as
 /// `diff >= window`, or `diff >= 0` for one hit, and its flag is 0). A block starts at
@@ -1249,13 +1285,23 @@ fn block_subject(block: &SequenceBlock, i: usize) -> BlastpSubjectRef<'_> {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn diag_offset_after(db: &SeqDb, range: BlockRange, mut diag_offset: i32, window: i32) -> i32 {
-    let Ok(offsets) = db.volumes()[range.volume]
+fn diag_offset_after(db: &SeqDb, range: BlockRange, diag_offset: i32, window: i32) -> i32 {
+    db.volumes()[range.volume]
         .index()
         .sequence_offsets(range.first, range.end)
-    else {
-        return diag_offset;
-    };
+        .map_or(diag_offset, |offsets| {
+            diag_offset_over(&offsets, diag_offset, window)
+        })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:160-172
+/// `diag_offset_after` over the sequence offsets `offsets` of a block
+/// (`IndexFile::sequence_offsets`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn diag_offset_over(offsets: &[u32], mut diag_offset: i32, window: i32) -> i32 {
     for bounds in offsets.windows(2) {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-298
@@ -2448,7 +2494,7 @@ impl ListedSubjects {
         hit_lists: &[Option<BlastpHitList>],
         batch_starts: &[usize],
     ) -> Result<ListedTitles<'a>> {
-        let mut titles: Vec<Option<shared::StoredTitle>> = vec![None; self.ordinals.len()];
+        let mut titles: Vec<Option<ReadTitle>> = vec![None; self.ordinals.len()];
         let mut parsed = ParsedSubjects::default();
         let mut reads = TitleWalk::new(&database.db, batch_starts, self.ordinals.len());
         let headers = self.header_reader(database, batch_starts);
@@ -2463,15 +2509,7 @@ impl ListedSubjects {
                 if !reads.first_read(&self.ordinals, hsp_list) {
                     continue;
                 }
-                let ordinal = self.ordinals[rank];
-                match parsed.read(
-                    database,
-                    &headers,
-                    rank,
-                    ordinal,
-                    query,
-                    self.ordinals.len(),
-                ) {
+                match parsed.read(database, &headers, rank, query, &self.ordinals) {
                     Ok(stored) => titles[rank] = Some(stored),
                     Err(error) => {
                         parsed.hold(error, headers.batch_start(query))?;
@@ -2496,7 +2534,7 @@ impl ListedSubjects {
                 .collect();
             // A subject that is in no final hit list keeps an empty title: no report
             // shows it.
-            let stored = title.unwrap_or_default();
+            let stored = title.unwrap_or_else(ReadTitle::unread);
             replaced_title_bytes.push(stored.replaced_bytes);
             shared::keep_source(&mut sources, rank, self.ordinals.len(), stored.source);
             records.push(FastaRecord::new(
@@ -2516,6 +2554,7 @@ impl ListedSubjects {
             parsed: parsed.by_rank,
             title_refusal: parsed.refused,
             program: database.program,
+            own: database.own_records,
             utf8: headers.first_utf8(),
             seen: Default::default(),
             seen_first: 0,
@@ -2902,6 +2941,11 @@ pub(super) struct ListedTitles<'a> {
     title_refusal: Option<Box<HeldTitleRefusal>>,
     /// The program that LOSAT's refusals name (`BlastpDatabase::program`).
     program: &'static str,
+    /// Whether the reports show every subject as its own sequence (`BlastpDatabase::own_records`):
+    /// no query is found for one, no load gives another, and the doors below that look for either
+    /// (`note_generated_ids`, `refuse_generated_ids`, `refuse_display_ids`,
+    /// `hit_loads`, `check_joined_hits`) are closed.
+    own: bool,
     /// The first read of the reads above, in NCBI's order, of a record that holds a UTF8String
     /// where a VisibleString is expected (`shared::HeaderReader::first_utf8`): NCBI posts its
     /// warning there, once per process (`shared::Utf8Read::post`).
@@ -2945,6 +2989,7 @@ pub(super) struct HeldTitles {
     parsed: Vec<Option<Arc<ParsedSubject>>>,
     title_refusal: Option<Box<HeldTitleRefusal>>,
     program: &'static str,
+    own: bool,
     utf8: Option<shared::Utf8Read>,
     seen: crate::report::query_bioseq::FoundShown,
     seen_first: usize,
@@ -2975,6 +3020,7 @@ impl ListedTitles<'_> {
             parsed: self.parsed,
             title_refusal: self.title_refusal,
             program: self.program,
+            own: self.own,
             utf8: self.utf8,
             seen: self.seen,
             seen_first: self.seen_first,
@@ -3013,6 +3059,7 @@ impl HeldTitles {
                 .as_ref()
                 .map(|held| Box::new(HeldTitleRefusal::raised_or_dropped(held.batch))),
             program: self.program,
+            own: self.own,
             utf8: self.utf8.clone(),
             seen: self.seen.clone(),
             seen_first: self.seen_first,
@@ -3037,6 +3084,7 @@ impl HeldTitles {
             parsed: self.parsed,
             title_refusal: self.title_refusal,
             program: self.program,
+            own: self.own,
             utf8: self.utf8,
             seen: self.seen,
             seen_first: self.seen_first,
@@ -3096,17 +3144,40 @@ pub(super) fn report_pairs(
     })
 }
 
+/// The title of a reported subject as [`ParsedSubjects::read`] gives it.
+#[derive(Clone)]
+pub(super) struct ReadTitle {
+    title: SubjectTitle,
+    /// `StoredTitle::replaced_bytes`, of any title of a subject with parsed Seq-ids.
+    replaced_bytes: bool,
+    /// `StoredTitle::source`; `Unnamed` for a subject with parsed Seq-ids, whose record has it.
+    source: crate::report::defline::SourceTaxname,
+}
+
+impl ReadTitle {
+    /// That of a subject that no read reached.
+    fn unread() -> Self {
+        Self {
+            title: SubjectTitle::empty(),
+            replaced_bytes: false,
+            source: Default::default(),
+        }
+    }
+}
+
 /// The reported subjects with parsed Seq-ids of `ListedSubjects::read_titles`, by rank, and
 /// LOSAT's refusal of a read that ended the reads (`hold`).
 #[derive(Default)]
 pub(super) struct ParsedSubjects {
     pub(super) by_rank: Vec<Option<Arc<ParsedSubject>>>,
+    /// The records of those subjects in a search that shows every hit as its own sequence.
+    records: shared::OwnRecords,
     pub(super) refused: Option<Box<HeldTitleRefusal>>,
 }
 
 impl ParsedSubjects {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-    // `db_subject::RunLoads`)
+    // `db_subject::HitLoads::reaches`)
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-288
     /// The error `error` of [`Self::read`] in the reads of a call's titles, which BLASTP makes for
     /// every batch of the call at once (`ListedSubjects::read_titles`): NCBI makes a batch's reads
@@ -3131,30 +3202,54 @@ impl ParsedSubjects {
     /// Reads the header of the subject `ordinal` of rank `rank` (of `ranks`) of `database` with
     /// `headers` (its reader), where the hit list of query `query` reaches it
     /// (`shared::read_header`): its stored title (`shared::StoredTitle`), or for a sequence with
-    /// parsed Seq-ids, kept here, the title of its first definition line (whose `replaced_bytes`
-    /// say whether any of its titles held a byte read as '#', `check_reported_titles`).
+    /// parsed Seq-ids, whose record is kept here, that of its first definition line in the record
+    /// (whose `replaced_bytes` say whether any of its titles held a byte read as '#',
+    /// `check_reported_titles`). In a search that shows every hit as its own sequence
+    /// (`BlastpDatabase::own_records`) no other sequence is looked for, and its copies among the
+    /// subjects `ordinals` (by rank, ascending) that were read before are one record with it
+    /// (`shared::read_own_header`).
     pub(super) fn read(
         &mut self,
         database: &BlastpDatabase,
         headers: &shared::HeaderReader<'_>,
         rank: usize,
-        ordinal: u32,
         query: usize,
-        ranks: usize,
-    ) -> Result<shared::StoredTitle> {
-        match shared::read_header(headers, ordinal, query, database.program)? {
-            shared::ReportedHeader::Stored(stored) => Ok(stored),
+        ordinals: &[u32],
+    ) -> Result<ReadTitle> {
+        let (ordinal, ranks) = (ordinals[rank], ordinals.len());
+        let header = if database.own_records {
+            let by_rank = &self.by_rank;
+            let read = |first: u32| {
+                let rank = ordinals.binary_search(&first).ok()?;
+                by_rank.get(rank)?.as_deref()
+            };
+            shared::read_own_header(
+                headers,
+                (&read, &mut self.records),
+                ordinal,
+                query,
+                database.program,
+            )?
+        } else {
+            shared::read_header(headers, ordinal, query, database.program)?
+        };
+        match header {
+            shared::ReportedHeader::Stored(stored) => Ok(ReadTitle {
+                title: stored.title.into(),
+                replaced_bytes: stored.replaced_bytes,
+                source: stored.source,
+            }),
             shared::ReportedHeader::Parsed(subject) => {
-                let title = subject.first_title().to_vec();
+                let title = SubjectTitle::from(&subject);
                 let replaced_bytes = subject.replaced_title_bytes();
                 if self.by_rank.is_empty() {
                     self.by_rank = vec![None; ranks];
                 }
                 self.by_rank[rank] = Some(subject);
-                Ok(shared::StoredTitle {
+                Ok(ReadTitle {
                     title,
                     replaced_bytes,
-                    ..Default::default()
+                    source: Default::default(),
                 })
             }
         }
@@ -4158,7 +4253,7 @@ pub(super) enum ListedShown {
     /// EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the stored titles, where the subjects in no final hit
     /// list share one empty title; the letters are the stored residues
     /// (`ListedSubjects::encoded`, `x_listed_lean.rs`).
-    Lean(Vec<Arc<[u8]>>),
+    Lean(Vec<SubjectTitle>),
 }
 
 impl ListedTitles<'_> {
@@ -4278,7 +4373,7 @@ impl ListedTitles<'_> {
         let crate::blastinput::query_batch::BatchQueries::Generated(generated) = queries else {
             return;
         };
-        if self.parsed.is_empty() {
+        if self.own || self.parsed.is_empty() {
             return;
         }
         for query in searched {
@@ -4740,12 +4835,25 @@ impl ListedTitles<'_> {
         use shared::LoaderOid;
         let db = domain.seqdb();
         let mut lookup = None;
-        for subject in self.parsed.iter_mut().flatten() {
+        let shown = &mut self.shown;
+        // The changed copy of a subject's record in its place, and its title by rank, the same
+        // text, of that copy: nothing keeps the record before.
+        let mut put = |rank: usize, place: &mut Arc<ParsedSubject>, changed: ParsedSubject| {
+            *place = Arc::new(changed);
+            if let ListedShown::Lean(titles) = &mut *shown {
+                titles[rank] = SubjectTitle::from(&*place);
+            }
+        };
+        for (rank, subject) in self.parsed.iter_mut().enumerate() {
+            let Some(subject) = subject else {
+                continue;
+            };
             if !subject.load_throws_by_id() {
                 continue;
             }
             let Ok(lookup) = lookup.get_or_insert_with(|| db.seqid_lookup()) else {
-                *subject = Arc::new(subject.loaded_by_domain());
+                let changed = subject.loaded_by_domain();
+                put(rank, subject, changed);
                 continue;
             };
             let answer = {
@@ -4783,7 +4891,7 @@ impl ListedTitles<'_> {
                     }
                 }
             };
-            *subject = Arc::new(answer);
+            put(rank, subject, answer);
         }
     }
 
@@ -5969,7 +6077,7 @@ impl ListedTitles<'_> {
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
         num_ident: impl Fn((u32, u32, u32), &super::super::hsp::BlastpHsp) -> usize,
     ) -> Result<()> {
-        if self.parsed.is_empty() {
+        if self.own || self.parsed.is_empty() {
             return Ok(());
         }
         // `check`'s generated path notes each find here (`note_generated_find`, with the found
@@ -6086,6 +6194,9 @@ impl ListedTitles<'_> {
         (generated, held): (bool, &[(usize, crate::report::shown_bioseq::ShownBioseq)]),
         described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
+        if self.own {
+            return Ok(());
+        }
         shared::refuse_display_ids_of_queries(
             queries,
             |query| match hit_lists.get(query) {
@@ -6573,7 +6684,8 @@ impl ListedTitles<'_> {
     ///
     /// Of the reported subjects, those that the reports load (`loads`, `hit_loads`: the reads of
     /// a subject whose `Hit` throws, and of one shown only after it, are never made; review 1 of
-    /// line DBID pfoff-1, H1). `opens`: whether the reports make their lookups here, not at a
+    /// line DBID pfoff-1, H1), and of the copies of one record that a `Hit` shows the one that
+    /// names it alone (`shared::CopyReads::AtHit`). `opens`: whether the reports make their lookups here, not at a
     /// later arrival (a held report, `shared::read_reported_taxonomy`).
     pub(super) fn read_taxids(
         &self,
@@ -6595,6 +6707,15 @@ impl ListedTitles<'_> {
             .map_or(hit_lists.len(), |batch| batch.min(hit_lists.len()));
         let mut reported = Self::reported(&hit_lists[..reached]);
         reported.retain(|&rank| loads.loaded(rank));
+        if self.holds_later_copies() {
+            let lists = hit_lists[..reached].iter().map(std::slice::from_ref);
+            let named = shared::named_hit_subjects(
+                lists.map(Self::reported_ranks),
+                |rank| self.parsed_subject(rank),
+                shared::CopyReads::AtHit,
+            );
+            reported.retain(|rank| named.contains(rank));
+        }
         shared::read_reported_taxonomy(
             &database.db,
             &database.taxdb,
@@ -6627,21 +6748,21 @@ impl ListedTitles<'_> {
     }
 
     /// [`Self::prefetch_messages`] by subject (`shared::subject_read_texts`): the text of the
-    /// first read of each subject of rank `ranks` that writes one, with its rank; `found(rank)`:
-    /// the scope of the report's batch finds it as a query (`HitLoads::found`), so its read writes
+    /// first read of each subject of `ranks` that writes one (each the rank by which the writer
+    /// asks for it and the rank that is read), with that first rank; `found(rank)`: the scope of the report's batch finds it as a query (`HitLoads::found`), so its read writes
     /// no text.
     pub(super) fn subject_read_texts(
         &self,
         database: &BlastpDatabase,
-        ranks: impl IntoIterator<Item = usize>,
+        ranks: impl IntoIterator<Item = (usize, usize)>,
         rows: (shared::RowLookups, &dyn Fn(u32) -> bool),
     ) -> Result<crate::report::query_warnings::QueryReads> {
         shared::subject_read_texts(
             &database.db,
             &database.taxdb,
-            ranks.into_iter().map(|rank| {
+            ranks.into_iter().map(|(key, rank)| {
                 (
-                    rank as u32,
+                    key as u32,
                     self.listed.ordinals[rank],
                     self.parsed_subject(rank),
                 )
@@ -6819,7 +6940,8 @@ impl ListedTitles<'_> {
     /// ([`ListedTitles::prefetch_failure`]): of the batch's reported ranks, or psiblast's of
     /// `traceback` (the batch's whole traceback hit lists, whose Seq-align ids NCBI's map counts,
     /// with the call's title reads before the cut, `traceback_titles`), all of which the prefetch
-    /// reads, after LOSAT's refusals of them by `walk`
+    /// reads but the copies that a hit does not show (`copies`, those that it loads,
+    /// `report_prep::ReportPrep::prefetched_copies`; `None`: all), after LOSAT's refusals of them by `walk`
     /// ([`ListedTitles::check_prefetched_traceback`]; `taxids`: the taxonomy database is found).
     /// `walk` is the walk of the run whose prefetch this is, which also says where a load gives a
     /// subject its own record (`shared::PrefetchSubject::given`). The one form of the call's
@@ -6832,17 +6954,20 @@ impl ListedTitles<'_> {
         before: impl IntoIterator<Item = (usize, usize)>,
         (hit_lists, batch): (&[Option<BlastpHitList>], std::ops::Range<usize>),
         traceback: Option<(&[usize], &[TracebackTitles])>,
+        copies: Option<&BTreeSet<usize>>,
         (taxids, walk): (bool, &HitLoads),
         queries: &shared::PrefetchQueries<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
         let loads = (database, walk);
+        let loaded = |rank: &usize| copies.is_none_or(|copies| copies.contains(rank));
         let posts = match traceback {
             Some((traceback, _)) => {
                 self.check_prefetched_traceback(database, traceback, (taxids, walk), queries)?;
-                self.batch_prefetch(loads, before, traceback.iter().copied(), queries)
+                let ranks = traceback.iter().copied().filter(loaded);
+                self.batch_prefetch(loads, before, ranks, queries)
             }
             None => {
-                let ranks = Self::reported_ranks(&hit_lists[batch.clone()]);
+                let ranks = Self::reported_ranks(&hit_lists[batch.clone()]).filter(loaded);
                 self.batch_prefetch(loads, before, ranks, queries)
             }
         };
@@ -7063,8 +7188,6 @@ impl ListedTitles<'_> {
         // By rank, the letters that the reads of the subjects with parsed Seq-ids take, of every
         // query (`pssm_subject_end`).
         let mut ends: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
-        // The PSSM's reads one by one are kept for the run's record of loads
-        // (`shared::TaxdbRun::note_loaded`).
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
@@ -7107,12 +7230,6 @@ impl ListedTitles<'_> {
                     }
                 } else {
                     read.insert(hsp_list.oid as usize);
-                    if prefetch.loads_one_by_one(query) {
-                        if reads.one_by_one.len() <= query {
-                            reads.one_by_one.resize_with(query + 1, Vec::new);
-                        }
-                        reads.one_by_one[query].push(hsp_list.oid as usize);
-                    }
                 }
                 if keep {
                     loads.push(hsp_list.oid);
@@ -7222,12 +7339,6 @@ impl ListedTitles<'_> {
             if !shared::blob_taxids(&database.db, ordinal, None, ordinal, self.program)?.is_empty()
             {
                 reads.read.insert(rank, None);
-            }
-        }
-        // The reads that a found query's Bioseq answers load nothing, one by one too.
-        if !reads.found.is_empty() {
-            for ranks in &mut reads.one_by_one {
-                ranks.retain(|rank| !reads.found.contains(rank));
             }
         }
         Ok(reads)
@@ -7397,9 +7508,7 @@ impl ListedTitles<'_> {
                         // throw (`shared::TaxdbRun`), which LOSAT does not model for the
                         // domain database's loads.
                         if !hit_loads.loaded(rank)
-                            && [domain_db, database]
-                                .iter()
-                                .any(|db| db.loads_write_texts() || db.taxdb.load_throws(&db.db))
+                            && [domain_db, database].iter().any(|db| db.loads_can_post())
                         {
                             refusal.get_or_insert_with(|| {
                                 shared::parsed_refusal(
@@ -7519,7 +7628,7 @@ impl ListedTitles<'_> {
                 .map(|lookups| !lookups.is_empty())
             };
             let throws = database.taxdb.load_throws(&database.db);
-            let texts = database.loads_write_texts() && prefetch.loads_one_by_one(query);
+            let texts = database.loads_can_post() && prefetch.loads_one_by_one(query);
             if !(throws || texts) || !taxids()? {
                 return Ok(None);
             }
@@ -7536,21 +7645,16 @@ impl ListedTitles<'_> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1142-1182
-    // (cited at `shared::SlotHolds::walk`)
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513 (cited at
     // `shared::pssm_load_texts`)
     // Where the batch's prefetch is off, the PSSM's read of a Seq-align id loads its blob where
     // no fetch of the run loaded it before, and `x_GetTaxonomy` looks each taxid of its
-    // definition lines up in the volume's 256-slot cache, which asks the taxonomy database at the
-    // volume's first lookup of a taxid and where the slot holds another taxid; the texts of opening
-    // come with the run's first lookup. Such a lookup writes its text between the query's report
+    // definition lines up; the texts of opening come with the run's first lookup. Such a lookup writes its text between the query's report
     // and the PSSM's warnings of the later reads (review 1 of line DBID pssmread, H1; review 2, H1:
     // a report that read the subject before, or any lookup of the run before for the texts of
     // opening, writes them there; review 3, H1: the reads by an ordinal id of the subjects without
-    // parsed Seq-ids load the same way; review 4, H1 and M1: the offset error again at each lookup
-    // that misses its slot, in the order of the reads, also inside one load). It is the volume's
-    // cache that keeps a taxid for the run's later queries and rounds, not NCBI's scope, which may
-    // load a sequence read before again (`shared::pssm_load_texts`).
+    // parsed Seq-ids load the same way). NCBI's scope may load a sequence read before again
+    // (`shared::pssm_load_texts`).
     /// NCBI's taxonomy texts of the PSSM's reads of query `query` (of the call) whose batch reads
     /// one by one, after that query's report read its subjects (`shared::prefetch_messages`):
     /// every read of the query's PSSM, in the order of the reads (`QueryLoads::ranks`, the
@@ -7604,7 +7708,6 @@ impl ListedTitles<'_> {
                         &database.db,
                         &database.taxdb,
                         self.parsed_subject(rank as usize),
-                        (blob, ordinal),
                         &lookups,
                         self.program,
                     )?
@@ -7614,7 +7717,6 @@ impl ListedTitles<'_> {
                     &database.db,
                     &database.taxdb,
                     self.parsed_subject(rank as usize),
-                    (ordinal, ordinal),
                     &[],
                     self.program,
                 )?,
@@ -7929,6 +8031,21 @@ impl ListedTitles<'_> {
             .collect()
     }
 
+    /// The holders' records `shown` of the call's first record set in the places of their subjects
+    /// (`show_holders`). The subjects' own records leave those places, and each one's title by
+    /// rank, which stays its own, lets its record go (`SubjectTitle::let_go`).
+    pub(super) fn show_call_holders(
+        &mut self,
+        shown: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+    ) {
+        if let ListedShown::Lean(titles) = &mut self.shown {
+            for (rank, _) in shown {
+                titles[*rank].let_go();
+            }
+        }
+        Self::show_holders(&mut self.parsed, shown);
+    }
+
     /// The holders' records `shown` (by rank, `check_parsed_reports`) in the places of their
     /// subjects among the subjects with parsed Seq-ids `parsed` (a `ListedTitles`'): every writer
     /// reads a subject's record there (report::shown_bioseq). The record set of the call's one
@@ -7958,7 +8075,7 @@ impl ListedTitles<'_> {
             let title = &sequence.title;
             match &mut self.shown {
                 ListedShown::Records(records) => records[*rank].title.clone_from(&title.title),
-                ListedShown::Lean(titles) => titles[*rank] = Arc::from(title.title.as_slice()),
+                ListedShown::Lean(titles) => titles[*rank] = SubjectTitle::from(&title.title[..]),
             }
             self.replaced_title_bytes[*rank] = title.replaced_bytes;
             if !self.sources.is_empty() {
@@ -7970,6 +8087,13 @@ impl ListedTitles<'_> {
             .iter()
             .map(|(rank, sequence)| (*rank, sequence.taxonomy.clone()))
             .collect();
+    }
+
+    /// Whether a listed subject is a copy of a record that an earlier one is too
+    /// (`shared::is_later_copy`).
+    pub(super) fn holds_later_copies(&self) -> bool {
+        (self.parsed.iter().zip(&self.listed.ordinals))
+            .any(|(parsed, &ordinal)| shared::is_later_copy(ordinal, parsed.as_deref()))
     }
 
     /// The subject of rank `rank` when it has parsed Seq-ids.
@@ -8064,7 +8188,10 @@ impl ListedTitles<'_> {
                     };
                     let finds = seen.scope_finds(listing(), ordinal);
                     // A call of the block search asks the generated finds of the blocks before too.
-                    let finds = match database.filter(|_| finds_before) {
+                    // A search that shows every hit as its own sequence finds no query for a
+                    // subject and loads no other sequence (`own`): its blocks leave no record.
+                    let block_record = database.filter(|_| finds_before && !self.own);
+                    let finds = match block_record {
                         Some(database) => database.finds_after_calls(ordinal, finds),
                         None => finds,
                     };
@@ -8072,7 +8199,7 @@ impl ListedTitles<'_> {
                     // call's record would write no holder though a load gave one (a throw of
                     // another batch), its checks refuse the subject with the other sequence of
                     // the first scope that gave one (of the last load, keeping one scope).
-                    let refused_before = match database.filter(|_| finds_before) {
+                    let refused_before = match block_record {
                         Some(database) if !loads.load_seen(rank, finds.every).1 => {
                             let keeps_scope = loads.keeps_one_scope();
                             let (prior, merged) = database.shown_after_calls(
@@ -8120,7 +8247,7 @@ impl ListedTitles<'_> {
                         };
                         let written = crate::report::shown_bioseq::Written::of(
                             shown.as_ref(),
-                            (ordinal, subject),
+                            subject,
                             || load,
                         );
                         written
@@ -8227,7 +8354,7 @@ impl ListedTitles<'_> {
         ) -> crate::report::db_subject::PairwiseReads,
         (shown, loads): (&ShownRecords, &HitLoads),
     ) -> Result<()> {
-        if self.parsed.is_empty() {
+        if self.own || self.parsed.is_empty() {
             return Ok(());
         }
         let subject = |rank: usize| {
@@ -8357,6 +8484,10 @@ impl ListedTitles<'_> {
         ),
         pairwise_reads: impl Fn(usize) -> crate::report::db_subject::PairwiseReads,
     ) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
+        // Every subject is loaded as itself, and no load ends the run.
+        if self.own {
+            return Default::default();
+        }
         // The HSP lists of each result of the query's report, in the order of the lookups.
         let lists = |query: usize| {
             super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query)
@@ -8489,12 +8620,11 @@ impl ListedTitles<'_> {
 
     /// The `stitle` text of every listed subject, by rank: the stored title (an empty
     /// one is written `N/A` by the shared tabular writer, `report::tabular`).
-    pub(super) fn stitles(&self) -> Vec<Arc<[u8]>> {
+    pub(super) fn stitles(&self) -> Vec<SubjectTitle> {
         match &self.shown {
-            ListedShown::Records(records) => records
-                .iter()
-                .map(|record| Arc::from(record.title()))
-                .collect(),
+            ListedShown::Records(records) => {
+                records.iter().map(|record| record.title().into()).collect()
+            }
             ListedShown::Lean(titles) => titles.clone(),
         }
     }
@@ -8597,10 +8727,6 @@ pub(super) struct PssmReads {
     refused: Option<(crate::seqdb::Oid, String, &'static str)>,
     loads: Vec<Option<QueryLoads>>,
     other_blobs: std::collections::BTreeMap<usize, Option<u32>>,
-    /// By query (of the call), the ranks of the included subjects with parsed Seq-ids that the
-    /// PSSM of a query whose batch reads one by one reads by their Seq-align ids, before the cut
-    /// (`one_by_one`).
-    one_by_one: Vec<Vec<usize>>,
     /// The queries (of the call) whose PSSM reads subjects with parsed Seq-ids, each with the
     /// ranks of those reads in their order, the fewest letters from which a read of one of the
     /// subject's included Seq-aligns takes letters (`PssmAlignment::subject_end`) and the letters
@@ -8618,8 +8744,8 @@ pub(super) struct PssmReads {
     /// finds as a query (`ListedTitles::pssm_found_by_scope`): NCBI's scope gives that query's
     /// Bioseq without asking a loader, so the read takes its letters
     /// (`psi_round::SubjectKeys::letters`) and loads nothing: the call's walk does not take them
-    /// (`after_reads`, `domain_reads`), nor the loads one by one (`one_by_one`,
-    /// `ListedTitles::pssm_load_texts`; line RG-XT item X7-2d).
+    /// (`after_reads`, `domain_reads`), nor the loads one by one
+    /// (`ListedTitles::pssm_load_texts`; line RG-XT item X7-2d).
     found: std::collections::BTreeSet<usize>,
     /// By query (of the call) and rank, the letters of the reads that another sequence holds
     /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, between two
@@ -8680,19 +8806,6 @@ pub(super) fn pssm_included(
 }
 
 impl PssmReads {
-    /// LOSAT's refusal of the reads, where a PSSM is made (`-out_pssm` and `-out_ascii_pssm`, and
-    /// a round that makes the next round's PSSM).
-    /// The included subjects with parsed Seq-ids, by rank, that the PSSM of the call's query
-    /// `query` reads by their Seq-align ids where its batch loads one by one (prefetch off or
-    /// failing: `shared::BatchPrefetch::loads_one_by_one`), before the cut: loads of NCBI's BLAST
-    /// database data loader that no prefetch made (`shared::TaxdbRun::note_loaded`; where the
-    /// prefetch is on and does not fail, it loaded them first). Empty for the other queries, where no PSSM reads
-    /// are made, and where no prefetch of the run can stop (`shared::TaxdbRun::prefetch_can_stop`:
-    /// nothing reads them then).
-    pub(super) fn one_by_one(&self, query: usize) -> &[usize] {
-        self.one_by_one.get(query).map_or(&[], Vec::as_slice)
-    }
-
     /// The ranks that the PSSM of each of the call's first `queries` queries reads by their
     /// Seq-align ids, in the order of the reads (`order`), for the call's walk
     /// (`db_subject::CallReads::after`): empty where no PSSM is made.
@@ -8735,6 +8848,8 @@ impl PssmReads {
         after
     }
 
+    /// LOSAT's refusal of the reads, where a PSSM is made (`-out_pssm` and `-out_ascii_pssm`, and
+    /// a round that makes the next round's PSSM).
     pub(super) fn check(&self) -> Result<()> {
         match &self.refused {
             Some((oid, reason, program)) => Err(shared::parsed_refusal(

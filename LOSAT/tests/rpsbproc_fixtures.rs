@@ -14,36 +14,33 @@
 //! input, README.md); a `tied` case gives the bytes of `tied/`, LOSAT's own order of hits that
 //! NCBI's `std::sort` leaves in an order of its own (PD-LOSAT-NCBI-DEFECTS 1.67), which differ
 //! from NCBI's frozen bytes only as `tied/CLASSES.tsv` counts. NCBI is not run here.
+//!
+//! Every row but those of `device` and those with the process's own stream as `-logfile`
+//! (`/dev/stdout`) runs through the library too (`losat::api::run_rpsbproc`,
+//! `examples/library_command_line.rs`), with the same bytes; the example ends each failure with
+//! exit status 1.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-mod temp_support;
-use temp_support::SYSTEM_WIDE_REGISTRY;
+use crate::support::temp::SYSTEM_WIDE_REGISTRY;
+use crate::support::{clean, fixture, scratch, TempPath};
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rpsbproc")
+    fixture("rpsbproc")
 }
 
 /// A directory of its own for one test (the tests of a binary run in parallel) holding a copy
 /// of the fixture's `arch/` and `data/` and of the files of `root/` (a copy, not a link:
 /// Windows; a gzip-compressed archive `arch/<name>.asn.gz` or `arch/<name>.xml.gz` unpacked to
 /// `arch/<name>.asn` or `arch/<name>.xml`), removed at the end.
-struct RunDir(PathBuf);
+struct RunDir(TempPath);
 
 impl RunDir {
     fn new(stem: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "losat_rpsbproc_{stem}_{}_{nanos}",
-            std::process::id()
-        ));
+        let dir = scratch(&format!("losat_rpsbproc_{stem}"));
         for (from, to) in [
             ("arch", "arch"),
             ("arch/bad", "arch/bad"),
@@ -85,34 +82,62 @@ fn copy_files(from: &Path, to: &Path) {
     }
 }
 
-impl Drop for RunDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+/// Who runs rpsbproc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Runner {
+    /// `losat rpsbproc`.
+    CommandLine,
+    /// `losat::api::run_rpsbproc` (`examples/library_command_line.rs`).
+    Library,
+}
+
+const RUNNERS: [Runner; 2] = [Runner::CommandLine, Runner::Library];
+
+impl Runner {
+    /// One run of rpsbproc with `words` in `dir` with `stdin` (a file of the run directory, or
+    /// nothing): stdout, stderr, exit status. No LOSAT or NCBI variable, no registry file
+    /// (`NCBI_CONFIG_PATH` names the run directory, which has none).
+    fn run(self, dir: &Path, words: &[&str], stdin: Option<&Path>) -> (Vec<u8>, Vec<u8>, i32) {
+        let stdin = match stdin {
+            Some(path) => Stdio::from(fs::File::open(path).unwrap()),
+            None => Stdio::null(),
+        };
+        let output = self.command(dir).args(words).stdin(stdin).output().unwrap();
+        (output.stdout, output.stderr, output.status.code().unwrap())
     }
-}
 
-/// One run of `losat rpsbproc words...` in `dir` with `stdin` (a file of the run directory, or
-/// nothing): stdout, stderr, exit status. No LOSAT or NCBI variable, no registry file
-/// (`NCBI_CONFIG_PATH` names the run directory, which has none).
-fn rpsbproc(dir: &Path, words: &[&str], stdin: Option<&Path>) -> (Vec<u8>, Vec<u8>, i32) {
-    let stdin = match stdin {
-        Some(path) => Stdio::from(fs::File::open(path).unwrap()),
-        None => Stdio::null(),
-    };
-    let output = command(dir).args(words).stdin(stdin).output().unwrap();
-    (output.stdout, output.stderr, output.status.code().unwrap())
-}
-
-/// `losat rpsbproc` in `dir`, without LOSAT or NCBI variables and registry files.
-fn command(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") {
-            command.env_remove(&name);
+    /// rpsbproc in `dir`, without LOSAT or NCBI variables and registry files.
+    fn command(self, dir: &Path) -> Command {
+        match self {
+            Runner::CommandLine => command_of(Path::new(env!("CARGO_BIN_EXE_losat")), dir),
+            Runner::Library => command_of(
+                &crate::library_examples::example_binary("library_command_line"),
+                dir,
+            ),
         }
     }
+
+    /// The exit status of a run that the command line ends with `status`.
+    fn status(self, status: i32) -> i32 {
+        match self {
+            Runner::CommandLine => status,
+            Runner::Library => i32::from(status != 0),
+        }
+    }
+}
+
+/// `losat rpsbproc` in `dir` (`Runner::command`).
+fn command(dir: &Path) -> Command {
+    Runner::CommandLine.command(dir)
+}
+
+/// `<binary> rpsbproc` in `dir`, without LOSAT or NCBI variables and registry files.
+fn command_of(binary: &Path, dir: &Path) -> Command {
+    let mut command = Command::new(binary);
+    clean(&mut command);
     command
+        // Runs with closed and full standard streams: no log of a diagnostic build either.
+        .env_remove("LOSAT_BLASTX_WORKER_LOG")
         .env("NCBI_CONFIG_PATH", dir)
         .current_dir(dir)
         .arg("rpsbproc");
@@ -234,13 +259,17 @@ fn keep_the_sessions(ncbi: &[u8], mut words: Vec<u8>) -> Vec<u8> {
     words
 }
 
-/// Compares a run's stdout, stderr and exit status with `<dir>/<case>.{out,err,rc}` by bytes
-/// (the text is only shown). The frozen bytes of NCBI's are compared in LOSAT's words (NCBI's
-/// bytes through `losat::wording`, AGENTS.md rule 8; LOSAT's own files are left as they are; the
-/// SESSION lines keep the version of NCBI's input).
-fn assert_same(dir: &Path, case: &str, out: &[u8], err: &[u8], status: i32) {
-    assert_same_streams(dir, case, out, err);
-    assert_eq!(status, frozen_status(dir, case), "{case}: exit status");
+/// Compares the stdout, stderr and exit status of `runner`'s run with `<dir>/<case>.{out,err,rc}`
+/// by bytes (the text is only shown). The frozen bytes of NCBI's are compared in LOSAT's words
+/// (NCBI's bytes through `losat::wording`, AGENTS.md rule 8; LOSAT's own files are left as they
+/// are; the SESSION lines keep the version of NCBI's input).
+fn assert_same(runner: Runner, dir: &Path, case: &str, out: &[u8], err: &[u8], status: i32) {
+    assert_same_streams(runner, dir, case, out, err);
+    assert_eq!(
+        status,
+        runner.status(frozen_status(dir, case)),
+        "{case} ({runner:?}): exit status"
+    );
 }
 
 /// The bytes of a file of `refused/`, whose `(LOSAT {version})` stands for this LOSAT's version.
@@ -258,7 +287,7 @@ fn of_this_version(bytes: Vec<u8>) -> Vec<u8> {
 }
 
 /// The stdout and stderr part of `assert_same`.
-fn assert_same_streams(dir: &Path, case: &str, out: &[u8], err: &[u8]) {
+fn assert_same_streams(runner: Runner, dir: &Path, case: &str, out: &[u8], err: &[u8]) {
     let expected = |suffix: &str| {
         let bytes = of_this_version(fs::read(dir.join(format!("{case}.{suffix}"))).unwrap());
         keep_the_sessions(
@@ -272,7 +301,7 @@ fn assert_same_streams(dir: &Path, case: &str, out: &[u8], err: &[u8]) {
     ] {
         assert!(
             *got == want,
-            "{case}: {name}\nLOSAT:\n{}\nexpected:\n{}",
+            "{case} ({runner:?}): {name}\nLOSAT:\n{}\nexpected:\n{}",
             String::from_utf8_lossy(got),
             String::from_utf8_lossy(&want)
         );
@@ -287,8 +316,17 @@ fn assert_same_streams(dir: &Path, case: &str, out: &[u8], err: &[u8]) {
 /// standard error, exit status 6 (line RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A: a failed run ends
 /// with an exit status other than 0; `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, version
 /// 1.50), which is taken off, the rest compared with NCBI's.
-fn without_failed_write_end<'a>(case: &str, err: &'a [u8], status: i32) -> (&'a [u8], i32) {
-    assert_eq!(status, 6, "{case}: exit status of a failed write");
+fn without_failed_write_end<'a>(
+    runner: Runner,
+    case: &str,
+    err: &'a [u8],
+    status: i32,
+) -> (&'a [u8], i32) {
+    assert_eq!(
+        status,
+        runner.status(6),
+        "{case} ({runner:?}): exit status of a failed write"
+    );
     let rest = err
         .strip_suffix(b"BLAST failed to write output\n".as_slice())
         .unwrap_or_else(|| {
@@ -343,8 +381,9 @@ fn file_in_losat_words(frozen: &[u8]) -> Vec<u8> {
     file
 }
 
-/// Runs the rows of CASES.tsv whose `use` is `usage` and compares them with `expected` (`oracle/`,
-/// `widened/` or `tied/`): the number of rows.
+/// Runs the rows of CASES.tsv whose `use` is `usage`, each on the command line and through the
+/// library, and compares them with `expected` (`oracle/`, `widened/` or `tied/`): the
+/// number of rows.
 fn compare_rows(stem: &str, usage: &str, expected: &str) -> usize {
     let run_dir = RunDir::new(stem);
     let dir = &run_dir.0;
@@ -354,29 +393,34 @@ fn compare_rows(stem: &str, usage: &str, expected: &str) -> usize {
         if row_usage != usage {
             continue;
         }
-        set_up(dir, &setup);
         let stdin = (stdin != "-").then(|| dir.join(&stdin));
         let words: Vec<&str> = arguments.split(' ').collect();
-        let (out, err, status) = rpsbproc(dir, &words, stdin.as_deref());
-        let (err, status) = if words.windows(2).any(|pair| pair == ["-o", "/dev/full"])
-            && frozen_status(&oracle, &case) == 0
-        {
-            without_failed_write_end(&case, &err, status)
-        } else {
-            (&err[..], status)
-        };
-        assert_same(&oracle, &case, &out, err, status);
-        for (suffix, made) in [("outfile", "out.txt"), ("log", "log.txt")] {
-            let expected = oracle.join(format!("{case}.{suffix}"));
-            let got = fs::read(dir.join(made)).ok();
-            assert_eq!(
-                got,
-                fs::read(&expected)
-                    .ok()
-                    .map(|bytes| keep_the_sessions(&bytes, file_in_losat_words(&bytes))),
-                "{case}: the file {made} (expected {})",
-                expected.display()
-            );
+        for runner in RUNNERS {
+            if runner == Runner::Library && words.contains(&"/dev/stdout") {
+                continue;
+            }
+            set_up(dir, &setup);
+            let (out, err, status) = runner.run(dir, &words, stdin.as_deref());
+            let (err, status) = if words.windows(2).any(|pair| pair == ["-o", "/dev/full"])
+                && frozen_status(&oracle, &case) == 0
+            {
+                without_failed_write_end(runner, &case, &err, status)
+            } else {
+                (&err[..], status)
+            };
+            assert_same(runner, &oracle, &case, &out, err, status);
+            for (suffix, made) in [("outfile", "out.txt"), ("log", "log.txt")] {
+                let expected = oracle.join(format!("{case}.{suffix}"));
+                let got = fs::read(dir.join(made)).ok();
+                assert_eq!(
+                    got,
+                    fs::read(&expected)
+                        .ok()
+                        .map(|bytes| keep_the_sessions(&bytes, file_in_losat_words(&bytes))),
+                    "{case} ({runner:?}): the file {made} (expected {})",
+                    expected.display()
+                );
+            }
         }
         compared += 1;
     }
@@ -769,23 +813,29 @@ fn rpsbproc_refuses_what_it_does_not_give() {
         if usage != "refuse" {
             continue;
         }
-        set_up(dir, &setup);
         let stdin = (stdin != "-").then(|| dir.join(&stdin));
         let words: Vec<&str> = arguments.split(' ').collect();
-        let (out, err, status) = rpsbproc(dir, &words, stdin.as_deref());
-        assert_eq!(status, 1, "{case}");
-        assert!(out.is_empty() || out.ends_with(b"\n"), "{case}: stdout");
-        let last = err
-            .strip_suffix(b"\n")
-            .and_then(|err| err.split(|&byte| byte == b'\n').next_back())
-            .unwrap_or_default();
-        assert!(
-            last.starts_with(b"Error: ")
-                && String::from_utf8_lossy(last).contains(" is not supported by LOSAT's rpsbproc"),
-            "{case}: {}",
-            String::from_utf8_lossy(&err)
-        );
-        assert_same(&expected, &case, &out, &err, status);
+        for runner in RUNNERS {
+            set_up(dir, &setup);
+            let (out, err, status) = runner.run(dir, &words, stdin.as_deref());
+            assert_eq!(status, 1, "{case} ({runner:?})");
+            assert!(
+                out.is_empty() || out.ends_with(b"\n"),
+                "{case} ({runner:?}): stdout"
+            );
+            let last = err
+                .strip_suffix(b"\n")
+                .and_then(|err| err.split(|&byte| byte == b'\n').next_back())
+                .unwrap_or_default();
+            assert!(
+                last.starts_with(b"Error: ")
+                    && String::from_utf8_lossy(last)
+                        .contains(" is not supported by LOSAT's rpsbproc"),
+                "{case} ({runner:?}): {}",
+                String::from_utf8_lossy(&err)
+            );
+            assert_same(runner, &expected, &case, &out, &err, status);
+        }
         refused += 1;
     }
     assert_eq!(refused, 26);
@@ -869,7 +919,7 @@ fn every_frozen_file_belongs_to_a_row() {
 fn rpsbproc_command_line() {
     let run_dir = RunDir::new("cli");
     let dir = &run_dir.0;
-    let (out, _, status) = rpsbproc(dir, &["-version"], None);
+    let (out, _, status) = Runner::CommandLine.run(dir, &["-version"], None);
     assert_eq!(status, 0);
     let out = String::from_utf8(out).unwrap();
     assert!(
@@ -880,12 +930,12 @@ fn rpsbproc_command_line() {
         )),
         "{out}"
     );
-    let (out, _, status) = rpsbproc(dir, &["-help"], None);
+    let (out, _, status) = Runner::CommandLine.run(dir, &["-help"], None);
     assert_eq!(status, 0);
     assert!(String::from_utf8(out)
         .unwrap()
         .contains("\n -i, --infile <String>\n"));
-    let (out, err, status) = rpsbproc(
+    let (out, err, status) = Runner::CommandLine.run(
         dir,
         &["-i", "arch/one.asn", "-d", "data", "-version-full"],
         None,
@@ -900,7 +950,8 @@ fn rpsbproc_command_line() {
         )) && out.ends_with(" Package-Config:  \n GI-64bit:  TRUE\n"),
         "{out}"
     );
-    let (out, err, status) = rpsbproc(dir, &["-i", "arch/one.asn", "-dryrun=1"], None);
+    let (out, err, status) =
+        Runner::CommandLine.run(dir, &["-i", "arch/one.asn", "-dryrun=1"], None);
     assert!(out.is_empty());
     let err = String::from_utf8(err).unwrap();
     assert_eq!(status, 1, "{err}");
@@ -908,14 +959,14 @@ fn rpsbproc_command_line() {
         err.ends_with("\nError:  Unknown argument: \"dryrun\"\n"),
         "{err}"
     );
-    let (_, err, status) = rpsbproc(dir, &["-i", "arch/one.asn", "-m", "xx"], None);
+    let (_, err, status) = Runner::CommandLine.run(dir, &["-i", "arch/one.asn", "-m", "xx"], None);
     let err = String::from_utf8(err).unwrap();
     assert_eq!(status, 1, "{err}");
     assert!(
         err.contains("Argument \"m\". Illegal value, expected"),
         "{err}"
     );
-    let (_, err, status) = rpsbproc(dir, &["--i", "arch/one.asn"], None);
+    let (_, err, status) = Runner::CommandLine.run(dir, &["--i", "arch/one.asn"], None);
     let err = String::from_utf8(err).unwrap();
     assert_eq!(status, 1, "{err}");
     assert!(
@@ -1051,6 +1102,271 @@ fn rpsbproc_refuses_reader_variables() {
     );
 }
 
+/// The words of a run of `arch/<name>` in `dir` with whole paths, for a call in this process.
+fn call_words(dir: &Path, input: Option<&str>, more: &[&str]) -> Vec<String> {
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let mut words = vec!["-d".to_string(), path("data")];
+    if let Some(input) = input {
+        words.extend(["-i".to_string(), path(input)]);
+    }
+    words.extend(more.iter().map(|word| word.to_string()));
+    words
+}
+
+/// One call of the library in this process: its result, output and diagnostics.
+fn call(words: &[String], mut input: &[u8]) -> (Result<(), losat::api::Error>, Vec<u8>, Vec<u8>) {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+    let result = losat::api::run_rpsbproc(&words, &mut input, &mut output, &mut diagnostics);
+    (result, output, diagnostics)
+}
+
+/// A caller's writer that takes `room` bytes and then fails with `kind`; `failed` says that it has.
+struct Failing<'a> {
+    room: usize,
+    kind: std::io::ErrorKind,
+    taken: Vec<u8>,
+    failed: &'a std::cell::Cell<bool>,
+}
+
+impl std::io::Write for Failing<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        assert!(!self.failed.get(), "a write after the failed one");
+        let taken = bytes.len().min(self.room);
+        if taken == 0 && !bytes.is_empty() {
+            self.failed.set(true);
+            return Err(self.kind.into());
+        }
+        self.room -= taken;
+        self.taken.extend_from_slice(&bytes[..taken]);
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A caller's reader that gives a few bytes at a time and counts the reads after `failed`.
+struct Slow<'a> {
+    left: &'a [u8],
+    /// Whether the read after the last byte fails (it sets `failed`); else the input ends there.
+    breaks: bool,
+    failed: &'a std::cell::Cell<bool>,
+    late: usize,
+}
+
+impl std::io::Read for Slow<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.late += usize::from(self.failed.get());
+        if self.breaks && self.left.is_empty() {
+            self.failed.set(true);
+            let kind = std::io::ErrorKind::ConnectionReset;
+            return Err(std::io::Error::new(kind, "the peer has gone"));
+        }
+        let size = self.left.len().min(buffer.len()).min(16);
+        buffer[..size].copy_from_slice(&self.left[..size]);
+        self.left = &self.left[size..];
+        Ok(size)
+    }
+}
+
+// A caller's writer that fails after any number of the report's bytes: the call returns the error
+// of a failed write, never `Ok`, and the writer has the report's first bytes and gets no write
+// after the failed one. After a closed pipe nothing more is read, where the command line ends at
+// once (on Windows a closed pipe is a failed write like any other,
+// `report::ostream::ends_like_sigpipe`); after another failure the run goes on to its end without
+// the report, as NCBI's rpsbproc does, so that its diagnostics are whole.
+#[test]
+fn a_callers_writer_that_fails_is_an_error_of_the_call() {
+    let run_dir = RunDir::new("writer");
+    let dir = &run_dir.0;
+    for (name, copies) in [("arch/one.asn", 3), ("arch/one.xml", 1)] {
+        let input = fs::read(dir.join(name)).unwrap().repeat(copies);
+        let words = call_words(dir, None, &["-m", "full"]);
+        let (result, report, diagnostics) = call(&words, &input);
+        assert_eq!(result, Ok(()), "{name}");
+        assert!(report.len() > 500, "{name}");
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        for kind in [std::io::ErrorKind::BrokenPipe, std::io::ErrorKind::Other] {
+            for room in 0..=report.len() {
+                let case = format!("{name}: {kind:?} after {room} bytes");
+                let failed = std::cell::Cell::new(false);
+                let mut output = Failing {
+                    room,
+                    kind,
+                    taken: Vec::new(),
+                    failed: &failed,
+                };
+                let mut reader = Slow {
+                    left: &input,
+                    breaks: false,
+                    failed: &failed,
+                    late: 0,
+                };
+                let mut texts = Vec::new();
+                let result = losat::api::run_rpsbproc(&words, &mut reader, &mut output, &mut texts);
+                assert!(output.taken == report[..room], "{case}: the output");
+                if room == report.len() {
+                    assert_eq!((result, &texts), (Ok(()), &diagnostics), "{case}");
+                    continue;
+                }
+                let end = b"BLAST failed to write output\n";
+                let run = texts
+                    .strip_suffix(end)
+                    .unwrap_or_else(|| panic!("{case}: no text of a failed write"));
+                if kind == std::io::ErrorKind::BrokenPipe && !cfg!(windows) {
+                    assert!(diagnostics.starts_with(run), "{case}: the diagnostics");
+                    assert_eq!(reader.late, 0, "{case}: reads after the closed pipe");
+                } else {
+                    assert!(diagnostics == run, "{case}: the diagnostics");
+                }
+                let error = result.expect_err(&case);
+                assert!(
+                    matches!(error, losat::api::Error::Search(_)),
+                    "{case}: {error:?}"
+                );
+                assert_eq!(
+                    error.message(),
+                    texts.strip_suffix(b"\n").unwrap(),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+// A caller's reader that fails after any part of the input, an archive or an XML document in the
+// middle or the first byte: the call returns an error that names the reader's, never `Ok` with a
+// report that ends there, and the output has the sessions read before it. (The command line ends
+// the input there, as NCBI's rpsbproc does: rpsbproc_main.cpp:751-754,789-792.) A dry run reads the
+// first byte only.
+#[test]
+fn a_callers_reader_that_fails_is_an_error_of_the_call() {
+    let run_dir = RunDir::new("reader");
+    let dir = &run_dir.0;
+    let sessions = |report: &[u8]| {
+        let report = String::from_utf8_lossy(report);
+        report.matches("\nENDSESSION\t").count()
+    };
+    for name in ["arch/one.asn", "arch/one.xml"] {
+        let one = fs::read(dir.join(name)).unwrap();
+        let input = one.repeat(3);
+        let words = call_words(dir, None, &[]);
+        let (result, report, _) = call(&words, &input);
+        assert_eq!((result, sessions(&report)), (Ok(()), 3), "{name}");
+        let dry = call_words(dir, None, &["-dryrun"]);
+        let run = |words: &[String], given: usize| {
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let failed = std::cell::Cell::new(false);
+            let mut reader = Slow {
+                left: &input[..given],
+                breaks: true,
+                failed: &failed,
+                late: 0,
+            };
+            let (mut output, mut texts) = (Vec::new(), Vec::new());
+            let result = losat::api::run_rpsbproc(&words, &mut reader, &mut output, &mut texts);
+            assert_eq!(
+                reader.late, 0,
+                "{name}: reads after the failed one ({given})"
+            );
+            (result, output, texts)
+        };
+        let half = one.len() / 2;
+        for at in 0..3 {
+            for given in [0, 1, half].map(|more| at * one.len() + more) {
+                let case = format!("{name}: a failed read after {given} bytes");
+                let (result, output, texts) = run(&words, given);
+                let error = result.expect_err(&case);
+                assert!(
+                    matches!(error, losat::api::Error::Search(_)),
+                    "{case}: {error:?}"
+                );
+                assert_eq!(
+                    [error.message(), b"\n".as_slice()].concat(),
+                    texts,
+                    "{case}"
+                );
+                assert!(
+                    texts.ends_with(b"\nError: reading the input failed: the peer has gone\n"),
+                    "{case}: {}",
+                    String::from_utf8_lossy(&texts)
+                );
+                assert!(report.starts_with(&output), "{case}: the output");
+                assert_eq!(sessions(&output), at, "{case}: the output");
+                assert_eq!(output.is_empty(), given == 0, "{case}: the output");
+            }
+        }
+        assert!(run(&dry, 0).0.is_err(), "{name}: a dry run");
+        assert_eq!(run(&dry, 1).0, Ok(()), "{name}: a dry run");
+    }
+}
+
+// Calls leave nothing to each other, neither one after the other nor at the same time: a call
+// between failing ones, and one beside another thread's, gives the bytes of a call alone.
+#[test]
+fn library_calls_are_independent() {
+    let run_dir = RunDir::new("calls");
+    let dir = &run_dir.0;
+    let good = call_words(dir, Some("arch/three.asn"), &["-t", "doms"]);
+    let xml = call_words(dir, Some("arch/one.xml"), &[]);
+    let missing = call_words(dir, Some("missing.asn"), &[]);
+    let wrong = call_words(dir, Some("arch/bad/matrix_integer.asn"), &[]);
+    let alone = [&good, &xml, &missing, &wrong].map(|words| call(words, b""));
+    assert_eq!([0, 1].map(|at| alone[at].0.is_ok()), [true, true]);
+    assert_eq!([2, 3].map(|at| alone[at].0.is_ok()), [false, false]);
+    let failing = |kind: std::io::ErrorKind| {
+        let failed = std::cell::Cell::new(false);
+        let words: Vec<&str> = good.iter().map(String::as_str).collect();
+        let mut output = Failing {
+            room: 100,
+            kind,
+            taken: Vec::new(),
+            failed: &failed,
+        };
+        let mut texts = Vec::new();
+        losat::api::run_rpsbproc(&words, &mut std::io::empty(), &mut output, &mut texts)
+            .unwrap_err();
+    };
+    let calls = |order: [usize; 4]| {
+        for _ in 0..5 {
+            for at in order {
+                failing(std::io::ErrorKind::BrokenPipe);
+                assert_eq!(call([&good, &xml, &missing, &wrong][at], b""), alone[at]);
+                failing(std::io::ErrorKind::Other);
+                assert_eq!(call([&good, &xml, &missing, &wrong][at], b""), alone[at]);
+            }
+        }
+    };
+    calls([2, 0, 3, 1]);
+    std::thread::scope(|scope| {
+        scope.spawn(|| calls([0, 2, 1, 3]));
+        scope.spawn(|| calls([3, 1, 0, 2]));
+    });
+}
+
+// What the library's tools have in common: `-dryrun` gives the command line's texts and no report,
+// `-xmlhelp`, whose XML only the command line writes, is refused.
+#[test]
+fn library_calls_of_dryrun_and_xmlhelp() {
+    let run_dir = RunDir::new("dryrun");
+    let dir = &run_dir.0;
+    let words = ["-i", "arch/one.asn", "-d", "data", "-dryrun"];
+    let command_line = Runner::CommandLine.run(dir, &words, None);
+    assert_eq!((command_line.0.len(), command_line.2), (0, 0));
+    assert_eq!(Runner::Library.run(dir, &words, None), command_line);
+    let (result, output, diagnostics) = call(&["-xmlhelp".to_string()], b"");
+    assert!(output.is_empty());
+    let error = result.unwrap_err();
+    assert_eq!([error.message(), b"\n".as_slice()].concat(), diagnostics);
+    assert!(
+        String::from_utf8_lossy(&diagnostics).contains("-xmlhelp"),
+        "{}",
+        String::from_utf8_lossy(&diagnostics)
+    );
+}
+
 // The rows of `use` `device` (line RG item T8b, Linux): a stream on a device that fails, the mode
 // the case's first word: `full` (standard output on `/dev/full`), `closed` (standard output a pipe
 // whose reader closed it before the start), `errclosed` (standard error so), `errfull` (standard
@@ -1144,7 +1460,7 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
                 }),
             false => &err[..],
         };
-        assert_same_streams(&oracle, &case, &out, err);
+        assert_same_streams(Runner::CommandLine, &oracle, &case, &out, err);
         let expected = if failed_end { 6 } else { frozen };
         assert_eq!(code, expected, "{case}: exit status");
         for (suffix, made) in [("outfile", "out.txt"), ("log", "log.txt")] {
@@ -1162,6 +1478,42 @@ fn rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams() {
         compared += 1;
     }
     assert_eq!(compared, 26);
+}
+
+// A post that meets the closed pipe of `-logfile` after a failed write of the report: NCBI's
+// process ends there by SIGPIPE, so LOSAT's run ends as at every closed pipe
+// (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10), whatever had failed before; with the post
+// written, the run keeps the exit status of its exception, 3.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_closed_pipe_after_a_failed_report_ends_the_run() {
+    let run_dir = RunDir::new("closed_after_failed");
+    let dir = &run_dir.0;
+    let run = |log: &str, out: Stdio| {
+        let archive = "arch/bad/matrix_integer.asn";
+        let output = command(dir)
+            .args(["-i", archive, "-d", "data", "-o", "/dev/full"])
+            .args(["-logfile", log])
+            .stdin(Stdio::null())
+            .stdout(out)
+            .output()
+            .unwrap();
+        (output.stderr, output.status.code())
+    };
+    let (texts, status) = run("log.txt", Stdio::null());
+    assert_eq!(status, Some(3));
+    let (closed, status) = run("/dev/stdout", crate::closed_pipe::closed_pipe());
+    assert_eq!(
+        String::from_utf8_lossy(&closed),
+        String::from_utf8_lossy(
+            &[
+                texts.as_slice(),
+                b"BLAST failed to write output\n".as_slice()
+            ]
+            .concat()
+        )
+    );
+    assert_eq!(status, Some(6));
 }
 
 // An error of the command line on a standard error whose reader has closed it: NCBI's rpsbproc

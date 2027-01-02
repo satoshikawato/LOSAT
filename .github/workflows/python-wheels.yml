@@ -2,7 +2,7 @@ name: Python wheels
 
 # The wheels of pylosat (python/, the Python binding of the library API; plan
 # docs/losat_library_surface_plan.md §4.3, LIB-5): one abi3 wheel per platform, for CPython 3.10
-# and later, built as the native release binaries are (release-readiness-v020.yml, job
+# and later, built as the native release binaries are (release-candidate.yml, job
 # native-artifacts): on the same runner images, for their host targets, with Rust 1.92.0 and, by
 # python/Cargo.toml and python/.cargo/config.toml, LOSAT's release profile (panic = "unwind" aside)
 # and x86-64 rustflags. `maturin build` runs on the runner itself; `--auditwheel check` fails a wheel
@@ -39,8 +39,9 @@ name: Python wheels
 #    the five platforms;
 #  - weekly: GitHub starts schedules only on main, so the scheduled run starts a run of dev (job
 #    `dev`, as in nightly.yml) and fails when the last completed run of dev did not pass;
-#  - a pull request that changes python/ or this file, once it is not a draft: Linux x64 only. An
-#    engine change alone builds the binding in python.yml (debug) and its wheels on main and weekly.
+#  - a pull request that changes python/, requirements-zig.txt or this file, once it is not a
+#    draft: Linux x64 only. An engine change alone builds the binding in python.yml (debug) and its
+#    wheels on main and weekly.
 on:
   push:
     branches: [main]
@@ -55,11 +56,13 @@ on:
       - 'docs/evidence/losat_web_e1a/baseline/hashes.tsv'
       - 'LOSAT/tests/fasta/SicyWSV.faa'
       - 'LOSAT/tests/fasta/PajaWSV.faa'
+      - '.github/requirements-zig.txt'
       - '.github/workflows/python-wheels.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'python/**'
+      - '.github/requirements-zig.txt'
       - '.github/workflows/python-wheels.yml'
   schedule:
     - cron: '7 21 * * 6'
@@ -133,8 +136,10 @@ jobs:
           # The maturin of python.yml's tests, pinned in one place.
           maturin=$(grep '^maturin==' tests/requirements.txt)
           if [ "$RUNNER_OS" = Linux ]; then
-            # zig for the link, only here (the version of the trial run 44672341945).
-            "$PYTHON" -m pip install --disable-pip-version-check --quiet "$maturin" ziglang==0.17.1
+            # zig for the link, only here: by sha256, the zig that links the release's Linux archives.
+            "$PYTHON" -m pip install --disable-pip-version-check --quiet "$maturin"
+            "$PYTHON" -m pip install --disable-pip-version-check --quiet \
+              --require-hashes --only-binary=:all: -r ../.github/requirements-zig.txt
             compatibility=(--zig --compatibility manylinux2014)
           else
             "$PYTHON" -m pip install --disable-pip-version-check --quiet "$maturin"

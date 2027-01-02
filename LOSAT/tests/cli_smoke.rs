@@ -2,84 +2,18 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-mod temp_support;
 #[cfg(target_os = "linux")]
-use temp_support::empty_home;
-use temp_support::TempPath;
+use std::process::Command;
+use std::process::Output;
 
-/// The files `<base>.<extension>` of a database that `makeblastdb` wrote, removed when dropped
-/// (kept when the test panics).
-struct DatabaseFiles(PathBuf);
-
-impl Drop for DatabaseFiles {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            return;
-        }
-        // No `unwrap` in a `Drop`: a directory that cannot be read leaves its files.
-        let (Some(name), Some(parent)) = (self.0.file_name(), self.0.parent()) else {
-            return;
-        };
-        let prefix = format!("{}.", name.to_string_lossy());
-        if let Ok(entries) = fs::read_dir(parent) {
-            for entry in entries.flatten() {
-                if entry.file_name().to_string_lossy().starts_with(&prefix) {
-                    let _ = fs::remove_file(entry.path());
-                }
-            }
-        }
-    }
-}
-
-fn temp_path(stem: &str, extension: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system time before Unix epoch")
-        .as_nanos();
-    std::env::temp_dir().join(format!(
-        "losat_cli_{stem}_{}_{}.{}",
-        std::process::id(),
-        nanos,
-        extension
-    ))
-}
-
-fn losat_binary() -> PathBuf {
-    if let Some(path) = option_env!("CARGO_BIN_EXE_losat") {
-        return PathBuf::from(path);
-    }
-
-    let mut path = std::env::current_exe().expect("current test executable");
-    path.pop();
-    if path.file_name().is_some_and(|name| name == "deps") {
-        path.pop();
-    }
-    path.push(format!("losat{}", std::env::consts::EXE_SUFFIX));
-    path
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// stays: a binary built with the `blastx-worker-probe` feature (`cargo test --all-features`, as
-/// in CI) needs that file name as soon as a search has more than one thread, and it selects
-/// nothing.
-fn clean_losat_command() -> Command {
-    let mut command = Command::new(losat_binary());
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
+#[cfg(target_os = "linux")]
+use crate::support::temp::empty_home;
+#[cfg(target_os = "linux")]
+use crate::support::{clean, crate_dir};
+use crate::support::{fixture, losat, scratch, test_file};
 
 fn run_losat(args: &[&str]) -> Output {
-    clean_losat_command()
-        .args(args)
-        .output()
-        .expect("run LOSAT")
+    losat().args(args).output().expect("run LOSAT")
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastn_args.cpp:48-53
@@ -134,11 +68,8 @@ fn cli_help_and_version_are_available_without_inputs() {
 // checks the notice on the default release binary.
 #[test]
 fn startup_trace_needs_the_diagnostics_feature() {
-    let plain = clean_losat_command()
-        .arg("--version")
-        .output()
-        .expect("run LOSAT");
-    let traced = clean_losat_command()
+    let plain = losat().arg("--version").output().expect("run LOSAT");
+    let traced = losat()
         .arg("--version")
         .env("LOSAT_STARTUP_TRACE", "1")
         .output()
@@ -166,9 +97,10 @@ fn startup_trace_needs_the_diagnostics_feature() {
 // (`protein_options_check::check_evalue_limit`), which BLASTP refuses where the search starts.
 #[test]
 fn unsupported_blastp_option_fails_after_ncbis_file_checks() {
-    let missing_query = temp_path("missing_query", "faa");
-    let missing_subject = temp_path("missing_subject", "faa");
-    let output = clean_losat_command()
+    let work = scratch("losat_cli");
+    let missing_query = work.join("missing_query.faa");
+    let missing_subject = work.join("missing_subject.faa");
+    let output = losat()
         .args(["blastp", "-query"])
         .arg(&missing_query)
         .arg("-subject")
@@ -183,12 +115,12 @@ fn unsupported_blastp_option_fails_after_ncbis_file_checks() {
         "the subject is read before the options are checked: {stderr}"
     );
 
-    let query = temp_path("dblmax_query", "faa");
-    let subject = temp_path("dblmax_subject", "faa");
+    let query = work.join("dblmax_query.faa");
+    let subject = work.join("dblmax_subject.faa");
     // Test protein: the first residues of E. coli AsnA (RefSeq NP_418200.1).
     std::fs::write(&query, ">q\nMKTAYIAKQRQISFVKSHFSRQ\n").unwrap();
     std::fs::write(&subject, ">s\nMKTAYIAKQRQISFVKSHFSRQ\n").unwrap();
-    let output = clean_losat_command()
+    let output = losat()
         .args(["blastp", "-query"])
         .arg(&query)
         .arg("-subject")
@@ -197,7 +129,7 @@ fn unsupported_blastp_option_fails_after_ncbis_file_checks() {
         .output()
         .expect("run unsupported blastp");
     // The same run without `-use_sw_tback`, whose report starts with the same prolog.
-    let searched = clean_losat_command()
+    let searched = losat()
         .args(["blastp", "-query"])
         .arg(&query)
         .arg("-subject")
@@ -205,8 +137,6 @@ fn unsupported_blastp_option_fails_after_ncbis_file_checks() {
         .args(["-comp_based_stats", "0"])
         .output()
         .expect("run blastp without -use_sw_tback");
-    let _ = std::fs::remove_file(&query);
-    let _ = std::fs::remove_file(&subject);
     assert!(searched.status.success(), "blastp without -use_sw_tback");
     assert!(!output.status.success(), "unsupported blastp should fail");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -251,14 +181,15 @@ fn prolog_of(report: &[u8]) -> &[u8] {
 // is the run without `-use_sw_tback`. The NCBI bytes are the fixture rows `db.ung.sw.*`.
 #[test]
 fn blastp_ungapped_smith_waterman_traceback_is_refused_at_a_searched_batch() {
-    let query = temp_path("ungapped_swtback_query", "faa");
-    let invalid = temp_path("ungapped_swtback_invalid", "faa");
-    let subject = temp_path("ungapped_swtback_subject", "faa");
+    let work = scratch("losat_cli");
+    let query = work.join("ungapped_swtback_query.faa");
+    let invalid = work.join("ungapped_swtback_invalid.faa");
+    let subject = work.join("ungapped_swtback_subject.faa");
     std::fs::write(&query, ">q\nMKTAYIAKQRQISFVKSHFSRQ\n").unwrap();
     std::fs::write(&invalid, ">x\nXXXXXXXXXXXXXXXXXXXXXX\n").unwrap();
     std::fs::write(&subject, ">s\nMKTAYIAKQRQISFVKSHFSRQ\n").unwrap();
     let run = |query: &PathBuf, sw: bool| {
-        let mut command = clean_losat_command();
+        let mut command = losat();
         command
             .args(["blastp", "-query"])
             .arg(query)
@@ -273,9 +204,6 @@ fn blastp_ungapped_smith_waterman_traceback_is_refused_at_a_searched_batch() {
     let refused = run(&query, true);
     let invalid_sw = run(&invalid, true);
     let invalid_plain = run(&invalid, false);
-    let _ = std::fs::remove_file(&query);
-    let _ = std::fs::remove_file(&invalid);
-    let _ = std::fs::remove_file(&subject);
     assert_eq!(
         refused.status.code(),
         Some(1),
@@ -315,8 +243,9 @@ fn blastp_ungapped_smith_waterman_traceback_is_refused_at_a_searched_batch() {
 // words (`losat::wording`). The inputs are case `edge_l0166/qs0` of line NP's item O4b.
 #[test]
 fn blastp_ungapped_length_zero_hsp_at_subject_start_ends_with_ncbi_exception() {
-    let query = temp_path("ungapped_len0_qs0_query", "faa");
-    let subject = temp_path("ungapped_len0_qs0_subject", "faa");
+    let work = scratch("losat_cli");
+    let query = work.join("ungapped_len0_qs0_query.faa");
+    let subject = work.join("ungapped_len0_qs0_subject.faa");
     std::fs::write(
         &query,
         ">q1\nNNYYFHDQPAKTWDMITVPYRPVIRQYEFCFLETFCAQWWAASFSGSHEYFIRCNKFWVP\nHTVFVADAGGSMRWCLEAWLNDSKNLECVEGDMETSDGF\n",
@@ -334,7 +263,7 @@ fn blastp_ungapped_length_zero_hsp_at_subject_start_ends_with_ncbi_exception() {
     .into_owned();
     let mut outputs = Vec::new();
     for threads in ["1", "4"] {
-        let output = clean_losat_command()
+        let output = losat()
             .args(["blastp", "-query"])
             .arg(&query)
             .arg("-subject")
@@ -364,8 +293,6 @@ fn blastp_ungapped_length_zero_hsp_at_subject_start_ends_with_ncbi_exception() {
             .expect("run blastp -ungapped -window_size 0");
         outputs.push((threads, output));
     }
-    let _ = std::fs::remove_file(&query);
-    let _ = std::fs::remove_file(&subject);
     for (threads, output) in outputs {
         assert_eq!(
             output.status.code(),
@@ -387,16 +314,18 @@ fn blastp_ungapped_length_zero_hsp_at_subject_start_ends_with_ncbi_exception() {
 // or with an interval from the first letter, and its mapper keeps this pair at the searched
 // coordinates, so the HSP of length 0 at the subject's first letter throws nothing (line WUX
 // items D-59-3, D-59-11; review 7 Medium-1). The official NCBI BLAST+ 2.17.0 binary exits 0 with
-// the same 701 rows (fixture `bp.len0.kept.6.out`) with no `-subject_loc`, with `1-134`, and
-// with one letter put before the subject and `2-135`; a subject that the remap moves (`lcl|other`)
-// still throws (exit 255, nothing on stdout).
+// the same 701 rows with no `-subject_loc`, with `1-134`, and with one letter put before the
+// subject and `2-135`; a subject that the remap moves (`lcl|other`) still throws (exit 255, nothing
+// on stdout). NCBI's rows show the query as the subject; LOSAT writes the subject itself, at its
+// own coordinates (PD-LOSAT-NCBI-DEFECTS #2709), so the rows of `2-135` are one letter further.
+// The fixture `bp.len0.kept.6.out` is NCBI's run of 2027-01-02 on a database of that subject
+// (`makeblastdb -parse_seqids`; a database search has no remap) with the id `gb|QCW1|`, and `KCW1`
+// put back in its output: with `-subject` the run with that id throws.
 #[test]
 fn blastp_ungapped_length_zero_hsp_of_a_kept_pair_at_subject_start_throws_nothing() {
-    let rows = std::fs::read(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outfmt0/bp.len0.kept.6.out"),
-    )
-    .expect("read NCBI's rows");
-    let query = temp_path("ungapped_len0_kept_query", "faa");
+    let work = scratch("losat_cli");
+    let rows = std::fs::read(fixture("outfmt0/bp.len0.kept.6.out")).expect("read NCBI's rows");
+    let query = work.join("ungapped_len0_kept_query.faa");
     std::fs::write(
         &query,
         ">gb|KCW1.1| q\nNNYYFHDQPAKTWDMITVPYRPVIRQYEFCFLETFCAQWWAASFSGSHEYFIRCNKFWVP\nHTVFVADAGGSMRWCLEAWLNDSKNLECVEGDMETSDGF\n",
@@ -404,7 +333,7 @@ fn blastp_ungapped_length_zero_hsp_of_a_kept_pair_at_subject_start_throws_nothin
     .unwrap();
     let letters = "TLFYTYTTNWAVREVYEGEKANDINDQPATYRSVNSFCQLDGSTNFARNLMCHMTEFWCC\nYKKTSQRKEVGQQNLQVMCGPPVVKIDIWYNTEGCMIWCNFCPNPMRNCLHMHYNVSNFS\nTCLDVVKERDELPQ\n";
     let subject = |stem: &str, header: &str, lead: &str| {
-        let path = temp_path(stem, "faa");
+        let path = work.join(format!("{stem}.faa"));
         std::fs::write(&path, format!(">{header} s\n{lead}{letters}")).unwrap();
         path
     };
@@ -412,7 +341,7 @@ fn blastp_ungapped_length_zero_hsp_of_a_kept_pair_at_subject_start_throws_nothin
     let kept_m = subject("ungapped_len0_kept_m_subject", "gb|KCW1|", "M");
     let other_m = subject("ungapped_len0_other_m_subject", "lcl|other", "M");
     let run = |subject: &PathBuf, location: Option<&str>, threads: &str| {
-        let mut command = clean_losat_command();
+        let mut command = losat();
         command
             .args(["blastp", "-query"])
             .arg(&query)
@@ -447,17 +376,31 @@ fn blastp_ungapped_length_zero_hsp_of_a_kept_pair_at_subject_start_throws_nothin
             .output()
             .expect("run blastp -ungapped -parse_deflines")
     };
+    // The rows with the subject's start and end (fields 9 and 10) one letter further.
+    let further: String = std::str::from_utf8(&rows)
+        .unwrap()
+        .lines()
+        .map(|row| {
+            let mut cells: Vec<String> = row.split('\t').map(str::to_string).collect();
+            for cell in &mut cells[8..10] {
+                *cell = (cell.parse::<u32>().unwrap() + 1).to_string();
+            }
+            cells.join("\t") + "\n"
+        })
+        .collect();
+    let (rows, further) = (rows.as_slice(), further.as_bytes());
     let outputs = [
-        ("no -subject_loc", run(&kept, None, "1")),
-        ("no -subject_loc, 4 threads", run(&kept, None, "4")),
-        ("1-134", run(&kept, Some("1-134"), "1")),
-        ("2-135 past a letter", run(&kept_m, Some("2-135"), "1")),
+        ("no -subject_loc", rows, run(&kept, None, "1")),
+        ("no -subject_loc, 4 threads", rows, run(&kept, None, "4")),
+        ("1-134", rows, run(&kept, Some("1-134"), "1")),
+        (
+            "2-135 past a letter",
+            further,
+            run(&kept_m, Some("2-135"), "1"),
+        ),
     ];
     let moved = run(&other_m, Some("2-135"), "1");
-    for path in [&query, &kept, &kept_m, &other_m] {
-        let _ = std::fs::remove_file(path);
-    }
-    for (case, output) in outputs {
+    for (case, rows, output) in outputs {
         assert_eq!(output.status.code(), Some(0), "{case}: {output:?}");
         assert!(output.stderr.is_empty(), "{case}: {output:?}");
         assert!(output.stdout == rows, "{case}: the rows differ from NCBI's");
@@ -469,9 +412,10 @@ fn blastp_ungapped_length_zero_hsp_of_a_kept_pair_at_subject_start_throws_nothin
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:242-246
 #[test]
 fn missing_input_file_reports_ncbi_error() {
-    let missing_query = temp_path("missing_query", "fa");
-    let missing_subject = temp_path("missing_subject", "fa");
-    let output = clean_losat_command()
+    let work = scratch("losat_cli");
+    let missing_query = work.join("missing_query.fa");
+    let missing_subject = work.join("missing_subject.fa");
+    let output = losat()
         .args(["blastn", "-outfmt", "6", "-query"])
         .arg(&missing_query)
         .arg("-subject")
@@ -500,21 +444,19 @@ fn missing_input_file_reports_ncbi_error() {
 // look like sequence data stops BLASTN with NCBI's reader error.
 #[test]
 fn malformed_fasta_reports_parse_error() {
-    let query = temp_path("malformed_query", "fa");
-    let subject = temp_path("valid_subject", "fa");
+    let work = scratch("losat_cli");
+    let query = work.join("malformed_query.fa");
+    let subject = work.join("valid_subject.fa");
     fs::write(&query, "!a comment line\n@@@@ACGT\n").expect("write malformed FASTA");
     fs::write(&subject, ">s\nACGTACGTACGT\n").expect("write subject FASTA");
 
-    let output = clean_losat_command()
+    let output = losat()
         .args(["blastn", "-outfmt", "6", "-query"])
         .arg(&query)
         .arg("-subject")
         .arg(&subject)
         .output()
         .expect("run blastn with malformed FASTA");
-
-    let _ = fs::remove_file(&query);
-    let _ = fs::remove_file(&subject);
 
     assert_eq!(output.status.code(), Some(1), "malformed FASTA should fail");
     // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
@@ -588,7 +530,7 @@ const GZ_QUERY: &str = ">q1 first\nACGTTGCAAGGCTTAACCGTATGCGATCCTAGGATCCAATGGTAC
 const GZ_SUBJECT: &str = ">s1 the subject\nTTTTACGTTGCAAGGCTTAACCGTATGCGATCCTAGGATCCAATGGTACCTTAGCAGTCGATCGACGTTGCAAGGCTTAACCGTATGCGAAAAGGCATGCATGCATTTAGGCCAAGTACGATCGATCGACGTTGCAAGGCTTAACCGTATGCGATCCTAGGATCCAATGGCCCC\n";
 
 fn blastn_output(query: &std::path::Path, subject: &std::path::Path, outfmt: &str) -> Output {
-    clean_losat_command()
+    losat()
         .args(["blastn", "-outfmt", outfmt, "-query"])
         .arg(query)
         .arg("-subject")
@@ -602,8 +544,9 @@ fn blastn_output(query: &std::path::Path, subject: &std::path::Path, outfmt: &st
 // in any case of the suffix; the name the user gave is the one the reports show.
 #[test]
 fn compressed_query_and_subject_read_as_the_plain_files() {
-    let query = temp_path("plain_query", "fa");
-    let subject = temp_path("plain_subject", "fa");
+    let work = scratch("losat_cli");
+    let query = work.join("plain_query.fa");
+    let subject = work.join("plain_subject.fa");
     fs::write(&query, GZ_QUERY).unwrap();
     fs::write(&subject, GZ_SUBJECT).unwrap();
     let plain = blastn_output(&query, &subject, "6");
@@ -629,14 +572,12 @@ fn compressed_query_and_subject_read_as_the_plain_files() {
     };
     let plain_7 = input_line(&plain_7, &subject);
     for (suffix, upper, format, encode) in COMPRESSIONS {
-        let query_c = temp_path("compressed_query", &format!("fa{suffix}"));
-        let subject_c = temp_path("compressed_subject", &format!("fna{upper}"));
+        let query_c = work.join(format!("compressed_query.fa{suffix}"));
+        let subject_c = work.join(format!("compressed_subject.fna{upper}"));
         fs::write(&query_c, encode(&[GZ_QUERY.as_bytes()])).unwrap();
         fs::write(&subject_c, encode(&[GZ_SUBJECT.as_bytes()])).unwrap();
         let inflated = blastn_output(&query_c, &subject_c, "6");
         let inflated_7 = blastn_output(&query_c, &subject_c, "7");
-        let _ = fs::remove_file(&query_c);
-        let _ = fs::remove_file(&subject_c);
         assert_eq!(
             inflated.status.code(),
             Some(0),
@@ -654,17 +595,14 @@ fn compressed_query_and_subject_read_as_the_plain_files() {
             let mut bytes = encode(&[GZ_QUERY.as_bytes()]);
             let crc_at = bytes.len() - 8;
             bytes[crc_at] ^= 0xff;
-            let badcrc = temp_path("compressed_query_badcrc", &format!("fa{suffix}"));
+            let badcrc = work.join(format!("compressed_query_badcrc.fa{suffix}"));
             fs::write(&badcrc, bytes).unwrap();
             let read = blastn_output(&badcrc, &subject, "6");
-            let _ = fs::remove_file(&badcrc);
             assert_eq!(read.status.code(), Some(0), "{format}: bad CRC");
             assert_eq!(read.stdout, plain.stdout, "{format}: bad CRC");
             assert_eq!(read.stderr, plain.stderr, "{format}: bad CRC");
         }
     }
-    let _ = fs::remove_file(&query);
-    let _ = fs::remove_file(&subject);
 }
 
 // No NCBI counterpart (line GZ, DECISIONS 4 and 9): the members, streams and frames of a
@@ -673,22 +611,21 @@ fn compressed_query_and_subject_read_as_the_plain_files() {
 // file keeps the line number of the plain file.
 #[test]
 fn concatenated_parts_are_read_whole_with_the_plain_line_numbers() {
-    let subject = temp_path("parts_subject", "fa");
+    let work = scratch("losat_cli");
+    let subject = work.join("parts_subject.fa");
     fs::write(&subject, GZ_SUBJECT).unwrap();
     let (first, second) = GZ_QUERY.split_at(GZ_QUERY.find(">q2").unwrap());
     for (suffix, _, format, encode) in COMPRESSIONS {
-        let query_c = temp_path("parts_query", &format!("fa{suffix}"));
+        let query_c = work.join(format!("parts_query.fa{suffix}"));
         fs::write(
             &query_c,
             encode(&[first.as_bytes(), second.as_bytes(), b""]),
         )
         .unwrap();
         let both = blastn_output(&query_c, &subject, "6");
-        let bad_c = temp_path("parts_bad", &format!("fa{suffix}"));
+        let bad_c = work.join(format!("parts_bad.fa{suffix}"));
         fs::write(&bad_c, encode(&[b"!a comment line\n", b"@@@@ACGT\n"])).unwrap();
         let bad = blastn_output(&bad_c, &subject, "6");
-        let _ = fs::remove_file(&query_c);
-        let _ = fs::remove_file(&bad_c);
         assert_eq!(
             both.status.code(),
             Some(0),
@@ -712,7 +649,6 @@ fn concatenated_parts_are_read_whole_with_the_plain_line_numbers() {
             "{format}"
         );
     }
-    let _ = fs::remove_file(&subject);
 }
 
 // No NCBI counterpart (line GZ, DECISIONS 5): a compressed name whose bytes are not that format
@@ -720,13 +656,13 @@ fn concatenated_parts_are_read_whole_with_the_plain_line_numbers() {
 // status 1, and `-` is read as it comes (never inflated).
 #[test]
 fn a_compressed_name_without_that_data_is_refused_before_the_search() {
-    let subject = temp_path("text_subject", "fa");
+    let work = scratch("losat_cli");
+    let subject = work.join("text_subject.fa");
     fs::write(&subject, GZ_SUBJECT).unwrap();
     for (suffix, _, format, _) in COMPRESSIONS {
-        let query_c = temp_path("text_query", &format!("fa{suffix}"));
+        let query_c = work.join(format!("text_query.fa{suffix}"));
         fs::write(&query_c, GZ_QUERY).unwrap();
         let refused = blastn_output(&query_c, &subject, "6");
-        let _ = fs::remove_file(&query_c);
         assert_eq!(refused.status.code(), Some(1), "{format}");
         assert_eq!(refused.stdout, b"", "{format}");
         let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
@@ -742,7 +678,6 @@ fn a_compressed_name_without_that_data_is_refused_before_the_search() {
             "{format}: {stderr}"
         );
     }
-    let _ = fs::remove_file(&subject);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1037-1050 (an `-in` name that
@@ -753,14 +688,13 @@ fn a_compressed_name_without_that_data_is_refused_before_the_search() {
 // compressed name stops the build by name (DECISIONS 5).
 #[test]
 fn makeblastdb_reads_compressed_inputs_as_makeblastdb_does() {
-    let dir = temp_path("makedb_compressed", "dir");
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat_cli_makedb_compressed");
     let plain = dir.join("s.fna");
     let query = dir.join("q.fna");
     fs::write(&plain, GZ_SUBJECT).unwrap();
     fs::write(&query, GZ_QUERY).unwrap();
     let build = |input: &std::path::Path, out: &str| {
-        clean_losat_command()
+        losat()
             .current_dir(&dir)
             .args(["makeblastdb", "-dbtype", "nucl", "-in"])
             .arg(input.file_name().unwrap())
@@ -769,7 +703,7 @@ fn makeblastdb_reads_compressed_inputs_as_makeblastdb_does() {
             .expect("run makeblastdb")
     };
     let search = |db: &str| {
-        clean_losat_command()
+        losat()
             .current_dir(&dir)
             .args(["blastn", "-outfmt", "6", "-query", "q.fna", "-db", db])
             .output()
@@ -882,7 +816,6 @@ fn makeblastdb_reads_compressed_inputs_as_makeblastdb_does() {
             }
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/include/util/compress/zstd.hpp:693-697
@@ -894,8 +827,7 @@ fn makeblastdb_reads_compressed_inputs_as_makeblastdb_does() {
 // (`blastinput::compressed`, `ZSTD_ONE_PASS_LIMIT`): the database is the plain file's.
 #[test]
 fn makeblastdb_reads_a_large_window_zstd_frame_in_one_pass_as_makeblastdb_does() {
-    let dir = temp_path("makedb_zstd_one_pass", "dir");
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat_cli_makedb_zstd_one_pass");
     let content = GZ_SUBJECT.as_bytes();
     let size = u32::try_from(content.len()).unwrap();
     // The magic number; a Frame_Header_Descriptor of a 4-byte Frame_Content_Size, without the
@@ -910,7 +842,7 @@ fn makeblastdb_reads_a_large_window_zstd_frame_in_one_pass_as_makeblastdb_does()
     fs::write(dir.join("a.fna"), content).unwrap();
     fs::write(dir.join("a.fna.zst"), &frame).unwrap();
     let build = |input: &str, out: &str| {
-        clean_losat_command()
+        losat()
             .current_dir(&dir)
             .args(["makeblastdb", "-dbtype", "nucl", "-in", input, "-out", out])
             .output()
@@ -937,194 +869,86 @@ fn makeblastdb_reads_a_large_window_zstd_frame_in_one_pass_as_makeblastdb_does()
             "{extension}"
         );
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
-// NCBI reference (598d8ae6): c++/src/util/compress/api/zstd.cpp:937-967, 1000-1016
-// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
-// makeblastdb ends a zstd file's data at the end of the file, wherever it falls: from a file cut
-// short inside a frame's blocks it builds the database of the bytes libzstd gave out before the
-// end (exit 0), and from one cut inside the first frame's header nothing ("No sequences added",
-// exit 1). makeblastdb 2.17.0, probes of 2026-12-23 (line RL4, item zstd-cut-first-frame), frames
-// of window log 20: two raw blocks cut 20 bytes into the second one's content give 125 bytes, the
-// second record cut short; an RLE block of 30,000 bytes that ends the file gives the 16,384 bytes
-// of one call's room; 6 bytes of the frame's header give nothing. LOSAT reads them so
-// (`blastinput::compressed`, `StreamCalls`): the database is that of the plain bytes given.
+// NCBI reference (598d8ae6): c++/src/util/compress/api/bzip2.cpp:858-872
+// NCBI reference (598d8ae6): c++/src/util/compress/api/zstd.cpp:1000-1016
+// LOSAT: a `.bz2` or `.zst` file cut short is refused, with exit status 1: makeblastdb leaves no
+// database, a search writes no report. NCBI's makeblastdb builds the database of the bytes before
+// the cut, without a message (`PD-LOSAT-NCBI-DEFECTS`, exception 7). The files give whole records
+// before the cut: a stream of ten blocks cut in the fifth, a frame after a whole one cut in its
+// block, and, for the test of the format, which meets the cut, a frame and a stream that lack their
+// last byte.
 #[test]
-fn makeblastdb_reads_a_zstd_file_cut_short_as_makeblastdb_does() {
-    let dir = temp_path("makedb_zstd_cut", "dir");
-    fs::create_dir_all(&dir).unwrap();
-    // A block's 3-byte header: Last_Block, Block_Type (0 raw, 1 RLE), Block_Size.
-    let block = |kind: u32, size: usize, last: bool| {
-        let size = u32::try_from(size).unwrap();
-        (u32::from(last) | (kind << 1) | (size << 3)).to_le_bytes()[..3].to_vec()
-    };
-    // The magic number; a Frame_Header_Descriptor of no content size and no checksum; the
-    // Window_Descriptor of window log 20.
-    let header = [&0xFD2F_B528u32.to_le_bytes()[..], &[0x00, 0x50]].concat();
-    let record = |name: &str| {
-        let mut text = format!(">{name}\n").into_bytes();
-        text.extend(b"ACGT".iter().cycle().take(100));
-        text.push(b'\n');
-        text
-    };
-    let (a1, a2) = (record("a1"), record("a2"));
-    let raw = [
-        &header[..],
-        &block(0, a1.len(), false),
-        &a1,
-        &block(0, a2.len(), true),
-        &a2,
-    ]
-    .concat();
-    let raw_text = [&a1[..], &a2].concat();
-    let rle = [
-        &header[..],
-        &block(0, 4, false),
-        b">s1\n",
-        &block(1, 30_000, false),
-        b"A",
-        &block(0, 1, true),
-        b"\n",
-    ]
-    .concat();
-    let rle_text = [&b">s1\n"[..], &[b'A'; 30_000], b"\n"].concat();
-    let build = |input: &str, out: &str| {
-        clean_losat_command()
-            .current_dir(&dir)
-            .args(["makeblastdb", "-dbtype", "nucl", "-in", input, "-out", out])
-            .output()
-            .expect("run makeblastdb")
-    };
-    // The file cut short, the bytes of it that makeblastdb read, the sequences it added.
-    for (name, cut, given, added) in [
-        ("raw", &raw[..137], &raw_text[..125], 2),
-        ("rle", &rle[..17], &rle_text[..16_384], 1),
-    ] {
-        fs::write(dir.join(format!("{name}.fna")), given).unwrap();
-        fs::write(dir.join(format!("{name}.fna.zst")), cut).unwrap();
-        let from_plain = build(&format!("{name}.fna"), &format!("db_{name}_plain"));
-        let from_zst = build(&format!("{name}.fna.zst"), &format!("db_{name}_zst"));
-        for (arm, run) in [("plain", &from_plain), ("zst", &from_zst)] {
-            assert_eq!(
-                run.status.code(),
-                Some(0),
-                "{name} {arm}: {}",
-                String::from_utf8_lossy(&run.stderr)
-            );
-        }
-        assert_eq!(from_zst.stderr, from_plain.stderr, "{name}");
-        let log = String::from_utf8_lossy(&from_zst.stdout).into_owned();
-        assert!(
-            log.contains(&format!("added {added} sequences in")),
-            "{name}: {log}"
-        );
-        for extension in ["nsq", "nhr"] {
-            assert_eq!(
-                fs::read(dir.join(format!("db_{name}_zst.{extension}"))).unwrap(),
-                fs::read(dir.join(format!("db_{name}_plain.{extension}"))).unwrap(),
-                "{name}: {extension}"
-            );
-        }
-    }
-    // The frame's header cut after 6 bytes: makeblastdb's stderr (its error in LOSAT's words)
-    // and exit status.
-    fs::write(dir.join("header.fna.zst"), &raw[..6]).unwrap();
-    let from_header = build("header.fna.zst", "db_header");
-    assert_eq!(from_header.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&from_header.stderr),
-        "Warning: [makeblastdb] \nInput file header.fna.zst does NOT appear to be FASTA \
-         (processing anyway).\nAdvise validating database with 'blastdbcheck -dbtype \
-         [prot|nucl] -db ${DBNAME}'\n\nLOSAT database creation error: No sequences added\n"
-    );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-// NCBI reference (598d8ae6): c++/src/util/compress/api/bzip2.cpp:770-841, 858-872
-// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
-// makeblastdb ends a `.bz2` file's data at the end of the file, wherever it falls: from a file
-// cut short it builds the database of the bytes libbzip2 gave out before the end (exit 0), and
-// from one cut inside the stream's header nothing ("No sequences added", exit 1). makeblastdb
-// 2.17.0, probes of 2026-12-23 (line RL4, item compressed-cut-gz-bz2) on
-// `tests/compressed/cut_blocks.fa.bz2` (blocks whose last symbols lie in its bytes 2031, 4023,
-// 5968, 8068, 10033, ..., 19782): cut after the byte 2031, 16,384 bytes (one call's room); after
-// 4023, 98,299; inside block 5, blocks 1-4 (392,614); inside the stream's trailer, all; and
-// `one_block.fa.bz2` cut after its block's last byte, all of it. LOSAT reads them so
-// (`blastinput::compressed`, `Bzip2Streams`): the database is that of the plain bytes given.
-// LOSAT reads a later stream from its own start as makeblastdb reads that stream alone
-// (`PD-LOSAT-NCBI-DEFECTS`, exception 7; makeblastdb stops at the first stream's end): `cut_blocks`
-// cut after its byte 2031 gives the same 16,384 bytes after the whole `one_block`.
-#[test]
-fn makeblastdb_reads_a_bzip2_file_cut_short_as_makeblastdb_does() {
-    let dir = temp_path("makedb_bzip2_cut", "dir");
-    fs::create_dir_all(&dir).unwrap();
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/compressed");
+fn a_bzip2_or_zstd_file_cut_short_is_refused() {
+    let dir = scratch("losat_cli_cut_compressed");
+    let fixtures = test_file("compressed");
     let blocks = fs::read(fixtures.join("cut_blocks.fa.bz2")).unwrap();
-    let one = fs::read(fixtures.join("one_block.fa.bz2")).unwrap();
-    let plain = |compressed: &[u8]| {
-        let mut plain = Vec::new();
-        std::io::Read::read_to_end(&mut bzip2::read::BzDecoder::new(compressed), &mut plain)
-            .unwrap();
-        plain
-    };
-    let (blocks_plain, one_plain) = (plain(&blocks), plain(&one));
-    let later = [&one[..], &blocks[..2032]].concat();
-    let later_plain = [&one_plain[..], &blocks_plain[..16_384]].concat();
-    let build = |input: &str, out: &str| {
-        clean_losat_command()
-            .current_dir(&dir)
-            .args(["makeblastdb", "-dbtype", "nucl", "-in", input, "-out", out])
-            .output()
-            .expect("run makeblastdb")
-    };
-    // The file cut short, the bytes of it that makeblastdb read, the sequences it added.
-    for (name, cut, given, added) in [
-        ("block1", &blocks[..2_032], &blocks_plain[..16_384], 1),
-        ("block2", &blocks[..4_024], &blocks_plain[..98_299], 3),
-        ("inside5", &blocks[..9_050], &blocks_plain[..392_614], 10),
-        ("trailer", &blocks[..19_784], &blocks_plain[..], 24),
-        ("one", &one[..2_409], &one_plain[..], 2),
-        ("later", &later[..], &later_plain[..], 3),
+    let one_block = fs::read(fixtures.join("one_block.fa.bz2")).unwrap();
+    let frame = fs::read(fixtures.join("mask_nucl.fna.zst")).unwrap();
+    for (name, suffix, format, cut) in [
+        ("cut.fna.bz2", ".bz2", "bzip2", blocks[..9_050].to_vec()),
+        (
+            "cut.fna.zst",
+            ".zst",
+            "zstd",
+            [&frame[..], &frame[..frame.len() / 2]].concat(),
+        ),
+        (
+            "last.fna.zst",
+            ".zst",
+            "zstd",
+            frame[..frame.len() - 1].to_vec(),
+        ),
+        (
+            "last.fna.bz2",
+            ".bz2",
+            "bzip2",
+            one_block[..one_block.len() - 1].to_vec(),
+        ),
     ] {
-        fs::write(dir.join(format!("{name}.fna")), given).unwrap();
-        fs::write(dir.join(format!("{name}.fna.bz2")), cut).unwrap();
-        let from_plain = build(&format!("{name}.fna"), &format!("db_{name}_plain"));
-        let from_bz2 = build(&format!("{name}.fna.bz2"), &format!("db_{name}_bz2"));
-        for (arm, run) in [("plain", &from_plain), ("bz2", &from_bz2)] {
-            assert_eq!(
-                run.status.code(),
-                Some(0),
-                "{name} {arm}: {}",
-                String::from_utf8_lossy(&run.stderr)
-            );
-        }
-        assert_eq!(from_bz2.stderr, from_plain.stderr, "{name}");
-        let log = String::from_utf8_lossy(&from_bz2.stdout).into_owned();
+        let input = dir.join(name);
+        fs::write(&input, cut).unwrap();
+        let sentence = |file: &str| {
+            format!(
+                "'{file}' is named {suffix} but ends too early: its {format} data is cut short; \
+                 get the file again, or compress it again\n"
+            )
+        };
+        let built = losat()
+            .current_dir(&dir)
+            .args(["makeblastdb", "-dbtype", "nucl", "-in", name, "-out", "db"])
+            .output()
+            .expect("run makeblastdb");
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        assert_eq!(built.status.code(), Some(1), "{name}: {stderr}");
         assert!(
-            log.contains(&format!("added {added} sequences in")),
-            "{name}: {log}"
+            stderr.ends_with(&format!("losat makeblastdb: -in: {}", sentence(name)))
+                && !stderr.contains("does NOT appear to be FASTA"),
+            "{stderr}"
         );
-        for extension in ["nsq", "nhr"] {
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(left, [name], "the failed build leaves no files");
+
+        let beside = scratch("losat_cli_cut_compressed_other");
+        let whole = beside.join("cut_compressed_other.fa");
+        fs::write(&whole, GZ_SUBJECT).unwrap();
+        for (role, run) in [
+            ("query", blastn_output(&input, &whole, "0")),
+            ("subject", blastn_output(&whole, &input, "0")),
+        ] {
+            assert_eq!(run.status.code(), Some(1), "{name}, -{role}");
+            assert_eq!(run.stdout, b"", "{name}, -{role}");
             assert_eq!(
-                fs::read(dir.join(format!("db_{name}_bz2.{extension}"))).unwrap(),
-                fs::read(dir.join(format!("db_{name}_plain.{extension}"))).unwrap(),
-                "{name}: {extension}"
+                String::from_utf8_lossy(&run.stderr),
+                format!("Error: -{role}: {}", sentence(&input.display().to_string()))
             );
         }
+        fs::remove_file(&input).unwrap();
     }
-    // The stream's header cut after 4 bytes ("BZh1"): makeblastdb's stderr (its error in
-    // LOSAT's words) and exit status.
-    fs::write(dir.join("header.fna.bz2"), &blocks[..4]).unwrap();
-    let from_header = build("header.fna.bz2", "db_header");
-    assert_eq!(from_header.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8_lossy(&from_header.stderr),
-        "Warning: [makeblastdb] \nInput file header.fna.bz2 does NOT appear to be FASTA \
-         (processing anyway).\nAdvise validating database with 'blastdbcheck -dbtype \
-         [prot|nucl] -db ${DBNAME}'\n\nLOSAT database creation error: No sequences added\n"
-    );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:792-836
@@ -1138,9 +962,8 @@ fn makeblastdb_reads_a_bzip2_file_cut_short_as_makeblastdb_does() {
 // has its own words and exit status 1.
 #[test]
 fn makeblastdb_reads_damaged_compressed_data_in_the_format_test_as_makeblastdb_does() {
-    let dir = temp_path("makedb_compressed_damaged", "dir");
-    fs::create_dir_all(&dir).unwrap();
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/compressed");
+    let dir = scratch("losat_cli_makedb_compressed_damaged");
+    let fixtures = test_file("compressed");
     let flipped = |fixture: &str, at: usize| {
         let mut bytes = fs::read(fixtures.join(fixture)).unwrap();
         bytes[at] ^= 0x10;
@@ -1199,7 +1022,7 @@ fn makeblastdb_reads_damaged_compressed_data_in_the_format_test_as_makeblastdb_d
         ("small_tail.fa.gz", small_tail, true),
     ] {
         fs::write(dir.join(name), bytes).unwrap();
-        let run = clean_losat_command()
+        let run = losat()
             .current_dir(&dir)
             .args(["makeblastdb", "-dbtype", "nucl", "-in", name])
             .output()
@@ -1223,7 +1046,6 @@ fn makeblastdb_reads_damaged_compressed_data_in_the_format_test_as_makeblastdb_d
             "{name}: {stderr}"
         );
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // LOSAT: the build goes on from what the format test inflated of the first file and opens each
@@ -1231,9 +1053,8 @@ fn makeblastdb_reads_damaged_compressed_data_in_the_format_test_as_makeblastdb_d
 // also one named twice.
 #[test]
 fn makeblastdb_reads_several_compressed_files_as_the_plain_ones() {
-    let dir = temp_path("makedb_compressed_several", "dir");
-    fs::create_dir_all(&dir).unwrap();
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/compressed");
+    let dir = scratch("losat_cli_makedb_compressed_several");
+    let fixtures = test_file("compressed");
     for name in ["one_block", "cut_blocks"] {
         let compressed = fs::read(fixtures.join(format!("{name}.fa.bz2"))).unwrap();
         let mut plain = Vec::new();
@@ -1246,7 +1067,7 @@ fn makeblastdb_reads_several_compressed_files_as_the_plain_ones() {
         fs::write(dir.join(format!("{name}.fa")), plain).unwrap();
     }
     let build = |input: &str, out: &str| {
-        let run = clean_losat_command()
+        let run = losat()
             .current_dir(&dir)
             .args(["makeblastdb", "-dbtype", "nucl", "-title", "t"])
             .args(["-in", input, "-out", out])
@@ -1269,7 +1090,6 @@ fn makeblastdb_reads_several_compressed_files_as_the_plain_ones() {
             "db_bz2"
         ) == build("cut_blocks.fa one_block.fa cut_blocks.fa", "db_plain")
     );
-    let _ = fs::remove_dir_all(&dir);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-152
@@ -1278,8 +1098,9 @@ fn makeblastdb_reads_several_compressed_files_as_the_plain_ones() {
 // the first batch before any report.
 #[test]
 fn a_reader_error_in_a_later_query_batch_follows_the_earlier_reports() {
-    let query = temp_path("later_batch_query", "fa");
-    let subject = temp_path("later_batch_subject", "fa");
+    let work = scratch("losat_cli");
+    let query = work.join("later_batch_query.fa");
+    let subject = work.join("later_batch_subject.fa");
     let sequence = "ACGTTGCAAGGCTTAACCGTATGCGATCCTAGGATCCAATGGTACCTTAGCAGTCGATCG".repeat(5);
     let mut lines = String::from(">q1\n");
     for chunk in sequence.as_bytes().chunks(60) {
@@ -1290,7 +1111,7 @@ fn a_reader_error_in_a_later_query_batch_follows_the_earlier_reports() {
     fs::write(&query, &lines).expect("write query FASTA");
     fs::write(&subject, format!(">s1\n{sequence}\n")).expect("write subject FASTA");
     let run = |batch_size: Option<&str>| {
-        let mut command = clean_losat_command();
+        let mut command = losat();
         command.args(["blastn", "-outfmt", "7", "-query"]);
         command.arg(&query).arg("-subject").arg(&subject);
         match batch_size {
@@ -1301,8 +1122,6 @@ fn a_reader_error_in_a_later_query_batch_follows_the_earlier_reports() {
     };
     let later = run(Some("300"));
     let first = run(None);
-    let _ = fs::remove_file(&query);
-    let _ = fs::remove_file(&subject);
     // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     let error = losat::wording::losat_text("LOSAT query error: CFastaReader: Near line 8, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.\n");
     for output in [&later, &first] {
@@ -1329,11 +1148,11 @@ fn a_reader_error_in_a_later_query_batch_follows_the_earlier_reports() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_a_blastp_pairwise_format_exits_as_ncbi() {
-    let of1 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1");
+    let of1 = test_file("db_search/of1");
     let (query, subject) = (of1.join("qa.fa"), of1.join("sp.fa"));
     for outfmt in ["0", "1", "2", "3", "4"] {
         for to_out in [true, false] {
-            let mut command = clean_losat_command();
+            let mut command = losat();
             command.args(["blastp", "-outfmt", outfmt, "-query"]);
             command.arg(&query).arg("-subject").arg(&subject);
             if to_out {
@@ -1423,13 +1242,13 @@ fn assert_failed_write_ends_with_6(output: &Output, context: &str) {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_a_sam_report_ends_with_exit_status_6() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
+    let dir = test_file("blast_formatter/in");
     for device in [
         FailingDevice::OutFull,
         FailingDevice::StdoutFull,
         FailingDevice::StdoutClosed,
     ] {
-        let mut search = clean_losat_command();
+        let mut search = losat();
         search.args(["blastn", "-outfmt", "17", "-query"]);
         search
             .arg(dir.join("q.fa"))
@@ -1439,7 +1258,7 @@ fn a_failed_write_of_a_sam_report_ends_with_exit_status_6() {
         on_failing_device(&mut search, device);
         let output = search.output().expect("run blastn");
         assert_failed_write_ends_with_6(&output, &format!("blastn {device:?}"));
-        let mut formatter = clean_losat_command();
+        let mut formatter = losat();
         formatter.args(["blast_formatter", "-outfmt", "17", "-archive"]);
         formatter.arg(dir.join("bn.asn"));
         formatter.current_dir(env!("CARGO_TARGET_TMPDIR"));
@@ -1454,9 +1273,10 @@ fn a_failed_write_of_a_sam_report_ends_with_exit_status_6() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_sam_report_one_byte_over_the_file_size_limit_ends_with_exit_status_6() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
+    let work = scratch("losat_cli");
+    let dir = test_file("blast_formatter/in");
     let search = |out: &std::path::Path| {
-        let mut command = clean_losat_command();
+        let mut command = losat();
         command.args(["blastn", "-outfmt", "17", "-query"]);
         command
             .arg(dir.join("q.fa"))
@@ -1465,14 +1285,15 @@ fn a_sam_report_one_byte_over_the_file_size_limit_ends_with_exit_status_6() {
         command.arg("-out").arg(out);
         command
     };
-    let whole = TempPath::new(temp_path("sam_fsize_whole", "sam"));
+    let whole = work.join("sam_fsize_whole.sam");
     let output = search(&whole).output().expect("run blastn");
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    let size = fs::metadata(&*whole).expect("the whole report").len();
+    let size = fs::metadata(&whole).expect("the whole report").len();
     assert!(size > 1, "{size}");
-    let short = TempPath::new(temp_path("sam_fsize_short", "sam"));
+    let short = work.join("sam_fsize_short.sam");
     let plain = search(&short);
     let mut command = Command::new("sh");
+    clean(&mut command);
     command
         .arg("-c")
         .arg(r#"trap '' XFSZ; l=$1; shift; exec prlimit --fsize="$l" -- "$@""#)
@@ -1480,12 +1301,6 @@ fn a_sam_report_one_byte_over_the_file_size_limit_ends_with_exit_status_6() {
         .arg((size - 1).to_string())
         .arg(plain.get_program())
         .args(plain.get_args());
-    for (variable, value) in plain.get_envs() {
-        match value {
-            Some(value) => command.env(variable, value),
-            None => command.env_remove(variable),
-        };
-    }
     let output = command.output().expect("run blastn under the size limit");
     assert_failed_write_ends_with_6(&output, &format!("fsize {}", size - 1));
 }
@@ -1499,8 +1314,8 @@ fn a_sam_report_one_byte_over_the_file_size_limit_ends_with_exit_status_6() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_archive_write_ends_with_exit_status_6_after_its_post() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
-    let mut command = clean_losat_command();
+    let dir = test_file("blast_formatter/in");
+    let mut command = losat();
     command.args(["blastn", "-outfmt", "11", "-query"]);
     command
         .arg(dir.join("q.fa"))
@@ -1531,7 +1346,7 @@ fn a_failed_archive_write_ends_with_exit_status_6_after_its_post() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_a_tool_s_output_ends_with_status_6() {
-    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests = crate_dir().join("tests");
     let path = |name: &str| tests.join(name).to_string_lossy().into_owned();
     let runs: [Vec<String>; 8] = [
         vec![
@@ -1595,7 +1410,7 @@ fn a_failed_write_of_a_tool_s_output_ends_with_status_6() {
             FailingDevice::StdoutFull,
             FailingDevice::StdoutClosed,
         ] {
-            let mut command = clean_losat_command();
+            let mut command = losat();
             command.args(words);
             on_failing_device(&mut command, device);
             let output = command.output().expect("run losat");
@@ -1612,10 +1427,10 @@ fn a_failed_write_of_a_tool_s_output_ends_with_status_6() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
-    let input =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdb_aliastool/in");
+    let work = scratch("losat_cli");
+    let input = fixture("blastdb_aliastool/in");
     let path = |name: &str| input.join(name).to_string_lossy().into_owned();
-    let gi_out = TempPath::keep_on_failure(temp_path("gi_file_out", "bgl"));
+    let gi_out = work.join("gi_file_out.bgl");
     let gi_out_name = gi_out.to_string_lossy().into_owned();
     let runs: [(&str, Vec<String>); 2] = [
         (
@@ -1640,7 +1455,7 @@ fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
         ),
     ];
     for (case, words) in &runs {
-        let output = clean_losat_command()
+        let output = losat()
             .arg("blastdb_aliastool")
             .args(words)
             .output()
@@ -1669,7 +1484,7 @@ fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
         ),
     ];
     for (case, words, devices) in &on_stdout {
-        let control = clean_losat_command()
+        let control = losat()
             .arg("blastdb_aliastool")
             .args(words)
             .output()
@@ -1681,7 +1496,7 @@ fn a_failed_write_of_a_tool_s_file_or_log_ends_with_status_6() {
             String::from_utf8_lossy(&control.stderr)
         );
         for device in devices {
-            let mut command = clean_losat_command();
+            let mut command = losat();
             command.arg("blastdb_aliastool").args(words);
             on_failing_device(&mut command, *device);
             let output = command.output().expect("run blastdb_aliastool");
@@ -1735,7 +1550,7 @@ fn a_version_or_help_that_cannot_be_written_ends_with_status_6() {
         "-h",
         "-xmlhelp",
     ];
-    let shims = temp_support::unique_dir("shims");
+    let shims = crate::support::unique_dir("shims");
     let mut runs: Vec<Vec<String>> = PROGRAMS
         .iter()
         .flat_map(|program| WORDS.map(|word| vec![program.to_string(), word.to_string()]))
@@ -1749,7 +1564,7 @@ fn a_version_or_help_that_cannot_be_written_ends_with_status_6() {
     ]);
     for words in &runs {
         for device in [FailingDevice::StdoutFull, FailingDevice::StdoutClosed] {
-            let mut command = clean_losat_command();
+            let mut command = losat();
             command.args(words);
             on_failing_device(&mut command, device);
             let output = command.output().expect("run losat");
@@ -1767,9 +1582,8 @@ fn a_version_or_help_that_cannot_be_written_ends_with_status_6() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_blastdbcheck_s_report_ends_with_status_6() {
-    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let work = TempPath::keep_on_failure(temp_path("blastdbcheck_report", "d"));
-    fs::create_dir_all(work.path()).expect("make the work directory");
+    let fixtures = test_file("fixtures");
+    let work = scratch("losat_cli_blastdbcheck_report");
     for name in ["taxdb.bti", "taxdb.btd"] {
         fs::copy(
             fixtures.join("blastdbcheck/files/tax/good").join(name),
@@ -1779,7 +1593,7 @@ fn a_failed_write_of_blastdbcheck_s_report_ends_with_status_6() {
     }
     let database = fixtures.join("blastdb_aliastool/in/p5");
     let run = |words: &[&str], device: Option<FailingDevice>| {
-        let mut command = clean_losat_command();
+        let mut command = losat();
         command.current_dir(work.path());
         empty_home(&mut command, work.path());
         command
@@ -1822,16 +1636,17 @@ fn a_failed_write_of_blastdbcheck_s_report_ends_with_status_6() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_blast_formatter_s_logfile_ends_with_status_6() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
-    let report = TempPath::new(temp_path("bf_logfile_report", "asn"));
-    let log = TempPath::new(temp_path("bf_logfile_control", "log"));
+    let work = scratch("losat_cli");
+    let dir = test_file("blast_formatter/in");
+    let report = work.join("bf_logfile_report.asn");
+    let log = work.join("bf_logfile_control.log");
     let run = |words: &[&str], logfile: &str, closed_stdout: bool| {
-        let mut command = clean_losat_command();
+        let mut command = losat();
         command
             .args(["blast_formatter", "-outfmt", "11", "-archive"])
             .arg(dir.join("bn.asn"))
             .arg("-out")
-            .arg(report.path())
+            .arg(&report)
             .args(words)
             .args(["-logfile", logfile])
             .current_dir(env!("CARGO_TARGET_TMPDIR"));
@@ -1844,7 +1659,7 @@ fn a_failed_write_of_blast_formatter_s_logfile_ends_with_status_6() {
     let control = run(&warning, &log.to_string_lossy(), false);
     assert_eq!(control.status.code(), Some(0), "{control:?}");
     assert!(
-        fs::read_to_string(&*log).is_ok_and(|text| text.contains("recommended")),
+        fs::read_to_string(&log).is_ok_and(|text| text.contains("recommended")),
         "the control's log holds the warning"
     );
     let full = run(&warning, "/dev/full", false);
@@ -1868,30 +1683,31 @@ fn a_failed_write_of_blast_formatter_s_logfile_ends_with_status_6() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
-    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let work = scratch("losat_cli");
+    let tests = crate_dir().join("tests");
     let (fasta, delta) = (tests.join("fasta/outfmt11"), tests.join("db_search/delta"));
     let word = |word: &str| match (word.strip_prefix("F/"), word.strip_prefix("D/")) {
         (Some(name), _) => fasta.join(name),
         (_, Some(name)) => delta.join(name),
         _ => PathBuf::from(word),
     };
-    let config = TempPath::new(temp_path("search_logfile_rc", "d"));
+    let config = scratch("losat_cli_search_logfile_rc");
     fs::create_dir_all(config.join("malformed")).expect("make the configuration dirs");
     fs::create_dir_all(config.join("plain")).expect("make the configuration dirs");
     fs::write(
         config
             .join("malformed")
-            .join(temp_support::SYSTEM_WIDE_REGISTRY),
+            .join(crate::support::temp::SYSTEM_WIDE_REGISTRY),
         "[BLAST]\ngarbage\n",
     )
     .expect("write the registry file");
-    let out = TempPath::new(temp_path("search_logfile_out", "tsv"));
-    let log = TempPath::new(temp_path("search_logfile_control", "log"));
+    let out = work.join("search_logfile_out.tsv");
+    let log = work.join("search_logfile_control.log");
     // `words`: the program, its inputs and options, then `-out` and `out`; `rc`: the malformed
     // `.ncbirc`, else none.
     let run = |words: &str, out: &std::path::Path, rc: bool, logfile: &str, closed: bool| {
         let home = config.join(if rc { "malformed" } else { "plain" });
-        let mut command = clean_losat_command();
+        let mut command = losat();
         command
             .args(words.split(' ').map(word))
             .arg("-out")
@@ -1903,9 +1719,7 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
             .env_remove("BLASTDB")
             .current_dir(env!("CARGO_TARGET_TMPDIR"));
         if closed {
-            let (reader, writer) = std::io::pipe().expect("make a pipe");
-            drop(reader);
-            command.stdout(writer);
+            command.stdout(crate::closed_pipe::closed_pipe());
         }
         command.output().expect("run LOSAT")
     };
@@ -1945,12 +1759,12 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
         let words = format!("{inputs} -outfmt 6");
         // Each program's control starts with an empty log (the run appends to it), so that the
         // log holds this program's post.
-        fs::write(&*log, "").expect("empty the control's log");
+        fs::write(&log, "").expect("empty the control's log");
         let control = run(&words, &out, true, &log.to_string_lossy(), false);
         assert_eq!(control.status.code(), Some(0), "{inputs}: {control:?}");
         assert!(control.stderr.is_empty(), "{inputs}: {control:?}");
         assert!(
-            fs::metadata(&*log).is_ok_and(|log| log.len() > 0),
+            fs::metadata(&log).is_ok_and(|log| log.len() > 0),
             "{inputs}: the control's log holds the load's post"
         );
         let full = run(&words, &out, true, "/dev/full", false);
@@ -1968,7 +1782,7 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
             assert_failed_write_ends_with_6(&closed, &format!("{inputs} warning closed -logfile"));
         }
     }
-    let db = TempPath::new(temp_path("search_logfile_db", "db"));
+    let db = work.join("search_logfile_db.db");
     for (dry_run, out) in [
         (
             "blastp -query F/arch_bp_q.faa -subject F/arch_bp_s.faa -dryrun",
@@ -1992,34 +1806,35 @@ fn a_failed_write_of_a_search_s_logfile_ends_with_status_6() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_of_a_search_s_logfile_ends_a_silent_end_with_status_6() {
-    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let work = scratch("losat_cli");
+    let tests = crate_dir().join("tests");
     let whole = fs::read(tests.join("fixtures/pssm/ps9_ber_base.asnb")).expect("read the PSSM");
-    let cut = TempPath::new(temp_path("search_logfile_cut", "asnb"));
-    fs::write(&*cut, &whole[..whole.len() - 1]).expect("write the PSSM without its last byte");
-    let config = TempPath::new(temp_path("search_logfile_silent", "d"));
+    let cut = work.join("search_logfile_cut.asnb");
+    fs::write(&cut, &whole[..whole.len() - 1]).expect("write the PSSM without its last byte");
+    let config = scratch("losat_cli_search_logfile_silent");
     fs::create_dir_all(config.join("malformed")).expect("make the configuration dirs");
     fs::create_dir_all(config.join("plain")).expect("make the configuration dirs");
     fs::write(
         config
             .join("malformed")
-            .join(temp_support::SYSTEM_WIDE_REGISTRY),
+            .join(crate::support::temp::SYSTEM_WIDE_REGISTRY),
         "[BLAST]\ngarbage\n",
     )
     .expect("write the registry file");
-    let out = TempPath::new(temp_path("search_logfile_silent_out", "tsv"));
-    let log = TempPath::new(temp_path("search_logfile_silent_control", "log"));
+    let out = work.join("search_logfile_silent_out.tsv");
+    let log = work.join("search_logfile_silent_control.log");
     let run = |rc: bool, logfile: &std::path::Path| {
         let home = config.join(if rc { "malformed" } else { "plain" });
-        let mut command = clean_losat_command();
+        let mut command = losat();
         empty_home(&mut command, &home);
         command
             .arg("psiblast")
             .arg("-in_pssm")
-            .arg(&*cut)
+            .arg(&cut)
             .arg("-subject")
             .arg(tests.join("fasta/outfmt11/arch_bp_s.faa"))
             .args(["-outfmt", "6", "-out"])
-            .arg(&*out)
+            .arg(&out)
             .arg("-logfile")
             .arg(logfile)
             .env("NCBI_CONFIG_PATH", &home)
@@ -2031,7 +1846,7 @@ fn a_failed_write_of_a_search_s_logfile_ends_a_silent_end_with_status_6() {
     let control = run(true, &log);
     assert_eq!(control.status.code(), Some(0), "{control:?}");
     assert!(control.stderr.is_empty(), "{control:?}");
-    let posted = fs::read_to_string(&*log).expect("read the control's log");
+    let posted = fs::read_to_string(&log).expect("read the control's log");
     assert!(posted.contains("garbage"), "the load's post: {posted:?}");
     let full = run(true, std::path::Path::new("/dev/full"));
     assert_failed_write_ends_with_6(&full, "psiblast cut -in_pssm .ncbirc -logfile /dev/full");
@@ -2052,7 +1867,7 @@ fn a_failed_write_of_a_search_s_logfile_ends_a_silent_end_with_status_6() {
 #[test]
 fn a_failed_standard_output_after_a_failed_standard_error_ends_non_zero() {
     use std::os::unix::process::ExitStatusExt;
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
+    let dir = test_file("blast_formatter/in");
     let full = || {
         fs::OpenOptions::new()
             .write(true)
@@ -2061,7 +1876,7 @@ fn a_failed_standard_output_after_a_failed_standard_error_ends_non_zero() {
     };
     for outfmt in ["8", "9", "11", "12", "15", "16"] {
         for bad_stderr in [true, false] {
-            let mut command = clean_losat_command();
+            let mut command = losat();
             command.args([
                 "blastn",
                 "-outfmt",
@@ -2109,7 +1924,7 @@ fn a_failed_standard_output_after_a_failed_standard_error_ends_non_zero() {
 #[test]
 fn the_alignments_last_flush_after_a_failed_standard_error_ends_as_ncbi() {
     use std::os::unix::process::ExitStatusExt;
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
+    let dir = test_file("blast_formatter/in");
     let full = || {
         fs::OpenOptions::new()
             .write(true)
@@ -2118,15 +1933,16 @@ fn the_alignments_last_flush_after_a_failed_standard_error_ends_as_ncbi() {
     };
     for outfmt in ["0", "3"] {
         for bad_stderr in [true, false] {
-            let out = temp_path(&format!("alignments_flush_{outfmt}"), "out");
-            let err = temp_path(&format!("alignments_flush_{outfmt}"), "err");
-            let plain = clean_losat_command();
+            let work = scratch("losat_cli_alignments_flush");
+            let out = work.join(format!("alignments_flush_{outfmt}.out"));
+            let err = work.join(format!("alignments_flush_{outfmt}.err"));
             let mut command = Command::new("sh");
+            clean(&mut command);
             command
                 .arg("-c")
                 .arg(r#"trap '' XFSZ; exec prlimit --fsize=600 -- "$@""#)
                 .arg("sh")
-                .arg(plain.get_program())
+                .arg(losat().get_program())
                 .args([
                     "blastn",
                     "-outfmt",
@@ -2140,12 +1956,6 @@ fn the_alignments_last_flush_after_a_failed_standard_error_ends_as_ncbi() {
                 .arg(dir.join("s.fa"))
                 .stdin(std::process::Stdio::null())
                 .stdout(fs::File::create(&out).expect("create the standard output file"));
-            for (variable, value) in plain.get_envs() {
-                match value {
-                    Some(value) => command.env(variable, value),
-                    None => command.env_remove(variable),
-                };
-            }
             if bad_stderr {
                 command.stderr(full());
             } else {
@@ -2153,8 +1963,6 @@ fn the_alignments_last_flush_after_a_failed_standard_error_ends_as_ncbi() {
             }
             let status = command.status().expect("run blastn");
             let written = fs::metadata(&out).map(|meta| meta.len());
-            let _ = fs::remove_file(&out);
-            let _ = fs::remove_file(&err);
             let got = (status.code(), status.signal());
             let want = if bad_stderr {
                 (Some(6), None)
@@ -2173,13 +1981,14 @@ fn the_alignments_last_flush_after_a_failed_standard_error_ends_as_ncbi() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3265-3274
 #[test]
 fn normal_tblastx_run_keeps_stderr_clean_without_debug_env() {
-    let query = temp_path("tblastx_query", "fa");
-    let subject = temp_path("tblastx_subject", "fa");
-    let out = temp_path("tblastx_out", "txt");
+    let work = scratch("losat_cli");
+    let query = work.join("tblastx_query.fa");
+    let subject = work.join("tblastx_subject.fa");
+    let out = work.join("tblastx_out.txt");
     fs::write(&query, ">q\nATGATGATGATGATGATGATGATGATGATG\n").expect("write query FASTA");
     fs::write(&subject, ">s\nATGATGATGATGATGATGATGATGATGATG\n").expect("write subject FASTA");
 
-    let output = clean_losat_command()
+    let output = losat()
         .args(["tblastx", "-query"])
         .arg(&query)
         .arg("-subject")
@@ -2190,9 +1999,6 @@ fn normal_tblastx_run_keeps_stderr_clean_without_debug_env() {
         .expect("run tblastx");
 
     let output_text = fs::read_to_string(&out).unwrap_or_default();
-    let _ = fs::remove_file(&query);
-    let _ = fs::remove_file(&subject);
-    let _ = fs::remove_file(&out);
 
     assert!(
         output.status.success(),
@@ -2286,14 +2092,14 @@ fn short_help_h_succeeds_for_every_program() {
 // `losat makeblastdb` writes the database; its old name `makedb` is an unknown command.
 #[test]
 fn makeblastdb_writes_a_database_and_makedb_is_unknown() {
-    let input = temp_path("mkdb_in", "faa");
+    let work = scratch("losat_cli");
+    let input = work.join("mkdb_in.faa");
     fs::write(
         &input,
         ">a first\nMKTAYIAKQRQISFVKSHFSRQ\n>b second\nLEERLGLIEVQAPILSRVGDGTQDN\n",
     )
     .unwrap();
-    let base = temp_path("makeblastdb", "db");
-    let _database = DatabaseFiles(base.clone());
+    let base = work.join("makeblastdb.db");
     let (input_text, base_text) = (input.to_str().unwrap(), base.to_str().unwrap());
     let output = run_losat(&[
         "makeblastdb",
@@ -2326,7 +2132,6 @@ fn makeblastdb_writes_a_database_and_makedb_is_unknown() {
             "{words:?}"
         );
     }
-    fs::remove_file(&input).unwrap();
     // `-help` works, and the top level lists makeblastdb and not makedb.
     let output = run_losat(&["makeblastdb", "-help"]);
     assert!(output.status.success());
@@ -2348,16 +2153,16 @@ fn makeblastdb_writes_a_database_and_makedb_is_unknown() {
 // checked against makeblastdb in `writedb::tests::parse_seqids_databases_are_makeblastdb_s`.
 #[test]
 fn makeblastdb_parse_seqids_hash_index_and_taxid_map() {
-    let input = temp_path("mkdb_parse_in", "faa");
+    let work = scratch("losat_cli");
+    let input = work.join("mkdb_parse_in.faa");
     fs::write(
         &input,
         ">ref|NP_000001.1| first\nMKTAYIAKQRQISFVKSHFSRQ\n>lcl|second b\nLEERLGLIEVQAPILSRVGDGTQDN\n",
     )
     .unwrap();
-    let map = temp_path("mkdb_parse_map", "txt");
+    let map = work.join("mkdb_parse_map.txt");
     fs::write(&map, "NP_000001.1 9606\nsecond 10090\n").unwrap();
-    let base = temp_path("mkdb_parse", "db");
-    let _database = DatabaseFiles(base.clone());
+    let base = work.join("mkdb_parse.db");
     let (input_text, map_text, base_text) = (
         input.to_str().unwrap(),
         map.to_str().unwrap(),
@@ -2454,7 +2259,7 @@ fn makeblastdb_parse_seqids_hash_index_and_taxid_map() {
     assert!(!std::path::Path::new(&format!("{base_text}.psq")).exists());
     remove(&V5);
     // `[BLAST] MAX_SEQID_LENGTH` is refused with `-parse_seqids` only.
-    let refused = clean_losat_command()
+    let refused = losat()
         .env("NCBI_CONFIG__BLAST__MAX_SEQID_LENGTH", "100")
         .args([
             "makeblastdb",
@@ -2476,7 +2281,7 @@ fn makeblastdb_parse_seqids_hash_index_and_taxid_map() {
         "{refused:?}"
     );
     assert!(!std::path::Path::new(&format!("{base_text}.psq")).exists());
-    let accepted = clean_losat_command()
+    let accepted = losat()
         .env("NCBI_CONFIG__BLAST__MAX_SEQID_LENGTH", "100")
         .args([
             "makeblastdb",
@@ -2494,7 +2299,7 @@ fn makeblastdb_parse_seqids_hash_index_and_taxid_map() {
     // A value makeblastdb ignores (StringToUInt cannot convert it, or 0) is accepted with
     // -parse_seqids (review B N4; makeblastdb 2.17.0: pr2/fix/n4probe).
     for ignored in ["abc", "0", ""] {
-        let accepted = clean_losat_command()
+        let accepted = losat()
             .env("NCBI_CONFIG__BLAST__MAX_SEQID_LENGTH", ignored)
             .args([
                 "makeblastdb",
@@ -2520,7 +2325,7 @@ fn makeblastdb_parse_seqids_hash_index_and_taxid_map() {
         ">ref|NP_000001.1| first\nMKTAYIAKQRQISFVKSHFSRQ\n>lcl|second b\nLEERLGLIEVQAPILSRVGDGTQDN\n",
     )
     .unwrap();
-    let mut child = clean_losat_command()
+    let mut child = losat()
         .args([
             "makeblastdb",
             "-in",
@@ -2592,8 +2397,6 @@ fn makeblastdb_parse_seqids_hash_index_and_taxid_map() {
         assert!(!metadata.contains("number-of-taxids"), "{metadata}");
         remove(&V5);
     }
-    fs::remove_file(&input).unwrap();
-    fs::remove_file(&map).unwrap();
 }
 
 const MT_PROTEIN: &str = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV";
@@ -2603,13 +2406,12 @@ const MT_NUCLEOTIDE: &str = "ATGAAAACCGCCTATATTGCCAAACAGCGTCAGATTAGCTTTGTGAAAAGC
 // `-mt_mode` has no effect on LOSAT's output (CLI DECISIONS 5).
 #[test]
 fn mt_mode_does_not_change_the_output() {
-    let protein = temp_path("mt_protein", "faa");
-    let nucleotide = temp_path("mt_nucleotide", "fna");
+    let work = scratch("losat_cli");
+    let protein = work.join("mt_protein.faa");
+    let nucleotide = work.join("mt_nucleotide.fna");
     fs::write(&protein, format!(">p\n{MT_PROTEIN}\n")).unwrap();
     fs::write(&nucleotide, format!(">n\n{MT_NUCLEOTIDE}\n")).unwrap();
     let (protein, nucleotide) = (protein.to_str().unwrap(), nucleotide.to_str().unwrap());
-    // The worker logs of the runs: removed at the end of the test, kept when it panics.
-    let logs = std::cell::RefCell::new(Vec::new());
     for (program, query, subject) in [
         ("blastn", nucleotide, nucleotide),
         ("blastp", protein, protein),
@@ -2619,16 +2421,7 @@ fn mt_mode_does_not_change_the_output() {
         let base = [
             program, "-query", query, "-subject", subject, "-outfmt", "6",
         ];
-        let run = |words: &[&str]| {
-            let mut command = clean_losat_command();
-            // A build with the diagnostics feature needs this log for two or more threads.
-            if cfg!(feature = "diagnostics") {
-                let log = TempPath::keep_on_failure(temp_path("mt_worker", "log"));
-                command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-                logs.borrow_mut().push(log);
-            }
-            command.args(words).output().expect("run LOSAT")
-        };
+        let run = |words: &[&str]| losat().args(words).output().expect("run LOSAT");
         let plain = run(&base);
         assert!(plain.status.success(), "{program}: {:?}", plain);
         assert!(!plain.stdout.is_empty(), "{program}");
@@ -2667,8 +2460,6 @@ fn mt_mode_does_not_change_the_output() {
         ]);
         assert!(!output.status.success(), "{program}");
     }
-    fs::remove_file(protein).unwrap();
-    fs::remove_file(nucleotide).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3381-3397
@@ -2678,11 +2469,10 @@ fn mt_mode_does_not_change_the_output() {
 // with an index (makembindex) NCBI searches with it, which LOSAT refuses.
 #[test]
 fn use_index_true_runs_as_ncbi_and_an_indexed_database_is_refused() {
-    let dir = temp_path("use_index", "dir");
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat_cli_use_index");
     fs::write(dir.join("q.fna"), format!(">n\n{MT_NUCLEOTIDE}\n")).unwrap();
     let run = |words: &[&str]| {
-        clean_losat_command()
+        losat()
             .current_dir(&dir)
             .args(words)
             .output()
@@ -2816,7 +2606,6 @@ fn use_index_true_runs_as_ncbi_and_an_indexed_database_is_refused() {
         assert_eq!(output.stdout, plain_megablast.stdout, "{file}");
         fs::remove_file(dir.join(file)).unwrap();
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:87-88,106-107
@@ -2825,8 +2614,7 @@ fn use_index_true_runs_as_ncbi_and_an_indexed_database_is_refused() {
 // ignored `-num_descriptions`).
 #[test]
 fn blastx_seg_error_comes_from_the_filtering_handler() {
-    let dir = temp_path("blastx_seg", "dir");
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat_cli_blastx_seg");
     fs::write(dir.join("q.fna"), format!(">n\n{MT_NUCLEOTIDE}\n")).unwrap();
     fs::write(
         dir.join("s.faa"),
@@ -2835,7 +2623,7 @@ fn blastx_seg_error_comes_from_the_filtering_handler() {
     .unwrap();
     let error = "LOSAT query/options error: Invalid number of arguments to filtering option\nPlease refer to the LOSAT user manual.\n";
     for extra in [&["-num_descriptions", "5"][..], &["-query_loc", "5-1"], &[]] {
-        let output = clean_losat_command()
+        let output = losat()
             .current_dir(&dir)
             .args([
                 "blastx", "-query", "q.fna", "-subject", "s.faa", "-outfmt", "6", "-seg", "12 2.2",
@@ -2850,7 +2638,6 @@ fn blastx_seg_error_comes_from_the_filtering_handler() {
         assert!(!stderr.contains("Please refer to the BLAST+ user manual."));
         assert_eq!(stderr, error, "{extra:?}");
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:460-469
@@ -2861,8 +2648,7 @@ fn blastx_seg_error_comes_from_the_filtering_handler() {
 // ASN.1 (psiblast searches it as without them: the frozen `ps.subj.inpssm.tk.6`).
 #[test]
 fn real_arguments_and_pssm_spaces_read_as_ncbis() {
-    let dir = temp_path("ncbi_reals", "dir");
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat_cli_ncbi_reals");
     fs::write(
         dir.join("q.fa"),
         ">q1\nACGTACGTTAGCTAGCTAGGATCGATCGATGCTAGCTAGCTAGCATCGATCGATCGTAGCTAGCTAGCTAGC\n",
@@ -2884,7 +2670,7 @@ fn real_arguments_and_pssm_spaces_read_as_ncbis() {
     )
     .unwrap();
     let run = |args: &[&str]| {
-        clean_losat_command()
+        losat()
             .current_dir(&dir)
             .args(args)
             .output()
@@ -2939,11 +2725,10 @@ fn real_arguments_and_pssm_spaces_read_as_ncbis() {
     assert!(!seg_hex.stdout.is_empty());
     assert_eq!(seg_hex.stdout, seg_decimal.stdout);
     // A comment line of 3,000 vertical tabs after the first line.
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut pssm = Vec::new();
     std::io::Read::read_to_end(
         &mut flate2::read::GzDecoder::new(
-            fs::read(root.join("tests/fixtures/pssm/ps4_tk_paja.asn.gz"))
+            fs::read(fixture("pssm/ps4_tk_paja.asn.gz"))
                 .unwrap()
                 .as_slice(),
         ),
@@ -2957,7 +2742,7 @@ fn real_arguments_and_pssm_spaces_read_as_ncbis() {
     with_tabs.push(b'\n');
     with_tabs.extend_from_slice(&pssm[first_line..]);
     fs::write(dir.join("vt.asn"), with_tabs).unwrap();
-    let subject = root.join("tests/fasta/PajaWSV.faa");
+    let subject = test_file("fasta/PajaWSV.faa");
     let output = run(&[
         "psiblast",
         "-in_pssm",
@@ -2972,9 +2757,8 @@ fn real_arguments_and_pssm_spaces_read_as_ncbis() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert_eq!(
         output.stdout,
-        fs::read(root.join("tests/fixtures/outfmt0/ps.subj.inpssm.tk.6.out")).unwrap()
+        fs::read(fixture("outfmt0/ps.subj.inpssm.tk.6.out")).unwrap()
     );
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1147-1154
@@ -2983,8 +2767,7 @@ fn real_arguments_and_pssm_spaces_read_as_ncbis() {
 // low in complexity (no hit), and the filter string prints the values as glibc's `%1.1f`.
 #[test]
 fn seg_cuts_that_are_not_finite_search_as_ncbis() {
-    let dir = temp_path("seg_not_finite", "dir");
-    fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat_cli_seg_not_finite");
     fs::write(
         dir.join("pq.faa"),
         ">p1 test protein\nMKVLAAGIVALLLAAQQQQQQQQQQQQQQQQPPPPPPPPGSGSGSGSGSGSAEDKLMNVWYRTSHCFIPKLEDGHKLMNRSTVWY\n",
@@ -2996,7 +2779,7 @@ fn seg_cuts_that_are_not_finite_search_as_ncbis() {
     )
     .unwrap();
     let blastp = |seg: &str, outfmt: &str| {
-        clean_losat_command()
+        losat()
             .current_dir(&dir)
             .args(["blastp", "-query", "pq.faa", "-subject", "ps.faa"])
             .args(["-seg", seg, "-outfmt", outfmt])
@@ -3046,7 +2829,7 @@ fn seg_cuts_that_are_not_finite_search_as_ncbis() {
         ("12 3 2.5", "S 12 3.0 2.5;"),
         ("12 0 2.5", "S 12 0.0 2.5;"),
     ] {
-        let output = clean_losat_command()
+        let output = losat()
             .current_dir(&dir)
             .args(["tblastn", "-query", "pq.faa", "-subject", "ns.fna"])
             .args(["-seg", seg, "-outfmt", "5"])
@@ -3059,5 +2842,4 @@ fn seg_cuts_that_are_not_finite_search_as_ncbis() {
             "tblastn {seg}"
         );
     }
-    fs::remove_dir_all(&dir).unwrap();
 }

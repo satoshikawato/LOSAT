@@ -14,13 +14,16 @@
 //! nothing written, rc 0), and the `-parse_deflines` runs of line RG-KB item 12i-d3 (`na_*`): a
 //! `-subject` record whose Seq-id is a `pir` or `prf` accession alone, which NCBI's scope finds as
 //! a record before it that holds that name alone (`gb||AB12`) or not, by the Seq-ids of the run's
-//! `-subject` records and of the queries of its first batch. The runs of that kind that LOSAT still
-//! refuses keep NCBI's bytes in `tests/fixtures/outfmt11/na_<case>.out` (`KEPT_REFUSALS`).
+//! `-subject` records and of the queries of its first batch. BLASTP lists each record as itself
+//! (#2709). The runs of that kind that the other programs refuse keep NCBI's bytes in
+//! `tests/fixtures/outfmt11/na_<case>.out` (`KEPT_REFUSALS`).
 //!
 //! Frozen bytes: `tests/fixtures/outfmt11/bp_<case>.out` and `.err`, written by NCBI's `blastp
 //! -num_threads 1 <args> -outfmt 11` run from `LOSAT/` with the case's environment
 //! (S/of8/scripts/freeze_outfmt11_bp_tests.sh of the line OF8 records; the `na_*` cases: three
-//! equal runs of NCBI BLAST+ 2.17.0 on ws, line RG-KB item 12i-d3, 2026-12-23 and 2026-12-24).
+//! equal runs of NCBI BLAST+ 2.17.0 on ws, line RG-KB item 12i-d3, 2026-12-23 and 2026-12-24; of
+//! the 12 whose archive held another record or the query in a hit's place, NCBI's run with other
+//! ids: see [`name_alone`]).
 //! Every case runs at 1, 4, 8 and 16 threads and, with the query-block search forced
 //! (`LOSAT_X_BPQBLOCK=1`, a block of one batch), must give the same bytes: the archive of each
 //! batch is the same document in or out of a block, and the run-level state (the last
@@ -28,70 +31,41 @@
 //! A database that does not exist (rc 2) carries the search path in its message, which depends
 //! on where the test runs: only the structure is compared.
 
-use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
-mod reach_support;
+use crate::support::formats::archive::{self, input, Case, Program};
+use crate::support::formats::THREADS;
+use crate::support::{crate_dir, fixture, losat, scratch, LosatCommand, Reach};
 
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
-const INPUTS: &str = "tests/fasta/outfmt11";
-
-fn engine() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+const BLASTP: Program = Program {
+    name: "blastp",
+    frozen: "bp_",
+    query: "arch_bp_q.faa",
+    subject: "arch_bp_s.faa",
+    missing_query: "no_such_query.faa",
+    database_kind: "protein",
+    plain_query: "arch_bp_s.faa",
+};
 
 fn frozen(name: &str, ext: &str) -> Vec<u8> {
-    crate::outfmt11_blastx::expected_losat_bytes(
-        std::fs::read(
-            engine()
-                .join("tests/fixtures/outfmt11")
-                .join(format!("bp_{name}.{ext}")),
-        )
-        .unwrap_or_default(),
-    )
-}
-
-fn input(name: &str) -> String {
-    format!("{INPUTS}/{name}")
+    archive::frozen(&BLASTP, name, ext)
 }
 
 /// One run of `losat blastp` from `LOSAT/` in a clean environment plus `env`.
 fn run(env: &[(&str, &str)], args: &[&str], threads: &str) -> Output {
-    run_program("blastp", env, args, threads)
+    archive::run(&BLASTP, env, args, threads)
 }
 
 /// `run` of the search program `program`.
 fn run_program(program: &str, env: &[(&str, &str)], args: &[&str], threads: &str) -> Output {
-    let mut command = Command::new(BIN);
-    command.current_dir(engine()).arg(program).args(args);
-    command.args(["-num_threads", threads]);
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || matches!(
-                name.as_str(),
-                "ARCHIVE_FORMAT" | "BATCH_SIZE" | "CHUNK_SIZE"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    for (name, value) in env {
-        command.env(name, value);
-    }
-    command.output().expect("run losat")
-}
-
-/// A case: the frozen NCBI bytes of `name`, the run's environment and arguments, the exit status.
-struct Case {
-    name: &'static str,
-    env: &'static [(&'static str, &'static str)],
-    /// Files by name in `tests/fasta/outfmt11`; `subject` may be a name that does not exist.
-    query: &'static str,
-    subject: &'static str,
-    /// Arguments after `-query` and `-subject`.
-    extra: &'static [&'static str],
-    outfmt: &'static str,
-    rc: i32,
+    losat()
+        .current_dir(crate_dir())
+        .arg(program)
+        .args(args)
+        .threads(threads)
+        .vars(env)
+        .output()
+        .expect("run losat")
 }
 
 const BATCH: (&str, &str) = ("BATCH_SIZE", "150");
@@ -113,6 +87,7 @@ const fn case(
         extra,
         outfmt: "11",
         rc,
+        db: None,
     }
 }
 
@@ -122,9 +97,17 @@ const BATCH_OF_TWO: (&str, &str) = ("BATCH_SIZE", "40");
 const BATCH_OF_THREE: (&str, &str) = ("BATCH_SIZE", "60");
 
 /// A `-parse_deflines` run of line RG-KB item 12i-d3 (`na_*` inputs): `-subject` records that hold
-/// `pir|AB12|` or `prf|AB12|` after a record that holds the name alone `gb||AB12`, whose archive
+/// `pir|AB12|` or `prf|AB12|` after a record that holds the name alone `gb||AB12`. NCBI's archive
 /// lists that record or the `pir` record itself by the Seq-ids that the run's `-subject` records
-/// and the queries of its first batch hold (`report::db_subject::archive_listed`), at every batch.
+/// and the queries of its first batch hold, at every batch, and the query `gb|AB34|NAMEX` for the
+/// `-subject` record of its id. BLASTP lists the record that was hit (PD-LOSAT-NCBI-DEFECTS #2709).
+///
+/// The 12 cases where NCBI's archive of the files as they are differs (`q_s1`, `q_p1`, `q_s5c`,
+/// `q_s5t`, `q_s5p`, `b20_q2_s1`, `b20_qqn_s1`, `b40_q2nq_s1`, `qn_s3a` to `qn_s3d`) hold NCBI
+/// BLAST+ 2.17.0's archive of 2027-01-02 with the `-subject` ids set apart (`lcl|ZZ12|gb||ZZ12`,
+/// `pir|YY12|`, `prf|YY12|`, `gb|ZZ34|NQMEX`, as long as the old ones) and the old ids put back in
+/// its output. The same run of the other 11 cases gives the bytes that NCBI writes with the ids as
+/// they are.
 /// `BATCH_OF_ONE` reads each 26-letter query as a batch of its own, `BATCH_OF_TWO` two queries
 /// (52 letters) and `BATCH_OF_THREE` three (78) to a batch.
 const fn name_alone(
@@ -259,8 +242,8 @@ const CASES: &[Case] = &[
         &[],
         0,
     ),
-    // The record of the name alone twice (no Seq-id of the run holds an `AB` accession in the
-    // GenBank tree), also for `prf`, a third record of another prefix (`gb|CD34|`), a packed
+    // NCBI lists the record of the name alone twice (no Seq-id of the run holds an `AB` accession
+    // in the GenBank tree), also for `prf`, a third record of another prefix (`gb|CD34|`), a packed
     // accession of another tree (`tpg|AB34|`) or of the GenBank tree (`gb|AB345678|`), two
     // queries of two batches, and a query `gb|AB34|NAMEX` after the first batch: the first of the
     // second batch, of one query or of two (the first archive's find is listed at every batch).
@@ -277,8 +260,8 @@ const CASES: &[Case] = &[
         "na_q2nq.faa",
         "na_s1.faa",
     ),
-    // The `pir` or `prf` record itself: a `-subject` record after or before it (with or without
-    // hits) or a query of the first batch holds `gb|AB34|NAMEX` (`emb|` too, in any letter case),
+    // NCBI lists the `pir` or `prf` record itself: a `-subject` record after or before it (with or
+    // without hits) or a query of the first batch holds `gb|AB34|NAMEX` (`emb|` too, in any letter case),
     // also as the last query of a first batch of three, whose second archive lists it so too.
     name_alone("na_q_s3a", &[], "na_q.faa", "na_s3a.faa"),
     name_alone("na_q_s3b", &[], "na_q.faa", "na_s3b.faa"),
@@ -315,35 +298,9 @@ const MULTI_BATCH: &[&str] = &[
     "na_b60_q2nq_s1",
 ];
 
-fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str) {
-    let mut env: Vec<(&str, &str)> = case.env.to_vec();
-    env.extend_from_slice(extra_env);
-    let query = input(case.query);
-    let subject = input(case.subject);
-    let mut args = vec!["-query", &query, "-subject", &subject];
-    args.extend_from_slice(case.extra);
-    args.extend_from_slice(&["-outfmt", case.outfmt]);
-    let output = run(&env, &args, threads);
-    let label = format!("{} threads {threads} {extra_env:?}", case.name);
-    assert_eq!(output.status.code(), Some(case.rc), "{label}: exit status");
-    let want = frozen(case.name, "out");
-    assert!(
-        output.stdout == want,
-        "{label}: stdout differs ({} bytes, NCBI wrote {}): {}",
-        output.stdout.len(),
-        want.len(),
-        crate::outfmt11_blastx::first_difference(&output.stdout, &want)
-    );
-    assert_eq!(output.stderr, frozen(case.name, "err"), "{label}: stderr");
-}
-
 #[test]
 fn archives_equal_ncbis_at_1_4_8_and_16_threads() {
-    for case in CASES {
-        for threads in ["1", "4", "8", "16"] {
-            check(case, &[], threads);
-        }
-    }
+    archive::archives_equal_ncbis(&BLASTP, CASES, &THREADS);
 }
 
 /// The query-block search takes outfmt 11 (`LOSAT_X_BPQBLOCK`) and writes the same bytes: with a
@@ -355,31 +312,31 @@ fn query_blocks_do_not_change_the_archives() {
     // Only these cases run more than one batch to a searched end: the others have one batch, or
     // stop or fail before a search, so the plan of blocks refuses them.
     for case in CASES.iter().filter(|case| MULTI_BATCH.contains(&case.name)) {
-        for threads in ["1", "4", "8", "16"] {
-            let reach = reach_support::Reach::new("outfmt11_bp");
-            check(case, &[("LOSAT_X_BPQBLOCK", "1"), reach.var()], threads);
+        for threads in THREADS {
+            let reach = Reach::new("outfmt11_bp");
+            archive::check(
+                &BLASTP,
+                case,
+                &[("LOSAT_X_BPQBLOCK", "1"), reach.var()],
+                threads,
+            );
             let sides = reach.sides("LOSAT_X_BPQBLOCK");
             assert!(
                 sides.0,
                 "{} threads {threads}: LOSAT_X_BPQBLOCK did not take the block search: {sides:?}",
                 case.name
             );
-            check(case, &[("LOSAT_X_BPQBLOCK", "0")], threads);
+            archive::check(&BLASTP, case, &[("LOSAT_X_BPQBLOCK", "0")], threads);
         }
     }
 }
 
 /// A `-parse_deflines -outfmt 11` run of line RG-KB item 12i-d3 that LOSAT still refuses (exit
-/// status 1, a message holding `words` and naming the program) where NCBI BLAST+ 2.17.0 writes
-/// the archives frozen in `tests/fixtures/outfmt11/na_<name>.out` (its `-num_threads 1` run from
-/// `LOSAT/` with `env`; standard error empty). Standard output holds NCBI's first `written`
-/// archives (LOSAT's bytes of them): those of the batches before the one LOSAT refuses.
+/// status 1, a message holding `words` and naming the program, nothing on standard output) where
+/// NCBI BLAST+ 2.17.0 writes the archive frozen in `tests/fixtures/outfmt11/na_<name>.out` (its
+/// `-num_threads 1` run from `LOSAT/` with `env`; standard error empty).
 /// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
-/// searches other than blastp, which do not give the archive writer their query records yet
-/// (`report::db_subject::ArchiveQueries::Unknown`).
-/// `ONE_SEQUENCE`: a query and a `-subject` record of one Seq-id, which another rule refuses at
-/// the batch of that query (`b20_qqn_s3a`: the query of the second batch, after the first batch's
-/// archive). rpsblast takes no `-subject`, so its refusal cannot be reached.
+/// searches other than blastn, blastp, blastx and tblastx, whose archives list every record as itself.
 struct Kept {
     name: &'static str,
     program: &'static str,
@@ -389,13 +346,9 @@ struct Kept {
     /// Arguments after `-parse_deflines`.
     extra: &'static [&'static str],
     words: &'static str,
-    /// How many of NCBI's archives LOSAT writes before its refusal: those of the batches before
-    /// the batch that it refuses.
-    written: usize,
 }
 
 const UNSURE_FIND: &str = "only by a name alone on the line of the Bioseq";
-const ONE_SEQUENCE: &str = "a query and a subject record have the Seq-id";
 
 const fn kept(
     name: &'static str,
@@ -413,30 +366,10 @@ const fn kept(
         subject,
         extra: &[],
         words,
-        written: 0,
     }
 }
 
 const KEPT_REFUSALS: &[Kept] = &[
-    kept(
-        "qna_s1",
-        "blastp",
-        &[],
-        "na_qna.faa",
-        "na_s1.faa",
-        ONE_SEQUENCE,
-    ),
-    Kept {
-        written: 1,
-        ..kept(
-            "b20_qqn_s3a",
-            "blastp",
-            &[BATCH_OF_ONE],
-            "na_qqn.faa",
-            "na_s3a.faa",
-            ONE_SEQUENCE,
-        )
-    },
     kept(
         "ps_q_s1",
         "psiblast",
@@ -456,61 +389,18 @@ const KEPT_REFUSALS: &[Kept] = &[
             UNSURE_FIND,
         )
     },
-    kept(
-        "bx_nq_s1",
-        "blastx",
-        &[],
-        "na_nq.fna",
-        "na_s1.faa",
-        UNSURE_FIND,
-    ),
-    kept(
-        "tn_q_ns1",
-        "tblastn",
-        &[],
-        "na_q.faa",
-        "na_ns1.fna",
-        UNSURE_FIND,
-    ),
-    kept(
-        "tx_nq_ns1",
-        "tblastx",
-        &[],
-        "na_nq.fna",
-        "na_ns1.fna",
-        UNSURE_FIND,
-    ),
-    kept(
-        "bn_nq_ns1",
-        "blastn",
-        &[],
-        "na_nq.fna",
-        "na_ns1.fna",
-        UNSURE_FIND,
-    ),
 ];
 
 #[test]
 fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
     for kept in KEPT_REFUSALS {
-        let ncbi = std::fs::read(
-            engine()
-                .join("tests/fixtures/outfmt11")
-                .join(format!("na_{}.out", kept.name)),
-        )
-        .unwrap_or_default();
+        let ncbi = std::fs::read(fixture("outfmt11").join(format!("na_{}.out", kept.name)))
+            .unwrap_or_default();
         assert!(
             ncbi.starts_with(b"Blast4-archive ::="),
             "{}: NCBI's archive is frozen",
             kept.name
         );
-        let ncbi = crate::outfmt11_blastx::expected_losat_bytes(ncbi);
-        let starts: Vec<usize> = (0..ncbi.len())
-            .filter(|&at| ncbi[at..].starts_with(b"Blast4-archive ::="))
-            .collect();
-        let written = &ncbi[..*starts
-            .get(kept.written)
-            .unwrap_or_else(|| panic!("{}: NCBI writes a refused archive", kept.name))];
         let query = input(kept.query);
         let subject = input(kept.subject);
         let mut args = vec!["-query", &query, "-subject", &subject, "-parse_deflines"];
@@ -520,11 +410,7 @@ fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
             let output = run_program(kept.program, kept.env, &args, threads);
             let label = format!("{} threads {threads}", kept.name);
             assert_eq!(output.status.code(), Some(1), "{label}: exit status");
-            assert!(
-                output.stdout == written,
-                "{label}: NCBI's first {} archives on standard output",
-                kept.written
-            );
+            assert!(output.stdout.is_empty(), "{label}: standard output");
             let stderr = String::from_utf8_lossy(&output.stderr);
             let program = format!("not supported by LOSAT's {}", kept.program.to_uppercase());
             assert!(
@@ -535,47 +421,106 @@ fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
     }
 }
 
+/// BLASTP writes each hit as its own record where a query's Seq-id is also a `-subject` record's:
+/// the archives hold the record that was hit (PD-LOSAT-NCBI-DEFECTS, line RG-ID). NCBI BLAST+
+/// 2.17.0's archives of the same searches, with ids that meet no query (`tests/fasta/outfmt11/
+/// na_qna.faa` against `na_s1.faa`, and at `BATCH_SIZE=20` `na_qqn.faa` against `na_s3a.faa`, with
+/// the subject ids `lcl|AB12|gb||AB12`, `pir|AB12|` and `gb|AB34|NAMEX` written `lcl|ZZ12|gb||ZZ12`,
+/// `pir|YY12|` and `gb|ZZ34|ZZNAMEX`, and those names put back in its output), are frozen in
+/// `tests/fixtures/outfmt11/na_own_<name>.out` (review 2 of PR 2709, N3, 2027-01-01). NCBI's run
+/// with the ids as they are lists the first record for both hits (`na_<name>.out`).
+#[test]
+fn blastp_writes_the_record_that_was_hit_where_a_query_has_its_id() {
+    for (name, env, query, subject) in [
+        ("qna_s1", &[][..], "na_qna.faa", "na_s1.faa"),
+        (
+            "b20_qqn_s3a",
+            &[BATCH_OF_ONE][..],
+            "na_qqn.faa",
+            "na_s3a.faa",
+        ),
+    ] {
+        let ncbi = std::fs::read(fixture("outfmt11").join(format!("na_own_{name}.out"))).unwrap();
+        assert!(ncbi.starts_with(b"Blast4-archive ::="), "{name}");
+        let want = crate::outfmt11_blastx::expected_losat_bytes(ncbi);
+        let (query, subject) = (input(query), input(subject));
+        let args = [
+            "-query",
+            &query,
+            "-subject",
+            &subject,
+            "-parse_deflines",
+            "-outfmt",
+            "11",
+        ];
+        for threads in ["1", "4"] {
+            let output = run_program("blastp", env, &args, threads);
+            assert_eq!(output.status.code(), Some(0), "{name} threads {threads}");
+            assert!(
+                output.stdout == want,
+                "{name} threads {threads}:\n{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            assert!(output.stderr.is_empty(), "{name} threads {threads}");
+        }
+    }
+}
+
+/// BLASTN, BLASTX, TBLASTN and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then
+/// `pir|AB12|`, whose Seq-ids match. NCBI BLAST+ 2.17.0's archives (`na_bn_nq_ns1.out`,
+/// `na_bx_nq_s1.out`, `na_tn_q_ns1.out`, `na_tx_nq_ns1.out`) list the first record in both places;
+/// where the second one has the name `ZZ12`, which matches no other, NCBI lists it after the first
+/// as the subject file (`tests/fasta/outfmt11/na_s1.faa`, `na_ns1.fna`) holds it (2026-12-31,
+/// 2027-01-01), and nothing else of the archive differs.
+#[test]
+fn blastn_blastx_tblastn_and_tblastx_list_a_name_alone_record_as_itself() {
+    for (program, query, frozen, subject) in [
+        ("blastn", "na_nq.fna", "na_bn_nq_ns1.out", "na_ns1.fna"),
+        ("blastx", "na_nq.fna", "na_bx_nq_s1.out", "na_s1.faa"),
+        ("tblastn", "na_q.faa", "na_tn_q_ns1.out", "na_ns1.fna"),
+        ("tblastx", "na_nq.fna", "na_tx_nq_ns1.out", "na_ns1.fna"),
+    ] {
+        let ncbi = std::fs::read(fixture("outfmt11").join(frozen)).unwrap();
+        let mut want =
+            String::from_utf8(crate::outfmt11_blastx::expected_losat_bytes(ncbi)).unwrap();
+        for (found, own) in [
+            (
+                "            local str \"AB12\",\n            genbank {\n              name \"AB12\"\n",
+                "            pir {\n              accession \"AB12\"\n",
+            ),
+            (">lcl|AB12|gb||AB12 name rec", ">pir|AB12| pir rec"),
+            ("title \"name rec\"", "title \"pir rec\""),
+        ] {
+            assert_eq!(want.matches(found).count(), 2, "{program}: {found}");
+            let second = want.rfind(found).unwrap();
+            want.replace_range(second..second + found.len(), own);
+        }
+        let query = input(query);
+        let subject = input(subject);
+        let args = [
+            "-query",
+            &query,
+            "-subject",
+            &subject,
+            "-parse_deflines",
+            "-outfmt",
+            "11",
+        ];
+        for threads in ["1", "4"] {
+            let label = format!("{program} threads {threads}");
+            let output = run_program(program, &[], &args, threads);
+            assert_eq!(output.status.code(), Some(0), "{label}");
+            assert_eq!(String::from_utf8_lossy(&output.stdout), want, "{label}");
+            assert!(output.stderr.is_empty(), "{label}");
+        }
+    }
+}
+
 /// `-out FILE` receives the bytes of the standard output; `ARCHIVE_FORMAT` that NCBI does not
 /// write still creates the (empty) file.
 #[test]
 fn the_out_file_receives_the_archive() {
-    let dir = std::env::temp_dir().join(format!("losat_outfmt11_bp_out_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let query = input("arch_bp_q.faa");
-    let subject = input("arch_bp_s.faa");
-    for (format, want) in [
-        ("", frozen("env_empty", "out")),
-        ("foo", Vec::new()),
-        ("bin", frozen("env_bin_upper", "out")),
-    ] {
-        let file = dir.join(format!("out_{format}.asn"));
-        let _ = std::fs::remove_file(&file);
-        let output = run(
-            &[("ARCHIVE_FORMAT", format)],
-            &[
-                "-query",
-                &query,
-                "-subject",
-                &subject,
-                "-outfmt",
-                "11",
-                "-out",
-                file.to_str().unwrap(),
-            ],
-            "1",
-        );
-        assert_eq!(output.status.code(), Some(0), "{format}");
-        assert!(
-            output.stdout.is_empty(),
-            "{format}: nothing on standard output"
-        );
-        assert_eq!(
-            std::fs::read(&file).unwrap(),
-            want,
-            "-out file with ARCHIVE_FORMAT={format:?}"
-        );
-    }
-    let _ = std::fs::remove_dir_all(&dir);
+    archive::out_file_receives_the_archive(&BLASTP, &[]);
 }
 
 /// In the text and binary archives a title with a byte outside `0x20..=0x7E` (0x80 and above,
@@ -584,92 +529,17 @@ fn the_out_file_receives_the_archive() {
 /// NCBI's bytes are frozen in `tests/archive_replaced/`.
 #[test]
 fn non_ascii_titles_and_database_names_are_written_as_ncbi_writes_them() {
-    let dir = std::env::temp_dir().join(format!("losat_outfmt11_bp_title_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plain = engine().join(input("arch_bp_s.faa"));
-    let plain = plain.to_str().unwrap();
-    for (bytes, name) in [
-        (
-            &b">t caf\xc3\xa9\nMKVLAAGIVALLLAAGCSSKVLAAGIVALLLAAGCSS\n"[..],
-            "utf8",
-        ),
-        (
-            &b">t ti\x7ftle\nMKVLAAGIVALLLAAGCSSKVLAAGIVALLLAAGCSS\n"[..],
-            "del",
-        ),
-    ] {
-        let titled = dir.join(format!("titled_{name}.fna"));
-        std::fs::write(&titled, bytes).unwrap();
-        let titled = titled.to_str().unwrap();
-        for (args, role) in [
-            (vec!["-query", titled, "-subject", plain], "query"),
-            (vec!["-query", plain, "-subject", titled], "subject"),
-        ] {
-            let mut full = args.clone();
-            full.extend_from_slice(&["-outfmt", "11"]);
-            let output = run(&[], &full, "1");
-            assert_eq!(output.status.code(), Some(0), "{name} {role}");
-            crate::outfmt11_titles::assert_replaced(name, &output, &format!("{name} {role}"));
-        }
-        // The same title is plain text in outfmt 8.
-        let output = run(
-            &[],
-            &["-query", titled, "-subject", plain, "-outfmt", "8"],
-            "1",
-        );
-        assert_eq!(output.status.code(), Some(0), "{name}");
-    }
-    for database in ["caf\u{e9}", "d\u{7f}b"] {
-        let output = run(
-            &[],
-            &["-query", plain, "-db", database, "-outfmt", "11"],
-            "1",
-        );
-        crate::outfmt11_titles::assert_missing_database(&output, database);
-    }
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = scratch("outfmt11_bp_title");
+    let letters = "MKVLAAGIVALLLAAGCSSKVLAAGIVALLLAAGCSS";
+    archive::titled_queries_and_subjects(&BLASTP, &dir, letters, letters, &["query"]);
+    archive::missing_database_names(&BLASTP);
 }
 
 /// A database that does not exist: rc 2 and an error archive whose message is the line on
 /// standard error (the message wraps at 78 columns, so the comparison joins the lines).
 #[test]
 fn a_missing_database_gives_an_error_archive() {
-    let query = input("arch_bp_q.faa");
-    let output = run(
-        &[],
-        &[
-            "-query",
-            &query,
-            "-db",
-            "tests/fasta/outfmt11/no_such_db",
-            "-outfmt",
-            "11",
-        ],
-        "1",
-    );
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    let line = stderr.trim_end();
-    assert!(
-        line.starts_with(
-            "LOSAT database error: No alias or index file found for protein database ["
-        ),
-        "{line}"
-    );
-    let text = String::from_utf8(output.stdout).unwrap();
-    let head = "Blast4-archive ::= {\n  request {\n    body get-request-info {\n      request-id \"Error\"\n    }\n  },\n  results {\n  },\n  messages {\n    {\n      code 2,\n      message \"";
-    assert!(text.starts_with(head), "{text}");
-    let rest = &text[head.len()..];
-    let end = rest
-        .find("\"\n    }\n  }\n}\n")
-        .expect("end of the message");
-    assert_eq!(rest[..end].replace('\n', ""), line);
-    assert_eq!(&rest[end..], "\"\n    }\n  }\n}\n");
-    // Every line of the message but the first starts with a space (the wrap goes before the blank).
-    assert!(rest[..end]
-        .lines()
-        .skip(1)
-        .all(|line| line.starts_with(' ')));
+    archive::missing_database_gives_an_error_archive(&BLASTP);
 }
 
 /// The archive written to a pipe equals the file (`Write` of a pipe in pieces).
@@ -677,10 +547,10 @@ fn a_missing_database_gives_an_error_archive() {
 fn an_archive_read_from_standard_input_equals_the_file_run() {
     use std::io::Write;
     use std::process::Stdio;
-    let query = std::fs::read(engine().join(input("arch_bp_q.faa"))).unwrap();
+    let query = std::fs::read(crate_dir().join(input("arch_bp_q.faa"))).unwrap();
     let subject = input("arch_bp_s.faa");
-    let mut child = Command::new(BIN)
-        .current_dir(engine())
+    let mut child = losat()
+        .current_dir(crate_dir())
         .args([
             "blastp",
             "-query",
@@ -706,7 +576,7 @@ fn an_archive_read_from_standard_input_equals_the_file_run() {
 /// A `-query` file that does not exist, with a database: the error archive of NCBI, rc 1.
 #[test]
 fn a_missing_query_file_gives_an_error_archive_with_a_database() {
-    for threads in ["1", "4", "8", "16"] {
+    for threads in THREADS {
         let output = run(
             &[],
             &[
@@ -732,10 +602,10 @@ fn a_missing_query_file_gives_an_error_archive_with_a_database() {
 fn messages_left_at_the_end_make_an_error_archive() {
     use std::io::Write;
     use std::process::Stdio;
-    for threads in ["1", "4", "8", "16"] {
-        let mut command = Command::new(BIN);
+    for threads in THREADS {
+        let mut command = losat();
         command
-            .current_dir(engine())
+            .current_dir(crate_dir())
             .args(["blastp", "-query", "-", "-subject"])
             .arg(input("arch_bp_s.faa"))
             .args([
@@ -749,16 +619,6 @@ fn messages_left_at_the_end_make_an_error_archive() {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (name, _) in std::env::vars() {
-            if name.starts_with("LOSAT_X_")
-                || matches!(
-                    name.as_str(),
-                    "ARCHIVE_FORMAT" | "BATCH_SIZE" | "CHUNK_SIZE"
-                )
-            {
-                command.env_remove(name);
-            }
-        }
         let mut child = command.spawn().expect("run losat");
         child.stdin.take().expect("stdin").flush().unwrap();
         let output = child.wait_with_output().expect("wait for losat");
@@ -782,31 +642,5 @@ fn messages_left_at_the_end_make_an_error_archive() {
 /// archive of `noquery_sub` for ` 11 `.
 #[test]
 fn an_outfmt_spec_gets_no_error_archive() {
-    for threads in ["1", "4", "8", "16"] {
-        for (outfmt, written) in [("11 qseqid", false), (" 11 qseqid", false), (" 11 ", true)] {
-            let output = run(
-                &[],
-                &[
-                    "-query",
-                    &input("no_such_query.faa"),
-                    "-subject",
-                    &input("arch_bp_s.faa"),
-                    "-outfmt",
-                    outfmt,
-                ],
-                threads,
-            );
-            assert_eq!(output.status.code(), Some(1), "{outfmt:?}");
-            if written {
-                assert_eq!(output.stdout, frozen("noquery_sub", "out"), "{outfmt:?}");
-            } else {
-                assert!(
-                    output.stdout.is_empty(),
-                    "{outfmt:?}: {} bytes",
-                    output.stdout.len()
-                );
-            }
-            assert_eq!(output.stderr, frozen("noquery_sub", "err"), "{outfmt:?}");
-        }
-    }
+    archive::outfmt_spec_gets_no_error_archive(&BLASTP);
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::algorithm::blastx::args::ProgramName;
-use crate::algorithm::blastx::input::{scope_records, shown_ids};
+use crate::algorithm::blastx::input::scope_records;
 use crate::blastinput::input_files::InputFile;
 use crate::blastinput::seq_range::RecordPlacement;
 use std::path::Path;
@@ -26,7 +26,6 @@ pub(crate) fn parse_fasta(data: &[u8], protein: bool, lowercase: bool) -> Result
         hold_skipped: false,
         batch_size: usize::MAX,
         count: None,
-        blank_batch: true,
     });
     while !source.end() {
         match source.next_sequence_upper(lowercase, &mut |_| Ok(())) {
@@ -124,7 +123,6 @@ fn the_run_waits_before_each_read_of_the_input() {
             hold_skipped: false,
             batch_size: 1,
             count: None,
-            blank_batch: true,
         },
         &mut |records| {
             let titles = records.iter().map(|record| record.title.clone());
@@ -136,7 +134,6 @@ fn the_run_waits_before_each_read_of_the_input() {
             events.borrow_mut().push(b"wait".to_vec());
             Ok(true)
         },
-        ReadError::into_app_error,
     )
     .unwrap();
     let expected: Vec<&[u8]> = vec![b"wait", b"a", b"wait", b"b", b"wait", b"c"];
@@ -165,7 +162,6 @@ fn a_batch_size_of_0_reads_no_record_after_the_wait() {
                 hold_skipped: false,
                 batch_size: 0,
                 count: None,
-                blank_batch: true,
             },
             &mut |records| {
                 events.borrow_mut().push(format!("batch {}", records.len()));
@@ -176,7 +172,6 @@ fn a_batch_size_of_0_reads_no_record_after_the_wait() {
                 events.borrow_mut().push("wait".to_string());
                 Ok(readable)
             },
-            ReadError::into_app_error,
         )
         .unwrap();
         events.into_inner()
@@ -212,7 +207,6 @@ fn the_wait_before_each_read_ends_the_input_where_it_fails() {
                 hold_skipped: false,
                 batch_size: 1,
                 count: None,
-                blank_batch: true,
             },
             &mut |records| {
                 batches.push(
@@ -228,7 +222,6 @@ fn the_wait_before_each_read_ends_the_input_where_it_fails() {
                 waits += 1;
                 Ok(waits != fail_at)
             },
-            ReadError::into_app_error,
         )
         .unwrap();
         (waits, batches)
@@ -284,7 +277,6 @@ fn batches_of(
             hold_skipped: false,
             batch_size,
             count: None,
-            blank_batch: true,
         },
         &mut |records| {
             batches.push(records.to_vec());
@@ -292,7 +284,6 @@ fn batches_of(
         },
         &mut |_| Ok(()),
         &mut no_wait,
-        ReadError::into_app_error,
     )
     .unwrap();
     batches
@@ -328,16 +319,26 @@ fn a_range_cuts_the_records_and_skips_the_short_ones() {
     // The skipped `b` stays in its batch's scope, on the batch's first record (review 2 of
     // line DBID loadord, H2; blast_fasta_input.cpp:395 adds it to the scope first); the second
     // batch skipped none.
-    let ids = |records: &[FastaRecord]| -> Vec<String> {
-        shown_ids(records).map(|(id, _)| id.to_owned()).collect()
+    // Each skipped record by its length and the records kept before it.
+    let skipped = |records: &[FastaRecord]| -> Vec<(usize, usize)> {
+        let skipped = records.iter().flat_map(|record| record.skipped.iter());
+        skipped
+            .flat_map(|skipped| skipped.iter().map(|s| (s.length, s.kept_before)))
+            .collect()
     };
-    assert_eq!(ids(&batches[0]), ["Query_1", "Query_3", "Query_2"]);
-    assert_eq!(ids(&batches[1]), ["Query_4", "Query_5"]);
-    // A run whose prefetch cannot stop keeps none of them (review 5 of line DBID loadord, L2);
-    // the numbers stay.
+    assert_eq!(skipped(&batches[0]), [(3, 1)]);
+    assert!(skipped(&batches[1]).is_empty());
+    // A run without `-parse_deflines` keeps none of them; the numbers stay.
     let unkept = batches_of(data, Some(&range), 15, false);
-    assert_eq!(ids(&unkept[0]), ["Query_1", "Query_3"]);
-    assert_eq!(ids(&unkept[1]), ["Query_4", "Query_5"]);
+    assert!(unkept.iter().all(|batch| skipped(batch).is_empty()));
+    let numbers = |batches: &[Vec<FastaRecord>]| -> Vec<String> {
+        let records = batches.iter().flatten();
+        records.map(|record| record.internal_id.clone()).collect()
+    };
+    assert_eq!(
+        numbers(&unkept),
+        ["Query_1", "Query_3", "Query_4", "Query_5"]
+    );
     // The scopes of the queries take the records in the order read, the skipped `b` with its
     // whole letters between `a` and `c` (`scope_records`; line WQA D10 round 6).
     let order: Vec<(usize, Option<usize>)> = scope_records(&batches[0])
@@ -380,25 +381,12 @@ fn a_last_batch_of_skipped_records_is_delivered_empty() {
 }
 
 // Blank lines alone, an input without a record, are one batch without a query; an input without
-// a line gives no batch; ABI v1's read gives none for either.
+// a line gives no batch.
 #[test]
 fn an_input_of_no_record_gives_one_empty_batch_or_none() {
     assert_eq!(batches_of(b"\n\n", None, 10, false).len(), 1);
     assert!(batches_of(b"\n\n", None, 10, false)[0].is_empty());
     assert!(batches_of(b"", None, 10, false).is_empty());
-    let mut web = Vec::new();
-    read_web_queries(
-        b"\n\n",
-        false,
-        10,
-        &mut |records| {
-            web.push(records.len());
-            Ok(())
-        },
-        &mut |_| Ok(()),
-    )
-    .unwrap();
-    assert!(web.is_empty());
 }
 
 // The read delivers each batch and drops it: it holds one reader batch, not the file. Under
@@ -426,7 +414,6 @@ fn a_read_frees_each_batch_once_delivered() {
             hold_skipped: false,
             batch_size: 1,
             count: None,
-            blank_batch: true,
         },
         &mut |records| {
             held_before.push(ids.iter().filter(|id| id.upgrade().is_some()).count());
@@ -442,7 +429,6 @@ fn a_read_frees_each_batch_once_delivered() {
         },
         &mut |_| Ok(()),
         &mut no_wait,
-        ReadError::into_app_error,
     )
     .unwrap();
     assert_eq!(held_before, vec![0, 0, 0]);
@@ -659,8 +645,8 @@ fn a_gap_line_before_any_defline_stops_a_parse_deflines_read() {
 // The read before the search reads as the search does (under `-parse_deflines` a first line
 // that is not a defline is the reader's error) and adds its ids to a copy of the search's: a
 // subject with the id of a query that only that read has read is not found as it, and that read
-// reads a query with the id of a subject the search has read, as the search does (the search
-// resolves such a find, line RG-XT item X7-6), leaving the search's ids as they were.
+// reads a query with the id of a subject the search has read, as the search does, leaving the
+// search's ids as they were.
 #[test]
 fn a_read_before_the_search_reads_as_the_search_and_keeps_the_search_ids() {
     let dir = dir("settings");

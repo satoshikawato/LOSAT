@@ -17,20 +17,16 @@
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 #[cfg(target_os = "linux")]
 mod llvm_profile;
-mod reach_support;
-mod temp_support;
-use temp_support::{empty_home, InLosatWords};
-use temp_support::{worker_log_if_unset, TempFile, TempPath};
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+use crate::support::temp::{empty_home, expected_losat_bytes, InLosatWords};
+use crate::support::{
+    crate_dir, fasta, fixture, losat, makeblastdb, mejo_database, record_texts, scratch, test_file,
+    LosatCommand, Reach, Run, TempFile, TempPath,
+};
 
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_BPQBLOCK", "0");
 /// The batches of `queries(4)`: {BDT62581.1}, {BDT62582.1, BDT62583.1}, {BDT62584.1} (a batch takes
@@ -43,25 +39,11 @@ const TWO_BLOCKS: &str = "1000";
 /// {BDT62581.1 to BDT62583.1} (873 letters) and {BDT62584.1}.
 const TWO_BLOCKS_LOC: &str = "500";
 
-/// One run.
-struct Run {
-    code: Option<i32>,
-    stdout: Vec<u8>,
-    /// Standard error without the `[TIMING]` lines.
-    stderr: String,
-    _log: Option<TempFile>,
-}
-
 /// `count` consecutive records of `MeenMJNV.faa` from BDT62581.1 (698 letters, one subject),
 /// BDT62582.1 (268, another), BDT62583.1 (629, no hits), BDT62584.1 (944, five subjects), ... in a
-/// directory of the test `tag` (removed with the returned guard).
+/// directory of the test `tag` (the returned guard's).
 fn queries(tag: &str, count: usize) -> (PathBuf, TempPath) {
-    let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
-    let records: Vec<String> = text
-        .split('>')
-        .filter(|record| !record.is_empty())
-        .map(|record| format!(">{record}"))
-        .collect();
+    let records = record_texts(&fasta("MeenMJNV.faa"));
     let first = records
         .iter()
         .position(|record| record.starts_with(">BDT62581.1 "))
@@ -71,97 +53,44 @@ fn queries(tag: &str, count: usize) -> (PathBuf, TempPath) {
 
 /// A query file of `text` in a directory of the test `tag`.
 fn queries_of(tag: &str, text: &str) -> (PathBuf, TempPath) {
-    let dir = TempPath::new(
-        std::env::temp_dir().join(format!("losat-bpprelim-q-{tag}-{}", std::process::id())),
-    );
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch(&format!("losat-bpprelim-q-{tag}"));
     let path = dir.join("queries.faa");
     std::fs::write(&path, text).unwrap();
     (path, dir)
 }
 
-/// A protein database of the subject proteome, made with `losat makeblastdb` in a directory of the
-/// test (`tag` names it); returns the database name and the directory's guard.
-fn subject_database(tag: &str) -> (PathBuf, TempPath) {
-    subject_database_with(tag, &[])
-}
-
-/// `subject_database` made with the further makeblastdb arguments `extra` (`-parse_seqids`).
-fn subject_database_with(tag: &str, extra: &[&str]) -> (PathBuf, TempPath) {
-    let dir = TempPath::new(
-        std::env::temp_dir().join(format!("losat-bpprelim-db-{tag}-{}", std::process::id())),
-    );
-    std::fs::create_dir_all(&dir).unwrap();
-    let name = dir.join("MejoMJNV");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fixture("MejoMJNV.faa"))
-        .args(["-dbtype", "prot"])
-        .args(extra)
-        .arg("-out")
-        .arg(&name)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    (name, dir)
-}
-
-/// `blastp -query <query> <subject...> -evalue 0.001 -num_threads <threads> <extra...>`, run in
-/// `LOSAT/`, with the given variables as its only `LOSAT_*` and batch variables.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature needs
-/// that file name as soon as a search has more than one thread, and it selects nothing.
-fn blastp(
+/// `<program> -query <query> <subject...> -evalue 0.001 -num_threads <threads> <extra...>`, run in
+/// `LOSAT/`, with the given variables as its only `LOSAT_*` and batch variables. `program` is
+/// `blastp` or `psiblast` (whose one round takes the block search too).
+fn search(
+    program: &str,
     query: &Path,
     subject: &[&OsStr],
     threads: u32,
     vars: &[(&str, &str)],
     extra: &[&str],
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-            || text.starts_with("NCBI")
-            || text == "BLASTDB"
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastp_prelim_blocks_worker");
-    let output = command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .arg("blastp")
-        .arg("-query")
-        .arg(query)
+    let run = losat()
+        .current_dir(crate_dir())
+        .arg(program)
+        .query(query)
         .args(subject)
         .args(["-evalue", "0.001"])
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .args(extra)
         .env("LOSAT_TIMING", "1")
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr)
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("[TIMING]"))
-        .collect();
-    Run {
-        code: output.status.code(),
-        stdout: output.stdout,
-        stderr,
-        _log: log,
-    }
+        .vars(vars)
+        .run();
+    without_timing(run)
 }
 
-/// Runs the case with one table (`LOSAT_X_BPQBLOCK=0`) and with blocks of `letters`
+/// The run with its standard error without the `[TIMING]` lines.
+fn without_timing(mut run: Run) -> Run {
+    run.stderr = run.messages();
+    run
+}
+
+/// Runs the case of blastp with one table (`LOSAT_X_BPQBLOCK=0`) and with blocks of `letters`
 /// (`LOSAT_X_BPQBLOCK=<letters>`, `None`: the switch's default of 50,000 letters), both with
 /// `vars`; asserts that both write the same bytes and end the same way, and returns the second run
 /// and its reach directory (`Reach::sides("LOSAT_X_BPQBLOCK")`: (the blocks ran, one table ran);
@@ -173,26 +102,33 @@ fn same_as_one_table(
     vars: &[(&str, &str)],
     letters: Option<&str>,
     extra: &[&str],
-) -> (reach_support::Reach, Run) {
-    let (reach, run, _) =
-        same_files_as_one_table(None, query, subject, threads, vars, letters, extra);
+) -> (Reach, Run) {
+    let (reach, run, _) = same_files_as_one_table(
+        None,
+        ("blastp", query),
+        subject,
+        threads,
+        vars,
+        letters,
+        extra,
+    );
     (reach, run)
 }
 
 /// Files by name.
 type Files = Vec<(String, Vec<u8>)>;
 
-/// `same_as_one_table` for runs that write into `directory` too: also asserts that both runs leave
-/// the same files there, which it removes and returns.
+/// `same_as_one_table` for a `program` (`search`) and for runs that write into `directory` too: also
+/// asserts that both runs leave the same files there, which it removes and returns.
 fn same_files_as_one_table(
     directory: Option<&Path>,
-    query: &Path,
+    (program, query): (&str, &Path),
     subject: &[&OsStr],
     threads: u32,
     vars: &[(&str, &str)],
     letters: Option<&str>,
     extra: &[&str],
-) -> (reach_support::Reach, Run, Files) {
+) -> (Reach, Run, Files) {
     let take_files = || -> Files {
         let paths = directory.into_iter().flat_map(|directory| {
             let entries = std::fs::read_dir(directory).unwrap();
@@ -210,20 +146,20 @@ fn same_files_as_one_table(
         files
     };
     let what = format!(
-        "{:?} {extra:?} {vars:?} threads {threads} blocks {letters:?}",
+        "{program} {:?} {extra:?} {vars:?} threads {threads} blocks {letters:?}",
         subject[0]
     );
     let mut off = vars.to_vec();
     off.push(SWITCH_OFF);
-    let reference = blastp(query, subject, threads, &off, extra);
+    let reference = search(program, query, subject, threads, &off, extra);
     let files = take_files();
-    let reach = reach_support::Reach::new("bpprelim");
+    let reach = Reach::new("bpprelim");
     let mut on = vars.to_vec();
     on.push(reach.var());
     if let Some(letters) = letters {
         on.push(("LOSAT_X_BPQBLOCK", letters));
     }
-    let run = blastp(query, subject, threads, &on, extra);
+    let run = search(program, query, subject, threads, &on, extra);
     assert_eq!(run.code, reference.code, "{what}: {}", run.stderr);
     assert!(run.stdout == reference.stdout, "{what}: the report differs");
     assert_eq!(
@@ -243,7 +179,7 @@ fn same_files_as_one_table(
 // does). One case per path (CI time).
 #[test]
 fn reports_of_the_search_of_all_queries_with_blocks_of_the_preliminary_stage() {
-    let subject = fixture("MejoMJNV.faa");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     let (query, _dir) = queries("subject", 4);
     let cases: [(&[&str], u32, &str); 7] = [
@@ -285,9 +221,9 @@ fn reports_of_the_search_of_all_queries_with_blocks_of_the_preliminary_stage() {
 // Blocks of one batch and of several, one thread and four, `-subject` and `-db`.
 #[test]
 fn the_join_moves_each_list_to_its_query() {
-    let fasta = fixture("MejoMJNV.faa");
+    let fasta = fasta("MejoMJNV.faa");
     let fasta = [OsStr::new("-subject"), fasta.as_os_str()];
-    let (db, _db_dir) = subject_database("join");
+    let (_db_dir, db) = mejo_database("losat-bpprelim-db-join", &[]);
     let db = [OsStr::new("-db"), db.as_os_str()];
     let (query, _dir) = queries("join", 4);
     let old_fsc: &[(&str, &str)] = &[BATCH, ("OLD_FSC", "1")];
@@ -368,9 +304,9 @@ fn cases_with_blocks(query: &Path, cases: &[BlockCase<'_>]) {
 // `-db`, blocks of one batch and of several.
 #[test]
 fn culling_and_hit_list_sizes_with_blocks() {
-    let fasta = fixture("MejoMJNV.faa");
+    let fasta = fasta("MejoMJNV.faa");
     let fasta = [OsStr::new("-subject"), fasta.as_os_str()];
-    let (db, _db_dir) = subject_database("cull");
+    let (_db_dir, db) = mejo_database("losat-bpprelim-db-cull", &[]);
     let db = [OsStr::new("-db"), db.as_os_str()];
     let (query, _dir) = queries("cull", 4);
     let culling: &[&str] = &["-culling_limit", "1", "-outfmt", "10"];
@@ -400,9 +336,9 @@ fn culling_and_hit_list_sizes_with_blocks() {
 //   that searches, made by the call of all queries (`preliminary_search_error`), exit 3.
 #[test]
 fn split_and_unsearched_batches_with_blocks() {
-    let fasta = fixture("MejoMJNV.faa");
+    let fasta = fasta("MejoMJNV.faa");
     let fasta = [OsStr::new("-subject"), fasta.as_os_str()];
-    let (db, _db_dir) = subject_database("split");
+    let (_db_dir, db) = mejo_database("losat-bpprelim-db-split", &[]);
     let db = [OsStr::new("-db"), db.as_os_str()];
     let outfmt: &[&str] = &["-outfmt", "10"];
     let split: &[(&str, &str)] = &[("CHUNK_SIZE", "800")];
@@ -484,7 +420,7 @@ fn lcase_masking_with_blocks() {
         })
         .collect();
     let (query, _lc_dir) = queries_of("lcase-q", &lower_case(&joined, 40, 100));
-    let subjects = std::fs::read_to_string(fixture("MejoMJNV.faa")).unwrap();
+    let subjects = std::fs::read_to_string(fasta("MejoMJNV.faa")).unwrap();
     let subjects: String = subjects
         .split('>')
         .filter(|record| !record.is_empty())
@@ -529,7 +465,7 @@ fn lcase_masking_with_blocks() {
 // the negative list the others. One thread and four.
 #[test]
 fn seqidlist_with_blocks() {
-    let (db, db_dir) = subject_database_with("ids", &["-parse_seqids"]);
+    let (db_dir, db) = mejo_database("losat-bpprelim-db-ids", &["-parse_seqids"]);
     let db = [OsStr::new("-db"), db.as_os_str()];
     let ids = db_dir.join("ids.txt");
     std::fs::write(&ids, "BDT62772.1\nBDT62777.1\nBDT62780.1\nBDT62750.1\n").unwrap();
@@ -563,7 +499,7 @@ fn seqidlist_with_blocks() {
 // of `-task blastp`), outfmt 10. One thread and four, `-subject`.
 #[test]
 fn query_loc_reports_and_other_tables_with_blocks() {
-    let fasta = fixture("MejoMJNV.faa");
+    let fasta = fasta("MejoMJNV.faa");
     let fasta = [OsStr::new("-subject"), fasta.as_os_str()];
     let (query, _dir) = queries("tables", 4);
     cases_with_blocks(
@@ -609,7 +545,7 @@ fn query_loc_reports_and_other_tables_with_blocks() {
 // more of the definition lines than the block search takes.
 #[test]
 fn database_reports_with_blocks_of_the_preliminary_stage() {
-    let (db, _db_dir) = subject_database("rows");
+    let (_db_dir, db) = mejo_database("losat-bpprelim-db-rows", &[]);
     let subject = [OsStr::new("-db"), db.as_os_str()];
     let (query, _dir) = queries("db", 4);
     let cases: [(&[&str], u32, &str); 3] = [
@@ -642,7 +578,7 @@ fn database_reports_with_blocks_of_the_preliminary_stage() {
 // batches (`QueryInput::slice`). Outfmt 6, one thread and four.
 #[test]
 fn query_loc_takes_blocks_of_the_preliminary_stage() {
-    let subject = fixture("MejoMJNV.faa");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     let (query, _dir) = queries("loc", 4);
     for threads in [1, 4] {
@@ -665,7 +601,7 @@ fn query_loc_takes_blocks_of_the_preliminary_stage() {
 // preliminary stage runs in more than one block.
 #[test]
 fn word_size_4_blocks_close_on_their_words() {
-    let subject = fixture("MejoMJNV.faa");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     let (query, _dir) = queries("w4", 16);
     for threads in [1, 4] {
@@ -688,7 +624,7 @@ fn word_size_4_blocks_close_on_their_words() {
 // reference side only.
 #[test]
 fn an_unsearched_first_batch_and_one_block() {
-    let subject = fixture("MejoMJNV.faa");
+    let subject = fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), subject.as_os_str()];
     let real = std::fs::read_to_string(queries("unsrch-real", 4).0).unwrap();
     let mut text = String::new();
@@ -833,16 +769,20 @@ fn rows_whose_loads_throw_have_ncbis_bytes_with_and_without_blocks() {
 }
 
 /// The subject length alone of a hit whose load throws, where a query of one batch holds its id and
-/// the prefetch is off (`6 qseqid slen`): the search of all queries refuses the run, and a block per
-/// batch writes NCBI's bytes (blastp 2.17.0 with these arguments and variables, exit status 0).
+/// the prefetch is off (`6 qseqid slen`): psiblast's search of all queries refuses the run, and a
+/// block per batch writes NCBI's bytes (psiblast 2.17.0 with these arguments and variables, exit
+/// status 0). blastp, whose case this was, writes each hit as its own record (#2709) and looks no id
+/// up, so nothing throws: both searches write the length, and the record's id and title, as NCBI
+/// BLAST+ 2.17.0's blastp does where the sequence has an id that no query has (2027-01-01, the
+/// database made again with `pdb|9ZZ9|A`, its id put back in the output).
 #[test]
 fn the_length_of_a_hit_whose_load_throws_is_written_in_blocks() {
     let directory = "tests/db_search/pdbchain";
     let query = format!("{directory}/q_pdb1ab1_n0.faa");
     let database = format!("{directory}/pdbdual");
-    let run = |block: &str| {
+    let run = |program: &str, block: &str, outfmt: &str| {
         program_args(
-            "blastp",
+            program,
             Path::new(&query),
             &[OsStr::new("-db"), OsStr::new(&database)],
             1,
@@ -851,16 +791,35 @@ fn the_length_of_a_hit_whose_load_throws_is_written_in_blocks() {
                 ("PRE_FETCH_SEQS_LIMIT", "0"),
                 ("LOSAT_X_BPQBLOCK", block),
             ],
-            &["-parse_deflines", "-outfmt", "6 qseqid slen"],
+            &["-parse_deflines", "-outfmt", outfmt],
         )
     };
-    let blocks = run("1");
-    let ncbi = "pdb|1AB1|A\t220\n".repeat(4) + &"qn0\t220\n".repeat(4);
-    assert_eq!(
-        (blocks.code, blocks.stdout, blocks.stderr.as_str()),
-        (Some(0), ncbi.into_bytes(), "")
-    );
-    let one_table = run("0");
+    let lengths = "pdb|1AB1|A\t220\n".repeat(4) + &"qn0\t220\n".repeat(4);
+    let lengths = lengths.as_str();
+    let records = "pdb|1AB1|A\tgb|AB600003.1|\t220\tafter\n\
+                   pdb|1AB1|A\tgb|AB600001.1|\t220\tfirst\n\
+                   pdb|1AB1|A\tpdb|1AB1|A\t220\tdual\n\
+                   pdb|1AB1|A\tgb|AB600004.1|\t220\talt\n\
+                   qn0\tgb|AB600001.1|\t220\tfirst\n\
+                   qn0\tgb|AB600003.1|\t220\tafter\n\
+                   qn0\tpdb|1AB1|A\t220\tdual\n\
+                   qn0\tgb|AB600004.1|\t220\talt\n";
+    let length = "6 qseqid slen";
+    for (program, block, outfmt, ncbi) in [
+        ("psiblast", "1", length, lengths),
+        ("blastp", "1", length, lengths),
+        ("blastp", "0", length, lengths),
+        ("blastp", "1", "6 qseqid sseqid slen stitle", records),
+        ("blastp", "0", "6 qseqid sseqid slen stitle", records),
+    ] {
+        let run = run(program, block, outfmt);
+        assert_eq!(
+            (run.code, run.text().as_str(), run.stderr.as_str()),
+            (Some(0), ncbi, ""),
+            "{program} {outfmt} LOSAT_X_BPQBLOCK={block}"
+        );
+    }
+    let one_table = run("psiblast", "0", length);
     assert_eq!((one_table.code, one_table.stdout.len()), (Some(1), 0));
     assert!(
         one_table
@@ -874,10 +833,11 @@ fn the_length_of_a_hit_whose_load_throws_is_written_in_blocks() {
 // Two sequences that are no copies of one record follow each other in the hits of the second query
 // alone (`psort_hs`, rows `db.sortjoin.<program>.hs.*.reject`): LOSAT's refusal numbers the run's
 // query, in a block of its own as in the search of all queries, and in psiblast's rounds (#2201,
-// L2).
+// L2). BLASTP (#2709) writes each of them as the record that it is, and has no such refusal: its
+// rows are those of `db.sortjoin.blastp.*`.
 #[test]
 fn the_refusal_of_joined_hits_numbers_the_query_of_the_run() {
-    let ids = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
+    let ids = test_file("db_search/ids");
     let query = TempFile::new("losat-bpprelim-number", "two.faa");
     let second = std::fs::read_to_string(ids.join("psort_q.faa")).unwrap();
     std::fs::write(&query, format!(">none\n{}\n{second}", "GSTNQ".repeat(12))).unwrap();
@@ -888,7 +848,6 @@ fn the_refusal_of_joined_hits_numbers_the_query_of_the_run() {
     let rounds: &[&str] = &["-outfmt", "5", "-num_iterations", "2"];
     let cut: &[&str] = &["-outfmt", "6", "-max_target_seqs", "1"];
     for (program, extra) in [
-        ("blastp", &["-outfmt", "5"][..]),
         ("psiblast", &["-outfmt", "5"][..]),
         ("psiblast", rounds),
         ("psiblast", cut),
@@ -912,7 +871,7 @@ fn the_refusal_of_joined_hits_numbers_the_query_of_the_run() {
 /// at `batch_size`: a batch takes queries while it holds fewer letters, and the query that brings
 /// it to `batch_size` or more is its last (`db_search_fixtures.py` `query_batches`).
 fn batch_letters(query: &Path, batch_size: usize) -> Vec<usize> {
-    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(query)).unwrap();
+    let text = std::fs::read_to_string(crate_dir().join(query)).unwrap();
     let (mut batches, mut letters, mut open) = (Vec::new(), 0, false);
     for record in text.split('>').filter(|record| !record.is_empty()) {
         letters += record
@@ -963,12 +922,7 @@ fn frozen_rows_with_blocks(
     select: impl Fn(&str) -> bool,
     blocks: &[Option<&str>],
 ) -> (usize, usize) {
-    let manifest = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/db_search_manifest")
-            .join(file),
-    )
-    .unwrap();
+    let manifest = std::fs::read_to_string(test_file("db_search_manifest").join(file)).unwrap();
     let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
     let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
@@ -981,7 +935,7 @@ fn frozen_rows_with_blocks(
         column("outfmt"),
         column("rc"),
     );
-    let frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/db_search");
+    let frozen = fixture("db_search");
     let (mut rows, mut block_runs) = (0, 0);
     for line in lines {
         let cells: Vec<&str> = line.split('\t').collect();
@@ -992,9 +946,8 @@ fn frozen_rows_with_blocks(
         let expected_err = std::fs::read_to_string(frozen.join(format!("{row}.err")))
             .unwrap_or_default()
             .in_losat_words();
-        let expected_out = temp_support::expected_losat_bytes(
-            std::fs::read(frozen.join(format!("{row}.out"))).unwrap(),
-        );
+        let expected_out =
+            expected_losat_bytes(std::fs::read(frozen.join(format!("{row}.out"))).unwrap());
         // `NAME=VALUE` tokens are variables of the run, the others arguments.
         let (variables, arguments): (Vec<&str>, Vec<&str>) = cells[extra]
             .split_whitespace()
@@ -1019,7 +972,7 @@ fn frozen_rows_with_blocks(
         for threads in [1, 4] {
             for block in blocks {
                 let subject = [OsStr::new("-db"), OsStr::new(cells[db])];
-                let reach = reach_support::Reach::new("bpprelim-frozen");
+                let reach = Reach::new("bpprelim-frozen");
                 let mut vars = variables.clone();
                 if let Some(block) = *block {
                     vars.push(("LOSAT_X_BPQBLOCK", block));
@@ -1072,46 +1025,20 @@ fn program_args(
     vars: &[(&str, &str)],
     args: &[&str],
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text.starts_with("NCBI")
-            || text.starts_with("BLAST")
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = worker_log_if_unset(&mut command, "blastp_prelim_blocks_worker");
-    let home = TempPath::new(std::env::temp_dir().join(format!(
-        "losat-bpprelim-home-{}-{threads}",
-        std::process::id()
-    )));
-    std::fs::create_dir_all(&home).unwrap();
-    command.current_dir(env!("CARGO_MANIFEST_DIR"));
+    let home = scratch("losat-bpprelim-home");
+    let mut command = losat();
+    command.current_dir(crate_dir());
     empty_home(&mut command, &*home);
-    let output = command
+    let run = command
         .arg(program)
-        .arg("-query")
-        .arg(query)
+        .query(query)
         .args(subject)
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .env("LOSAT_TIMING", "1")
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr)
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("[TIMING]"))
-        .collect();
-    Run {
-        code: output.status.code(),
-        stdout: output.stdout,
-        stderr,
-        _log: log,
-    }
+        .vars(vars)
+        .run();
+    without_timing(run)
 }
 
 /// A database `name` in `dir` of the records `records` (their definition line's ids, their
@@ -1128,20 +1055,9 @@ fn parsed_database(dir: &Path, name: &str, records: &[(&[&str], String)]) -> Pat
             format!(">{}\n{letters}\n", lines.join("\x01"))
         })
         .collect();
-    let (fasta, path) = (dir.join(format!("{name}.faa")), dir.join(name));
-    std::fs::write(&fasta, text).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .args(["makeblastdb", "-dbtype", "prot", "-parse_seqids", "-in"])
-        .arg(&fasta)
-        .arg("-out")
-        .arg(&path)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let (input, path) = (dir.join(format!("{name}.faa")), dir.join(name));
+    std::fs::write(&input, text).unwrap();
+    makeblastdb(&input, "prot", &path, &["-parse_seqids"]);
     path
 }
 
@@ -1158,7 +1074,9 @@ fn random_letters(seed: u64, count: usize) -> String {
         .collect()
 }
 
-/// An input that a block's call refuses and the search of all queries writes (`RefusedByBlocks::new`).
+/// An input that a block's call refuses and the search of all queries writes in psiblast
+/// (`RefusedByBlocks::new`). blastp, whose input this was, writes each hit as its own record (#2709):
+/// it looks no id up, and its blocks refuse nothing here.
 struct RefusedByBlocks {
     dir: TempPath,
     /// Three queries, for blocks of one batch of one query (`BATCH_SIZE=1`, blocks of `1`).
@@ -1175,7 +1093,7 @@ impl RefusedByBlocks {
     /// call knows the loads of its own batches alone and refuses. The query before the refused ones
     /// makes a block of its own; its letters begin with `lead`.
     fn new(tag: &str, lead: &str) -> Self {
-        let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
+        let text = std::fs::read_to_string(fasta("MeenMJNV.faa")).unwrap();
         let found: String = text
             .split('>')
             .find(|record| record.starts_with("BDT62581.1 "))
@@ -1214,11 +1132,16 @@ impl RefusedByBlocks {
     }
 }
 
-/// A block that LOSAT refuses hands the run over to the search of all queries
+/// A psiblast block that LOSAT refuses hands the run over to the search of all queries
 /// (`blast_engine/x_hand_over.rs`), whose first bytes the blocks before have written: every report
 /// that names the queries of a subject (the pairwise reports, their HTML, with no descriptions or
-/// no alignments, the XML2 and JSON reports in one file and in files of their own, and the tables
-/// that merge a subject's hits), on standard output and in a file.
+/// no alignments, and the tables that merge a subject's hits), on standard output and in a file.
+/// Outfmt 13 to 16 have no such input: psiblast takes blocks for them only against a database without
+/// parsed Seq-ids (`x_handed_on_loads`), where no id is looked up, and here both searches refuse two
+/// hits that follow each other. blastp writes the same inputs in its blocks, in every report, with
+/// the bytes of the search of all queries: no refusal of a blastp block alone is known since #2709
+/// (2027-01-01; where both searches refuse, its blocks still hand the run over:
+/// `a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write`).
 #[test]
 fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
     let input = RefusedByBlocks::new("handover", "");
@@ -1227,72 +1150,91 @@ fn a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries() {
     std::fs::create_dir(&directory).unwrap();
     let out = directory.join("report");
     let to_file = ["-out", out.to_str().unwrap()];
-    let cases: [(&str, &[&str], bool); 17] = [
-        ("0", &[], false),
-        ("0", &["-html"], false),
-        ("0", &["-num_alignments", "0"], false),
-        ("0", &["-num_descriptions", "0"], false),
-        ("0", &to_file, false),
-        ("1", &[], false),
-        ("2", &["-html"], false),
-        ("3", &[], false),
-        ("4", &[], false),
-        ("6 std qcovs", &[], false),
-        ("7 std qcovs", &to_file, false),
-        ("13", &to_file, false),
-        ("14", &to_file, false),
-        ("15", &[], false),
-        ("16", &to_file, false),
+    // Whether a psiblast block refuses; `None`: both searches do.
+    let cases: [(&str, &[&str], Option<bool>); 17] = [
+        ("0", &[], Some(true)),
+        ("0", &["-html"], Some(true)),
+        ("0", &["-num_alignments", "0"], Some(true)),
+        ("0", &["-num_descriptions", "0"], Some(true)),
+        ("0", &to_file, Some(true)),
+        ("1", &[], Some(true)),
+        ("2", &["-html"], Some(true)),
+        ("3", &[], Some(true)),
+        ("4", &[], Some(true)),
+        ("6 std qcovs", &[], Some(true)),
+        ("7 std qcovs", &to_file, Some(true)),
+        ("13", &to_file, None),
+        ("14", &to_file, None),
+        ("15", &[], None),
+        ("16", &to_file, None),
         // These write no query for a subject: no block refuses.
-        ("6", &[], true),
-        ("11", &[], true),
+        ("6", &[], Some(false)),
+        ("11", &[], Some(false)),
     ];
-    for (outfmt, options, blocks_write) in cases {
+    for (outfmt, options, psiblast) in cases {
         let mut extra = vec!["-parse_deflines", "-outfmt", outfmt];
         extra.extend(options);
-        for (query, block, batch) in [
-            (&input.short, Some("1"), Some(("BATCH_SIZE", "1"))),
-            (&input.long, None, None),
-        ] {
-            let vars: Vec<(&str, &str)> = batch.into_iter().collect();
-            let (reach, run, files) = same_files_as_one_table(
-                Some(&directory),
-                query,
-                &database,
-                1,
-                &vars,
-                block,
-                &extra,
-            );
-            let case = format!("{extra:?}, blocks {block:?}: {}", run.stderr);
-            assert_eq!(run.code, Some(0), "{case}");
-            let sides = reach.sides("LOSAT_X_BPQBLOCK");
-            assert_eq!(sides, (true, !blocks_write), "{case}");
-            // The report, and with outfmt 13 and 14 a file for each query.
-            let count = match (options.contains(&"-out"), outfmt) {
-                (false, _) => 0,
-                (true, "13" | "14") => 4,
-                (true, _) => 1,
+        for (program, hands_over) in [("psiblast", psiblast), ("blastp", Some(false))] {
+            let Some(hands_over) = hands_over else {
+                continue;
             };
-            assert_eq!(files.len(), count, "{case}");
-            assert_eq!(run.stdout.is_empty(), count > 0, "{case}");
+            for (query, block, batch) in [
+                (&input.short, Some("1"), Some(("BATCH_SIZE", "1"))),
+                (&input.long, None, None),
+            ] {
+                let vars: Vec<(&str, &str)> = batch.into_iter().collect();
+                let (reach, run, files) = same_files_as_one_table(
+                    Some(&directory),
+                    (program, query),
+                    &database,
+                    1,
+                    &vars,
+                    block,
+                    &extra,
+                );
+                let case = format!("{program} {extra:?}, blocks {block:?}: {}", run.stderr);
+                assert_eq!(run.code, Some(0), "{case}");
+                let sides = reach.sides("LOSAT_X_BPQBLOCK");
+                assert_eq!(sides, (true, hands_over), "{case}");
+                // The report, and with outfmt 13 and 14 a file for each query.
+                let count = match (options.contains(&"-out"), outfmt) {
+                    (false, _) => 0,
+                    (true, "13" | "14") => 4,
+                    (true, _) => 1,
+                };
+                assert_eq!(files.len(), count, "{case}");
+                assert_eq!(run.stdout.is_empty(), count > 0, "{case}");
+            }
         }
     }
-    // Outfmt 5's scope is the run's: both searches refuse the input above, but a lookup that is
-    // cut at two sequences (input M3 of review 13 of #2201) refuses in a block alone.
+    // Outfmt 5's scope is the run's: both searches of psiblast refuse the input above, but a lookup
+    // that is cut at two sequences (input M3 of review 13 of #2201) refuses in a block alone.
     let database = "tests/db_search/ids/psort_h2 tests/db_search/ids/psort_hr";
-    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/psort_qb.faa");
+    let query = test_file("db_search/ids/psort_qb.faa");
     let vars = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "2")];
     let database = [OsStr::new("-db"), OsStr::new(database)];
-    let (reach, run) = same_as_one_table(&query, &database, 1, &vars, Some("1"), &["-outfmt", "5"]);
-    assert_eq!(run.code, Some(0), "outfmt 5: {}", run.stderr);
-    assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, true), "outfmt 5");
+    for (program, hands_over) in [("psiblast", true), ("blastp", false)] {
+        let (reach, run, _) = same_files_as_one_table(
+            None,
+            (program, &query),
+            &database,
+            1,
+            &vars,
+            Some("1"),
+            &["-outfmt", "5"],
+        );
+        let case = format!("{program} outfmt 5: {}", run.stderr);
+        assert_eq!(run.code, Some(0), "{case}");
+        let sides = reach.sides("LOSAT_X_BPQBLOCK");
+        assert_eq!(sides, (true, hands_over), "{case}");
+    }
 }
 
 /// What the blocks before the refused one wrote to standard error is not lost and not written
 /// twice, also where NCBI writes it once in a run (review 14 of #2201, P1 and P2): the warning of
 /// a title that is a UTF8String, and the line of an alias file's id list, whose first request of
-/// sequences the first block makes.
+/// sequences the first block makes. blastp's blocks, which refuse nothing here (#2709), write each
+/// once too.
 #[test]
 fn a_run_that_blocks_hand_over_writes_the_texts_of_its_first_block_once() {
     let lead = random_letters(7, 120);
@@ -1312,17 +1254,29 @@ fn a_run_that_blocks_hand_over_writes_the_texts_of_its_first_block_once() {
     std::fs::write(input.dir.join("al.pal"), alias).unwrap();
     let databases = format!("{} {}", input.dir.join("al").display(), input.databases);
     let database = [OsStr::new("-db"), OsStr::new(&databases)];
-    for outfmt in ["0", "1", "15"] {
+    for (program, outfmt, hands_over) in [
+        ("psiblast", "0", true),
+        ("psiblast", "1", true),
+        ("psiblast", "7 std qcovs", true),
+        ("blastp", "0", false),
+        ("blastp", "1", false),
+        ("blastp", "15", false),
+    ] {
         let extra = ["-parse_deflines", "-outfmt", outfmt];
         for (query, block, batch) in [
             (&input.short, Some("1"), Some(("BATCH_SIZE", "1"))),
             (&input.long, None, None),
         ] {
             let vars: Vec<(&str, &str)> = batch.into_iter().collect();
-            let (reach, run) = same_as_one_table(query, &database, 1, &vars, block, &extra);
-            let case = format!("outfmt {outfmt}, blocks {block:?}: {}", run.stderr);
+            let (reach, run, _) =
+                same_files_as_one_table(None, (program, query), &database, 1, &vars, block, &extra);
+            let case = format!(
+                "{program} outfmt {outfmt}, blocks {block:?}: {}",
+                run.stderr
+            );
             assert_eq!(run.code, Some(0), "{case}");
-            assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, true), "{case}");
+            let sides = reach.sides("LOSAT_X_BPQBLOCK");
+            assert_eq!(sides, (true, hands_over), "{case}");
             for text in ["UTF8String", "is not a valid seqid"] {
                 assert_eq!(run.stderr.matches(text).count(), 1, "{case}");
             }
@@ -1332,7 +1286,8 @@ fn a_run_that_blocks_hand_over_writes_the_texts_of_its_first_block_once() {
 
 /// The search strategy of a run that its blocks hand over: each batch's request is written once,
 /// in the order of the search of all queries, to a file, to standard output beside an `-out` file
-/// and among the reports on standard output.
+/// and among the reports on standard output. blastp's blocks, which refuse nothing here (#2709),
+/// write each once too.
 #[test]
 fn a_run_that_blocks_hand_over_writes_each_strategy_request_once() {
     let input = RefusedByBlocks::new("handoverstrategy", "");
@@ -1342,7 +1297,12 @@ fn a_run_that_blocks_hand_over_writes_each_strategy_request_once() {
     let (strategy, out) = (directory.join("strategy.asn"), directory.join("out.txt"));
     let (strategy, out) = (strategy.to_str().unwrap(), out.to_str().unwrap());
     let vars = [("BATCH_SIZE", "1")];
-    for outfmt in ["0", "15"] {
+    for (program, outfmt, hands_over) in [
+        ("psiblast", "0", true),
+        ("psiblast", "7 std qcovs", true),
+        ("blastp", "0", false),
+        ("blastp", "15", false),
+    ] {
         for (count, options) in [
             (1, vec!["-export_search_strategy", strategy]),
             (0, vec!["-export_search_strategy", "-"]),
@@ -1352,16 +1312,17 @@ fn a_run_that_blocks_hand_over_writes_each_strategy_request_once() {
             extra.extend(options);
             let (reach, run, files) = same_files_as_one_table(
                 Some(&directory),
-                &input.short,
+                (program, &input.short),
                 &database,
                 1,
                 &vars,
                 Some("1"),
                 &extra,
             );
-            let case = format!("{extra:?}: {}", run.stderr);
+            let case = format!("{program} {extra:?}: {}", run.stderr);
             assert_eq!(run.code, Some(0), "{case}");
-            assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, true), "{case}");
+            let sides = reach.sides("LOSAT_X_BPQBLOCK");
+            assert_eq!(sides, (true, hands_over), "{case}");
             assert_eq!(files.len(), count, "{case}");
             let written: usize = (files.iter().map(|(_, bytes)| bytes))
                 .chain([&run.stdout])
@@ -1376,28 +1337,30 @@ fn a_run_that_blocks_hand_over_writes_each_strategy_request_once() {
     }
 }
 
-/// A `blastp -db` run in batches of one query whose files end at `limit` bytes: its exit status,
+/// A `<program> -db` run in batches of one query whose files end at `limit` bytes: its exit status,
 /// standard error and standard output, and the files that it left in `directory`, which it has
 /// for itself.
 #[cfg(target_os = "linux")]
 fn run_at_size_limit(
     directory: &Path,
     limit: u32,
-    query: &Path,
+    (program, query): (&str, &Path),
     databases: &str,
     vars: &[(&str, &str)],
     extra: &[&str],
 ) -> (Option<i32>, String, Vec<u8>, Files) {
     std::fs::create_dir(directory).unwrap();
-    let output = Command::new("prlimit")
+    let mut command = Command::new("prlimit");
+    crate::support::clean(&mut command);
+    let output = command
         .arg(format!("--fsize={limit}"))
         .args(["sh", "-c", "trap '' XFSZ; exec \"$@\"", "sh"])
-        .args([env!("CARGO_BIN_EXE_losat"), "blastp", "-query"])
+        .args([env!("CARGO_BIN_EXE_losat"), program, "-query"])
         .arg(query)
         .args(["-db", databases, "-evalue", "0.001"])
         .args(["-num_threads", "1"])
         .args(extra)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .current_dir(crate_dir())
         .env("BATCH_SIZE", "1")
         .envs(vars.iter().copied())
         .output()
@@ -1421,7 +1384,9 @@ fn run_at_size_limit(
 /// A failed write that the search goes on after (a file at its size limit), then a block that
 /// LOSAT refuses: the run ends as the failed write that the search of all queries ends with
 /// (review 14 of #2201, L1), "BLAST failed to write output" and exit status 6. The strategy file's
-/// first request fails at its `Close` alone, whose posts are made again too.
+/// first request fails at its `Close` alone, whose posts are made again too. These are psiblast's
+/// runs; blastp's blocks refuse nothing here (#2709), and its runs end as the search of all queries
+/// too.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_block_that_refuses_after_a_failed_write_ends_the_run_as_that_write() {
@@ -1430,49 +1395,61 @@ fn a_block_that_refuses_after_a_failed_write_ends_the_run_as_that_write() {
     let (out, strategy) = (directory.join("report"), directory.join("strategy.asn"));
     let (out, strategy) = (out.to_str().unwrap(), strategy.to_str().unwrap());
     let m1 = (input.short.clone(), input.databases.as_str(), None);
-    // Outfmt 5's scope is the run's, and with input M1 it has the refused lookup in both searches:
-    // the search of all queries refuses that run too (exit status 1). Input M3, whose lookups
-    // `PRE_FETCH_SEQS_LIMIT` cuts at two sequences, is refused by a block alone.
+    // Outfmt 5's scope is the run's, and with input M1 it has the refused lookup in both searches of
+    // psiblast: the search of all queries refuses that run too (exit status 1). Input M3, whose
+    // lookups `PRE_FETCH_SEQS_LIMIT` cuts at two sequences, is refused by a psiblast block alone.
     let m3 = (
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/psort_qb.faa"),
+        test_file("db_search/ids/psort_qb.faa"),
         "tests/db_search/ids/psort_h2 tests/db_search/ids/psort_hr",
         Some(("PRE_FETCH_SEQS_LIMIT", "2")),
     );
     // 1,000 bytes: the limit is in the first query's report or request.
     let (limit, no_limit) = (1000, 1_000_000);
-    for (outfmt, options, input, limit, code) in [
-        ("15", ["-out", out], &m1, limit, 6),
-        ("16", ["-out", out], &m1, limit, 6),
-        ("5", ["-out", out], &m3, limit, 6),
+    let (to_file, export) = (["-out", out], ["-export_search_strategy", strategy]);
+    for (program, outfmt, options, input, limit, code) in [
+        ("psiblast", "5", to_file, &m3, limit, 6),
         // The case before is one of a hand-over: without the limit both write the run.
-        ("5", ["-out", out], &m3, no_limit, 0),
+        ("psiblast", "5", to_file, &m3, no_limit, 0),
         // Both searches refuse this run, before a write.
-        ("5", ["-out", out], &m1, limit, 1),
-        ("13", ["-out", out], &m1, limit, 6),
-        ("1", ["-export_search_strategy", strategy], &m1, limit, 6),
+        ("psiblast", "5", to_file, &m1, limit, 1),
+        ("psiblast", "0", export, &m1, limit, 6),
+        ("psiblast", "1", export, &m1, limit, 6),
+        ("psiblast", "1", export, &m1, no_limit, 0),
+        ("blastp", "15", to_file, &m1, limit, 6),
+        ("blastp", "16", to_file, &m1, limit, 6),
+        ("blastp", "5", to_file, &m3, limit, 6),
+        ("blastp", "5", to_file, &m3, no_limit, 0),
+        ("blastp", "5", to_file, &m1, limit, 6),
+        ("blastp", "13", to_file, &m1, limit, 6),
+        ("blastp", "1", export, &m1, limit, 6),
     ] {
         let (query, databases, prefetch) = input;
-        let reach = reach_support::Reach::new("bpprelim-full");
+        let reach = Reach::new("bpprelim-full");
         let run = |vars: &[(&str, &str)]| {
             let vars: Vec<_> = prefetch.iter().chain(vars).copied().collect();
             let mut extra = vec!["-parse_deflines", "-outfmt", outfmt];
             extra.extend(options);
-            run_at_size_limit(&directory, limit, query, databases, &vars, &extra)
+            run_at_size_limit(
+                &directory,
+                limit,
+                (program, query),
+                databases,
+                &vars,
+                &extra,
+            )
         };
         let reference = run(&[SWITCH_OFF]);
         let blocks = run(&[("LOSAT_X_BPQBLOCK", "1"), reach.var()]);
-        assert_eq!(reference.0, Some(code), "outfmt {outfmt}: {}", reference.1);
+        let case = format!("{program} outfmt {outfmt} limit {limit}");
+        assert_eq!(reference.0, Some(code), "{case}: {}", reference.1);
         let failed_write = reference.1.ends_with("BLAST failed to write output\n");
-        assert_eq!(failed_write, code == 6, "outfmt {outfmt}: {}", reference.1);
+        assert_eq!(failed_write, code == 6, "{case}: {}", reference.1);
         if code == 0 {
-            assert_eq!(reach.sides("LOSAT_X_BPQBLOCK"), (true, true));
+            let sides = reach.sides("LOSAT_X_BPQBLOCK");
+            assert_eq!(sides, (true, program == "psiblast"), "{case}");
         }
-        assert_eq!(
-            (blocks.0, &blocks.1),
-            (reference.0, &reference.1),
-            "outfmt {outfmt}"
-        );
-        assert!(blocks.3 == reference.3, "outfmt {outfmt}: the files differ");
+        assert_eq!((blocks.0, &blocks.1), (reference.0, &reference.1), "{case}");
+        assert!(blocks.3 == reference.3, "{case}: the files differ");
     }
 }
 
@@ -1487,16 +1464,9 @@ fn a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write() {
     let (first, second) = (random_letters(1, 200), random_letters(2, 200));
     let queries = format!(">q0\n{first}\n>q1\n{second}\n");
     let (query, dir) = queries_of("bothrefuse", &queries);
-    let (fasta, database) = (dir.join("punct.faa"), dir.join("punct"));
-    std::fs::write(&fasta, format!(">s0\n{first}\n>, ,\n{second}\n")).unwrap();
-    let made = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .args(["makeblastdb", "-dbtype", "prot", "-in"])
-        .arg(&fasta)
-        .arg("-out")
-        .arg(&database)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(made.status.success());
+    let (input, database) = (dir.join("punct.faa"), dir.join("punct"));
+    std::fs::write(&input, format!(">s0\n{first}\n>, ,\n{second}\n")).unwrap();
+    makeblastdb(&input, "prot", &database, &[]);
     let directory = dir.join("out");
     let strategy = directory.join("strategy.asn");
     let extra = ["-export_search_strategy", strategy.to_str().unwrap()];
@@ -1504,7 +1474,14 @@ fn a_run_that_both_searches_refuse_keeps_the_posts_of_its_failed_write() {
         let extra = [&["-outfmt", outfmt][..], &extra].concat();
         let run = |vars| {
             let database = database.to_str().unwrap();
-            run_at_size_limit(&directory, 100, &query, database, &[vars], &extra)
+            run_at_size_limit(
+                &directory,
+                100,
+                ("blastp", &query),
+                database,
+                &[vars],
+                &extra,
+            )
         };
         let (reference, blocks) = (run(SWITCH_OFF), run(("LOSAT_X_BPQBLOCK", "1")));
         assert_eq!((reference.0, blocks.0), (Some(1), Some(1)), "{}", blocks.1);

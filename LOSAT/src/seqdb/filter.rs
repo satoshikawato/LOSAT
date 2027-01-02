@@ -766,7 +766,7 @@ impl LmdbEntry {
         tax_ids: &BTreeSet<i32>,
     ) -> Result<tax_files::TaxOids, SeqDbError> {
         let ntf_path = self.lookup_file("tf");
-        if !ntf_path.is_file() {
+        if !super::alias::exists(&ntf_path) {
             return Err(missing_file(&ntf_path));
         }
         let ntf_file = DbFile::open_existing(&ntf_path).map_err(lmdb_file_error)?;
@@ -946,18 +946,6 @@ impl LmdbEntry {
         acc: &[u8],
     ) -> Result<Vec<u32>, SeqDbError> {
         tax_files::acc_oids_of(env, db, acc).map_err(|error| self.lookup_error(error))
-    }
-
-    /// Whether a key of the `acc2oid` database `db` of the LMDB file opened as `env` starts with
-    /// `prefix` in any case of its letters (`tax_files::acc_key_starts_in_any_case`).
-    pub(super) fn has_key_in_any_case_starting_with(
-        &self,
-        env: &Env<DbFile>,
-        db: &Db,
-        prefix: &[u8],
-    ) -> Result<bool, SeqDbError> {
-        tax_files::acc_key_starts_in_any_case(env, db, prefix)
-            .map_err(|error| self.lookup_error(error))
     }
 
     /// The OIDs of the other keys that differ from `acc` only in the case of letters at or after
@@ -1372,7 +1360,7 @@ pub(super) fn tax_ids_not_found(entries: &[LmdbEntry]) -> Vec<u8> {
 /// `tax_files::get_db_tax_ids`), with the errors of `LmdbEntry::tax_oids`.
 pub(super) fn lmdb_db_tax_ids(lmdb: &Path) -> Result<Vec<i32>, SeqDbError> {
     let ntf_path = lmdb_lookup_file(lmdb, "tf");
-    if !ntf_path.is_file() {
+    if !super::alias::exists(&ntf_path) {
         return Err(missing_file(&ntf_path));
     }
     let ntf_file = DbFile::open_existing(&ntf_path).map_err(lmdb_file_error)?;

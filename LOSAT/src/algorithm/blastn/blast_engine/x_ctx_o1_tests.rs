@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 fn contexts_of(lengths: &[usize]) -> (Vec<QueryContext>, usize) {
     // the layout of run.rs: a context after the one before and its sentinel, none for no letters
@@ -67,38 +68,7 @@ fn check(lengths: &[usize], force_blocks: bool) -> &'static str {
     assert_eq!(form.needs_runs(), unanswered > 0);
     assert_eq!(form.get(total), None);
     assert_eq!(form.get(total + 1000), None);
-    // EXPERIMENT (LOSAT_X_DCEMITHOIST): the form as a value answers as `get` at every offset
-    // (and past the end), in the variant of its form
-    let view = form.x_view();
-    let view_get = |n: usize| match &view {
-        XView::Div(v) => v.get(n),
-        XView::Blocks(v) => v.get(n),
-        XView::BlocksRanks(v) => v.get(n),
-    };
-    match (&view, name) {
-        (XView::Div(_), "div") | (XView::Blocks(_) | XView::BlocksRanks(_), "blocks") => {}
-        _ => panic!("view of a {name} form"),
-    }
-    let empty_contexts = contexts.iter().any(|c| c.len == 0);
-    if name == "blocks" {
-        assert_eq!(matches!(view, XView::BlocksRanks(_)), empty_contexts);
-    }
-    for n in (0..total + 3).chain([total + 1000, 1 << 31, usize::MAX >> 1]) {
-        assert_eq!(
-            view_get(n),
-            form.get(n),
-            "view at offset {n} of {lengths:?}"
-        );
-    }
-    assert_eq!(XNone.get(0), None);
     name
-}
-
-fn lcg(state: &mut u64) -> u64 {
-    *state = state
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    *state >> 33
 }
 
 #[test]
@@ -114,9 +84,9 @@ fn equal_lengths_divide_and_blocks_agree_with_the_table() {
 
 #[test]
 fn mixed_lengths_and_empty_contexts_agree_with_the_table() {
-    let mut state = 0x5eed_u64;
+    let mut random = Random::lcg(0x5eed);
     for round in 0..400 {
-        let queries = 1 + (lcg(&mut state) % 40) as usize;
+        let queries = 1 + random.below(40_usize);
         let (lo, span) = match round % 4 {
             0 => (18usize, 13usize),
             1 => (1, 4),
@@ -125,10 +95,10 @@ fn mixed_lengths_and_empty_contexts_agree_with_the_table() {
         };
         let mut lengths = Vec::new();
         for _ in 0..queries {
-            let len = if lcg(&mut state).is_multiple_of(10) {
+            let len = if random.below(10) == 0 {
                 0
             } else {
-                lo + (lcg(&mut state) as usize % span)
+                lo + random.below(span)
             };
             lengths.push(len);
             lengths.push(len);
@@ -160,14 +130,10 @@ fn tight_shortest_lengths_agree_with_the_table() {
 
 #[test]
 fn a_short_context_among_long_ones_takes_the_long_ones_block_size() {
-    let mut state = 0x0b10c_u64;
+    let mut random = Random::lcg(0x0b10c);
     let mut lengths = Vec::new();
     for i in 0..200 {
-        let len = if i == 77 {
-            5
-        } else {
-            300 + (lcg(&mut state) as usize % 400)
-        };
+        let len = if i == 77 { 5 } else { 300 + random.below(400) };
         lengths.push(len);
         lengths.push(len);
     }

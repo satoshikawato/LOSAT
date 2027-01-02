@@ -265,6 +265,16 @@ fn counts_of_zero_and_concatenated_lengths_are_refused() {
     };
     assert!(one_hit(1 << 30));
     assert!(!one_hit((1 << 30) + 1));
+    // A negative `Lc` does not let a window above 2^30 through.
+    let wide = |window: i32| {
+        unit(560, (560, 3), 3, -100)
+            .check_engine_length(window, "RPSBLAST")
+            .map_err(|error| error.to_string())
+    };
+    assert!(wide(1 << 30).is_ok());
+    assert!(wide((1 << 30) + 1)
+        .unwrap_err()
+        .contains("a -window_size of 1073741825 (above 2^30"));
 }
 
 /// A hit list of one query whose groups are one Seq-align each: subject `oid`, E-value
@@ -277,32 +287,22 @@ fn one_hsp_lists(hits: &[(u32, f64, f64)]) -> crate::algorithm::blastp::hsp::Bla
             oid,
             query_index: 0,
             hsps: vec![BlastpHsp {
-                num: 1,
                 identity: 90.0,
                 length: 10,
                 mismatch: 1,
-                gapopen: 0,
                 q_start: 1,
                 q_end: 10,
                 s_start: 1,
                 s_end: 10,
-                gapped_q_start: 0,
-                gapped_s_start: 0,
                 e_value,
                 bit_score,
                 num_ident: 9,
-                query_context: 0,
-                query_frame: 0,
-                subject_frame: 0,
                 query_length: 12,
-                q_idx: 0,
                 s_idx: oid,
                 raw_score: 50,
-                gap_info: None,
                 num_positives: 9,
                 comp_adjustment_method: 2,
-                seqalign_ends_from_ops: false,
-                engine_uncounted: false,
+                ..BlastpHsp::blank()
             }],
             best_evalue: e_value,
         })

@@ -1,5 +1,5 @@
-//! The words of a request of LOSAT Web's ABI v1 (frozen, plan TD-1), as its BLASTX and TBLASTN
-//! read them: with the reader that LOSAT's command line had before it read its arguments with
+//! The words of a request of LOSAT Web's ABI v1 (frozen, plan TD-1), as its TBLASTN reads
+//! them: with the reader that LOSAT's command line had before it read its arguments with
 //! NCBI's argument reader (`cli::reader`). v1 keeps its own copy of that reader, of its command
 //! (a builder of clap's command that the command line's derive made, `frozen_command`) and of its
 //! texts (line RG DECISIONS K4i-2 D5, K4i-3-1 Q4), so that its frozen messages stay
@@ -16,31 +16,23 @@ use crate::utils::genetic_code::GeneticCode;
 use clap::builder::{PossibleValuesParser, ValueParser};
 use clap::error::ErrorKind;
 
-/// The command of v1's `program` (BLASTX or TBLASTN): the command line's when v1 was frozen
+/// The command of v1's TBLASTN: the command line's when v1 was frozen
 /// (`frozen_command`), with the value parsers and the exclusions of the arguments that v1's reader
 /// had (`v1_parsers`, `V1_EXCLUSIONS`): the command line's arguments are NCBI's reader's since line
 /// RG item K4i-2b.
-pub(crate) fn command(program: &str) -> clap::Command {
-    v1_command(frozen_command(program), program)
-}
-
-/// `command` of v1's program `program` on the program's command `command`.
-fn v1_command(command: clap::Command, program: &str) -> clap::Command {
-    command.mut_subcommand(program, |mut scope| {
-        for (name, parser) in v1_parsers(program) {
+pub(crate) fn command() -> clap::Command {
+    frozen_command().mut_subcommand("tblastn", |mut scope| {
+        for (name, parser) in v1_parsers() {
             scope = scope.mut_arg(name, |arg| arg.value_parser(parser));
         }
         for (name, excluded) in V1_EXCLUSIONS {
-            if scope.get_arguments().any(|arg| arg.get_id() == *name) {
-                scope = scope.mut_arg(*name, |arg| arg.conflicts_with_all(*excluded));
-            }
+            scope = scope.mut_arg(*name, |arg| arg.conflicts_with_all(*excluded));
         }
-        if program == "tblastn" {
-            scope = scope.mut_arg("in_pssm", |arg| {
+        scope
+            .mut_arg("in_pssm", |arg| {
                 arg.conflicts_with_all(["query", "query_loc"])
-            });
-        }
-        scope.mut_arg("mt_mode", |arg| arg.requires("num_threads"))
+            })
+            .mut_arg("mt_mode", |arg| arg.requires("num_threads"))
     })
 }
 
@@ -80,70 +72,8 @@ type Frozen = (
     Option<&'static str>,
 );
 
-/// BLASTX's arguments in v1's command, in the order of clap's derive of `BlastxArgs` when v1 was
+/// TBLASTN's arguments in v1's command, in the order of clap's derive of `TblastnArgs` when v1 was
 /// frozen (line RG item K4i-3c; the derive and its help texts left the command line there).
-#[rustfmt::skip]
-const BLASTX: &[Frozen] = &[
-    ("query", "query", "PATH", Path, Some("-")),
-    ("subject", "subject", "PATH", Path, None),
-    ("subject_loc", "subject_loc", "RANGE", Text, None),
-    ("db", "db", "NAME", Text, None),
-    ("seqidlist", "seqidlist", "filename", Text, None),
-    ("negative_seqidlist", "negative_seqidlist", "filename", Text, None),
-    ("taxids", "taxids", "taxids", Text, None),
-    ("taxidlist", "taxidlist", "filename", Text, None),
-    ("negative_taxids", "negative_taxids", "taxids", Text, None),
-    ("negative_taxidlist", "negative_taxidlist", "filename", Text, None),
-    ("no_taxid_expansion", "no_taxid_expansion", "NO_TAXID_EXPANSION", Flag, None),
-    ("db_soft_mask", "db_soft_mask", "filtering_algorithm", Text, None),
-    ("db_hard_mask", "db_hard_mask", "filtering_algorithm", Text, None),
-    ("dbsize", "dbsize", "LETTERS", Int8, None),
-    ("show_gis", "show_gis", "SHOW_GIS", Flag, Some("false")),
-    ("html", "html", "HTML", Flag, Some("false")),
-    ("parse_deflines", "parse_deflines", "PARSE_DEFLINES", Flag, Some("false")),
-    ("searchsp", "searchsp", "INT_VALUE", Int8, None),
-    ("out", "out", "PATH", Path, None),
-    ("export_search_strategy", "export_search_strategy", "filename", Path, None),
-    ("task", "task", "TASK", Text, Some("blastx")),
-    ("evalue", "evalue", "EVALUE", Double, Some("10")),
-    ("word_size", "word_size", "WORD_SIZE", Integer, None),
-    ("max_hsps", "max_hsps", "MAX_HSPS", Integer, None),
-    ("qcov_hsp_perc", "qcov_hsp_perc", "QCOV_HSP_PERC", Double, None),
-    ("sum_stats", "sum_stats", "SUM_STATS", Boolean, None),
-    ("gap_open", "gapopen", "GAP_OPEN", Integer, None),
-    ("gap_extend", "gapextend", "GAP_EXTEND", Integer, None),
-    ("max_intron_length", "max_intron_length", "MAX_INTRON_LENGTH", Integer, Some("0")),
-    ("seg", "seg", "SEG", Text, Some("12 2.2 2.5")),
-    ("soft_masking", "soft_masking", "SOFT_MASKING", Boolean, Some("false")),
-    ("matrix", "matrix", "MATRIX", Text, None),
-    ("threshold", "threshold", "THRESHOLD", Double, None),
-    ("window_size", "window_size", "WINDOW_SIZE", Integer, None),
-    ("xdrop_ungap", "xdrop_ungap", "float_value", Double, None),
-    ("xdrop_gap", "xdrop_gap", "float_value", Double, None),
-    ("xdrop_gap_final", "xdrop_gap_final", "float_value", Double, None),
-    ("culling_limit", "culling_limit", "CULLING_LIMIT", Integer, None),
-    ("best_hit_overhang", "best_hit_overhang", "float_value", Double, None),
-    ("best_hit_score_edge", "best_hit_score_edge", "float_value", Double, None),
-    ("subject_besthit", "subject_besthit", "SUBJECT_BESTHIT", Flag, None),
-    ("ungapped", "ungapped", "UNGAPPED", Flag, None),
-    ("lcase_masking", "lcase_masking", "LCASE_MASKING", Flag, None),
-    ("use_sw_tback", "use_sw_tback", "USE_SW_TBACK", Flag, None),
-    ("strand", "strand", "STRAND", Text, Some("both")),
-    ("query_loc", "query_loc", "RANGE", Text, None),
-    ("query_gencode", "query_gencode", "QUERY_GENCODE", Small, Some("1")),
-    ("outfmt", "outfmt", "OUTFMT", Text, Some("0")),
-    ("max_target_seqs", "max_target_seqs", "MAX_TARGET_SEQS", Integer, None),
-    ("num_descriptions", "num_descriptions", "int_value", Count, None),
-    ("num_alignments", "num_alignments", "int_value", Count, None),
-    ("line_length", "line_length", "line_length", Count, None),
-    ("sort_hits", "sorthits", "sort_hits", Small, None),
-    ("sort_hsps", "sorthsps", "sort_hsps", Small, None),
-    ("num_threads", "num_threads", "NUM_THREADS", Integer, Some("1")),
-    ("mt_mode", "mt_mode", "int_value", Small, None),
-    ("comp_based_stats", "comp_based_stats", "COMP_BASED_STATS", Text, Some("2")),
-];
-
-/// TBLASTN's arguments in v1's command, as `BLASTX`.
 #[rustfmt::skip]
 const TBLASTN: &[Frozen] = &[
     ("query", "query", "PATH", Path, Some("-")),
@@ -230,19 +160,13 @@ fn frozen_arg(&(id, long, value_name, reads, default): &Frozen) -> clap::Arg {
     }
 }
 
-/// v1's command of `program` (BLASTX or TBLASTN) as LOSAT's command line had it when v1 was frozen
-/// (`Cli` of that program: `losat`, its version, and the program's arguments).
-fn frozen_command(program: &str) -> clap::Command {
-    let (name, args) = match program {
-        "blastx" => ("blastx", BLASTX),
-        "tblastn" => ("tblastn", TBLASTN),
-        _ => unreachable!("v1 reads BLASTX and TBLASTN"),
-    };
-    let scope = clap::Command::new(name).args(args.iter().map(frozen_arg));
+/// v1's command of TBLASTN as LOSAT's command line had it when v1 was frozen (`Cli` of that program:
+/// `losat`, its version, and the program's arguments).
+fn frozen_command() -> clap::Command {
     clap::Command::new("losat")
         .version(env!("CARGO_PKG_VERSION"))
         .subcommand_required(true)
-        .subcommand(scope)
+        .subcommand(clap::Command::new("tblastn").args(TBLASTN.iter().map(frozen_arg)))
 }
 
 /// The long names of the programs' arguments of LOSAT's command line when v1 was frozen, in the
@@ -323,7 +247,7 @@ const LONGS: &[&str] = &[
     "q",
 ];
 
-/// The exclusions of v1's BLASTX and TBLASTN (the clap attributes of their arguments when v1 was
+/// The exclusions of v1's TBLASTN (the clap attributes of their arguments when v1 was
 /// frozen): an argument and the arguments it excludes.
 const V1_EXCLUSIONS: &[(&str, &[&str])] = &[
     (
@@ -377,10 +301,10 @@ const V1_EXCLUSIONS: &[(&str, &[&str])] = &[
     ("db_hard_mask", &["subject", "subject_loc"]),
 ];
 
-/// The value parsers of v1's `program` (BLASTX or TBLASTN) where they are not the command line's
+/// The value parsers of v1's TBLASTN where they are not the command line's
 /// conversion: NCBI's constraints, checked with v1's own messages.
-fn v1_parsers(program: &str) -> Vec<(&'static str, ValueParser)> {
-    let mut parsers = vec![
+fn v1_parsers() -> Vec<(&'static str, ValueParser)> {
+    vec![
         ("searchsp", ValueParser::new(nonnegative_ncbi_int8)),
         ("out", ValueParser::new(output_path())),
         ("export_search_strategy", ValueParser::new(output_path())),
@@ -401,38 +325,18 @@ fn v1_parsers(program: &str) -> Vec<(&'static str, ValueParser)> {
         ("line_length", ValueParser::new(formatting_line_length)),
         ("sort_hits", ValueParser::new(formatting_sort_option)),
         ("sort_hsps", ValueParser::new(formatting_sort_option)),
-    ];
-    if program == "blastx" {
-        parsers.extend([
-            (
-                "task",
-                ValueParser::new(PossibleValuesParser::new(["blastx", "blastx-fast"])),
-            ),
-            ("max_hsps", ValueParser::new(ncbi_positive_integer)),
-            (
-                "strand",
-                ValueParser::new(PossibleValuesParser::new(["both", "plus", "minus"])),
-            ),
-            ("query_gencode", ValueParser::new(genetic_code)),
-            ("max_target_seqs", ValueParser::new(ncbi_positive_integer)),
-            ("num_threads", ValueParser::new(ncbi_positive_integer)),
-        ]);
-    } else {
-        parsers.extend([
-            (
-                "task",
-                ValueParser::new(PossibleValuesParser::new(["tblastn", "tblastn-fast"])),
-            ),
-            ("db_gencode", ValueParser::new(tblastn_genetic_code)),
-            ("max_target_seqs", ValueParser::new(blastn_count)),
-            ("max_hsps", ValueParser::new(blastn_count)),
-            ("num_threads", ValueParser::new(blastn_count)),
-        ]);
-    }
-    parsers
+        (
+            "task",
+            ValueParser::new(PossibleValuesParser::new(["tblastn", "tblastn-fast"])),
+        ),
+        ("db_gencode", ValueParser::new(tblastn_genetic_code)),
+        ("max_target_seqs", ValueParser::new(blastn_count)),
+        ("max_hsps", ValueParser::new(blastn_count)),
+        ("num_threads", ValueParser::new(blastn_count)),
+    ]
 }
 
-/// The arguments of the request `argv` (`losat <program> <words>`, BLASTX or TBLASTN) read with
+/// The arguments of the request `argv` (`losat tblastn <words>`) read with
 /// `command` (the program's command, `cli::command_of`, with v1's own value parsers), or the
 /// message of their error as v1 gives it (`render`). ABI v1 runs no NCBI application start: the
 /// versions and the toolkit's words that the start reads (`-logfile`, `-conffile`, `-dryrun`) are
@@ -483,9 +387,8 @@ fn checked_words(
     let mut input = words.into_iter();
     while let Some(token) = input.next() {
         let text = token.to_str().unwrap_or("").to_string();
-        // A last `--` changes nothing in TBLASTN, as NCBI's reader; BLASTX's reader of v1 did not
-        // take it.
-        if text == "--" && input.len() == 0 && program == "tblastn" {
+        // A last `--` changes nothing, as NCBI's reader.
+        if text == "--" && input.len() == 0 {
             continue;
         }
         let key = text.strip_prefix('-').filter(|key| !key.starts_with('-'));
@@ -743,12 +646,7 @@ fn report_count(value: &str) -> Result<usize, String> {
 /// A BLASTN count of 1 or more (`-num_threads`, `-max_target_seqs`, `-max_hsps`), as
 /// NCBI's arguments (c++/src/algo/blast/blastinput/blast_args.cpp:203-207,2731-2732,3162-3163).
 fn blastn_count(value: &str) -> Result<usize, String> {
-    ncbi_positive_integer(value).map(|n| n as usize)
-}
-
-/// `blastn_count` as an `int`, the type of BLASTX's fields.
-fn ncbi_positive_integer(value: &str) -> Result<i32, String> {
-    ncbi_integer_at_least(value, 1)
+    ncbi_integer_at_least(value, 1).map(|n| n as usize)
 }
 
 /// A percentage, in 0..=100 (NaN is outside): `-perc_identity`, and
@@ -779,15 +677,6 @@ fn best_hit_value(value: &str) -> Result<f64, String> {
     let n = ncbi_double(value)?;
     if !(n > 0.0 && n < 0.5) {
         return Err("expected a number above 0 and below 0.5".into());
-    }
-    Ok(n)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:995-1006
-fn genetic_code(value: &str) -> Result<u8, String> {
-    let n = genetic_code_number(value).ok_or("invalid genetic code")?;
-    if !crate::ncbi_app::args::is_genetic_code(i32::from(n)) {
-        return Err("unsupported genetic code".into());
     }
     Ok(n)
 }

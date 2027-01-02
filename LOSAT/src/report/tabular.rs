@@ -359,22 +359,6 @@ pub fn reads_subject(spec: Option<&TabularSpec>, program: crate::blastinput::app
     spec.is_none_or(|spec| spec.reads_subject(program))
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
-/// Whether a tabular report of `spec` (`None`: the default fields) prints identities (`nident`,
-/// `pident`, `mismatch`) without its rows (none of the fields of `TabularNeeds::rows`), which
-/// NCBI counts on the letters of the subject's Bioseq and TBLASTN's tables then on the search's
-/// (`common::database::HolderTables::search_identities`, which `ShownHolders::shown` reads for a
-/// holder of other letters); with the rows they count the rows' letters.
-pub fn prints_identities(spec: Option<&TabularSpec>) -> bool {
-    spec.is_none_or(|spec| {
-        spec.has_any(&[
-            TabularField::NumIdentical,
-            TabularField::PercentIdentical,
-            TabularField::Mismatches,
-        ]) && !spec.needs().rows
-    })
-}
-
 /// [`TabularSpec::writes_rows`] of a tabular report of `spec`, `None` for the default fields:
 /// the one rule by which the programs make (and refuse) the tabular subject ids of a report.
 pub fn writes_rows(spec: Option<&TabularSpec>) -> bool {
@@ -389,8 +373,10 @@ pub enum SubjectFetch {
     Never,
     /// Every row.
     Every,
-    /// The rows whose HSP has identities (the engine's, the Seq-align's `num_ident`): `nident`
-    /// is the only field that enters the alignment block.
+    /// The rows whose HSP has identities by the engine's count (the Seq-align's `num_ident`):
+    /// `nident` is the only field that enters NCBI's alignment block. This tells only where NCBI
+    /// loads the subject (its messages and the ends of the run at a load that throws); the row
+    /// prints its count either way ([`TabularSpec::shows_counts`]).
     WithIdentities,
 }
 
@@ -471,9 +457,9 @@ impl PrintedIds {
 impl TabularNeeds {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:812-824
     /// Whether the rows of `program`'s table count following subjects whose Seq-align ids match
-    /// as one subject (`ParsedShown::joined`): with `qcovs`, and with `qcovus` in BLASTN's, the
-    /// one program for which NCBI makes that coverage. The other programs' rows show `N/A` for
-    /// it, whatever the subjects beside theirs are.
+    /// as one subject (`common::database::JoinedHits`): with `qcovs`, and with `qcovus` in
+    /// BLASTN's, the one program for which NCBI makes that coverage. The other programs' rows show
+    /// `N/A` for it, whatever the subjects beside theirs are.
     pub fn joins_subjects(&self, program: crate::blastinput::app::Program) -> bool {
         self.qcovs || (self.qcovus && program == crate::blastinput::app::Program::Blastn)
     }
@@ -730,9 +716,10 @@ impl TabularSpec {
 
     /// Whether NCBI's formatter opens its alignment block for a row whose Seq-align counts
     /// `num_ident` identities (the engine's count): one of its fields, or `nident` with
-    /// identities. Only the block counts the identities on the aligned sequences and sets the
-    /// frames (`SetCounts`); outside it `nident`, `frames` and `sframe` keep the 0 of
-    /// `x_ResetFields`.
+    /// identities. The block reads the sequences, so this tells which rows meet a load or a read
+    /// that throws. LOSAT's row shows its counts whatever the engine's count is
+    /// ([`TabularSpec::shows_counts`]), but those of another record's letters
+    /// ([`TabularSpec::keeps_engine_count`]).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
     /// Inline, and the count by reference so that it is read only where the condition reaches it:
@@ -758,6 +745,38 @@ impl TabularSpec {
             Btop,
             SubjectStrand,
         ]) || (self.has(NumIdentical) && *num_ident > 0)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,1002-1007,1084-1085
+    /// Whether the rows show their alignment's counts and frames (`SetCounts`): one of the
+    /// fields of the alignment block, `nident` among them; without one `frames` and `sframe` keep
+    /// the 0 of `x_ResetFields`. NCBI opens the block for `nident` alone only where the
+    /// Seq-align's `num_ident` is above 0 ([`TabularSpec::opens_counts`]), and that count leaves
+    /// out masked letters and is 0 for the HSPs that the engine did not count (PHI-BLAST's,
+    /// RPS-BLAST's raw lists): it prints 0 for an HSP whose identities `pident` in the same table
+    /// shows. LOSAT prints the count (`PD-LOSAT-NCBI-DEFECTS`, `nident`
+    /// as the only column of the alignment), but not one of another record's letters
+    /// ([`TabularSpec::keeps_engine_count`]).
+    #[inline]
+    pub fn shows_counts(&self) -> bool {
+        self.opens_counts(&1)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+    /// Whether the row of an HSP with the engine's count `engine_ident` keeps that count and the
+    /// frames 0, as NCBI prints them ([`TabularHsp::closed`]): `nident` alone with a count of 0,
+    /// where the count that LOSAT would show is not the hit's own but another record's, which the
+    /// reports show in its subject's place (`other_record`: a holder or a found query, where
+    /// Seq-ids meet; the BLASTP family asks whether the count changed, the translated programs
+    /// whose letters are read). Any other row shows its counts
+    /// ([`TabularSpec::shows_counts`]).
+    #[inline]
+    pub(crate) fn keeps_engine_count(
+        &self,
+        engine_ident: usize,
+        other_record: impl FnOnce() -> bool,
+    ) -> bool {
+        engine_ident == 0 && !self.opens_counts(&0) && self.shows_counts() && other_record()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-980
@@ -1355,8 +1374,6 @@ const FAILED_LOOKUP_UNSET_TAXID: &str = "NCBI BLAST+ prints an uninitialised sta
 /// `row_stop_refusal`).
 const FAILED_LOOKUP_EMPTY_HANDLE_SEQ: &str = "NCBI BLAST+ stops with an alignment exception (exit 255) when reading the subject's sequence in its row";
 
-const EMPTY_HANDLE_REFERENCE_NULL_POINTER: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) at the @SQ line of the subject as a SAM reference (SR), which reads the length of the subject's Bioseq that its load did not give, and reports the addresses of its own binary";
-
 const FAILED_LOOKUP_EMPTY_HANDLE_FRAME: &str = "NCBI BLAST+ stops with a null pointer exception (exit 255) when reading the minus-strand subject frame in its row";
 
 /// The reason of `failed_lookup_stop` for the `sallacc` of a subject with a definition line
@@ -1401,9 +1418,6 @@ pub enum RowRefusal {
     /// The null pointer of `sallacc` at a definition line without a Seq-id
     /// (`LookupFailure::lineless`).
     LinelessAccession,
-    /// The null pointer of the `@SQ` line of a SAM reference (`SR`) whose Bioseq handle is
-    /// empty (`report::sam::EmptyHandle`).
-    EmptyHandleReference,
 }
 
 impl RowRefusal {
@@ -1414,7 +1428,6 @@ impl RowRefusal {
             Self::UnsetTaxId => FAILED_LOOKUP_UNSET_TAXID,
             Self::EmptyHandleFrame => FAILED_LOOKUP_EMPTY_HANDLE_FRAME,
             Self::LinelessAccession => LINELESS_ACCESSION_NULL_POINTER,
-            Self::EmptyHandleReference => EMPTY_HANDLE_REFERENCE_NULL_POINTER,
         }
     }
 }
@@ -1758,16 +1771,16 @@ pub struct TabularNames {
     /// The prefix of NCBI's messages: the program's name in lower case, `None` for
     /// blast_formatter (`algorithm::common::database::TaxdbRun::prefix`).
     program: Option<String>,
-    /// The texts of opening the database, when the lookups of the report opened it: NCBI writes
-    /// them at the first lookup of the process.
+    /// The texts of opening the database, when the lookups of the report opened it (NCBI writes
+    /// them at the first lookup of the process), and LOSAT's warning of a short `taxdb.btd`, when
+    /// one of them gives it (`LazyTaxDb::warned`).
     open: Vec<String>,
     /// Whether a lookup wrote the texts of opening. Atomic so that a `&TabularNames` is `Sync`
     /// (a parallel writer shares it); a relaxed swap is enough: only the flag's own value is
     /// read, no other memory is published through it (`open` is fixed before the report).
     opened: std::sync::atomic::AtomicBool,
-    /// What `GetTaxInfo` returned for each taxid (`None` when it threw), and the texts of its
-    /// lookup, which every lookup of the taxid writes.
-    answers: std::collections::HashMap<i32, (Option<crate::seqdb::taxdb::TaxNames>, Vec<String>)>,
+    /// What `GetTaxInfo` returned for each taxid (`None` when it threw).
+    answers: std::collections::HashMap<i32, Option<crate::seqdb::taxdb::TaxNames>>,
     /// The organism report's (outfmt 18) database, which it asks itself (`for_report`).
     report: Option<crate::report::tax_report::TaxNamesDb>,
 }
@@ -1811,12 +1824,10 @@ impl TabularNames {
         }
         names.open = taxdb.open()?;
         for (taxid, kingdom) in asked {
-            let (found, _) = match names.answers.entry(taxid) {
+            let found = match names.answers.entry(taxid) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    let mut messages = Vec::new();
-                    let found = taxdb.names(taxid, &mut messages)?;
-                    entry.insert((found, messages))
+                    entry.insert(taxdb.names(taxid, &mut names.open)?)
                 }
             };
             if let (true, Some(Err(past))) = (kingdom, found.as_ref().map(|f| &f.super_kingdom)) {
@@ -1842,9 +1853,7 @@ impl TabularNames {
 
     /// What the lookup of `taxid` found (`None`: not found, or not looked up).
     fn get(&self, taxid: i32) -> Option<&crate::seqdb::taxdb::TaxNames> {
-        self.answers
-            .get(&taxid)
-            .and_then(|(found, _)| found.as_ref())
+        self.answers.get(&taxid).and_then(Option::as_ref)
     }
 
     /// The names of the organism report (outfmt 18), which looks each taxid up itself where NCBI's
@@ -1860,17 +1869,14 @@ impl TabularNames {
     }
 
     /// The names of a test: what the lookup of each taxid of `answers` found (`None`: nothing)
-    /// with the texts it writes, and the texts of opening `open`, in the messages of `program`
+    /// and the texts of opening `open`, in the messages of `program`
     /// (`look_up` asks them of a database). Each report needs its own: its first lookup writes
     /// the texts of opening (`lookup_messages`).
     #[cfg(test)]
     pub(crate) fn of_answers(
         program: Option<&str>,
         open: Vec<String>,
-        answers: std::collections::HashMap<
-            i32,
-            (Option<crate::seqdb::taxdb::TaxNames>, Vec<String>),
-        >,
+        answers: std::collections::HashMap<i32, Option<crate::seqdb::taxdb::TaxNames>>,
     ) -> Self {
         TabularNames {
             program: program.map(str::to_ascii_lowercase),
@@ -1911,18 +1917,12 @@ impl TabularNames {
     /// order, the texts of opening before the first lookup of the report that has them.
     pub fn lookup_messages(&self, lookups: &[i32]) -> Vec<u8> {
         let mut text = Vec::new();
-        let mut push = |line: &str| {
-            text.extend_from_slice(
-                crate::seqdb::taxdb::err_post_line(self.program.as_deref(), line).as_bytes(),
-            );
-            text.push(b'\n');
-        };
         if !lookups.is_empty() && !self.opened.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            self.open.iter().for_each(|line| push(line));
-        }
-        for taxid in lookups {
-            if let Some((_, messages)) = self.answers.get(taxid) {
-                messages.iter().for_each(|line| push(line));
+            for line in &self.open {
+                text.extend_from_slice(
+                    crate::seqdb::taxdb::err_post_line(self.program.as_deref(), line).as_bytes(),
+                );
+                text.push(b'\n');
             }
         }
         text
@@ -2264,7 +2264,6 @@ impl TabularRows {
         saccver: impl FnOnce(usize) -> S,
         e_value: f64,
         bit_score: f64,
-        config: &crate::report::outfmt6::OutputConfig,
     ) -> io::Result<()> {
         let kept = self.kept_id().map(saccver);
         self.started = true;
@@ -2272,7 +2271,6 @@ impl TabularRows {
             writer,
             query_id,
             kept.as_ref().map_or(&[][..], AsRef::as_ref),
-            0.0,
             0,
             0,
             0,
@@ -2283,7 +2281,6 @@ impl TabularRows {
             0,
             e_value,
             bit_score,
-            config,
         )
     }
 }
@@ -2314,6 +2311,9 @@ pub struct TabularHsp<'a> {
     pub gaps: usize,
     /// The engine's identities (counted again from `rows` when they are given).
     pub num_ident: usize,
+    /// The engine's count of the identities (the Seq-align's `num_ident`), by which NCBI reads the
+    /// subject's sequence for `nident` alone (`TabularSpec::opens_counts`): no value of the row.
+    pub engine_ident: usize,
     /// `qframe` and `sframe` as NCBI shows them.
     pub q_frame: i32,
     pub s_frame: i32,
@@ -2337,6 +2337,21 @@ pub struct TabularHsp<'a> {
     pub ops: &'a [GapEditOp],
     /// `qcovhsp` (the integer of NCBI's `hsp_percent_coverage`).
     pub qcovhsp: i32,
+}
+
+impl TabularHsp<'_> {
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+    /// The row where NCBI's alignment block stays closed ([`TabularSpec::keeps_engine_count`]):
+    /// the engine's count, the frames 0 of `x_ResetFields`, no rows read.
+    pub(crate) fn closed(self) -> Self {
+        Self {
+            num_ident: self.engine_ident,
+            q_frame: 0,
+            s_frame: 0,
+            rows: None,
+            ..self
+        }
+    }
 }
 
 impl TabularHsp<'_> {
@@ -2709,6 +2724,30 @@ impl<'a> TabularWriter<'a> {
         !self.sets_subject(subject)
     }
 
+    /// Whether the row of `subject`, whose lookup fails, shows values that a row of `rows` before
+    /// it set (`FailedStage`, `kept_by_failed_row`): the titles and the taxonomy of the last hit
+    /// found, its id where `SetSubjectId` was not reached, and in `sall*` the ids of the rows
+    /// before. No row of a list without those fields, and no first row, does.
+    pub fn keeps_hit_before(&self, rows: &TabularRows, subject: &TabularSubject<'_>) -> bool {
+        let Some(stage) = self.spec.failed_stage(subject.lookup) else {
+            return false;
+        };
+        let (spec, found) = (self.spec, rows.last_found.is_some());
+        let id_kept = stage == FailedStage::Bioseq && !rows.subject_id_emptied;
+        (found && spec.fields.iter().any(|&field| kept_by_failed_row(field)))
+            || (found
+                && id_kept
+                && spec.has_any(&[
+                    SubjectSeqId,
+                    SubjectGi,
+                    SubjectAccession,
+                    SubjectAccessionVersion,
+                ]))
+            || ((found || rows.failed_ids.is_some())
+                && stage != FailedStage::SubjectIds
+                && spec.has_any(&[SubjectAllSeqIds, SubjectAllGis, SubjectAllAccessions]))
+    }
+
     /// One row (`SetFields` then `Print`) of the result set whose formatter state is `rows`,
     /// appended to `out`. A row whose subject lookup fails (`fails`) is given `kept`, the subject
     /// of `rows.last_found()` (`None` before a row that found its subject), whose titles,
@@ -2740,7 +2779,7 @@ impl<'a> TabularWriter<'a> {
                     self.program == crate::blastinput::app::Program::Blastn,
                     self.translated,
                     hsp.s_frame < 0,
-                    hsp.num_ident,
+                    hsp.engine_ident,
                     query.caught,
                 ) {
                     return Some(RowStop {
@@ -2991,21 +3030,13 @@ impl<'a> TabularWriter<'a> {
         // of letters is scored only by the matrix of a writer whose report prints the positives
         // (`new`).
         let (num_ident, positives) = match hsp.rows {
-            Some((qrow, srow)) => {
-                // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
-                if !has_any_end_gaps(hsp.ops) {
-                    count_row_ident_and_positives(qrow, srow, self.matrix)
-                } else {
-                    count_row_ident_and_positives_end_gaps(qrow, srow, hsp.ops, self.matrix)
-                }
-            }
+            Some((qrow, srow)) => row_counts(qrow, srow, hsp.ops, self.matrix),
             None => (hsp.num_ident, hsp.num_ident),
         };
         let spec = self.spec;
-        // Only NCBI's alignment block (`TabularSpec::opens_counts`) sets the frames (`SetCounts`);
-        // without one of its fields `frames` and `sframe` keep the 0 of `x_ResetFields`.
-        let counts_set = spec.opens_counts(&hsp.num_ident);
+        // Only a field of NCBI's alignment block (`TabularSpec::shows_counts`) sets the frames
+        // (`SetCounts`); without one `frames` and `sframe` keep the 0 of `x_ResetFields`.
+        let counts_set = spec.shows_counts();
         let frames = |hsp: &TabularHsp<'_>| {
             if counts_set {
                 (hsp.q_frame, hsp.s_frame)
@@ -3432,6 +3463,33 @@ fn end_char(letter: u8, column: usize, span: (usize, usize)) -> u8 {
         b' '
     } else {
         letter
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:238
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3552-3556
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1017-1020
+/// The matrix of the tables that rpsblast's and rpstblastn's formatter writes: none, as their
+/// options carry no matrix name (the `.aux` matrix goes to the search's options only), so the
+/// tables count the identities as the positives.
+pub(crate) const RPS_FORMATTER_MATRIX: Option<ScoringMatrix> = None;
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// The identities (`nident`) and the positives (`positive`) of the rendered rows `qrow` and `srow`
+/// of the edit script `ops`, as a row of a field list counts them with the formatter's `matrix`.
+/// Inline in the row's writer (no NCBI counterpart: code placement only).
+#[inline(always)]
+pub(crate) fn row_counts(
+    qrow: &[u8],
+    srow: &[u8],
+    ops: &[GapEditOp],
+    matrix: Option<ScoringMatrix>,
+) -> (usize, usize) {
+    if !has_any_end_gaps(ops) {
+        count_row_ident_and_positives(qrow, srow, matrix)
+    } else {
+        count_row_ident_and_positives_end_gaps(qrow, srow, ops, matrix)
     }
 }
 

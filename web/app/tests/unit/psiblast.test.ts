@@ -16,27 +16,16 @@ import { buildArgv } from '../../src/domain/argv';
 import { assembleSearchDirectory } from '../../src/domain/blast-db';
 import { hspTable } from '../../src/domain/hsp-table';
 import { MODE_TABS, modeTabOf, programById, querySourcesOf } from '../../src/domain/programs';
-import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import SearchPanel from '../../src/ui/SearchPanel.vue';
 import { runEnd } from './support/run-end';
-import { NodeInflater } from './support/node-inflater';
+import { testCoordinator, testData, testDraft } from './support/services';
 import { inputValue, renderHtml } from './support/ssr';
 
 function makeHarness() {
   const store = new MemoryBlockStore();
-  let token = 0;
-  const data = new DataService({
-    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
-    scanner: new FakeScanner(),
-    checker: new FakeInputChecker(),
-    letters: new FakeLetterReader(),
-    inflater: new NodeInflater(),
-    digest: sha256Hex,
-    newToken: () => `token-${++token}`,
-  });
+  const data = testData({ store });
   const engine = new FakeEngine();
   const seenRequests: EngineRunRequest[] = [];
   const wrappedEngine = Object.assign(Object.create(Object.getPrototypeOf(engine)), engine, {
@@ -45,25 +34,8 @@ function makeHarness() {
       return engine.run(request, output, onPhase);
     },
   }) as FakeEngine;
-  let idCounter = 1;
-  const coordinator = new Coordinator({
-    engine: wrappedEngine,
-    data,
-    downloader: { save: () => undefined },
-    now: () => 1_764_100_000_000,
-    newRunId: () => `run-${idCounter++}`,
-    digest: sha256Hex,
-  });
-  const draft = new SearchDraft({
-    engine: wrappedEngine,
-    data,
-    enqueueAll: (requests) => coordinator.enqueueAll(requests),
-    runInput: (revisionIds) => coordinator.runInput(revisionIds),
-    digest: sha256Hex,
-    fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
-    now: () => 1_764_100_000_000,
-    debounceMs: 0,
-  });
+  const coordinator = testCoordinator({ engine: wrappedEngine, data, now: () => 1_764_100_000_000 });
+  const draft = testDraft({ engine: wrappedEngine, data, coordinator, now: () => 1_764_100_000_000 });
   const results = new ResultsBrowser({
     data,
     alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
@@ -275,6 +247,19 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     expect(html).toContain('(1 changed)');
     expect(html).toContain('data-testid="param-inclusion_ethresh"');
     expect(iterationsRows(html)).toBe(1);
+  });
+
+  it('lets no settings be saved or loaded while an "Edit Search" reads or asks', async () => {
+    const { draft } = makeHarness();
+    draft.setProgram('psiblast');
+    await vi.waitFor(() => expect(draft.state.get().description?.program).toBe('psiblast'));
+    draft.setField('-evalue', '1e-4');
+    const off = async (state: SearchSettingsState) => {
+      const html = await renderHtml(SearchPanel, { ...searchPanelProps(draft), settings: { state: new Store(state) } });
+      return ['settings-save', 'settings-load'].map((id) => new RegExp(`<button\\b[^>]*data-testid="${id}"[^>]*>`).exec(html)![0].includes('aria-disabled="true"'));
+    };
+    expect(await off({ busy: false })).toEqual([false, false]);
+    expect(await off({ busy: false, asking: true })).toEqual([true, true]);
   });
 
   it('takes the PHI pattern file (-phi_pattern) in Task Selection, asks for it while its box is checked, reads it from the run directory, and refuses it in Additional options', async () => {

@@ -32,7 +32,7 @@
 //!     and large single-batch requests (> 8,191 B) faulting at `byte 12128` (`ncbieaa`) or
 //!     `line N: <stack>: write fault` (`ncbi2na` `~ByteBlock()` unwind);
 //!   - pipe shared sinks (`/dev/stdout`, `-out /dev/stdout -export_search_strategy /dev/stdout`,
-//!     `/dev/stdout -out F`, and `blastx`/`rpstblastn` held `outfmt 5/15/16` interleaving);
+//!     `/dev/stdout -out F`, and `blastx`/`rpstblastn` `outfmt 5/15/16` interleaving);
 //!   - regular-file, `./F`, symlink (`L -> F`), `/dev/stdout` file, and `>>` append (`dsoapp` /
 //!     `bothapp`, where `/dev/stdout` opens `O_TRUNC` and erases pre-existing `PRE\n`, matching
 //!     NCBI's output starting with `Blast4-request ::= {`);
@@ -52,16 +52,12 @@
 //!   `-export_search_strategy -` with `-out F` on a standard output on `/dev/full` or a closed
 //!   pipe ends the same way in every program, `F` the written run's report or its start.
 
+use crate::support::{crate_dir, losat, scratch, TempPath};
 #[cfg(target_os = "linux")]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-mod temp_support;
 #[cfg(target_os = "linux")]
-use temp_support::empty_home;
-use temp_support::NULL_DEVICE;
-
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
 
 const BATCHES: [(&str, &str, &str, &str); 5] = [
@@ -97,42 +93,17 @@ const BATCHES: [(&str, &str, &str, &str); 5] = [
     ),
 ];
 
-fn engine() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn clean_env(cmd: &mut Command) {
-    cmd.env("BLAST_USAGE_REPORT", "false")
-        .env("LOSAT_BLASTX_WORKER_LOG", NULL_DEVICE);
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || name.starts_with("NCBI")
-            || matches!(
-                name.as_str(),
-                "ARCHIVE_FORMAT" | "BATCH_SIZE" | "CHUNK_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            cmd.env_remove(name);
-        }
-    }
-}
-
 fn clean_command(program: &str) -> Command {
-    let mut cmd = Command::new(BIN);
-    cmd.current_dir(engine()).arg(program).stdin(Stdio::null());
-    clean_env(&mut cmd);
+    let mut cmd = losat();
+    cmd.current_dir(crate_dir())
+        .arg(program)
+        .stdin(Stdio::null())
+        .env("BLAST_USAGE_REPORT", "false");
     cmd
 }
 
-fn temp_run_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat_f1c1_{tag}_{}_{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_run_dir(tag: &str) -> TempPath {
+    scratch(&format!("losat_f1c1_{tag}"))
 }
 
 /// Shared file sinks (`-out F -export_search_strategy F` and `./F`) produce identical bytes at
@@ -196,7 +167,6 @@ fn same_file_and_dot_alias_match_across_threads() {
             "{prog} ./ alias differed"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `-export_search_strategy -` writes the requests into the report's own standard output (NCBI's
@@ -244,6 +214,7 @@ fn a_strategy_on_a_failing_standard_output_ends_with_an_error() {
     for (prog, q, s, bsz) in BATCHES {
         let run = |stdout: Stdio, out: &Path| {
             clean_command(prog)
+                .env_remove("LOSAT_BLASTX_WORKER_LOG")
                 .env("BATCH_SIZE", bsz)
                 .args(["-query", q, "-subject", s, "-outfmt", "6"])
                 .arg("-out")
@@ -289,12 +260,14 @@ fn a_strategy_on_a_failing_standard_output_ends_with_an_error() {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(target_os = "linux")]
 mod ncbi_frozen {
     use super::*;
+    use crate::support::reports::without_sam_cl;
+    use crate::support::temp::{empty_home, expected_losat_bytes};
+    use crate::support::{clean, rps};
     use std::io::Read;
     use std::os::unix::fs::MetadataExt;
     use std::os::unix::process::ExitStatusExt;
@@ -541,7 +514,7 @@ mod ncbi_frozen {
     }
 
     fn fixtures_dir() -> PathBuf {
-        engine().join("tests/fixtures/strategy")
+        crate_dir().join("tests/fixtures/strategy")
     }
 
     fn parse_cases(table: Table) -> Vec<Case> {
@@ -579,39 +552,6 @@ mod ncbi_frozen {
         out
     }
 
-    fn inflate_rps(spec: &str, dir: &Path) -> PathBuf {
-        // `NAMES-EXT`: the databases without their files of extension EXT (`rps_mini-freq`: no
-        // frequency ratios), as `export_search_strategy.rs` reads it.
-        let (spec, drop) = match spec.split_once('-') {
-            Some((names, extension)) => (names, Some(format!(".{extension}"))),
-            None => (spec, None),
-        };
-        let target = dir.join("rpsdb");
-        std::fs::create_dir_all(&target).unwrap();
-        let src = engine().join("tests/db_search/rps");
-        for entry in std::fs::read_dir(&src).unwrap() {
-            let file = entry.unwrap().file_name().to_string_lossy().into_owned();
-            let Some(stem) = file.strip_suffix(".gz") else {
-                continue;
-            };
-            if !spec
-                .split('+')
-                .any(|name| stem.starts_with(&format!("{name}.")))
-                || drop
-                    .as_deref()
-                    .is_some_and(|extension| stem.ends_with(extension))
-            {
-                continue;
-            }
-            let mut bytes = Vec::new();
-            flate2::read::GzDecoder::new(std::fs::File::open(src.join(&file)).unwrap())
-                .read_to_end(&mut bytes)
-                .unwrap();
-            std::fs::write(target.join(stem), bytes).unwrap();
-        }
-        target
-    }
-
     fn frozen(table: Table, name: &str, ext: &str) -> Option<Vec<u8>> {
         let path = fixtures_dir()
             .join(table.0)
@@ -622,33 +562,6 @@ mod ncbi_frozen {
             .read_to_end(&mut bytes)
             .expect("inflate frozen fixture");
         Some(bytes)
-    }
-
-    /// The bytes without SAM's `@PG` CL tag (the program's path and arguments): from the `\tCL:`
-    /// after `\n@PG\tID:0\tVN:` up to the line's `\tPN:` (`import_search_strategy.rs`'s rule).
-    fn without_sam_cl(document: &[u8]) -> Vec<u8> {
-        let find = |needle: &[u8], from: usize| {
-            document
-                .get(from..)?
-                .windows(needle.len())
-                .position(|window| window == needle)
-                .map(|at| at + from)
-        };
-        let Some(pg) = find(b"\n@PG\tID:0\tVN:", 0) else {
-            return document.to_vec();
-        };
-        let line_end = find(b"\n", pg + 1).unwrap_or(document.len());
-        let Some(cl) = find(b"\tCL:", pg + 1).filter(|&at| at < line_end) else {
-            return document.to_vec();
-        };
-        let Some(pn) = find(b"\tPN:", cl).filter(|&at| at < line_end) else {
-            return document.to_vec();
-        };
-        [&document[..cl], &document[pn..]].concat()
-    }
-
-    fn map_ncbi(bytes: Vec<u8>) -> Vec<u8> {
-        crate::outfmt11_blastx::expected_losat_bytes(bytes)
     }
 
     /// The folder name of setup `e9` (`d` and the byte 0xE9, not UTF-8), which `{e9}` in an
@@ -681,9 +594,9 @@ mod ncbi_frozen {
         let e9 = case.setup == "e9";
         if e9 {
             use std::os::unix::ffi::OsStrExt;
-            std::os::unix::fs::symlink(engine().join("tests"), dir.join("tests")).unwrap();
+            std::os::unix::fs::symlink(crate_dir().join("tests"), dir.join("tests")).unwrap();
             std::os::unix::fs::symlink(
-                engine().join("tests/db_search"),
+                crate_dir().join("tests/db_search"),
                 dir.join(std::ffi::OsStr::from_bytes(E9_FOLDER)),
             )
             .unwrap();
@@ -742,9 +655,11 @@ mod ncbi_frozen {
             }
             (other, Some(limit)) => panic!("unsupported stdout={other} with fsize={limit}"),
         };
-        cmd.current_dir(if e9 { dir.clone() } else { engine() })
+        cmd.current_dir(if e9 { dir.as_path() } else { crate_dir() })
             .stdin(Stdio::null());
-        clean_env(&mut cmd);
+        clean(&mut cmd);
+        cmd.env("BLAST_USAGE_REPORT", "false")
+            .env_remove("LOSAT_BLASTX_WORKER_LOG");
         empty_home(&mut cmd, &dir);
         for (k, v) in &case.env {
             let val = if let Some(spec) = v.strip_prefix("{rps:").and_then(|s| s.strip_suffix('}'))
@@ -752,7 +667,7 @@ mod ncbi_frozen {
                 if spec == "rps_mini" {
                     rps_shared.to_str().unwrap().to_string()
                 } else {
-                    inflate_rps(spec, &dir).to_str().unwrap().to_string()
+                    rps::databases(spec, &dir).to_str().unwrap().to_string()
                 }
             } else {
                 v.clone()
@@ -829,7 +744,7 @@ mod ncbi_frozen {
             .any(|pair| pair[0] == "-outfmt" && pair[1] == "17");
         let sam_form = |bytes: Vec<u8>| if sam { without_sam_cl(&bytes) } else { bytes };
         let got_out = sam_form(got_out);
-        let mut want_out = sam_form(map_ncbi(
+        let mut want_out = sam_form(expected_losat_bytes(
             frozen(table, &case.name, "out").unwrap_or_default(),
         ));
         if failed_write {
@@ -843,7 +758,8 @@ mod ncbi_frozen {
             crate::outfmt11_blastx::first_difference(&got_out, &want_out)
         );
 
-        let mut want_err = map_ncbi(frozen(table, &case.name, "err").unwrap_or_default());
+        let mut want_err =
+            expected_losat_bytes(frozen(table, &case.name, "err").unwrap_or_default());
         if failed_write && !merged {
             want_err.extend_from_slice(WRITE_FAILURE_TEXT);
         }
@@ -858,7 +774,7 @@ mod ncbi_frozen {
         if uses_f {
             let got_file = std::fs::read(&f_path).ok().map(sam_form);
             let want_file = frozen(table, &case.name, "file")
-                .map(map_ncbi)
+                .map(expected_losat_bytes)
                 .map(sam_form)
                 .map(|file| {
                     if failed_write {
@@ -922,7 +838,7 @@ mod ncbi_frozen {
             4096,
             "file/append rows require a temporary directory with 4096-byte blocks"
         );
-        let rps_shared = inflate_rps("rps_mini", &root);
+        let rps_shared = rps::databases("rps_mini", &root);
         let work: Vec<(&Case, &str)> = cases
             .iter()
             .flat_map(|case| [(case, "1"), (case, "4")])
@@ -940,7 +856,6 @@ mod ncbi_frozen {
                 });
             }
         });
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

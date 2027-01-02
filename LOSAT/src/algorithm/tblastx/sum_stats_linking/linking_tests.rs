@@ -645,6 +645,7 @@ fn test_final_link_replay_parallel_matches_sequential_complete_payloads() {
                 &[0; 6],
                 &[0; 12],
                 &[4_000_000; 12],
+                &[params.k.glibc_ln(); 12],
                 allow_parallel,
             )
         };

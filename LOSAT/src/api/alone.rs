@@ -274,12 +274,12 @@ impl std::error::Error for DivergedMark {}
 /// (`StrategyExport::later_search`, which keeps LOSAT's refusal of it, raised where the run alone
 /// raises it): the call's strategy file, of the same request, is written by its shared search and,
 /// from where the call's first format ends in its run alone, by that run alone, whose run takes it
-/// where it starts (`strategy::CallStrategy`, `ReportOutputs::run_records`). psiblast's
-/// PSSM files (`-out_pssm`, `-out_ascii_pssm`) are the run's of the call's first format: where
-/// `first` (the run alone of the first format of the search that writes the call's files), the
-/// run alone writes them again from their start, numbered anew (`PssmVersions`), as that format's
-/// command line writes them; any other run alone keeps none (`rerun_command`), as V1's later
-/// search (`ReportOutputs::search_spans_apart`).
+/// where it starts (`strategy::CallStrategy`, `ReportOutputs::run_records`). psiblast's and
+/// deltablast's PSSM files (`-out_pssm`, `-out_ascii_pssm`) are the run's of the call's first
+/// format: where `first` (the run alone of the first format of the search that writes the call's
+/// files), the run alone writes them again from their start, numbered anew (`PssmVersions`), as
+/// that format's command line writes them; any other run alone keeps none (`rerun_command`), as
+/// V1's later search (`ReportOutputs::search_spans_apart`).
 pub fn alone_command(command: Commands, first: bool) -> Commands {
     use crate::algorithm::psiblast::pssm::PssmVersions;
     use crate::report::archive::strategy::StrategyExport;
@@ -293,6 +293,12 @@ pub fn alone_command(command: Commands, first: bool) -> Commands {
                 args.pssm_versions = PssmVersions::default();
             }
             Commands::Psiblast(args)
+        }
+        Commands::Deltablast(mut args) => {
+            if first {
+                args.pssm_versions = PssmVersions::default();
+            }
+            Commands::Deltablast(args)
         }
         Commands::Blastp(mut args) => {
             StrategyExport::later_search(&mut args.strategy);
@@ -465,9 +471,8 @@ struct SharedPosts {
 /// passed on, the events of each format's rows and headings counted by its place (`counts`), which
 /// a diverged format's run alone skips (`AloneObserver`), and the search's own events (its
 /// queries' statistics and messages, subjects, rounds: no format's) counted (`shared`), which the
-/// runs alone give the observer after those (`Given`). A count, not the bytes written: a held run
-/// (BLASTX's `blast_xml::HeldFormats`) gives its events before its bytes reach their sinks, and
-/// drops a diverged format's bytes with the hold.
+/// runs alone give the observer after those (`Given`). A count, not the bytes written: a report's
+/// events may come before its bytes reach their sink.
 struct CountedObserver<'o> {
     observer: &'o mut (dyn FormatObserver + Send),
     counts: Vec<usize>,
@@ -556,9 +561,14 @@ impl FormatObserver for CountedObserver<'_> {
         self.observer.pssm_query(query);
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
         self.shared += 1;
-        self.observer.round_begin(query, round);
+        self.observer.round_begin(query, round, subject);
+    }
+
+    // Not counted: it gives nothing itself, and a run alone gives it again for its own rows.
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.observer.round_result(query, round, subject);
     }
 
     fn rounds_converged(&mut self, query: usize) {
@@ -711,14 +721,19 @@ impl FormatObserver for AloneObserver<'_> {
         }
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
         // A round that the call's searches gave begins again: the events of the format's rows
         // after it fill its part.
         match self.after_given() {
-            true => self.observer.round_begin(query, round),
+            true => self.observer.round_begin(query, round, subject),
             false => self.observer.round_again(self.rounds),
         }
         self.rounds += 1;
+    }
+
+    // Also of a result that the call's searches gave: the rows after it fill its part.
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.observer.round_result(query, round, subject);
     }
 
     fn rounds_converged(&mut self, query: usize) {
@@ -2030,8 +2045,12 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.pssm_query(query);
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
-        self.observer.round_begin(query, round);
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
+        self.observer.round_begin(query, round, subject);
+    }
+
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.observer.round_result(query, round, subject);
     }
 
     fn rounds_converged(&mut self, query: usize) {
@@ -2459,14 +2478,15 @@ pub fn archive_end(refused: Option<anyhow::Error>, written: u64) -> ArchiveEnd {
     }
 }
 
-/// The command of the rerun of the archive of a call whose command is `command` (psiblast's, or
-/// blastp's arguments of a psiblast search; any other command is returned as it is): every option
-/// is kept, as the options of the PSSM files change the archive (`-out_ascii_pssm` the PSSM it
-/// saves, the saves their posts in its messages), but the run keeps none of its PSSM files
-/// (`RunFiles::unkept`) and numbers them in streams of its own (`PssmVersions`). The call's PSSM
-/// files are those that the search before the rerun wrote, its first format's: the rerun neither writes them again nor moves on the
-/// numbers of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
-/// command shares with its other searches.
+/// The command of the rerun of the archive of a call whose command is `command` (psiblast's,
+/// deltablast's, or blastp's arguments of a search of theirs; any other command is returned as it
+/// is): every option is kept, as the options of the PSSM files change the archive
+/// (`-out_ascii_pssm` the PSSM it saves, the saves their posts in its messages), but the run keeps
+/// none of its PSSM files (`RunFiles::unkept`) and numbers them in streams of its own
+/// (`PssmVersions`). The call's PSSM files are those that the search before the rerun wrote, its
+/// first format's: the rerun neither writes them again nor moves on the numbers of
+/// `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's command shares
+/// with its other searches.
 pub fn rerun_command(command: Commands) -> Commands {
     use crate::algorithm::psiblast::pssm::PssmVersions;
     use crate::report::run_files::RunFiles;
@@ -2475,6 +2495,11 @@ pub fn rerun_command(command: Commands) -> Commands {
             args.pssm_run_files = RunFiles::unkept();
             args.pssm_versions = PssmVersions::default();
             Commands::Psiblast(args)
+        }
+        Commands::Deltablast(mut args) => {
+            args.pssm_run_files = RunFiles::unkept();
+            args.pssm_versions = PssmVersions::default();
+            Commands::Deltablast(args)
         }
         Commands::Blastp(mut args) => {
             args.keep_no_pssm_files();

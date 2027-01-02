@@ -2,7 +2,8 @@
 //! output order once where the reference sorts twice, and an index sort of `PARALLEL_MIN`
 //! indices or more runs as a stable parallel sort when its call may use the search pool. Every
 //! sort returns the index order of the statements it replaced ("today's": one stable `sort_by`
-//! per sort, `sort_today` below), element for element, at any number of threads.
+//! per sort, `sort_today` below, now the tests' reference), element for element, at any number of
+//! threads; the serial sort is `sort_serial`.
 //!
 //! This file is a child module of `sum_stats_linking/linking.rs` (declared there with `#[path]`,
 //! beside `x_hsp_inplace.rs`), so it names that file's comparators without changing them.
@@ -34,8 +35,9 @@
 //! the sequence x_0 .. x_{n-1}. A sorted output never has x_j before x_i when x_i compares `Less`
 //! than x_j, and a stable sort keeps x_i before x_j when the two are `Equal` and i < j. So in the
 //! output x_i is before x_j exactly when x_i compares `Less` than x_j, or `Equal` with i < j. That
-//! fixes the relative order of every pair, hence the whole sequence. The two sorts used here are
-//! documented as stable:
+//! fixes the relative order of every pair, hence the whole sequence. The two sorts
+//! used here are documented as stable (`sort_serial` sorts runs with the first and merges
+//! neighbours, the left run first among equal elements, which is stable as well):
 //!
 //! - `slice::sort_by` (Rust 1.92, alloc/src/slice.rs:136-144): "Sorts the slice in ascending
 //!   order with a comparison function, preserving initial order of equal elements. This sort is
@@ -131,9 +133,11 @@
 //! linking call. The per-group linking and the unit path already wait this way. The sort sites
 //! hold nothing such a job takes: the thread-local flags of `x_hsp_inplace.rs` are taken before
 //! a sort starts, the timer's flag (`x_link_timing.rs`) at the start of the linking call it
-//! times, the scratch `POOLS` is borrowed only inside a per-group call, which sorts through
-//! neither site and uses no pool, and no lock is held at a sort site (the files that sort have
-//! no lock and no other thread-local). In a search with several subjects the `sort` and
+//! times, the short arrays (`X_SHORT_INDICES`) are borrowed only while one is taken or
+//! given back, the scratch `POOLS` is borrowed only inside a per-group call, which sorts through
+//! neither site and uses no pool, and no lock is held at a sort site (the lock of the
+//! pool `X_INDICES` is held only while an array is taken or given back; the files that sort have
+//! no other lock). In a search with several subjects the `sort` and
 //! `final_sorts` stages of `LOSAT_TIMING`, and `reap` and `merge` of `x_subject`, can therefore
 //! hold time of another subject, as `kernels` can.
 //!
@@ -142,13 +146,40 @@
 //! sorts are of about 34,400 indices, `sort` 0.004 s both ways, so the threshold is not clearly
 //! wrong; AP027131 x AP027133 (338,859 HSPs) `sort` 0.085 to 0.039 s, `final_sorts` 0.067 to
 //! 0.009 s, `reap` 0.073 to 0.045 s; at one thread `final_sorts` 0.060 to 0.035 s (one sort
-//! instead of two; the other sorts are today's statements there). What is left of `sort` and
+//! instead of two; the other sorts were today's statements there). What is left of `sort` and
 //! `reap` includes the move of the records, which stays on one thread.
 //!
 //! # Counters
 //!
 //! With `LOSAT_X_STATS`, `main` prints
 //! `[X_STATS] LINKSORT sorts= indices= parallel_sorts= parallel_indices= composite_sorts=`.
+
+use crate::utils::x_kept::XKept;
+use crate::utils::x_mapped::{x_pool_idle_bytes, x_sort_by_mapped, XPool};
+
+// No NCBI counterpart: chooses only where the index arrays lie.
+/// The mapped index arrays of a linking call that are done (`x_hsp_inplace.rs`, and the scratch of
+/// the sorts here), for its next one; `sort_in_place` and `link_in_place` free them.
+pub(super) static X_INDICES: XPool<usize> = XPool::new(x_pool_idle_bytes);
+
+thread_local! {
+    /// No NCBI counterpart: the thread's short index arrays that are done, for its next ones.
+    static X_SHORT_INDICES: XKept<usize> = const { XKept::new() };
+}
+
+// No NCBI counterpart: chooses only where the index arrays lie.
+/// An empty index array with room for `n` positions: a short one that the thread keeps, else one of
+/// `X_INDICES`.
+pub(super) fn x_index_room(n: usize) -> Vec<usize> {
+    let short = X_SHORT_INDICES.with(|kept| kept.take(n));
+    short.unwrap_or_else(|| X_INDICES.x_with_room(n))
+}
+
+// No NCBI counterpart: chooses only where the index arrays lie.
+/// Gives an array of `x_index_room` back. Returns whether `X_INDICES` holds it now.
+pub(super) fn x_give_indices(indices: &mut Vec<usize>) -> bool {
+    !X_SHORT_INDICES.with(|kept| kept.give(indices)) && X_INDICES.give(indices)
+}
 
 use super::{fwd_compare_hsps_transl, rev_compare_hsps_transl, UngappedHit};
 // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1297
@@ -253,7 +284,7 @@ fn pool_allowed(site: Site) -> bool {
 }
 
 // EXPERIMENT (LOSAT_X_TBXBOARD): a stable sort of `indices` by `compare` on the search's board
-// (tblastx/x_work_board.rs): equal chunks sorted by the stable `sort_by`, then rounds of two-way
+// (tblastx/x_work_board.rs): equal chunks sorted by `sort_serial`, then rounds of two-way
 // merges that take the left element unless the right one is smaller. No NCBI counterpart: a stable
 // sort's result is the one order in which equal elements keep their input order, so this gives
 // `sort_today`'s order (and `par_sort_by`'s), element for element, however the chunks are cut and
@@ -277,7 +308,8 @@ fn x_board_sort<C>(
     let chunks = (n / CHUNK_MIN).clamp(1, rayon::current_num_threads());
     let bounds: Vec<usize> = (0..=chunks).map(|c| c * n / chunks).collect();
     let less = |a: usize, b: usize| compare(&records[a], &records[b]) == Ordering::Less;
-    let mut other: Vec<usize> = vec![0; n];
+    let mut other = x_index_room(n);
+    other.resize(n, 0);
     // The runs of the current round as [start, end) of the data in `src`.
     let mut runs: Vec<(usize, usize)> = bounds.windows(2).map(|w| (w[0], w[1])).collect();
     {
@@ -288,7 +320,7 @@ fn x_board_sort<C>(
             // and `run_groups` returns after every index has run.
             let chunk =
                 unsafe { std::slice::from_raw_parts_mut((base as *mut usize).add(a), b - a) };
-            chunk.sort_by(|&lhs, &rhs| compare(&records[lhs], &records[rhs]));
+            sort_serial(chunk, records, compare);
         };
         board.run_groups(runs.len(), &sort_chunk);
     }
@@ -342,12 +374,14 @@ fn x_board_sort<C>(
     if !in_indices {
         indices.copy_from_slice(&other);
     }
+    x_give_indices(&mut other);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1380-1381
 // The statement `x_hsp_inplace.rs` had here (and the reference bodies have): a stable sort of the
 // indices with the comparator applied to the records they name.
-/// Today's index sort.
+/// Today's index sort, the reference of the tests.
+#[cfg(test)]
 fn sort_today<C>(indices: &mut [usize], records: &[UngappedHit], compare: C)
 where
     C: Fn(&UngappedHit, &UngappedHit) -> Ordering,
@@ -355,9 +389,25 @@ where
     indices.sort_by(|&lhs, &rhs| compare(&records[lhs], &records[rhs]));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1380-1381
+// `sort_today`'s order from a stable sort whose scratch goes back to the system from 1 MiB on
+// (`x_sort_by_mapped`, `utils/x_mapped.rs`): the scratch of `sort_by` is a heap block of up to the
+// size of the indices, whose free raised glibc's mmap threshold.
+/// The serial index sort.
+fn sort_serial<C>(indices: &mut [usize], records: &[UngappedHit], compare: C)
+where
+    C: Fn(&UngappedHit, &UngappedHit) -> Ordering,
+{
+    x_sort_by_mapped(
+        indices,
+        |&lhs, &rhs| compare(&records[lhs], &records[rhs]),
+        &X_INDICES,
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:485-486
 // The same stable sort of the same indices with the same comparator: rayon's stable parallel sort
-// when the call may use the pool and the list is long, today's statement otherwise. For a total
+// when the call may use the pool and the list is long, `sort_serial` otherwise. For a total
 // preorder both return the one stable order (module doc, (S) and item 2).
 /// The index order of `sort_today`; `true` when the sort ran on the pool.
 fn sort_stable<C>(
@@ -372,7 +422,7 @@ where
 {
     // EXPERIMENT (LOSAT_X_TBXBOARD): a sort inside a board item stays on its thread.
     if crate::algorithm::tblastx::x_work_board::in_item() {
-        sort_today(indices, records, compare);
+        sort_serial(indices, records, compare);
         return false;
     }
     #[cfg(all(
@@ -398,7 +448,7 @@ where
         return true;
     }
     let _ = (on_pool, parallel_min);
-    sort_today(indices, records, compare);
+    sort_serial(indices, records, compare);
     false
 }
 

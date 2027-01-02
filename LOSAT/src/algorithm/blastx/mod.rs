@@ -75,8 +75,6 @@ pub mod report;
 // Seq-aligns of each query's final hit list (outfmt 8, 12).
 mod anchored;
 pub(crate) mod archive;
-// The streams of a library call's hold, which the report streams of `cli::NcbiOstream` name.
-pub(crate) use blast_xml::HeldFormatWriter;
 mod blast_xml;
 // The reports of the ungapped HSPs of length 0 that `-window_size 0` finds (NCBI's formatters'
 // exceptions, the Seq-loc mapper's rows of `-subject`), whose exceptions TBLASTN's reports share.
@@ -101,9 +99,6 @@ pub use local::{check_options, run_local};
 /// The default size of a query batch, in letters (`GetQueryBatchSize`).
 pub(crate) use query_setup::BATCH_SIZE as QUERY_BATCH_SIZE;
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-#[cfg(any(losat_web_abi_v1, test))]
-pub(crate) mod web;
 // The subjects of a search by oid: `-subject` records or the stored sequences of `-db`.
 pub(crate) mod subjects;
 // The database path (`-db`): opening, the stored sequences, titles and ranks per batch.

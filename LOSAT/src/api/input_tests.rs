@@ -157,6 +157,47 @@ fn call_marks(
     (marks, end)
 }
 
+// PD-LOSAT-NCBI-DEFECTS, line RG-ID: the programs whose hits are their own records
+// (`input::hits_are_own_records`: every one but PSIBLAST and DELTABLAST) refuse no query for
+// a subject record that has its Seq-id with other letters, in `read_inputs` and in a search of the
+// records of two readings (`run::check_inputs`). The tests below take PSIBLAST, which refuses it, as DELTABLAST.
+#[test]
+fn a_program_whose_hits_are_own_records_refuses_no_query_for_a_subject_with_its_id() {
+    use crate::blastinput::app::output_format::TABULAR;
+    let protein: [&[u8]; 2] = [
+        b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n",
+        b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n>lcl|k2 q\nMKTAYIAKQRQISFVKSHFS\n",
+    ];
+    let nucleotide: [&[u8]; 2] = [
+        b">lcl|k1 s\nACGTTGCAACGGTTCCAAGTACGTTGCAACGGTTCC\n",
+        b">lcl|k1 q\nACGTTGCAACGGTTCCAAGTACGTTGCAACGGTTCCAAGT\n>lcl|k2 q\nACGTTGCAACGGTTCCAAGT\n",
+    ];
+    for (program, [subject, query]) in [
+        (Program::Blastn, nucleotide),
+        (Program::Blastp, protein),
+        (Program::Blastx, [protein[0], nucleotide[1]]),
+        (Program::Tblastn, [nucleotide[0], protein[1]]),
+        (Program::Tblastx, nucleotide),
+    ] {
+        let search = crate::api::validate(program, &["-parse_deflines"]).unwrap();
+        let records = read_input_records(&search, query, subject).unwrap();
+        assert_eq!(records.query_end, QueryEnd::Input, "{program}");
+        let (queries, subjects) = read_inputs(&search, query, subject).unwrap();
+        assert_eq!(queries.len(), 2, "{program}");
+        let (queries, _) = read_inputs(&search, query, b"").unwrap();
+        let (_, subjects_only) = read_inputs(&search, b"", subject).unwrap();
+        assert_eq!(subjects.len(), subjects_only.len(), "{program}");
+        assert_eq!(
+            call_refusal(&search, Inputs::new(&queries, &subjects_only), TABULAR),
+            Ok(()),
+            "{program}"
+        );
+        // Both queries are searched: the refusal would end the call's records before the first.
+        let (marks, _) = call_marks(&search, Inputs::new(&queries, &subjects_only), TABULAR);
+        assert_eq!(marks.len(), 2, "{program}");
+    }
+}
+
 // Line RG-XT item X7-6: a query whose Seq-id a subject record holds with other letters. The
 // reading keeps the ids that found it (`InputRecords::id_scope`, which `read_search_inputs` no
 // longer refuses); `read_inputs`, whose records leave those ids, refuses it, and so does a search
@@ -165,44 +206,50 @@ fn call_marks(
 // lib-refusal-order-fmt), not where they do not.
 #[test]
 fn a_query_found_as_a_subject_keeps_the_ids_of_its_reading() {
-    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
-    let subject: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
-    let query: &[u8] =
-        b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ\n\
-          >lcl|k2 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
-    let records = read_input_records(&search, query, subject).unwrap();
-    assert!(records
-        .id_scope
-        .as_deref()
-        .is_some_and(crate::seqid::id_scope::IdScope::differs));
-    assert_eq!(records.query_end, QueryEnd::Input);
-    let refusal = "a query and a subject record have the Seq-id lcl|k1 under -parse_deflines \
-                   (NCBI BLAST+ shows them as one sequence); this is not supported by LOSAT's \
-                   BLASTP";
-    let error = read_inputs(&search, query, subject).unwrap_err();
-    assert!(matches!(error, Error::Input(_)), "{error:?}");
-    assert_eq!(error.to_string(), refusal);
-    // The net: the records without the ids of their reading; the refused query is the first.
-    let check = |inputs: Inputs<'_>| {
-        call_refusal(
-            &search,
-            inputs,
-            crate::blastinput::app::output_format::TABULAR,
-        )
-    };
-    let lost = check(Inputs::new(&records.query, &records.subject)).unwrap_err();
-    assert_eq!(lost, (refusal.to_string(), Some(0)));
-    assert!(check(records.inputs()).is_ok());
-    let (_, others) = read_inputs(&search, b"", b">lcl|k3 s\nMKTAYIAKQR\n").unwrap();
-    assert!(check(Inputs::new(&records.query, &others)).is_ok());
-    // A query of the subject's defline and letters is one record with it: no find.
-    let same = subject;
-    let records = read_input_records(&search, same, subject).unwrap();
-    assert!(!records
-        .id_scope
-        .as_deref()
-        .is_some_and(crate::seqid::id_scope::IdScope::differs));
-    assert!(read_inputs(&search, same, subject).is_ok());
+    for (program, name) in [
+        (Program::Psiblast, "PSIBLAST"),
+        (Program::Deltablast, "DELTABLAST"),
+    ] {
+        let search = crate::api::validate(program, &["-parse_deflines"]).unwrap();
+        let subject: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
+        let query: &[u8] =
+            b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQ\n\
+              >lcl|k2 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
+        let records = read_input_records(&search, query, subject).unwrap();
+        assert!(records
+            .id_scope
+            .as_deref()
+            .is_some_and(crate::seqid::id_scope::IdScope::differs));
+        assert_eq!(records.query_end, QueryEnd::Input);
+        let refusal = format!(
+            "a query and a subject record have the Seq-id lcl|k1 under -parse_deflines (NCBI BLAST+ \
+             shows them as one sequence); this is not supported by LOSAT's {name}"
+        );
+        let error = read_inputs(&search, query, subject).unwrap_err();
+        assert!(matches!(error, Error::Input(_)), "{error:?}");
+        assert_eq!(error.to_string(), refusal);
+        // The net: the records without the ids of their reading; the refused query is the first.
+        let check = |inputs: Inputs<'_>| {
+            call_refusal(
+                &search,
+                inputs,
+                crate::blastinput::app::output_format::TABULAR,
+            )
+        };
+        let lost = check(Inputs::new(&records.query, &records.subject)).unwrap_err();
+        assert_eq!(lost, (refusal, Some(0)));
+        assert!(check(records.inputs()).is_ok());
+        let (_, others) = read_inputs(&search, b"", b">lcl|k3 s\nMKTAYIAKQR\n").unwrap();
+        assert!(check(Inputs::new(&records.query, &others)).is_ok());
+        // A query of the subject's defline and letters is one record with it: no find.
+        let same = subject;
+        let records = read_input_records(&search, same, subject).unwrap();
+        assert!(!records
+            .id_scope
+            .as_deref()
+            .is_some_and(crate::seqid::id_scope::IdScope::differs));
+        assert!(read_inputs(&search, same, subject).is_ok());
+    }
 }
 
 // Fix round F2 of #1991 (review R-c2, F2): the queries and the subjects of two readings, one of
@@ -216,7 +263,7 @@ fn a_query_found_as_a_subject_keeps_the_ids_of_its_reading() {
 // in the refused query's batch, which is not searched: `reader_end_tests.rs`).
 #[test]
 fn two_readings_refuse_what_one_reading_refuses() {
-    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let search = crate::api::validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
     let subject: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
     let other: &[u8] = b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
     let (same_first, other_first) = ([subject, other].concat(), [other, subject].concat());
@@ -267,7 +314,7 @@ fn two_readings_refuse_what_one_reading_refuses() {
 #[test]
 fn a_query_that_the_subjects_find_ends_a_search_of_a_weak_family_and_a_ranged_id() {
     use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TABULAR};
-    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let search = crate::api::validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
     let mut subject = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/db_search/x7s7/s_v3.fa"
@@ -280,7 +327,7 @@ fn a_query_that_the_subjects_find_ends_a_search_of_a_weak_family_and_a_ranged_id
     let inputs = Inputs::new(&queries, &subjects);
     let refusal = "a query and a subject record have the Seq-id gb|LOCUSV.1| under \
                    -parse_deflines (NCBI BLAST+ shows them as one sequence); this is not \
-                   supported by LOSAT's BLASTP";
+                   supported by LOSAT's PSIBLAST";
     let one = read_inputs(&search, query, &subject)
         .map(|_| ())
         .unwrap_err();
@@ -316,13 +363,14 @@ fn records_without_their_ids_are_the_calls_own_refusal_under_parse_deflines() {
 // makes one raw Bioseq of both: one reading runs them (before: `read_inputs` refused the query, as
 // its reader marked the gap apart from its run), so do two readings, and its scope finds no other
 // record. A gap of another length is another record, refused by both in one text (two readings:
-// the end of the call's query records at that query, `call_refusal`).
+// the end of the call's query records at that query, `call_refusal`) but in a program whose hits are
+// their own records (BLASTN), which searches it.
 #[test]
 fn a_gap_and_its_run_are_one_record() {
     use crate::blastinput::app::output_format::TABULAR;
     let cases: [(Program, &[u8], &[u8], &[u8]); 2] = [
         (
-            Program::Blastp,
+            Program::Psiblast,
             b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n",
             b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n",
             b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSXXLEERLGLIEV\n",
@@ -354,9 +402,14 @@ fn a_gap_and_its_run_are_one_record() {
             assert!(read_inputs(&search, query, subject).is_ok(), "{context}");
             assert_eq!(two(query, subject), Ok(()), "{context}");
         }
+        if program == Program::Blastn {
+            assert!(read_inputs(&search, gapped, other).is_ok(), "{program}");
+            assert_eq!(two(gapped, other), Ok(()), "{program}");
+            continue;
+        }
         let one = read_inputs(&search, gapped, other).map(|_| ());
         let one = one.map_err(|error| (error.to_string(), Some(0)));
-        assert!(one.is_err(), "{program}");
+        assert_eq!(one.is_ok(), program == Program::Blastn, "{program}");
         assert_eq!(two(gapped, other), one, "{program}");
     }
 }
@@ -370,7 +423,7 @@ fn a_gap_and_its_run_are_one_record() {
 #[test]
 fn a_gapped_record_s_other_finds_are_those_of_its_run() {
     use crate::blastinput::app::output_format::TABULAR;
-    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let search = crate::api::validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
     let gapped: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n";
     let run: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n";
     let other: &[u8] = b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
@@ -445,7 +498,7 @@ fn the_archive_runs_a_record_with_a_range() {
 // that is another record is refused, each as one reading of the whole records does.
 #[test]
 fn a_cut_record_is_marked_with_its_whole_letters() {
-    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let search = crate::api::validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
     let whole: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
     let short: &[u8] = b">lcl|k1 s\nMKTAYIAKQR\n";
     let (queries, _) = read_inputs(&search, whole, b"").unwrap();
@@ -480,7 +533,7 @@ fn a_cut_record_is_marked_with_its_whole_letters() {
 #[test]
 fn two_readings_mark_what_one_reading_marks() {
     use crate::blastinput::app::output_format::{QUERY_ANCHORED_IDENTITIES, TABULAR};
-    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let search = crate::api::validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
     let own: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
     let other: &[u8] = b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
     let distinct: &[u8] = b">lcl|k2 d\nMKTAYIAKQRQISFVKSHFSRQ\n";
@@ -552,8 +605,9 @@ fn two_readings_mark_what_one_reading_marks() {
 // record's mark takes as their runs (`RecordMark::new`, line RG-XT item X7-6e:
 // `a_gap_and_its_run_are_one_record`), are marked as one record by the call's copies of two
 // readings, one of each (`run::CallQueries`), as one reading of both marks them
-// (`BelievedIds::shared`); a subject of other letters is refused in both, in one text (two
-// readings: the end of the call's query records at that query, `call_marks`).
+// (`BelievedIds::shared`); a subject of other letters is another record, which neither marks
+// (BLASTN refuses no query for it, `input::hits_are_own_records`; the refusal of the others:
+// `a_gap_and_its_run_are_one_record`).
 #[test]
 fn a_gap_line_is_one_record_with_its_letters_in_one_and_in_two_readings() {
     use crate::blastinput::app::output_format::QUERY_ANCHORED_IDENTITIES;
@@ -568,12 +622,12 @@ fn a_gap_line_is_one_record_with_its_letters_in_one_and_in_two_readings() {
             .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
             .collect()
     };
-    for (query, subject, refused) in [
-        (gap, letters, false),
-        (letters, gap, false),
-        (gap, moved, false),
-        (gap, gap, false),
-        (gap, other, true),
+    for (query, subject, shared) in [
+        (gap, letters, true),
+        (letters, gap, true),
+        (gap, moved, true),
+        (gap, gap, true),
+        (gap, other, false),
     ] {
         let context = String::from_utf8_lossy(&[query, subject].concat()).into_owned();
         let one = read_inputs(&search, query, subject).map(|(queries, _)| marks(&queries));
@@ -581,18 +635,9 @@ fn a_gap_line_is_one_record_with_its_letters_in_one_and_in_two_readings() {
         let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
         let inputs = Inputs::new(&queries, &subjects);
         let two = call_marks(&search, inputs, QUERY_ANCHORED_IDENTITIES);
-        assert_eq!(one.is_err(), refused, "{context}: one reading {one:?}");
-        match one {
-            Ok(one) => {
-                assert_eq!(one, [true], "{context}: one reading");
-                assert_eq!(two, (one, Ok(())), "{context}");
-            }
-            // The refused query is the first: no query records before it.
-            Err(error) => {
-                let end: Result<(), _> = Err((error.to_string(), Some(0)));
-                assert_eq!(two, (Vec::new(), end), "{context}");
-            }
-        }
+        let one = one.unwrap_or_else(|error| panic!("{context}: one reading: {error}"));
+        assert_eq!(one, [shared], "{context}: one reading");
+        assert_eq!(two, (one, Ok(())), "{context}");
     }
 }
 
@@ -609,7 +654,7 @@ fn a_gap_line_is_one_record_with_its_letters_in_one_and_in_two_readings() {
 #[test]
 fn a_query_that_two_readings_mark_keeps_its_mark_before_a_refused_query() {
     use crate::blastinput::app::output_format::{QUERY_ANCHORED_IDENTITIES, TABULAR};
-    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let search = crate::api::validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
     let own: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
     let found: &[u8] = b">lcl|k3 t\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
     let other: &[u8] = b">lcl|k3 q\nMKVLAAGIVGLLLAAQPALAWWKKRRQAP\n";

@@ -275,11 +275,12 @@ pub enum Commands {
 }
 
 /// Reads `argv` (`losat <program> <words>`) into the program's arguments for a caller that runs no
-/// NCBI application start (the engine's own argv: BLASTN's repeat search; the tests): NCBI's
-/// reader of the program, LOSAT's refusals, the program's options (`reader::read_argv`). The
-/// toolkit's words that the start reads (`-logfile`, `-conffile`, `-dryrun`) are refused
-/// (`toolkit_file_word_refusal`; makeblastdb keeps its own `-logfile` argument), and so are the
-/// versions (`version_word_refusal`) and `-xmlhelp` (`xml_help_refusal`).
+/// NCBI application start (the engine's own argv: BLASTN's repeat search, a program's defaults,
+/// `import::defaults_of`; the tests): NCBI's reader of the program, LOSAT's refusals, the program's
+/// options (`reader::read_argv`). The toolkit's words that the start reads (`-logfile`,
+/// `-conffile`, `-dryrun`) are refused (`toolkit_file_word_refusal`; makeblastdb keeps its own
+/// `-logfile` argument), and so are the versions (`version_word_refusal`) and `-xmlhelp`
+/// (`xml_help_refusal`).
 pub fn try_parse_from<I, S>(argv: I) -> Result<Cli, ArgvError>
 where
     I: IntoIterator<Item = S>,
@@ -643,7 +644,6 @@ pub(crate) fn toolkit_file_word_refusal(tool: &crate::ncbi_app::Tool, word: &str
             "the command line, in the library API and in the Web engine's ABI v2"
         }
         LibraryPart::Search | LibraryPart::Tool => "the command line and in the library API",
-        LibraryPart::Absent => "the command line",
     };
     format!(
         "the option -{name} runs on {places} of LOSAT's {shown} only: the Web engine's ABI v1 runs no NCBI application start, which reads it"
@@ -660,21 +660,19 @@ pub const WEB_V2_PROGRAMS: &[&str] = &[
 enum LibraryPart {
     /// A search (`api::Program`), whose results are reports: it prints no version.
     Search,
-    /// A tool (`api::run_makeblastdb`), which prints the versions to its output.
+    /// A tool (`api::run_makeblastdb`, `api::run_rpsbproc`), which prints the versions to its
+    /// output.
     Tool,
-    /// Nothing: rpsblast, rpstblastn and rpsbproc.
-    Absent,
 }
 
-/// The part of the library API that runs `program` (`LibraryPart`). The other tools of the
-/// library (`api::run_blastdbcmd` and the maskers) have a parser of their own (`ncbi_app`).
+/// The part of the library API that runs `program`, one of the command line's reader
+/// (`cli::reader`): a search program or one of the two tools. The other tools of the library
+/// (`api::run_blastdbcmd` and the maskers) have a parser of their own (`ncbi_app`).
 fn library_part(program: &str) -> LibraryPart {
-    if program == "makeblastdb" {
+    if matches!(program, "makeblastdb" | "rpsbproc") {
         LibraryPart::Tool
-    } else if crate::api::Program::parse(program).is_ok() {
-        LibraryPart::Search
     } else {
-        LibraryPart::Absent
+        LibraryPart::Search
     }
 }
 
@@ -706,7 +704,6 @@ pub(crate) fn version_word_refusal(tool: &crate::ncbi_app::Tool, word: &str) -> 
             "the command line and in the library API",
             "the Web engine does",
         ),
-        LibraryPart::Absent => ("the command line", "the Web engine does"),
     };
     format!(
         "the option -{name} runs on {places} of LOSAT's {shown} only: {refusers} not write NCBI's version text"
@@ -747,7 +744,7 @@ pub(crate) fn xml_help_text(program: &str) -> Option<String> {
 // The standard options of an NCBI C++ Toolkit application, which NCBI's BLAST+ programs
 // accept without listing them in -help. `-logfile` and `-conffile` run in the BLAST programs and
 // makeblastdb (line RG item E1), `-dryrun` in them and blastdbcmd (item E1b), the three in
-// rpsbproc (item E1c, its own `DryRun`: `rpsbproc::dry_run`), `-help-full` in every program (item
+// rpsbproc (item E1c, its own `DryRun`: `rpsbproc::TOOL`), `-help-full` in every program (item
 // E2, NCBI's reader: `reader`), the full versions in every program (item E3,
 // `ncbi_version_request`), `-xmlhelp` in every program on the command line (item E2x,
 // `xml_help_text`).

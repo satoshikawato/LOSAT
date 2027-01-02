@@ -7,22 +7,17 @@
 //! over the FASTA-input fixtures too. The entry's own contract (its observer, its refusals, its
 //! typed errors) is checked in the crate, `LOSAT/src/api/local_blast_tests/blastx.rs`.
 
-mod run_local_support;
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use losat::api::{Error, Outcome, Program};
-use run_local_support::{
-    assert_observer_ranges, cli_out_path, fixture_sequence, temp_path, Files, TempFasta, Written,
+use crate::support::run_local::{
+    self, assert_observer_ranges, cli_out_path, fixture_sequence, Files, TempFasta, Written,
 };
+use crate::support::run_local_bodies as bodies;
+use crate::support::{crate_dir, losat, scratch, TempPath};
+use losat::api::{Error, Outcome, Program};
 
 const FORMATS: [&str; 3] = ["0", "6", "7"];
-
-/// The LOSAT crate's directory, where the manifests' paths start.
-fn crate_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 /// The input paths of a run, as given to the CLI (relative to the crate's directory or
 /// absolute); the api shows them as its display names.
@@ -65,16 +60,15 @@ impl Inputs {
 
     /// The CLI run of one format: its exit status, output file and standard error.
     fn cli(&self, outfmt: &str, extra: &[&str]) -> (bool, Vec<u8>, Vec<u8>) {
-        let out = cli_out_path(&temp_path("blastx_cli.fna"), outfmt);
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        let dir = scratch("blastx-run-local-cli");
+        let out = cli_out_path(&dir.join("blastx_cli.fna"), outfmt);
+        let mut command = losat();
+        // The child of `queued_batches_as_waves` runs the CLI with its switch too.
+        if std::env::var_os(WAVES_CHILD).is_some() {
+            command.env("LOSAT_X_BXFLOW", "0");
+        }
+        let output = command
             .current_dir(crate_dir())
-            .env_remove("BATCH_SIZE")
-            // `cargo test --all-features` builds the probe of the pools' workers, which needs a log.
-            .env(
-                "LOSAT_BLASTX_WORKER_LOG",
-                std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-                    .unwrap_or_else(|| temp_path("blastx_worker.log").into_os_string()),
-            )
             .arg("blastx")
             .arg("-query")
             .arg(&self.query)
@@ -88,7 +82,6 @@ impl Inputs {
             .output()
             .expect("run LOSAT CLI");
         let bytes = std::fs::read(&out).unwrap_or_default();
-        let _ = std::fs::remove_file(&out);
         (output.status.success(), bytes, output.stderr)
     }
 }
@@ -99,6 +92,7 @@ impl Inputs {
 struct Batches {
     query: PathBuf,
     subject: PathBuf,
+    _dir: TempPath,
 }
 
 impl Batches {
@@ -123,7 +117,8 @@ impl Batches {
         query.extend(genome[20_300..20_600].iter().map(u8::to_ascii_lowercase));
         query.extend_from_slice(&genome[20_600..21_200]);
         query.extend_from_slice(b"\n>short\nAC\n");
-        let query_path = temp_path("blastx_batches_query.fna");
+        let dir = scratch("blastx-run-local-batches");
+        let query_path = dir.join("blastx_batches_query.fna");
         std::fs::write(&query_path, query).expect("write query");
         let mut subject =
             std::fs::read(Inputs::path("tests/fasta/MjeNMV.faa")).expect("subject fixture");
@@ -132,23 +127,17 @@ impl Batches {
             &std::fs::read(Inputs::path("tests/fixtures/fasta_input/base.s.prot.faa"))
                 .expect("fixture"),
         );
-        let subject_path = temp_path("blastx_batches_subject.faa");
+        let subject_path = dir.join("blastx_batches_subject.faa");
         std::fs::write(&subject_path, subject).expect("write subject");
         Self {
             query: query_path,
             subject: subject_path,
+            _dir: dir,
         }
     }
 
     fn inputs(&self) -> Inputs {
         Inputs::new(&self.query, &self.subject)
-    }
-}
-
-impl Drop for Batches {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.query);
-        let _ = std::fs::remove_file(&self.subject);
     }
 }
 
@@ -516,8 +505,9 @@ fn waves_child() {
 // the command line.
 #[test]
 fn a_records_title_warning_follows_its_data_warnings() {
-    let query = temp_path("blastx_title_order.fna");
-    let subject = temp_path("blastx_title_order.faa");
+    let dir = scratch("blastx-run-local-title-order");
+    let query = dir.join("blastx_title_order.fna");
+    let subject = dir.join("blastx_title_order.faa");
     std::fs::write(
         &query,
         b">q1 x ACGTACGTACGTACGTACGTACGT\nATGCTGTGTCGCATATTTAAG-GACCACTTGCATCAGGAGTGGCGCGCACCC7AATATAATT\nCTGCGGTGCCACGACGTCCTCCCCTCACGGCGTTGTGCCAACGACTCGGACATGTGGACA\n",
@@ -531,8 +521,6 @@ fn a_records_title_warning_follows_its_data_warnings() {
     let inputs = Inputs::new(&query, &subject);
     let run = inputs.collect(&["6"], &[]);
     let (ok, output, cli_stderr) = inputs.cli("6", &[]);
-    let _ = std::fs::remove_file(&query);
-    let _ = std::fs::remove_file(&subject);
     assert!(ok && !output.is_empty() && run.reports[0].bytes == output);
     let ncbi = "CFastaReader: Hyphens are invalid and will be ignored around line 2
 FASTA-Reader: Ignoring invalid residues at position(s): On line 2: 36
@@ -595,7 +583,7 @@ impl ReaderDifference {
 /// 10,050 letters (9,950 in the range `101-20000`), then 200 (100 in the range) and 50 (skipped).
 /// Counting the cut letters would put the first two in one batch and leave the third alone, an
 /// empty last batch.
-fn whole_record_batch_query() -> PathBuf {
+fn whole_record_batch_query(dir: &Path) -> PathBuf {
     let genome = fixture_sequence("MjeNMV.fasta");
     let mut query = Vec::new();
     for (name, letters) in [
@@ -609,21 +597,21 @@ fn whole_record_batch_query() -> PathBuf {
             query.push(b'\n');
         }
     }
-    let path = temp_path("blastx_whole_record_batch.fna");
+    let path = dir.join("blastx_whole_record_batch.fna");
     std::fs::write(&path, query).expect("write query");
     path
 }
 
 /// A subject file of records with the reader's warnings (`batch_late_warn.prot.faa`) and a record
 /// of 10 letters between them, after the first warning.
-fn short_subject_between_warnings() -> PathBuf {
+fn short_subject_between_warnings(dir: &Path) -> PathBuf {
     let text = std::fs::read_to_string(Inputs::path(
         "tests/fixtures/fasta_input/batch_late_warn.prot.faa",
     ))
     .expect("fixture");
     let at = text.find(">q5").expect("q5");
     let subject = format!("{}>short subject\nMLCRIFKDHL\n{}", &text[..at], &text[at..]);
-    let path = temp_path("blastx_short_subject.faa");
+    let path = dir.join("blastx_short_subject.faa");
     std::fs::write(&path, subject).expect("write subject");
     path
 }
@@ -638,7 +626,8 @@ fn short_subject_between_warnings() -> PathBuf {
 #[test]
 fn ranges_cut_the_records_as_the_command_line_does() {
     let batches = Batches::new();
-    let whole_record_batch = whole_record_batch_query();
+    let dir = scratch("blastx-run-local-ranges");
+    let whole_record_batch = whole_record_batch_query(&dir);
     let bslice = || Inputs::new("tests/db_search/bslice_q.fna", "tests/db_search/bslice.faa");
     let lowercase_subjects = || {
         Inputs::new(
@@ -713,7 +702,6 @@ fn ranges_cut_the_records_as_the_command_line_does() {
             assert_matches_cli(inputs, &extra, *hits, &context);
         }
     }
-    let _ = std::fs::remove_file(&whole_record_batch);
 }
 
 /// The errors of the ranges and the records come where the command line's come, after the same
@@ -726,7 +714,8 @@ fn ranges_cut_the_records_as_the_command_line_does() {
 #[test]
 fn errors_of_the_ranges_follow_the_command_line() {
     let batches = Batches::new();
-    let short_subject = short_subject_between_warnings();
+    let dir = scratch("blastx-run-local-errors");
+    let short_subject = short_subject_between_warnings(&dir);
     let cases = [
         (
             Inputs::new("tests/db_search/bslice_q.fna", &short_subject),
@@ -774,7 +763,6 @@ fn errors_of_the_ranges_follow_the_command_line() {
             }
         }
     }
-    let _ = std::fs::remove_file(&short_subject);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:206-210,732-737 and
@@ -788,17 +776,9 @@ fn errors_of_the_ranges_follow_the_command_line() {
 fn environment_that_ncbi_reads_around_the_report_stops_where_ncbi_reads_it() {
     let inputs = Inputs::new("tests/db_search/bslice_q.fna", "tests/db_search/bslice.faa");
     let run = |outfmt: &str, variable: Option<(&str, &str)>| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        let mut command = losat();
         command
             .current_dir(crate_dir())
-            .env_remove("BATCH_SIZE")
-            .env_remove("PRE_FETCH_SEQS_LIMIT")
-            .env_remove("BL2SEQ_LEGACY")
-            .env(
-                "LOSAT_BLASTX_WORKER_LOG",
-                std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-                    .unwrap_or_else(|| temp_path("blastx_worker.log").into_os_string()),
-            )
             .args([
                 "blastx",
                 "-query",
@@ -821,7 +801,7 @@ fn environment_that_ncbi_reads_around_the_report_stops_where_ncbi_reads_it() {
         );
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            run_local_support::string_to_int_exception(value, 861, 0),
+            run_local::string_to_int_exception(value, 861, 0),
             "{value:?} {outfmt}"
         );
         let expected = match outfmt {
@@ -880,7 +860,8 @@ fn pairwise_prolog(report: &[u8]) -> &[u8] {
 #[test]
 fn run_local_stops_at_the_environment_as_the_cli() {
     let child = |variable: Option<(&str, &str)>| {
-        let out = temp_path("blastx_environment_child.out");
+        let dir = scratch("blastx-run-local-environment");
+        let out = dir.join("blastx_environment_child.out");
         let mut command = Command::new(std::env::current_exe().expect("test binary"));
         command
             .args([
@@ -904,9 +885,7 @@ fn run_local_stops_at_the_environment_as_the_cli() {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        let written = std::fs::read(&out).expect("the child's file");
-        let _ = std::fs::remove_file(&out);
-        written
+        std::fs::read(&out).expect("the child's file")
     };
     let plain = child(None);
     assert!(
@@ -923,11 +902,8 @@ fn run_local_stops_at_the_environment_as_the_cli() {
     // The outfmt 0 prolog is the first format's; outfmt 6 and 7 write nothing before the first
     // query's report.
     let inputs = Inputs::new("tests/db_search/bslice_q.fna", "tests/db_search/bslice.faa");
-    let cli = Command::new(env!("CARGO_BIN_EXE_losat"))
+    let cli = losat()
         .current_dir(crate_dir())
-        .env_remove("BATCH_SIZE")
-        .env_remove("PRE_FETCH_SEQS_LIMIT")
-        .env_remove("BL2SEQ_LEGACY")
         .args([
             "blastx",
             "-query",
@@ -941,7 +917,7 @@ fn run_local_stops_at_the_environment_as_the_cli() {
     for value in ["abc", ""] {
         let expected = [
             b"stopped: ".to_vec(),
-            run_local_support::string_to_int_exception(value, 861, 0).into_bytes(),
+            run_local::string_to_int_exception(value, 861, 0).into_bytes(),
             pairwise_prolog(&cli.stdout).to_vec(),
         ]
         .concat();
@@ -1009,12 +985,7 @@ fn a_short_average_subject_length_without_the_gumbel_block_is_ncbis_engine_error
         "blastx_short_average.faa",
         &[("a", &b"M"[..]), ("b", &b""[..]), ("c", &b""[..])],
     );
-    let path = subject.0.display().to_string();
-    let subjects_warning = "Warning: [blastx] Subject_2 b: Subject sequence contains no data\n\
-                            Warning: [blastx] Subject_3 c: Subject sequence contains no data\n";
-    let error = "LOSAT engine error: The average subject length is too short\n";
-    // The prolog's database line wraps a long path as NCBI's does, so only its end is compared.
-    let prolog_end = "           3 sequences; 1 total letters\n\n";
+    let subjects_warning = bodies::empty_subjects_warning("blastx");
     for (args, env, first_batch) in [
         (&["-searchsp", "1000"][..], &[][..], false),
         (
@@ -1023,47 +994,15 @@ fn a_short_average_subject_length_without_the_gumbel_block_is_ncbis_engine_error
             true,
         ),
     ] {
-        for outfmt in ["0", "6", "7"] {
-            let args: Vec<&str> = args.iter().copied().chain(["-outfmt", outfmt]).collect();
-            let (code, stdout, stderr) =
-                run_local_support::subject_cli("blastx", &query, &subject.0, &args, env);
-            assert_eq!(code, Some(3), "{args:?} {env:?}: {stderr}");
-            let invalid = if first_batch {
-                "Warning: [blastx] Query_1 qx all N: Could not calculate ungapped Karlin-Altschul \
-                 parameters due to an invalid query sequence or its translation. Please verify the \
-                 query sequence(s) and/or filtering options \n"
-            } else {
-                ""
-            };
-            assert_eq!(
-                stderr,
-                format!("{subjects_warning}{invalid}{error}"),
-                "{args:?} {env:?}"
-            );
-            match (outfmt, first_batch) {
-                ("0", false) => assert!(
-                    stdout.starts_with(concat!("BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"))
-                        && stdout.contains("Database: User specified sequence set (Input:")
-                        && stdout.ends_with(prolog_end),
-                    "{stdout}"
-                ),
-                ("0", true) => assert!(
-                    stdout.starts_with(concat!("BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"))
-                        && stdout.contains("Database: User specified sequence set (Input:")
-                        && stdout.ends_with(&format!(
-                            "{prolog_end}\n\nQuery= qx all N\n\nLength=90\n\n\n***** No hits found *****\n\n\n\nLambda      K        H\n   -1.00    -1.00    -1.00 \n\nGapped\nLambda      K        H\n   -1.00    -1.00    -1.00 \n\nEffective search space used: 0\n"
-                        )),
-                    "{stdout}"
-                ),
-                ("7", true) => assert_eq!(
-                    stdout,
-                    format!(
-                        concat!("# BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n# Query: qx all N\n# Database: User specified sequence set (Input: {path})\n"), path = path
-                    )
-                ),
-                _ => assert!(stdout.is_empty(), "{args:?} {env:?}: {stdout}"),
-            }
-        }
+        bodies::engine_error_at_the_setup(
+            "blastx",
+            &query,
+            &subject.0,
+            ("qx all N", 90),
+            args,
+            env,
+            first_batch,
+        );
     }
     // The boundary: an average of exactly one letter (blastx `-subject` of "MMM", ``, ``)
     // is searched, exit 0, by NCBI 2.17.0 and LOSAT alike (review of env parity F, review_f/).
@@ -1071,7 +1010,7 @@ fn a_short_average_subject_length_without_the_gumbel_block_is_ncbis_engine_error
         "blastx_average_one.faa",
         &[("a", &b"MMM"[..]), ("b", &b""[..]), ("c", &b""[..])],
     );
-    let (code, _, stderr) = run_local_support::subject_cli(
+    let (code, _, stderr) = run_local::subject_cli(
         "blastx",
         &query,
         &one.0,

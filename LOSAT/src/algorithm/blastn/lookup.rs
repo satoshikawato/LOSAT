@@ -812,6 +812,33 @@ impl XPvView<'_> {
     pub(crate) fn has_hits(self, lut_kmer: u64) -> bool {
         pv_test_shift(self.pv, lut_kmer as usize, self.bts)
     }
+
+    /// No NCBI counterpart (layout only): whether the vector has no element (and no word a hit).
+    #[inline(always)]
+    pub(crate) fn is_empty(self) -> bool {
+        self.pv.is_empty()
+    }
+
+    /// The first half of `has_hits` for the cells `cells`: the place in the vector of each one's
+    /// presence bit's element.
+    #[inline(always)]
+    pub(crate) fn elements<const N: usize>(self, cells: &[u32; N]) -> [u32; N] {
+        let mut elements = [0u32; N];
+        for (element, cell) in elements.iter_mut().zip(cells) {
+            *element = cell >> self.bts as u32;
+        }
+        elements
+    }
+
+    /// The second half of `has_hits` for a cell of the table: 1 when the presence bit is set. No
+    /// branch: the length of the vector is a power of two (4^n cells, 2^`bts` to an element), so
+    /// the mask changes no place inside it.
+    #[inline(always)]
+    pub(crate) fn hit(self, element: u32, cell: u32) -> u32 {
+        debug_assert!(self.pv.len().is_power_of_two() && (element as usize) < self.pv.len());
+        let bits = self.pv[element as usize & (self.pv.len() - 1)];
+        (bits >> (cell as usize & PV_ARRAY_MASK)) & 1
+    }
 }
 
 /// No NCBI counterpart (scheduling only): the depth of `XHeadFifo`.
@@ -894,6 +921,18 @@ impl TwoStageLookup {
             pv: &self.mb_lookup.pv_array,
             bts: self.mb_lookup.pv_array_bts,
         }
+    }
+
+    /// EXPERIMENT (LOSAT_X_DCEMITHOIST): the heads and links of both templates' chains.
+    #[inline(always)]
+    pub(crate) fn x_disc_chains<'a>(
+        &'a self,
+        disc: &'a DiscTemplates,
+    ) -> ([&'a [u32]; 2], [&'a [u32]; 2]) {
+        (
+            [&self.mb_lookup.hashtable, &disc.hashtable2],
+            [&self.mb_lookup.next_pos, &disc.next_pos2],
+        )
     }
 
     /// Check if a lut_word_length k-mer has any hits (O(1))
@@ -1652,12 +1691,15 @@ fn build_mb_lookup(
         None if x_csr_layout => (Vec::new(), false),
         None => (vec![0u32; x_table_words], false),
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:979
+    // After an earlier batch (`x_resident`) the room is most often heap memory that was in use,
+    // which `calloc` would write with 0 on this thread (`x_mb_lut_keep::fresh_zeroed`).
     let mut next_pos = if x_csr_layout {
         Vec::new()
     } else if x_h24 {
-        vec![0u32; x_mb_narrow::words_for(max_query_offset + 1)]
+        x_mb_lut_keep::fresh_zeroed(x_mb_narrow::words_for(max_query_offset + 1), x_resident)
     } else {
-        vec![0u32; max_query_offset + 1]
+        x_mb_lut_keep::fresh_zeroed(max_query_offset + 1, x_resident)
     };
     let mut pv_array = vec![0u32; pv_size];
     const K_COMPRESSION_FACTOR: usize = 2048;
@@ -1790,13 +1832,7 @@ fn build_mb_lookup(
     // them in the order of indexing (the runs of a CSR table list them so already, `x_bn_csr.rs`).
     // (a table of 3-byte elements is newest first, `x_mb_narrow::plan`)
     if ascending_cells && !x_csr_layout && !x_h24 {
-        for &(bucket, _) in &words {
-            hashtable[bucket as usize] = 0;
-        }
-        for &(bucket, q_off_1) in words.iter().rev() {
-            next_pos[q_off_1 as usize] = hashtable[bucket as usize];
-            hashtable[bucket as usize] = q_off_1;
-        }
+        x_link_ascending(&words, &mut hashtable, &mut next_pos);
     }
     x_clock.chain();
 
@@ -2293,6 +2329,22 @@ fn x_mb_queue() -> XMbQueue {
         XMbQueue::Delay
     } else {
         XMbQueue::Batch(X_MB_BATCH)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_lookup.c:74-76
+/// The chains of `words` (cell, query offset + 1; in the order of indexing) made again from the last
+/// word to the first, so that each lists its words in the order of indexing. A function of its own:
+/// inside `build_mb_lookup` the second loop read the address and the length of `next_pos` from the
+/// stack for every word when that function had a variable or two more.
+#[inline(never)]
+fn x_link_ascending(words: &[(u32, u32)], hashtable: &mut [u32], next_pos: &mut [u32]) {
+    for &(bucket, _) in words {
+        hashtable[bucket as usize] = 0;
+    }
+    for &(bucket, q_off_1) in words.iter().rev() {
+        next_pos[q_off_1 as usize] = hashtable[bucket as usize];
+        hashtable[bucket as usize] = q_off_1;
     }
 }
 

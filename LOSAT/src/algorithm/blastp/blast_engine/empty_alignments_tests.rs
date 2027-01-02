@@ -12,29 +12,17 @@ fn hsp(q: (usize, usize), s: (usize, usize), s_idx: u32) -> BlastpHsp {
 /// The hit of [`hsp`], of query 0.
 fn hit(q: (usize, usize), s: (usize, usize), s_idx: u32) -> Hit {
     Hit {
-        identity: 0.0,
         length: s.1 + 1 - s.0,
-        mismatch: 0,
-        gapopen: 0,
         q_start: q.0,
         q_end: q.1,
         s_start: s.0,
         s_end: s.1,
         e_value: 1.0,
         bit_score: 10.0,
-        num_ident: 0,
-        query_frame: 0,
         query_length: 100,
-        q_idx: 0,
         s_idx,
         raw_score: 20,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
-        num_positives: 0,
+        ..Hit::blank()
     }
 }
 
@@ -163,7 +151,7 @@ fn the_refusal_of_a_freeing_merge_reads_each_querys_found_records() {
             &hit_lists,
             Some(&rows[..]),
             &|_: Range<usize>| -> Result<Vec<PairwiseHit>> { unreachable!("the call's rows") },
-            SubjectTitles::Shared(&titles),
+            SubjectTitles::Shared(&crate::report::subject_titles::SubjectTitle::texts(&titles)),
             (&parsed, found_records),
             false,
         )

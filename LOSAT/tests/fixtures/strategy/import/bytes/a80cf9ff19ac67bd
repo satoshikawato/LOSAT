@@ -1,0 +1,5 @@
+Warning: [blastx] mt_mode cannot be overridden when using a search strategy
+Warning: [blastx] seg cannot be overridden when using a search strategy
+Warning: [blastx] soft_masking cannot be overridden when using a search strategy
+Warning: [blastx] soft_masking cannot be overridden when using a search strategy
+FASTA-Reader: Title ends with at least 20 valid nucleotide characters.  Was the sequence accidentally put in the title line?

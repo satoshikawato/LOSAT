@@ -6,8 +6,9 @@ use super::super::super::query_batches::TableBatches;
 use super::super::super::scan_subject_disc_words_with_ranges;
 use super::super::super::{
     build_blastna_matrix, build_nucl_score_table, build_query_blastna_buffer,
-    diag_hash_insert_window, QueryContext, QueryContextIndex,
+    diag_hash_insert_window, QueryContext, QueryContextIndex, OFFSET_ARRAY_SIZE,
 };
+use super::super::SeedRun;
 use super::*;
 use crate::algorithm::blastn::disc_lookup::DiscWordType;
 use crate::algorithm::blastn::lookup::x_dc_csr::RING;
@@ -41,10 +42,26 @@ fn random_dna(rng: &mut Lcg, len: usize) -> Vec<u8> {
 ))]
 type HashState = (Vec<u32>, Vec<(i32, i32, bool, i32, u32)>, u32, u32, i32);
 
-/// `seed_stage_of` in the instance of `lean` (LOSAT_X_FOLDLEAN) and of the table's memo
-/// (LOSAT_X_DIAGLV2), with LOSAT_X_DCSEEDLEAN's stage or not (`lists`), whatever the
-/// environment says (`seed_stage` reads the switches), after the memo is made again where
-/// the reference fold left the mark, as `seed_stage` does.
+/// The strips of a stage: each scan range is one on one thread (`run_ranges_alone`), and is cut
+/// into more on two threads or more.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn assert_strips(x: &Inputs<'_>, disc: &DiscTemplates, threads: usize, strips: usize, at: &str) {
+    let t = disc.template_length;
+    let (ranges, masked) = (x.subject_seq_ranges, x.subject_masked);
+    // (a target of one strip cuts no range)
+    let whole = plan_strips(ranges, x.s_len, t, t, 1, masked, 1, ScanPoint::START).len();
+    if threads == 1 {
+        assert_eq!(strips, whole, "{at}: one thread");
+    } else {
+        assert!(strips > whole, "{at} threads {threads}: {strips} strips");
+    }
+}
+
+/// `seed_stage_of` in the instance of `lean` (LOSAT_X_FOLDLEAN), with LOSAT_X_DCSEEDLEAN's
+/// stage or not (`lists`), whatever the environment says (`seed_stage` reads the switches).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -59,6 +76,7 @@ fn stage_of(
     hits: &mut Vec<UngappedHit>,
     fold_part: Option<part::FoldPart<'_>>,
 ) -> StageStats {
+<<<<<<< ours
     if !hash.x_last.is_empty() {
         hash.x_lv2_begin();
     }
@@ -111,11 +129,37 @@ fn stage_of(
             lists,
             None,
         ),
+||||||| base
+    if !hash.x_last.is_empty() {
+        hash.x_lv2_begin();
+    }
+    match (lean, !hash.x_last.is_empty()) {
+        (false, false) => seed_stage_of::<false, false, false>(
+            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
+        ),
+        (false, true) => seed_stage_of::<false, true, false>(
+            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
+        ),
+        (true, false) => seed_stage_of::<true, false, false>(
+            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
+        ),
+        (true, true) => seed_stage_of::<true, true, false>(
+            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
+        ),
+=======
+    if lean {
+        seed_stage_of::<true, false>(
+            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
+        )
+    } else {
+        seed_stage_of::<false, false>(
+            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
+        )
+>>>>>>> theirs
     }
 }
 
-/// `fold_two_hit` without partitions in the instance of `lean` (LOSAT_X_FOLDLEAN) and of
-/// the table's memo (LOSAT_X_DIAGLV2), as `seed_stage` picks it.
+/// `fold_two_hit` without partitions in the instance of `lean` (LOSAT_X_FOLDLEAN).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -131,6 +175,7 @@ fn fold_serial(
     counts: &mut FoldCounts,
 ) {
     let out = &mut part::PartOut::default();
+<<<<<<< ours
     match (lean, !hash.x_last.is_empty()) {
         (false, false) => fold_two_hit::<false, false, false, false>(
             x,
@@ -176,6 +221,26 @@ fn fold_serial(
             out,
             &[],
         ),
+||||||| base
+    match (lean, !hash.x_last.is_empty()) {
+        (false, false) => {
+            fold_two_hit::<false, false, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
+        }
+        (false, true) => {
+            fold_two_hit::<false, false, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
+        }
+        (true, false) => {
+            fold_two_hit::<false, true, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
+        }
+        (true, true) => {
+            fold_two_hit::<false, true, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
+        }
+=======
+    if lean {
+        fold_two_hit::<false, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
+    } else {
+        fold_two_hit::<false, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
+>>>>>>> theirs
     }
 }
 
@@ -252,10 +317,17 @@ fn make_case_with(rng: &mut Lcg, subject_len: usize, q_len: usize) -> Case {
             }
         }
     }
+    case_of(&query, &subject)
+}
+
+/// The case of a query (more than 1013 bases: the masks) and a subject.
+fn case_of(query: &[u8], subject: &[u8]) -> Case {
+    let q_len = query.len();
+    let minus = reverse_complement(query);
     let s_len = subject.len();
-    let packed = encode_subject_ncbi2na_packed(&subject);
+    let packed = encode_subject_ncbi2na_packed(subject);
     let ctx_seqs = vec![
-        encode_iupac_to_blastna(&query),
+        encode_iupac_to_blastna(query),
         encode_iupac_to_blastna(&minus),
     ];
     let offsets = vec![0i32, q_len as i32 + 1];
@@ -273,8 +345,7 @@ fn make_case_with(rng: &mut Lcg, subject_len: usize, q_len: usize) -> Case {
         Vec::new(),
     ];
     let concat_len = 2 * q_len + 1;
-    let concat_sentinels =
-        build_query_blastna_buffer(&[query.as_slice()][..], &offsets, concat_len);
+    let concat_sentinels = build_query_blastna_buffer(&[query][..], &offsets, concat_len);
     let concat = concat_sentinels[1..concat_len + 1].to_vec();
     let contexts: Vec<QueryContext> = (0..2)
         .map(|c| QueryContext {
@@ -367,6 +438,8 @@ fn inputs<'a>(
         helpers: None,
         ranges_can_step_back: false,
         timing: None,
+        one_subject_owner: true,
+        s_id: "",
         from: ScanPoint::START,
     }
 }
@@ -500,7 +573,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                             stats.strips,
                         )
                     });
-                    assert!(strips > 1, "case {case_no} threads {threads}");
+                    assert_strips(&x, disc, threads, strips, &format!("case {case_no}"));
                     assert_eq!(
                         stats_seeds,
                         seeds.len() as u64,
@@ -573,13 +646,11 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                     assert_eq!(state, hash_state(&serial_hash), "{at}");
                     assert_eq!(max_level, lv_hash.max_level, "{at}");
                 }
-                // LOSAT_X_DIAGLV2 (`x_diag_lv.rs`) and LOSAT_X_FOLDLEAN: on a table with
-                // level bounds, with and without the memo, the serial fold's four instances
-                // (`LEAN` x `MEMO`) give the hits and the table of the fold on a table with
-                // neither; with the memo it answers retrieves, without it never.
+                // LOSAT_X_FOLDLEAN: on a table with level bounds the serial fold's two
+                // instances (`LEAN`) give the hits and the table of the fold without it on a
+                // table without bounds.
                 let mut plain_hash = new_hash();
                 plain_hash.max_level = Vec::new();
-                plain_hash.x_last = Vec::new();
                 let mut plain_hits = Vec::new();
                 fold_serial(
                     false,
@@ -592,16 +663,10 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                 );
                 assert_eq!(plain_hits.iter().map(key).collect::<Vec<_>>(), serial_keys);
                 assert_eq!(hash_state(&plain_hash), hash_state(&serial_hash));
-                for (lean, memo) in (0..4).map(|k| (k & 2 != 0, k & 1 != 0)) {
+                for lean in [false, true] {
                     let mut h = new_hash();
                     h.x_lv_start();
-                    if memo {
-                        h.x_lv2_start();
-                    } else {
-                        h.x_last = Vec::new();
-                    }
                     let mut hits = Vec::new();
-                    let before = super::super::super::x_diag_lv::test_memos();
                     fold_serial(
                         lean,
                         &x,
@@ -611,9 +676,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                         &mut pause,
                         &mut FoldCounts::default(),
                     );
-                    let memos = super::super::super::x_diag_lv::test_memos() - before;
-                    let at = format!("case {case_no} lean {lean} memo {memo}");
-                    assert_eq!(memos > 0, memo, "{at}: memo answers {memos}");
+                    let at = format!("case {case_no} lean {lean}");
                     assert_eq!(
                         hits.iter().map(key).collect::<Vec<_>>(),
                         serial_keys,
@@ -623,17 +686,14 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                 }
                 // LOSAT_X_PAIRPARFOLD (`x_pair_seed_part.rs`): the two-hit fold split into
                 // 2, 3, 7, 8 and 16 partitions on 1..8 threads (and two configurations
-                // without partitions), on tables without level bounds, with bounds, and with
-                // bounds and the memo (LOSAT_X_DIAGLV2), in the stage's instances with and
-                // without LOSAT_X_FOLDLEAN (alternating over the configurations), for two
-                // stages on one scratch with a chunk that the fold without the memo folds
-                // between them (as the reference fold does where a subject takes it: the memo
-                // is not kept there, and the next stage makes it again), each with the hash
-                // offset moved on: the hits and the table of the serial fold, and with every
-                // configuration those of the table without bounds. Where the environment's
-                // LOSAT_X_FOLDLEAN is the configuration's, the stage is `seed_stage` itself, so
-                // that its reset of the memo after the fold without it is the one tested (a
-                // debug build panics on a stale memo); elsewhere `stage_of`.
+                // without partitions), on tables without level bounds and with them, in the
+                // stage's instances with and without LOSAT_X_FOLDLEAN (alternating over the
+                // configurations), for two stages on one scratch with a chunk that the serial
+                // fold folds between them (as the reference fold does where a subject takes
+                // it), each with the hash offset moved on: the hits and the table of the serial
+                // fold, and with every configuration those of the table without bounds. Where
+                // the environment's switches are the configuration's, the stage is `seed_stage`
+                // itself, elsewhere `stage_of`.
                 let x2 = Inputs {
                     diag_offset: diag_offset + c.s_len as isize + window_size as isize,
                     ..x
@@ -642,10 +702,11 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                     diag_offset: x2.diag_offset + c.s_len as isize + window_size as isize,
                     ..x
                 };
-                // the chunks: (inputs, folded by a stage, else by the fold without the memo)
+                // the chunks: (inputs, folded by a stage, else by the serial fold)
                 let chunks = [(&x, true), (&x2, false), (&x3, true)];
-                let fold_memo_free =
+                let fold_alone =
                     |xc: &Inputs<'_>, hash: &mut DiagHashTable, hits: &mut Vec<UngappedHit>| {
+<<<<<<< ours
                         let mut pause = 0u64;
                         fold_two_hit::<false, false, false, false>(
                             xc,
@@ -658,50 +719,45 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                             &mut part::PartOut::default(),
                             &[],
                         );
+||||||| base
+                        let mut pause = 0u64;
+                        fold_two_hit::<false, false, false>(
+                            xc,
+                            &seeds,
+                            hash,
+                            hits,
+                            None,
+                            &mut pause,
+                            &mut FoldCounts::default(),
+                            &mut part::PartOut::default(),
+                            &[],
+                        );
+=======
+                        let counts = &mut FoldCounts::default();
+                        fold_serial(false, xc, &seeds, hash, hits, &mut 0, counts);
+>>>>>>> theirs
                     };
                 let mut plain_expected: Vec<(Vec<_>, HashState)> = Vec::new();
-                for (levels, memo) in [(false, false), (true, false), (true, true)] {
+                for levels in [false, true] {
                     // whatever the environment says
                     let new_table = || {
                         let mut h = new_hash();
                         h.max_level = Vec::new();
-                        h.x_last = Vec::new();
                         if levels {
                             h.x_lv_start();
-                        }
-                        if memo {
-                            h.x_lv2_start();
                         }
                         h
                     };
                     let mut expected_hash = new_table();
                     let mut expected = Vec::new();
-                    for (k, &(xc, stage)) in chunks.iter().enumerate() {
+                    for (k, &(xc, _)) in chunks.iter().enumerate() {
                         expected_hash.offset = xc.diag_offset as i32;
                         let mut hits = Vec::new();
-                        if stage {
-                            // as `seed_stage`: the memo made again after the reference fold
-                            if memo {
-                                expected_hash.x_lv2_begin();
-                            }
-                            fold_serial(
-                                false,
-                                xc,
-                                &seeds,
-                                &mut expected_hash,
-                                &mut hits,
-                                &mut pause,
-                                &mut FoldCounts::default(),
-                            );
-                        } else {
-                            fold_memo_free(xc, &mut expected_hash, &mut hits);
-                            expected_hash.x_memo_left = true;
-                        }
+                        fold_alone(xc, &mut expected_hash, &mut hits);
                         let keys = hits.iter().map(key).collect::<Vec<_>>();
                         if levels {
                             let (plain_keys, plain_state) = &plain_expected[k];
-                            let at =
-                                format!("case {case_no} levels {levels} memo {memo} chunk {k}");
+                            let at = format!("case {case_no} levels {levels} chunk {k}");
                             assert_eq!(&keys, plain_keys, "{at}");
                             assert_eq!(&hash_state(&expected_hash), plain_state, "{at}");
                         } else {
@@ -711,7 +767,6 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                             hits.iter().map(key).collect::<Vec<_>>(),
                             hash_state(&expected_hash),
                             expected_hash.max_level.clone(),
-                            expected_hash.x_last.clone(),
                         ));
                     }
                     for (k, (threads, parts)) in [
@@ -745,11 +800,10 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                 // stages of a configuration alternating (the real kernels
                                 // stop inside words' runs and restart at many offsets)
                                 let pieces = [1usize, 3 + case_no % 11, 0, 250 + 37 * k]
-                                    [(k + chunk + 2 * usize::from(levels) + usize::from(memo))
-                                        % 4];
+                                    [(k + chunk + usize::from(levels)) % 4];
                                 scratch.x_pieces = Some(pieces);
                                 let at = format!(
-                                    "case {case_no} threads {threads} parts {parts} levels {levels} memo {memo} lean {lean} lists {lists} pieces {pieces} chunk {chunk}"
+                                    "case {case_no} threads {threads} parts {parts} levels {levels} lean {lean} lists {lists} pieces {pieces} chunk {chunk}"
                                 );
                                 hash.offset = xc.diag_offset as i32;
                                 let mut hits = Vec::new();
@@ -774,10 +828,9 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                         };
                                     assert_eq!(stats.counts.seeds, seeds.len() as u64, "{at}");
                                 } else {
-                                    fold_memo_free(xc, &mut hash, &mut hits);
-                                    hash.x_memo_left = true;
+                                    fold_alone(xc, &mut hash, &mut hits);
                                 }
-                                let (keys, state, max_level, x_last) = &expected[chunk];
+                                let (keys, state, max_level) = &expected[chunk];
                                 assert_eq!(
                                     &hits.iter().map(key).collect::<Vec<_>>(),
                                     keys,
@@ -785,7 +838,6 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                 );
                                 assert_eq!(&hash_state(&hash), state, "{at}");
                                 assert_eq!(&hash.max_level, max_level, "{at}");
-                                assert_eq!(&hash.x_last, x_last, "{at}");
                             }
                         });
                     }
@@ -940,7 +992,7 @@ fn disc_two_hit_array_stage_on_strips_equals_one_scan() {
                             stats.strips,
                         )
                     });
-                    assert!(strips > 1, "case {case_no} threads {threads}");
+                    assert_strips(&x, disc, threads, strips, &format!("case {case_no}"));
                     assert_eq!(
                         stats_seeds,
                         seeds.len() as u64,
@@ -997,6 +1049,11 @@ fn scope_is_the_two_hit_discontiguous_stage() {
         diagnostics: true,
         ..inputs(&c, &disc, 40, 40)
     }));
+    // a task of the pool: its chunks take the stage on one thread (LOSAT_X_BNDCONE)
+    assert!(in_scope(&Inputs {
+        one_subject_owner: false,
+        ..inputs(&c, &disc, 40, 40)
+    }));
     let contiguous = build_two_stage_lookup(
         &ctx_refs(&c),
         &c.offsets,
@@ -1038,6 +1095,10 @@ fn scope_is_the_two_hit_discontiguous_stage() {
         diagnostics: true,
         ..inputs(&c, &disc, 40, 40)
     })));
+    assert!(in_scope_array(&array(Inputs {
+        one_subject_owner: false,
+        ..inputs(&c, &disc, 40, 40)
+    })));
     assert!(!in_scope_array(&array(inputs(&c, &contiguous, 40, 40))));
     // The parent's `run` in a pool of two threads (where its one-hit stage would run):
     // a contiguous table with a window is refused and nothing is touched.
@@ -1056,7 +1117,7 @@ fn scope_is_the_two_hit_discontiguous_stage() {
             let x = inputs(&c, &contiguous, 40, 40);
             let mut fold_scratch = PartScratch::default();
             let (mut levels, mut lens) = (Vec::new(), Vec::new());
-            assert!(!super::super::run(
+            let ran = super::super::run(
                 &x,
                 StageHashes::one(&mut hash),
                 DiagArray {
@@ -1071,7 +1132,9 @@ fn scope_is_the_two_hit_discontiguous_stage() {
                     own: &mut fold_scratch,
                     pool: None,
                 },
-            ));
+                &mut DiagLatest::default(),
+            );
+            assert_eq!(ran, None);
             assert!(hits.is_empty());
             assert_eq!(hash.occupancy, 1);
         });
@@ -1196,7 +1259,7 @@ fn latest_windows(wl: usize) -> Vec<usize> {
     w
 }
 
-/// A diagonal hash without level bounds or memo (whatever the environment says).
+/// A diagonal hash without level bounds (whatever the environment says).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1204,19 +1267,18 @@ fn latest_windows(wl: usize) -> Vec<usize> {
 fn plain_table(window: usize, offset: i32) -> DiagHashTable {
     let mut h = DiagHashTable::new(window as i32);
     h.max_level = Vec::new();
-    h.x_last = Vec::new();
     h.offset = offset;
     h
 }
 
-/// `fold_two_hit_t::<PT, LEAN, MEMO, TRACK>` (the chains' own fold) against `fold_two_hit_on` on
-/// `Chains` of the same constants, from equal tables: the hits, the table (with its level bounds
-/// and memo), the counts, and what a partition's fold writes to `out`.
+/// `fold_two_hit_t::<PT, LEAN, TRACK>` (the chains' own fold) against `fold_two_hit_on` on
+/// `Chains` of the same constants, from equal tables: the hits, the table (with its level
+/// bounds), the counts, and what a partition's fold writes to `out`.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRACK: bool>(
+fn copies_agree_in<const PT: bool, const LEAN: bool, const TRACK: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     w: usize,
@@ -1229,17 +1291,20 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
         if levels {
             h.x_lv_start();
         }
-        if MEMO {
-            h.x_lv2_start();
-        }
         h
     };
     let pos: Vec<u32> = (0..seeds.len() as u32).collect();
-    let at = format!("{at}: PT {PT} LEAN {LEAN} MEMO {MEMO} TRACK {TRACK} levels {levels}");
+    let at = format!("{at}: PT {PT} LEAN {LEAN} TRACK {TRACK} levels {levels}");
     let (mut own, mut own_hits, mut own_out) =
         (table(), Vec::new(), part::PartOut::of_test_strip(TRACK));
     let mut own_counts = FoldCounts::default();
+<<<<<<< ours
     fold_two_hit_t::<PT, LEAN, MEMO, TRACK, false>(
+||||||| base
+    fold_two_hit_t::<PT, LEAN, MEMO, TRACK>(
+=======
+    fold_two_hit_t::<PT, LEAN, TRACK>(
+>>>>>>> theirs
         x,
         seeds,
         &mut own,
@@ -1255,7 +1320,7 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
     fold_two_hit_on::<PT, LEAN, false, _>(
         x,
         seeds,
-        &mut Chains::<PT, LEAN, MEMO, TRACK>::new(x, &mut hash),
+        &mut Chains::<PT, LEAN, TRACK>::new(x, &mut hash),
         &mut hits,
         None,
         &mut 0,
@@ -1266,7 +1331,6 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
     assert_eq!(hit_keys(&own_hits), hit_keys(&hits), "{at}: hits");
     assert!(hash_state(&own) == hash_state(&hash), "{at}: table");
     assert_eq!(own.max_level, hash.max_level, "{at}: level bounds");
-    assert_eq!(own.x_last, hash.x_last, "{at}: memo");
     assert_eq!(
         (own_counts.seeds, own_counts.skipped),
         (counts.seeds, counts.skipped),
@@ -1276,9 +1340,8 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
 }
 
 /// `copies_agree_in` for every instance the production folds use: `fold_two_hit` (PT either,
-/// LEAN either, MEMO either, TRACK on) and the partitions' lists (`seed_stage_lists`: PT, LEAN
-/// either, MEMO either, TRACK off); a table with level bounds where it has a memo, with and
-/// without them where it has none.
+/// LEAN either, TRACK on) and the partitions' lists (`seed_stage_lists`: PT, LEAN either, TRACK
+/// off), on tables with and without level bounds.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1287,11 +1350,9 @@ fn copies_agree_in_every_instance(x: &Inputs<'_>, seeds: &[Seed], w: usize, offs
     macro_rules! each {
         ($pt:literal, $track:literal) => {
             for levels in [false, true] {
-                copies_agree_in::<$pt, false, false, $track>(x, seeds, w, offset, levels, at);
-                copies_agree_in::<$pt, true, false, $track>(x, seeds, w, offset, levels, at);
+                copies_agree_in::<$pt, false, $track>(x, seeds, w, offset, levels, at);
+                copies_agree_in::<$pt, true, $track>(x, seeds, w, offset, levels, at);
             }
-            copies_agree_in::<$pt, false, true, $track>(x, seeds, w, offset, true, at);
-            copies_agree_in::<$pt, true, true, $track>(x, seeds, w, offset, true, at);
         };
     }
     each!(false, true);
@@ -1361,7 +1422,7 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                             &xw,
                             &seeds,
                             &mut Traced {
-                                inner: Chains::<false, false, false, true>::new(&xw, &mut hash),
+                                inner: Chains::<false, false, true>::new(&xw, &mut hash),
                                 seeds: lv,
                                 reads: &mut reads,
                                 inserts: &mut inserts,
@@ -1376,7 +1437,13 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                         // the chains' own fold (`fold_two_hit_t`, written out) is that fold
                         let mut own = plain_table(w, diag_offset as i32);
                         let mut own_hits = Vec::new();
+<<<<<<< ours
                         fold_two_hit_t::<false, false, false, true, false>(
+||||||| base
+                        fold_two_hit_t::<false, false, false, true>(
+=======
+                        fold_two_hit_t::<false, false, true>(
+>>>>>>> theirs
                             &xw,
                             &seeds,
                             &mut own,
@@ -1542,6 +1609,7 @@ fn disc_two_hit_stage_on_maps_gives_the_hits_of_the_chains() {
                             .unwrap();
                         pool.install(|| {
                             let mut scratch = PartScratch::default();
+                            let mut map = DiagLatest::default();
                             let mut table = plain_table(w, w as i32);
                             let before = hash_state(&table);
                             // (the chunks in order, then back: the offset steps back, as when a
@@ -1568,8 +1636,8 @@ fn disc_two_hit_stage_on_maps_gives_the_hits_of_the_chains() {
                                     &mut hits,
                                     None,
                                     false,
-                                    &mut scratch,
-                                    parts,
+                                    &mut map,
+                                    parts.map(|parts| (&mut scratch, parts)),
                                     bound0,
                                     lean,
                                     lists,
@@ -1718,7 +1786,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                     &x,
                     &seeds,
                     &mut Traced {
-                        inner: Chains::<false, false, false, true>::new(&x, &mut hash),
+                        inner: Chains::<false, false, true>::new(&x, &mut hash),
                         seeds: lv,
                         reads: &mut reads,
                         inserts: &mut inserts,
@@ -1766,7 +1834,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                             &x,
                             &seeds,
                             &mut Traced {
-                                inner: Chains::<false, false, false, true>::new(&x, &mut got_hash),
+                                inner: Chains::<false, false, true>::new(&x, &mut got_hash),
                                 seeds: lv,
                                 reads: &mut got_reads,
                                 inserts: &mut got_inserts,
@@ -1810,7 +1878,9 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                                 own: &mut fold_scratch,
                                 pool: None,
                             },
-                        );
+                            &mut DiagLatest::default(),
+                        )
+                        .is_some();
                         assert_eq!(ran, on(), "{at} threads {threads}");
                         if ran {
                             assert_eq!(
@@ -1831,6 +1901,368 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
         }
     }
     assert!(to_chains > 0 && to_maps > 0);
+}
+
+/// The scan ranges of a chunk and whether the subject is masked (`Inputs::subject_seq_ranges`,
+/// `subject_masked`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+type ChunkRanges = (Vec<(i32, i32)>, bool);
+
+/// The hits of the chunks `chunks` of `c` (all of `c`'s letters, each with its ranges), one after
+/// another on one table, by the reference: every pair of the scan wrapper folded in one go on
+/// NCBI's chains (`fold_serial`) or, with `array`, on the diagonal array, the offset moved after
+/// each chunk as NCBI moves it. This is what one thread of the reference loop has met when it
+/// comes to each chunk.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn reference_chunks(
+    c: &mut Case,
+    lookup: &TwoStageLookup,
+    chunks: &[ChunkRanges],
+    w: usize,
+    array: bool,
+) -> Vec<Vec<(u32, u32, u32, u64, u64)>> {
+    let length = array_length(c, w);
+    let (mut levels, mut lens) = (vec![DiagStruct::default(); length], vec![0u8; length]);
+    let mut offset = w as i32;
+    let mut hash = plain_table(w, w as i32);
+    let mut all = Vec::new();
+    for (ranges, masked) in chunks {
+        (c.seq_ranges, c.masked) = (ranges.clone(), *masked);
+        let mut hits = Vec::new();
+        let x = Inputs {
+            use_array_indexing: array,
+            ..inputs(
+                c,
+                lookup,
+                if array { offset } else { hash.offset } as isize,
+                w,
+            )
+        };
+        let seeds = all_seeds(c, lookup, &x);
+        let counts = &mut FoldCounts::default();
+        if array {
+            let arr = &mut diag_array(&mut levels, &mut lens);
+            fold_two_hit_array::<false>(&x, &seeds, arr, &mut hits, None, &mut 0, counts);
+        } else {
+            fold_serial(false, &x, &seeds, &mut hash, &mut hits, &mut 0, counts);
+        }
+        all.push(hit_keys(&hits));
+        super::super::super::advance_diag_table_offset(
+            &mut offset,
+            w as i32,
+            c.s_len,
+            array,
+            &mut levels,
+            &mut lens,
+            &mut hash,
+        );
+    }
+    all
+}
+
+/// The length of the diagonal array of `c`'s query block at the window `w`.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn array_length(c: &Case, w: usize) -> usize {
+    (c.concat.len() + w).next_power_of_two()
+}
+
+/// `levels` and `lens` as the chunk's diagonal array.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn diag_array<'t>(levels: &'t mut Vec<DiagStruct>, lens: &'t mut Vec<u8>) -> DiagArray<'t> {
+    let length = levels.len();
+    DiagArray {
+        levels,
+        lens,
+        length: length as isize,
+        mask: length as isize - 1,
+        size: length,
+    }
+}
+
+/// The hits of the chunks `chunks` of `c` by the parent's `run` as a task of the pool this thread
+/// runs in has them (`one_subject_owner` false), one after another on one scratch, and the number
+/// of steps the thread's map did in each chunk (0: the chunk was not folded on it; a
+/// partitioned stage folds on the partitions' maps). `None` where `run` leaves a chunk to the
+/// general loop.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[allow(clippy::type_complexity)]
+fn task_chunks(
+    c: &mut Case,
+    lookup: &TwoStageLookup,
+    chunks: &[ChunkRanges],
+    w: usize,
+    array: bool,
+) -> Option<Vec<(Vec<(u32, u32, u32, u64, u64)>, usize)>> {
+    let length = array_length(c, w);
+    let (mut levels, mut lens) = (vec![DiagStruct::default(); length], vec![0u8; length]);
+    let mut offset = w as i32;
+    let mut hash = DiagHashTable::new(w as i32);
+    let (mut scratch, mut map) = (PartScratch::default(), DiagLatest::default());
+    let mut all = Vec::new();
+    for (ranges, masked) in chunks {
+        (c.seq_ranges, c.masked) = (ranges.clone(), *masked);
+        let x = Inputs {
+            use_array_indexing: array,
+            one_subject_owner: false,
+            ..inputs(
+                c,
+                lookup,
+                if array { offset } else { hash.offset } as isize,
+                w,
+            )
+        };
+        map.trace = Some(Vec::new());
+        let mut hits = Vec::new();
+        let arr = diag_array(&mut levels, &mut lens);
+        let fold = FoldScratch {
+            own: &mut scratch,
+            pool: None,
+        };
+        // (a chunk of a pool that no thread helps: this thread's own stage)
+        let ran = run(&x, &mut hash, arr, &mut hits, fold, &mut map)?;
+        assert_eq!(ran, ChunkStage::Alone);
+        let steps = map.trace.take().map_or(0, |trace| trace.len());
+        all.push((hit_keys(&hits), steps));
+        super::super::super::advance_diag_table_offset(
+            &mut offset,
+            w as i32,
+            c.s_len,
+            array,
+            &mut levels,
+            &mut lens,
+            &mut hash,
+        );
+    }
+    Some(all)
+}
+
+// LOSAT_X_BNDCONE in a task of the pool (`one_subject_owner` false: a subject or a chunk that is one
+// of many): `run` in pools of 2 and 4 threads on chunk after chunk of one scratch, as a worker meets
+// them (unmasked and masked in turn), for the diagonal hash and the diagonal array, one template and
+// two. Each chunk's hits are those of the reference (every pair of the scan wrapper folded on the
+// one-thread table that met the same chunks), and the owner's map did the fold of every chunk of
+// the hash (LOSAT_X_DCLATEST): a stage on the pool folds on the partitions' maps (on the owner's
+// only with LOSAT_X_PAIRPARFOLD=0). For the array also chunks whose scan ranges step back: a slot of the array
+// holds the last insert of its diagonals whatever the order, so those need no other fold.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_task_of_the_pool_gives_the_hits_of_the_reference() {
+    let mut rng = Lcg(0x7A5C_0FAA);
+    for (case_no, (word_size, word_type, template_length)) in [
+        (11usize, DiscWordType::Coding, 18usize),
+        (12, DiscWordType::Optimal, 16),
+        (11, DiscWordType::TwoTemplates, 21),
+        (12, DiscWordType::TwoTemplates, 18),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for array in [false, true] {
+            let q_len = if array { 3_500 } else { 5_000 };
+            let plain = make_case_with(&mut rng, 20_000, q_len);
+            let whole: ChunkRanges = (vec![(0, plain.s_len as i32)], false);
+            let mut c = mask_case(&mut rng, plain);
+            let masked: ChunkRanges = (c.seq_ranges.clone(), true);
+            let reversed: ChunkRanges = (c.seq_ranges.iter().rev().copied().collect(), true);
+            let mut chunks = vec![whole.clone(), masked.clone(), whole.clone(), masked];
+            if array {
+                chunks.push(reversed);
+            }
+            chunks.push(whole);
+            let lookup = build_disc_mb_lookup(
+                &ctx_refs(&c),
+                &c.offsets,
+                word_size,
+                template_length,
+                word_type,
+                &c.masks,
+                c.concat.len(),
+            );
+            let expected = reference_chunks(&mut c, &lookup, &chunks, 40, array);
+            assert!(expected.iter().all(|hits| hits.len() > 5));
+            for threads in [2usize, 4] {
+                let at = format!("case {case_no} array {array} threads {threads}");
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap();
+                let got = pool.install(|| task_chunks(&mut c, &lookup, &chunks, 40, array));
+                let stage_on = one_thread_on() && if array { arr_on() } else { on() };
+                assert_eq!(got.is_some(), stage_on, "{at}: the stage");
+                for (k, (hits, steps)) in got.into_iter().flatten().enumerate() {
+                    assert_eq!(hits, expected[k], "{at} chunk {k}");
+                    assert_eq!(steps > 0, !array && latest_on(), "{at} chunk {k}: the map");
+                }
+            }
+        }
+    }
+}
+
+/// `copies` copies of a 171-letter unit, 2 % of the letters replaced.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn tandem_array(rng: &mut Lcg, unit: &[u8], copies: usize) -> Vec<u8> {
+    let mut array = unit.repeat(copies);
+    for b in &mut array {
+        if rng.below(50) == 0 {
+            *b = b"ACGT"[rng.below(4) as usize];
+        }
+    }
+    array
+}
+
+// A subject whose strips hold more seeds than the list of a stage on one thread takes
+// (`FoldedList`: a tandem array against another copy of it), as a task of the pool: the folds in
+// the middle of a strip give the hits of the reference, for the hash and the array, chains and
+// CSR, one template and two.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_strip_with_more_seeds_than_the_list_gives_the_hits_of_the_reference() {
+    let mut rng = Lcg(0x171_0171);
+    for (word_type, template_length) in [
+        (DiscWordType::Coding, 18usize),
+        (DiscWordType::TwoTemplates, 21),
+    ] {
+        for array in [false, true] {
+            let at = format!("template {template_length} array {array}");
+            let unit = random_dna(&mut rng, 171);
+            let query = tandem_array(&mut rng, &unit, if array { 20 } else { 30 });
+            let subject = tandem_array(&mut rng, &unit, 60);
+            let mut c = case_of(&query, &subject);
+            let lookup = build_disc_mb_lookup(
+                &ctx_refs(&c),
+                &c.offsets,
+                11,
+                template_length,
+                word_type,
+                &c.masks,
+                c.concat.len(),
+            );
+            let x = inputs(&c, &lookup, 40, 40);
+            let jobs = plan_strips(
+                &c.seq_ranges,
+                c.s_len,
+                template_length,
+                template_length,
+                1,
+                false,
+                STRIPS_PER_THREAD * 4,
+                ScanPoint::START,
+            );
+            let mut strip = Vec::new();
+            scan_strip_disc(&x, lookup.disc().unwrap(), &jobs[1], &mut strip);
+            assert!(
+                strip.len() > OFFSET_ARRAY_SIZE + 100,
+                "{at}: {}",
+                strip.len()
+            );
+            let chunks: Vec<ChunkRanges> = vec![(c.seq_ranges.clone(), false); 2];
+            let expected = reference_chunks(&mut c, &lookup, &chunks, 40, array);
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(2)
+                .build()
+                .unwrap();
+            let got = pool.install(|| task_chunks(&mut c, &lookup, &chunks, 40, array));
+            let stage_on = one_thread_on() && if array { arr_on() } else { on() };
+            assert_eq!(got.is_some(), stage_on, "{at}: the stage");
+            for (k, (hits, _)) in got.into_iter().flatten().enumerate() {
+                assert!(hits.len() > 5, "{at} chunk {k}");
+                assert_eq!(hits, expected[k], "{at} chunk {k}");
+            }
+        }
+    }
+}
+
+// The seeds of a slice as one run (`SeedOut::x_push_all`).
+struct SliceRun<'a>(&'a [Seed]);
+
+impl SeedRun for SliceRun<'_> {
+    fn each(self, push: &mut impl FnMut(Seed)) {
+        self.0.iter().for_each(|&seed| push(seed));
+    }
+}
+
+// `FoldedList`: the fold gets the seeds of random runs and single pushes in order, never more than
+// `OFFSET_ARRAY_SIZE` at once, and the list never has room for more. The runs of `x_push_all` are up
+// to three times as long as the list, and every way of adding seeds cuts them at the same places (a
+// list is handed over only when it is full and another seed comes).
+#[test]
+fn the_bounded_list_hands_every_seed_to_the_fold_in_order() {
+    let of = |q: u32| Seed {
+        context: q & 1,
+        q,
+        s: q / 3,
+        s_range: 9,
+    };
+    // ways: 0 `push`, 1 `x_push_all`, 2 one of them at random for each run
+    let mut cuts_of_way: Vec<Vec<usize>> = Vec::new();
+    for way in 0..3u64 {
+        let (mut lens, mut ways) = (Lcg(0xF01D), Lcg(0x3A7));
+        let (mut folded, mut cuts) = (Vec::new(), Vec::new());
+        let mut fold = |seeds: &[Seed]| {
+            cuts.push(seeds.len());
+            folded.extend_from_slice(seeds);
+        };
+        let mut out = FoldedList {
+            list: Vec::new(),
+            fold: &mut fold,
+            fold_ns: None,
+        };
+        let (mut want, mut cut_runs) = (Vec::new(), 0usize);
+        let mut q = 0u32;
+        for round in 0..3000 {
+            let len = match lens.below(40) {
+                0 => lens.below(3 * OFFSET_ARRAY_SIZE as u64) as u32,
+                _ => lens.below(9) as u32,
+            };
+            let seeds: Vec<Seed> = (q..q + len).map(of).collect();
+            q += len;
+            cut_runs += usize::from(seeds.len() > OFFSET_ARRAY_SIZE - out.list.len());
+            match if way == 2 { ways.below(2) } else { way } {
+                0 => seeds.iter().for_each(|&s| out.push(s)),
+                _ => out.x_push_all(SliceRun(&seeds)),
+            }
+            want.extend(seeds);
+            assert!(
+                out.list.capacity() <= OFFSET_ARRAY_SIZE,
+                "way {way} round {round}"
+            );
+        }
+        out.hand_over();
+        assert!(
+            cut_runs > 50,
+            "way {way}: {cut_runs} runs longer than the room"
+        );
+        assert!(folded == want, "way {way}: the seeds and their order");
+        assert_eq!(cuts.iter().max(), Some(&OFFSET_ARRAY_SIZE), "way {way}");
+        cuts_of_way.push(cuts);
+    }
+    for (way, cuts) in cuts_of_way.iter().enumerate() {
+        assert!(*cuts == cuts_of_way[0], "way {way}: the places of the cuts");
+    }
 }
 
 /// EXPERIMENT (LOSAT_X_DCFOLDREG): what one fold call on a map did: its trace (`latest::Event`:
@@ -2329,142 +2761,6 @@ fn the_fold_in_registers_makes_the_steps_of_the_fold_on_the_map_at_its_edges() {
     );
 }
 
-// EXPERIMENT (LOSAT_X_DCEMITHOIST): `DcPairs` and `scan_strip_disc_csr`'s `HOIST` instance against
-// `seed_of_pair` and the instance without `HOIST`, the code `LOSAT_X_DCEMITHOIST=0` runs.
-
-/// Contexts of `lengths` (0: a context without letters) as the batch lays them out: each context
-/// with letters right after the one before and its sentinel, one without letters at the place the
-/// next one starts. `gap` letters more after each sentinel leave no constant-time form (the runs
-/// answer); a `back` above 1 makes contexts overlap (the table answers).
-fn hoist_contexts(lengths: &[usize], gap: usize, back: usize) -> Vec<QueryContext> {
-    let mut at = 0usize;
-    lengths
-        .iter()
-        .enumerate()
-        .map(|(k, &len)| {
-            let query_offset = at as i32;
-            if len > 0 {
-                at = (at + len + 1 + gap).saturating_sub(back);
-            }
-            QueryContext {
-                query_idx: (k / 2) as u32,
-                frame: if k % 2 == 0 { 1 } else { -1 },
-                query_offset,
-                len,
-                masks: Vec::new(),
-            }
-        })
-        .collect()
-}
-
-/// The form of a context index that `DcPairs` asks (`QueryContextIndex::x_view`, and for offsets it
-/// leaves, `x_context_for_offset_ref`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum HoistForm {
-    Div,
-    Blocks,
-    BlocksRanks,
-    /// `Blocks` with crowded blocks (their offsets go to the runs).
-    Crowded,
-    /// No constant-time form: the runs.
-    Runs,
-    /// No constant-time form, overlapping contexts: `direct_map`.
-    Table,
-}
-
-fn hoist_form(index: &QueryContextIndex) -> HoistForm {
-    match (&index.x_o1, index.x_view()) {
-        (Some(o1), _) if o1.needs_runs() => HoistForm::Crowded,
-        (_, Some(XView::Div(_))) => HoistForm::Div,
-        (_, Some(XView::Blocks(_))) => HoistForm::Blocks,
-        (_, Some(XView::BlocksRanks(_))) => HoistForm::BlocksRanks,
-        (_, None) if !index.direct_map.is_empty() => HoistForm::Table,
-        (_, None) => HoistForm::Runs,
-    }
-}
-
-/// Random contexts of the form `form` (asserted by the caller) over about `cover` offsets:
-/// lengths, contexts without letters, gaps and overlaps.
-fn hoist_layout(rng: &mut Lcg, form: HoistForm, cover: usize) -> Vec<QueryContext> {
-    // lengths from `len` until they cover `cover` offsets (at least two)
-    let lengths = |rng: &mut Lcg, len: &mut dyn FnMut(&mut Lcg, usize) -> usize| {
-        let mut lengths = Vec::new();
-        let mut sum = 0usize;
-        while sum < cover || lengths.len() < 2 {
-            let l = len(rng, lengths.len());
-            sum += l + 1;
-            lengths.push(l);
-        }
-        lengths
-    };
-    let long = |rng: &mut Lcg| 20 + rng.below(3000) as usize;
-    // lengths within 1024..1536 keep 2^shift = 1024 with zero crowded blocks (no shift step can
-    // stay below 1 / CROWDED_SHARE)
-    let even = |rng: &mut Lcg| 1024 + rng.below(512) as usize;
-    match form {
-        HoistForm::Div => {
-            let len = [1, 17, 18, 21, 64, 1000][rng.below(6) as usize];
-            hoist_contexts(&vec![len; (cover / (len + 1)).clamp(1, 4000)], 0, 0)
-        }
-        HoistForm::Blocks => {
-            let mut lengths = lengths(rng, &mut |rng, _| even(rng));
-            lengths[0] = lengths[1] + 1;
-            hoist_contexts(&lengths, 0, 0)
-        }
-        HoistForm::BlocksRanks => {
-            // a plus-strand search (every minus context without letters), or zeros anywhere
-            let alternate = rng.below(2) == 0;
-            let mut lengths = lengths(rng, &mut |rng, k| {
-                if (alternate && k % 2 == 1) || (!alternate && rng.below(3) == 0) {
-                    0
-                } else {
-                    even(rng)
-                }
-            });
-            lengths[0] = even(rng);
-            lengths[1] = 0;
-            hoist_contexts(&lengths, 0, 0)
-        }
-        HoistForm::Crowded => {
-            // long contexts with three consecutive 1-letter contexts: at shift 3 (block 8) at
-            // least one adjacent pair of sentinels shares a block while crowded_blocks <= blocks/256
-            let mut lengths = Vec::new();
-            let mut sum = 0usize;
-            let need = cover.max(20_000);
-            while sum < need || lengths.len() < 10 {
-                let k = lengths.len();
-                let l = if (3..=5).contains(&k) { 1 } else { even(rng) };
-                sum += l + 1;
-                lengths.push(l);
-            }
-            hoist_contexts(&lengths, 0, 0)
-        }
-        HoistForm::Runs => {
-            let lengths = lengths(rng, &mut |rng, _| long(rng));
-            hoist_contexts(&lengths, 1 + rng.below(5) as usize, 0)
-        }
-        HoistForm::Table => {
-            let lengths = lengths(rng, &mut |rng, _| long(rng) + 20);
-            hoist_contexts(&lengths, 0, 2 + rng.below(15) as usize)
-        }
-    }
-}
-
-/// The offsets and lengths of `contexts`, for messages.
-fn hoist_spans(contexts: &[QueryContext]) -> Vec<(i32, usize)> {
-    contexts.iter().map(|c| (c.query_offset, c.len)).collect()
-}
-
-/// A sink with `push` alone (`SeedOut::x_push_run`'s default, which `part::PartSink` and
-/// `part::PieceSink` take).
-struct PushOnly(Vec<Seed>);
-
-impl SeedOut for PushOnly {
-    fn push(&mut self, seed: Seed) {
-        self.0.push(seed);
-    }
-}
-
 /// A sink of at most `limit` seeds, closed as a seed piece is (`part::PieceSink`'s `room` and
 /// `close`).
 struct Capped {
@@ -2487,6 +2783,7 @@ impl SeedOut for Capped {
     }
 }
 
+<<<<<<< ours
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1106-1144
 // `DcPairs::run` against `seed_of_pair` called for each pair of a run, as `scan_strip_disc_csr`
 // calls it: random runs of query offsets (random, and at the edges: the first and the last offset
@@ -2623,9 +2920,147 @@ fn the_hoisted_emit_gives_the_seeds_of_seed_of_pair() {
     );
 }
 
+||||||| base
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1106-1144
+// `DcPairs::run` against `seed_of_pair` called for each pair of a run, as `scan_strip_disc_csr`
+// calls it: random runs of query offsets (random, and at the edges: the first and the last offset
+// of a context where a word fits, the first where it does not, sentinels, offsets at and past the
+// contexts' end, which the binary search answers) at random subject offsets (and at the subject's
+// end: the last word that fits and the first that does not), for every form of the context index
+// (`Div`, `Blocks`, `Blocks` with ranks, crowded `Blocks`, the runs, the table; both strands' and
+// one strand's bounds of the binary search) and the templates of lengths 16, 18 and 21. Every
+// field of every seed, in order, after seeds already in the list (a list with no spare room, and
+// one with room), and through `push` alone (`x_push_run`'s default).
+#[test]
+fn the_hoisted_emit_gives_the_seeds_of_seed_of_pair() {
+    let mut rng = Lcg(0xE317_0001);
+    let c = make_case_with(&mut rng, 3000, 1100);
+    let mut forms_seen = std::collections::BTreeSet::new();
+    let (mut kept, mut ctx_dropped, mut s_dropped) = (0usize, 0usize, 0usize);
+    let forms = [
+        HoistForm::Div,
+        HoistForm::Blocks,
+        HoistForm::BlocksRanks,
+        HoistForm::Crowded,
+        HoistForm::Runs,
+        HoistForm::Table,
+    ];
+    for (word_type, template_length) in [
+        (DiscWordType::Coding, 16usize),
+        (DiscWordType::Optimal, 18),
+        (DiscWordType::Coding, 21),
+    ] {
+        let lookup = build_disc_mb_lookup(
+            &ctx_refs(&c),
+            &c.offsets,
+            11,
+            template_length,
+            word_type,
+            &c.masks,
+            c.concat.len(),
+        );
+        let word = lookup.word_length();
+        assert_eq!(word, template_length);
+        for round in 0..60 {
+            let form = forms[round % forms.len()];
+            let cover = 2000 + rng.below(60_000) as usize;
+            let contexts = hoist_layout(&mut rng, form, cover);
+            let one_strand = rng.below(2) == 0;
+            let index = QueryContextIndex::new(&contexts, one_strand);
+            assert_eq!(hoist_form(&index), form, "{:?}", hoist_spans(&contexts));
+            forms_seen.insert(form);
+            let x = Inputs {
+                query_context_index: &index,
+                query_contexts: &contexts,
+                ..inputs(&c, &lookup, 0, 40)
+            };
+            let view = index.x_view();
+            let total = contexts
+                .iter()
+                .map(|ctx| ctx.query_offset as usize + ctx.len)
+                .max()
+                .unwrap();
+            // the edges of every context (1-based offsets of the run)
+            let mut edges = vec![1usize, total, total + 1, total + 40];
+            for ctx in &contexts {
+                let start = ctx.query_offset as usize;
+                let end = start + ctx.len;
+                edges.extend([start + 1, end + 1, end + 2]);
+                if ctx.len >= word {
+                    edges.extend([end - word + 1, end - word + 2]);
+                }
+            }
+            for _ in 0..400 {
+                let len = match rng.below(10) {
+                    0 => 0,
+                    1 => 40 + rng.below(60) as usize,
+                    _ => 1 + rng.below(12) as usize,
+                };
+                let run: Vec<u32> = (0..len)
+                    .map(|_| {
+                        if rng.below(3) == 0 {
+                            edges[rng.below(edges.len() as u64) as usize] as u32
+                        } else {
+                            1 + rng.below(total as u64 + 60) as u32
+                        }
+                    })
+                    .collect();
+                let kmer_start = match rng.below(8) {
+                    0 => c.s_len - word,
+                    1 => c.s_len - word + 1,
+                    2 => c.s_len,
+                    3 => 0,
+                    _ => rng.below((c.s_len + 1) as u64) as usize,
+                };
+                let s_range = c.s_len;
+                let prefix: Vec<Seed> = (0..rng.below(4))
+                    .map(|k| Seed {
+                        context: k as u32,
+                        q: 7,
+                        s: 9,
+                        s_range: 11,
+                    })
+                    .collect();
+                let mut want = prefix.clone();
+                for &q_off_1 in &run {
+                    seed_of_pair(&x, q_off_1 as usize - 1, kmer_start, s_range, &mut want);
+                }
+                let pairs = DcPairs::new(&x, s_range);
+                let at = format!("{form:?} word {word} run {run:?} at {kmer_start}");
+                // a list without spare room, then one with room
+                let mut tight = prefix.clone();
+                tight.shrink_to_fit();
+                pairs.run(view, &run, kmer_start, &mut tight);
+                assert_eq!(tight, want, "{at}");
+                let mut roomy = Vec::with_capacity(prefix.len() + run.len() + 5);
+                roomy.extend_from_slice(&prefix);
+                pairs.run(view, &run, kmer_start, &mut roomy);
+                assert_eq!(roomy, want, "{at}");
+                let mut push_only = PushOnly(prefix.clone());
+                pairs.run(view, &run, kmer_start, &mut push_only);
+                assert_eq!(push_only.0, want, "{at}");
+                let added = want.len() - prefix.len();
+                kept += added;
+                if kmer_start + word > s_range {
+                    s_dropped += run.len();
+                } else {
+                    ctx_dropped += run.len() - added;
+                }
+            }
+        }
+    }
+    assert_eq!(forms_seen.len(), forms.len());
+    assert!(
+        kept > 10_000 && ctx_dropped > 1000 && s_dropped > 1000,
+        "{kept} {ctx_dropped} {s_dropped}"
+    );
+}
+
+=======
+>>>>>>> theirs
 /// The pieces of the scan `scan` of a strip from `start` into sinks of `limit` seeds, as
 /// LOSAT_X_SEEDPIECE cuts a strip: each piece's seeds and where it stopped.
-fn hoist_pieces(
+fn pieces_of(
     limit: usize,
     start: usize,
     mut scan: impl FnMut(Resume, &mut Capped) -> Option<Resume>,
@@ -2647,6 +3082,7 @@ fn hoist_pieces(
     }
 }
 
+<<<<<<< ours
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
 // `scan_strip_disc_csr` with `HOIST` against it without on CSR tables (a query of 2 x 560,000
 // letters: above LOSAT_X_DCCSR's size rule for 4^11 cells; repeats give runs of 20 and more) of
@@ -2808,6 +3244,169 @@ fn the_hoisted_csr_scan_gives_the_seeds_and_stops_of_the_csr_scan() {
     );
 }
 
+||||||| base
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
+// `scan_strip_disc_csr` with `HOIST` against it without on CSR tables (a query of 2 x 560,000
+// letters: above LOSAT_X_DCCSR's size rule for 4^11 cells; repeats give runs of 20 and more) of
+// the templates of lengths 18 and 21, the strips of 1, 5 and 33 per subject of the strips stage
+// (`plan_strips`), the subject whole and masked (scanned in its ranges), the contexts of the
+// search and contexts of every form of the index laid over the same query: the same seeds in the
+// same order, field by field. Then in pieces of 1, 2, 3 and 7 seeds (LOSAT_X_SEEDPIECE's cut:
+// `Cut::fit` and its `Err` path `Cut::run_cold`, which stops inside a run): the same seeds in each
+// piece and the same stop.
+#[test]
+fn the_hoisted_csr_scan_gives_the_seeds_and_stops_of_the_csr_scan() {
+    let mut rng = Lcg(0xE317_0002);
+    let q_len = 560_000;
+    let c = make_case_with(&mut rng, 1000, q_len);
+    // a subject of diverged copies of the query's repeat (`make_case_with`: at offset 0, twenty
+    // times in its first 2,000 letters) and of other pieces of both strands
+    let plus: Vec<u8> = c.ctx_seqs[0].iter().map(|&b| b"ACGT"[b as usize]).collect();
+    let minus = reverse_complement(&plus);
+    let mut subject = Vec::new();
+    while subject.len() < 24_000 {
+        let src = if rng.below(2) == 0 { &plus } else { &minus };
+        let len = 30 + rng.below(800) as usize;
+        let at = match rng.below(3) {
+            0 => rng.below(2000) as usize,
+            1 => q_len - 2000 + rng.below(1000) as usize,
+            _ => rng.below((q_len - len) as u64) as usize,
+        };
+        for &b in &src[at..(at + len).min(q_len)] {
+            if rng.below(100) < 6 {
+                subject.push(b"ACGT"[rng.below(4) as usize]);
+            } else {
+                subject.push(b);
+            }
+        }
+    }
+    let s_len = subject.len();
+    let packed = encode_subject_ncbi2na_packed(&subject);
+    let whole = vec![(0i32, s_len as i32)];
+    let mut ranges = Vec::new();
+    let mut at = rng.below(30) as usize;
+    while at < s_len {
+        let len = if rng.below(10) == 0 {
+            1 + rng.below(20) as usize
+        } else {
+            30 + rng.below(2000) as usize
+        };
+        let end = (at + len).min(s_len);
+        ranges.push((at as i32, end as i32));
+        at = end + 1 + rng.below(120) as usize;
+    }
+    // the search's contexts (`Div`: both strands of one query), and others over the same offsets
+    let mut layouts = vec![c.contexts.clone()];
+    for form in [
+        HoistForm::Blocks,
+        HoistForm::BlocksRanks,
+        HoistForm::Crowded,
+        HoistForm::Runs,
+    ] {
+        let contexts = hoist_layout(&mut rng, form, c.concat.len());
+        let index = QueryContextIndex::new(&contexts, false);
+        assert_eq!(hoist_form(&index), form, "{:?}", hoist_spans(&contexts));
+        layouts.push(contexts);
+    }
+    let (mut seeds_n, mut stops_in_runs) = (0usize, 0usize);
+    for (word_type, template_length) in [
+        (DiscWordType::Optimal, 18usize),
+        (DiscWordType::Coding, 18),
+        (DiscWordType::Coding, 21),
+    ] {
+        let lookup = build_disc_mb_lookup(
+            &ctx_refs(&c),
+            &c.offsets,
+            11,
+            template_length,
+            word_type,
+            &c.masks,
+            c.concat.len(),
+        );
+        let disc = lookup.disc().expect("a discontiguous table");
+        let Some(csr) = disc.x_csr() else {
+            assert_eq!(
+                std::env::var("LOSAT_X_DCCSR").as_deref(),
+                Ok("0"),
+                "no CSR table"
+            );
+            return;
+        };
+        assert!(
+            (1..1u32 << 22).any(|cell| csr.run(cell as usize).len() >= 20),
+            "no long run"
+        );
+        for (masked, seq_ranges) in [(false, &whole), (true, &ranges)] {
+            for (li, contexts) in layouts.iter().enumerate() {
+                let index = QueryContextIndex::new(contexts, false);
+                let x = Inputs {
+                    search_seq_packed: &packed,
+                    s_len,
+                    subject_seq_ranges: seq_ranges,
+                    subject_masked: masked,
+                    query_context_index: &index,
+                    query_contexts: contexts,
+                    ..inputs(&c, &lookup, 0, 40)
+                };
+                for strips in [1usize, 5, 33] {
+                    let jobs = plan_strips(
+                        seq_ranges,
+                        s_len,
+                        template_length,
+                        template_length,
+                        1,
+                        masked,
+                        strips,
+                        ScanPoint::START,
+                    );
+                    assert!(!jobs.is_empty());
+                    for (j, job) in jobs.iter().enumerate() {
+                        let at = format!(
+                            "template {template_length} masked {masked} layout {li} strips {strips} job {j} {job:?}"
+                        );
+                        let from = Resume::at(job.start);
+                        let mut want: Vec<Seed> = Vec::new();
+                        let r = scan_strip_disc_csr::<_, false>(
+                            &x, disc, csr, job, from, &mut want, false,
+                        );
+                        assert_eq!(r, None, "{at}");
+                        let mut got: Vec<Seed> = Vec::new();
+                        let r = scan_strip_disc_csr::<_, false>(
+                            &x, disc, csr, job, from, &mut got, true,
+                        );
+                        assert_eq!(r, None, "{at}");
+                        assert_eq!(got, want, "{at}");
+                        seeds_n += got.len();
+                        // pieces (one layout, the subject whole and masked, one strip count)
+                        if li > 1 || strips != 5 {
+                            continue;
+                        }
+                        for limit in [1usize, 2, 3, 7] {
+                            let want = hoist_pieces(limit, job.start, |from, out| {
+                                scan_strip_disc_csr::<_, true>(&x, disc, csr, job, from, out, false)
+                            });
+                            let got = hoist_pieces(limit, job.start, |from, out| {
+                                scan_strip_disc_csr::<_, true>(&x, disc, csr, job, from, out, true)
+                            });
+                            assert_eq!(got, want, "{at} pieces of {limit}");
+                            stops_in_runs += got
+                                .iter()
+                                .filter(|(_, stop)| stop.is_some_and(|r| r.skip > 0))
+                                .count();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        seeds_n > 100_000 && stops_in_runs > 1000,
+        "{seeds_n} seeds, {stops_in_runs} stops inside runs"
+    );
+}
+
+=======
+>>>>>>> theirs
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
 /// `scan_strip_disc_csr` as it was before its words went through `x_csr_words` in blocks
 /// (origin/dev b86a9f5e6c): the scan's closure pushes each word with hits into the ring itself,
@@ -2820,17 +3419,15 @@ fn csr_scan_per_word<O: SeedOut, const PIECE: bool>(
     job: &StripJob,
     from: Resume,
     out: &mut O,
-    hoist: bool,
 ) -> Option<Resume> {
     let two_stage = x.two_stage;
     let pv_view = two_stage.x_pv_view();
     let s_range = job.s_range;
-    let hoist_ctx = hoist.then(|| (DcPairs::new(x, s_range), x.query_context_index.x_view()));
     let kind = choose_disc_scan_subject(disc.template_type, disc.two_templates);
     let cut = Cut::new(&from);
     let start = from.s;
     let mut emit = |(s_off, index): (i32, u32)| {
-        if hoist_ctx.is_none() && !two_stage.has_hits(u64::from(index)) {
+        if !two_stage.has_hits(u64::from(index)) {
             return;
         }
         let kmer_start = s_off as usize;
@@ -2846,11 +3443,7 @@ fn csr_scan_per_word<O: SeedOut, const PIECE: bool>(
                 }
             }
         }
-        if let Some((pairs, form)) = hoist_ctx {
-            pairs.run(form, run, kmer_start, out);
-        } else {
-            x_csr_run_ref(x, run, kmer_start, s_range, out);
-        }
+        x_csr_run_ref(x, run, kmer_start, s_range, out);
     };
     let mut ring: Ring<'_, (i32, u32)> = Ring::new(csr);
     disc_word_scan_subject_until(
@@ -2898,12 +3491,12 @@ fn csr_hit_words(x: &Inputs<'_>, disc: &DiscTemplates, start: usize, end: usize)
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
 // `scan_strip_disc_csr`, whose words go through the ring and the emit in blocks of `CSR_BLOCK`
 // (`x_csr_words`), against the scan that pushed each word into the ring itself
-// (`csr_scan_per_word`), with the hoisted emit and the reference (`LOSAT_X_DCEMITHOIST=0`'s), on
-// a CSR table (templates of lengths 18 and 21): strips with no word with hits (an empty range, and
-// a range of words without hits), with fewer words than a block, a block exactly, a block and
-// one, many blocks, and ending mid-block; whole (the same seeds in the same order) and in pieces of
-// 1, 2, 3, 7 and 50 seeds (LOSAT_X_SEEDPIECE's cut; each piece's seeds and stop), whose stops fall
-// in the middle of a full block, at a block's last word, in the end's last block and in the flush.
+// (`csr_scan_per_word`; both are the path of `LOSAT_X_DCEMITHOIST=0`), on a CSR table (templates of
+// lengths 18 and 21): strips with no word with hits (an empty range, and a range of words without
+// hits), with fewer words than a block, a block exactly, a block and one, many blocks, and ending
+// mid-block; whole (the same seeds in the same order) and in pieces of 1, 2, 3, 7 and 50 seeds
+// (LOSAT_X_SEEDPIECE's cut; each piece's seeds and stop), whose stops fall in the middle of a full
+// block, at a block's last word, in the end's last block and in the flush.
 #[test]
 fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
     let mut rng = Lcg(0xE317_0003);
@@ -3023,43 +3616,41 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
                 csr_hit_words(&x, disc, job.start, job.end)
             };
             counts.insert(words.len().min(2 * CSR_BLOCK + 2));
-            for hoist in [true, false] {
-                let at = format!("template {template_length} job {j} {job:?} hoist {hoist}");
-                let from = Resume::at(job.start);
-                let mut want: Vec<Seed> = Vec::new();
-                let r = csr_scan_per_word::<_, false>(&x, disc, csr, job, from, &mut want, hoist);
-                assert_eq!(r, None, "{at}");
-                let mut got: Vec<Seed> = Vec::new();
-                let r = scan_strip_disc_csr::<_, false>(&x, disc, csr, job, from, &mut got, hoist);
-                assert_eq!(r, None, "{at}");
-                assert_eq!(got, want, "{at}");
-                for limit in [1usize, 2, 3, 7, 50] {
-                    let want = hoist_pieces(limit, job.start, |from, out| {
-                        csr_scan_per_word::<_, true>(&x, disc, csr, job, from, out, hoist)
-                    });
-                    let got = hoist_pieces(limit, job.start, |from, out| {
-                        scan_strip_disc_csr::<_, true>(&x, disc, csr, job, from, out, hoist)
-                    });
-                    assert_eq!(got, want, "{at} pieces of {limit}");
-                    // where each stop fell in the blocks of its piece's words
-                    let mut from = job.start;
-                    for (_, stop) in &got {
-                        let Some(stop) = stop else { break };
-                        let piece = &words[words.partition_point(|&s| s < from)..];
-                        let w = piece.len();
-                        let jth = piece.partition_point(|&s| s < stop.s);
-                        let push = jth + RING;
-                        stops[if push >= w {
-                            3
-                        } else if push >= w / CSR_BLOCK * CSR_BLOCK {
-                            2
-                        } else if push % CSR_BLOCK == CSR_BLOCK - 1 {
-                            1
-                        } else {
-                            0
-                        }] += 1;
-                        from = stop.s;
-                    }
+            let at = format!("template {template_length} job {j} {job:?}");
+            let from = Resume::at(job.start);
+            let mut want: Vec<Seed> = Vec::new();
+            let r = csr_scan_per_word::<_, false>(&x, disc, csr, job, from, &mut want);
+            assert_eq!(r, None, "{at}");
+            let mut got: Vec<Seed> = Vec::new();
+            let r = scan_strip_disc_csr::<_, false>(&x, disc, csr, job, from, &mut got);
+            assert_eq!(r, None, "{at}");
+            assert_eq!(got, want, "{at}");
+            for limit in [1usize, 2, 3, 7, 50] {
+                let want = pieces_of(limit, job.start, |from, out| {
+                    csr_scan_per_word::<_, true>(&x, disc, csr, job, from, out)
+                });
+                let got = pieces_of(limit, job.start, |from, out| {
+                    scan_strip_disc_csr::<_, true>(&x, disc, csr, job, from, out)
+                });
+                assert_eq!(got, want, "{at} pieces of {limit}");
+                // where each stop fell in the blocks of its piece's words
+                let mut from = job.start;
+                for (_, stop) in &got {
+                    let Some(stop) = stop else { break };
+                    let piece = &words[words.partition_point(|&s| s < from)..];
+                    let w = piece.len();
+                    let jth = piece.partition_point(|&s| s < stop.s);
+                    let push = jth + RING;
+                    stops[if push >= w {
+                        3
+                    } else if push >= w / CSR_BLOCK * CSR_BLOCK {
+                        2
+                    } else if push % CSR_BLOCK == CSR_BLOCK - 1 {
+                        1
+                    } else {
+                        0
+                    }] += 1;
+                    from = stop.s;
                 }
             }
         }
@@ -3082,18 +3673,18 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
 
 // EXPERIMENT (LOSAT_X_BNUNITS): the two-hit stage from a point where the reference scan stopped
 // (`Inputs::from`), on the table (or the diagonal array) and hits the reference scan left before
-// that point (its pairs up to the stop folded serially, without the memo of LOSAT_X_DIAGLV2 and with
-// the mark that it is to be made again), leaves the table (every cell), its level
+// that point (its pairs up to the stop folded serially), leaves the table (every cell), its level
 // bounds and the hits (element by element, in order) of the reference scan of the whole chunk,
 // and counts the seeds after the point (`x_pair_seed`'s test of the same name, for the template
 // tables, whose walk is the kernel's: template length for both lengths, step 1, on the CSR of
 // LOSAT_X_DCCSR). Points: the checks of walks in segments of 64 and 16,384 grid points
 // (`stop_checks`); unmasked and masked subjects, ranges out of order (their walk steps back).
-// Entries: `run` on 2 and 4 threads (with LOSAT_X_DCLATEST on the maps, which leave the table
-// alone: its hits; else, and where the ranges step back, also the table); `seed_stage_latest`, whose
-// maps take over the live cells of the prefix's table, on 1 thread and partitioned (the hits), with
+// Entries: `run` on 2 and 4 threads (from a later point as after the reference scan: on the table;
+// from the chunk's start on the maps where the ranges ascend: the hits); `seed_stage_latest`
+// after the prefix on a thread's map (`run_stages`), on 2 threads on that map and partitioned, whose
+// maps take over its live entries (the hits), with
 // a control: the same fold on a map that took nothing misses or adds a hit at some points;
-// `stage_of` (the instance `seed_stage` picks, its memo made again) on 1 thread and partitioned,
+// `stage_of` (the instance `seed_stage` picks) on 2 and 3 threads and partitioned,
 // with and without LOSAT_X_FOLDLEAN and LOSAT_X_DCSEEDLEAN's lists; the diagonal array's
 // `seed_stage_array` and `run` (LOSAT_X_PAIRPARDISCARR). A plan that dropped the point's own
 // words, or kept a range before the point, changes the seeds the stage counts.
@@ -3283,8 +3874,16 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                     stops += 1;
                     let mut prefix_hash = new_hash();
                     let mut prefix_hits = Vec::new();
+<<<<<<< ours
                     // as the reference fold: without the memo, and with its mark
                     fold_two_hit::<false, false, false, false>(
+||||||| base
+                    // as the reference fold: without the memo, and with its mark
+                    fold_two_hit::<false, false, false>(
+=======
+                    // as the reference fold
+                    fold_two_hit::<false, false>(
+>>>>>>> theirs
                         &x,
                         &prefix,
                         &mut prefix_hash,
@@ -3295,7 +3894,6 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         &mut part::PartOut::default(),
                         &[],
                     );
-                    prefix_hash.x_memo_left = true;
                     let xp = Inputs { from: p, ..x };
                     let rest = (seeds.len() - prefix.len()) as u64;
                     let at = format!(
@@ -3317,9 +3915,10 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                             .unwrap();
                         let mut hash = super::super::copy_hash(&prefix_hash);
                         let mut hits = prefix_hits.clone();
+                        let on_maps = p == ScanPoint::START && ascend && latest_on();
                         let (mut arr_levels, mut arr_lens) = (Vec::new(), Vec::new());
                         let ran = pool.install(|| {
-                            run(
+                            let ran = run(
                                 &xp,
                                 StageHashes::one(&mut hash),
                                 DiagArray {
@@ -3334,33 +3933,54 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     own: &mut PartScratch::default(),
                                     pool: None,
                                 },
-                            )
+                                &mut DiagLatest::default(),
+                            );
+                            ran.is_some()
                         });
                         assert_eq!(ran, on(), "{at} threads {threads}");
                         if !ran {
                             continue;
                         }
-                        if latest_on() && ascend {
+                        if on_maps {
+                            // a stage of the whole chunk: on the maps, which leave the table alone
                             assert_eq!(
                                 hits.iter().map(key).collect::<Vec<_>>(),
                                 want.0,
-                                "{at} run threads {threads}"
+                                "{at}: hits"
                             );
+                            assert_eq!(hash_state(&hash), hash_state(&prefix_hash), "{at}: table");
                         } else {
                             check(&hash, &hits, &format!("run threads {threads}"));
                         }
                     }
                     if ascend {
                         let bound0 = latest_bound(&xp).expect("a chunk with bounds");
-                        latest::take_over_live(
-                            &prefix_hash,
-                            latest_start(&xp, bound0),
-                            |_, _, _| {
-                                taken += 1;
-                            },
+                        // the prefix on this thread's map, as the stage on one thread leaves it
+                        let mut alone_hits = Vec::new();
+                        let alone = |hits: &mut Vec<UngappedHit>| {
+                            let mut map = DiagLatest::default();
+                            map.begin(latest_bound(&x).expect("a chunk with bounds"));
+                            fold_two_hit_latest::<false, true>(
+                                &x,
+                                &prefix,
+                                &mut map,
+                                hits,
+                                None,
+                                &mut 0,
+                                &mut FoldCounts::default(),
+                                &mut part::PartOut::default(),
+                                &[],
+                            );
+                            map
+                        };
+                        alone(&mut alone_hits).each_live(bound0, |_, _, _| taken += 1);
+                        assert_eq!(
+                            alone_hits.iter().map(key).collect::<Vec<_>>(),
+                            prefix_hits.iter().map(key).collect::<Vec<_>>(),
+                            "{at}: the prefix's hits"
                         );
                         for (lean, lists, threads, parts) in [
-                            (true, true, 1usize, None),
+                            (true, true, 2usize, None),
                             (false, false, 2, None),
                             (true, true, 3, Some(3usize)),
                             (false, false, 2, Some(5)),
@@ -3370,7 +3990,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                 .build()
                                 .unwrap();
                             let mut hash = super::super::copy_hash(&prefix_hash);
-                            let mut hits = prefix_hits.clone();
+                            let mut hits = Vec::new();
+                            let mut map = alone(&mut hits);
                             let mut scratch = PartScratch::default();
                             let stats = pool.install(|| {
                                 seed_stage_latest(
@@ -3381,8 +4002,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     &mut hits,
                                     None,
                                     false,
-                                    &mut scratch,
-                                    parts,
+                                    &mut map,
+                                    parts.map(|parts| (&mut scratch, parts)),
                                     bound0,
                                     lean,
                                     lists,
@@ -3421,10 +4042,12 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                             usize::from(hits.iter().map(key).collect::<Vec<_>>() != want.0);
                     }
                     for (lean, lists, threads, parts) in [
-                        (false, false, 1usize, 0usize),
+                        (false, false, 2usize, 0usize),
                         (true, false, 2, 2),
                         (false, true, 3, 3),
                         (true, true, 3, 5),
+                        (true, true, 2, 0),
+                        (true, true, 3, 3),
                     ] {
                         let pool = rayon::ThreadPoolBuilder::new()
                             .num_threads(threads)
@@ -3461,7 +4084,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                     let mut pre_array_hits = Vec::new();
                     fold_array(&prefix, &mut pre_levels, &mut pre_lens, &mut pre_array_hits);
                     let xp_arr = Inputs { from: p, ..x_arr };
-                    for (threads, through_run) in [(1usize, false), (3, false), (2, true)] {
+                    for (threads, through_run) in [(2usize, false), (3, false), (2, true)] {
                         let pool = rayon::ThreadPoolBuilder::new()
                             .num_threads(threads)
                             .build()
@@ -3487,7 +4110,9 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                         own: &mut PartScratch::default(),
                                         pool: None,
                                     },
+                                    &mut DiagLatest::default(),
                                 )
+                                .is_some()
                             });
                             assert_eq!(ran, arr_on(), "{at} {what}");
                             if !ran {
@@ -3522,3 +4147,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         "{taken} live cells at the stops, {untaken_differs} stops where they decide a hit"
     );
 }
+
+// The block scan of LOSAT_X_DCEMITHOIST (`x_dc_emit.rs`) against `scan_strip_disc_ref`.
+#[path = "x_dc_emit_tests.rs"]
+mod emit_blocks;

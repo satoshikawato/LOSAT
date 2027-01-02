@@ -55,9 +55,9 @@ not-a-site	algorithm/tblastn/database.rs:CallReads	tblastn's own CallReads (the 
 not-a-site	QueryBioseqs::is_empty	a getter; std's name (about 2000 calls of other types)	-
 not-a-site	FoundShown::is_empty	a getter; std's name (FoundShown is QueryBioseqs renamed)	#1851
 not-a-site	FoundShown::walk_again	a reset of the read position of FoundShown's scopes before a walk that reads the call's batches again (BLASTP's per_format walks; review RV2H-1 A-F4 of line RG item X7-2h): it asks no scope and decides no holder (the next walk's lookups count where they are made)	#2098
+not-a-site	FoundShown::kept_from	a builder: the call's notes boxed from its prefetch to its reports, none where they hold nothing to show (FoundShown::numbered_from's empty view); it asks no scope and decides no holder (the lookups made through the view count where they are made)	fix/deltablast-subject-memory
 not-a-site	FoundFrom::in_scope	a builder of the view (FoundFrom) of one report's scope: outfmt 5 reads the run's notes where a call keeps the two scopes apart (decision KB-65-PERFMT); asks nothing (the lookups made through the view count where they are made)	#2011
 not-a-site	FoundShown::keeps_scopes_apart	a getter: whether the call keeps the run's scope's notes apart from one batch's (decision KB-65-PERFMT, review rv2011b H1); asks no scope and decides no holder	#2011
-not-a-site	FoundShown::views_read	a builder of the views (FoundFrom) of the notes that the reports of a walk read, one per scope that they keep (review rv2011b M1); asks nothing (the lookups made through the views count where they are made)	#2011
 not-a-site	FoundShown::first_reports	a getter of the run's first reports noted so far (FirstReports, decision KB-84-2011-B1), which a caller whose calls each hold a FoundShown of their own carries to the next call; asks no scope and decides no holder (the walks' lookups count where they are made)	#2011
 not-a-site	FoundShown::with_first_reports	a setter that gives a call's FoundShown the run's first reports noted by the calls before (FirstReports, decision KB-84-2011-B1); asks no scope and decides no holder (the walks' lookups count where they are made)	#2011
 not-a-site	FoundShown::line_written	a setter of whether NCBI writes the description line of the pair checked next (the lines of the call's reports, report_prep::described_subjects); asks no scope and decides no holder (the walks' lookups count where they are made)	fix/rg-kb-subject-skipped-title
@@ -66,6 +66,8 @@ not-a-site	BatchQueries::with_records	a builder attaching batch records for foun
 not-a-site	QueryScope::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
 not-a-site	ScopeIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
 not-a-site	QueryIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
+not-a-site	QueryScope::add_own	a builder: it adds a counted record's ids to the reader's scope of BatchCount, as QueryScope::add does; asks nothing	feature/rg-xt-pp-names-core
+not-a-site	QueryScopes::end_reading	a builder's end: it frees the handles and the letters of the run's scope once every batch is added; asks nothing	feature/rg-xt-pp-names-core
 not-a-site	ScopeIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	QueryIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	ScopeIndex::insert	a builder of an index; std's name	-
@@ -84,7 +86,6 @@ not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks n
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeWalk::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
-not-a-site	RunLoads::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 typed	of	SeenFrom::of and QueryBioseqs::of (the query Bioseq the scope finds for a database sequence); also the constructors BatchQueries::of, AnchoredBatchScopes::of and HitLoads::of, called by their paths (HitLoads::of counts as scope_walk); a common name of other types (about 60 calls in LOSAT/src)	-
 typed	any	SeenFrom::any (whether a query takes some reported sequence); std's Iterator::any (about 890 calls in LOSAT/src)	-
 typed	load	HitLoads::load and ScopeWalk::load (the walk's answer for a subject); a common name of other types (about 720 calls in LOSAT/src)	-
@@ -94,6 +95,7 @@ not-a-site	QueryScopesFrom::first	the index of a call's first query (a getter); 
 not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of other types	-
 not-a-site	QueryScopes::judged_together	whether two of the scope's numbers are both of the last batch added or both of those before it (a comparison of two numbers with a batch's start); it asks no scope and decides nothing (SubjectFinds::resolve decides with it)	fix/rg-kb-subject-later-query
 not-a-site	QueryScopes::read_items	the scope's numbers of the queries read, from the end of the run's first batch (a getter of a range); it decides nothing (SubjectFinds::resolve decides with it)	feature/rg-xt-x76
+not-a-site	QueryScopes::with_held_by_match	a builder: which rule joins the run's held reports (HeldRule); no Seq-id is looked up	#2558
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
 typed	display	ScopeWalk::display (the sequence a title is shown instead of); std's Path::display (about 200 calls in LOSAT/src)	-
@@ -106,6 +108,7 @@ not-a-site	HitLoads::merged	a builder of the call-wide view (ScopeLoads) of the 
 not-a-site	HitLoads::in_report	a builder of the view (ScopeLoads) of one report's scope; asks nothing (the lookups made through the view count where they are made)	feature/dbid-hlb
 not-a-site	HitLoads::scope_reports	a getter: the range of the reports of one scope of the walk	feature/dbid-hlb
 not-a-site	HitLoads::holds_reports	a getter: whether the walk's call holds its reports (psiblast's and deltablast's XML2 and JSON documents); asks nothing of a sequence	#2167
+not-a-site	HitLoads::is_resting	a getter: whether the walk noted nothing (its default value), so that a result that is held between its prefetch and its report holds no copy of it (report_prep::Walks); asks nothing of a sequence	fix/deltablast-subject-memory
 not-a-site	scope_loads.scope	a getter of a ScopeLoads (the scope index of the view), not the query batch's QueryScope getter of that name (blastp/blast_engine/database.rs ListedTitles::check_parsed_reports)	feature/dbid-hlb
 not-a-site	taxdb.found	the taxonomy database's own `found` (whether it holds a database)	-
 not-a-site	run.found	the taxonomy run's own `found` (whether it holds a database)	-

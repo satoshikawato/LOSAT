@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
+use crate::utils::random_tests::Random;
 
 /// A frame of amino acids (NCBISTDAA codes) with its sentinels.
 fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
@@ -17,23 +18,9 @@ fn frame<L: From<Vec<u8>>>(frame: i8, residues: &[u8]) -> Frame<L> {
     }
 }
 
-/// xorshift64*, for reproducible random values.
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
-
 /// Residues from `alphabet`, with stretches copied from `source` (shared diagonals: long
 /// extensions, right extensions and later hits on their cells).
-fn residues(rng: &mut Rng, len: usize, alphabet: &[u8], source: &[u8]) -> Vec<u8> {
+fn residues(rng: &mut Random, len: usize, alphabet: &[u8], source: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(len);
     while out.len() < len {
         if !source.is_empty() && rng.below(3) == 0 {
@@ -107,46 +94,12 @@ unsafe fn rare_and_other(table: *mut DiagStruct, width: usize, cell: usize, s: u
     }
 }
 
-// No NCBI counterpart: the forms of the branch-free loop under test.
-/// Form 0 / 1: the loop before LOSAT_X_TBXHITSTEP (`x_hits_before`) without / with `PF`; 2: its
-/// wasm32 form `x_hits_bf_split`; 3 / 4: `x_hits_steps` without / with `PF`; 5 / 6: `x_hits_bf`
-/// with `STEP` (and `PF`) / without.
-///
-/// SAFETY: as `x_hits_bf` for the first `n` of `pairs`, `X_PREFETCH_AHEAD` entries after them.
-#[allow(clippy::too_many_arguments)]
-unsafe fn run_form<C: XCells>(
-    form: usize,
-    ptr: *mut DiagStruct,
-    pairs: &[OffsetPair],
-    n: usize,
-    cells: C,
-    width: usize,
-    window: i32,
-    wordsize: i32,
-    rare: impl FnMut(usize, u32, u32),
-) {
-    assert!(pairs.len() >= n + X_PREFETCH_AHEAD);
-    let pairs = pairs.as_ptr();
-    // SAFETY: the caller's bounds, passed on.
-    unsafe {
-        match form {
-            0 => x_hits_before::<C, false>(ptr, pairs, n, cells, width, window, wordsize, rare),
-            1 => x_hits_before::<C, true>(ptr, pairs, n, cells, width, window, wordsize, rare),
-            2 => x_hits_bf_split(ptr, pairs, n, cells, width, window, wordsize, rare),
-            3 => x_hits_steps::<C, false>(ptr, pairs, n, cells, width, window, wordsize, rare),
-            4 => x_hits_steps::<C, true>(ptr, pairs, n, cells, width, window, wordsize, rare),
-            5 => x_hits_bf::<C, true, true>(ptr, pairs, n, cells, width, window, wordsize, rare),
-            _ => x_hits_bf::<C, false, false>(ptr, pairs, n, cells, width, window, wordsize, rare),
-        }
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:518-552 (module doc)
 // `x_hits_bf` against the reference's statements on random tables and hits over the range of
 // `fits`, with the last_hit values on both sides of each boundary of the two tests.
 #[test]
 fn x_hits_bf_takes_the_reference_outcomes() {
-    let mut rng = Rng(0x0b1f_5eed_7777_0001);
+    let mut rng = Random::xorshift_star(0x0b1f_5eed_7777_0001);
     // too far, overlap, flag 1, candidate; s - L at 0, -1, wordsize - window, one below it.
     let mut taken = [0u64; 4];
     let mut edges = [0u64; 4];
@@ -310,44 +263,36 @@ fn x_hits_bf_takes_the_reference_outcomes() {
             unsafe { rare_and_other(reference.as_mut_ptr(), width, cell, s + bias, window) };
         }
 
-        // The loop before LOSAT_X_TBXHITSTEP with and without `PF`, its wasm32 form
-        // (`x_hits_bf_split`), `x_hits_steps` with and without `PF`, and `x_hits_bf` with and
-        // without `STEP`. LOSAT_X_TBXUNITMASK: the `XMasked` instances too, with the mask of all
-        // ones (the same cells as `XUnmasked`).
-        for form in 0..7 {
-            for masked in [false, true] {
-                let mut got = table.clone();
-                let mut log = Vec::new();
-                let ptr = got.as_mut_ptr();
-                let rare = |cell: usize, q: u32, s: u32| {
-                    log.push((cell, q, s));
-                    // SAFETY: cell < width, the table's length (the loop's bound).
-                    unsafe { rare_and_other(ptr, width, cell, s, window) };
-                };
-                // SAFETY: n entries and X_PREFETCH_AHEAD more; every cell is below width; `fits`
-                // holds, every flag-0 value is below bias + chunk_len + window, and every hit's q - s -
-                // `lo_biased` (s with the bias) in exact integers is its cell.
-                unsafe {
-                    if masked {
-                        let all = XMasked {
-                            lo: lo_biased,
-                            mask: u32::MAX,
-                        };
-                        run_form(form, ptr, &pairs, n, all, width, window, wordsize, rare)
-                    } else {
-                        let cells = XUnmasked { lo: lo_biased };
-                        run_form(form, ptr, &pairs, n, cells, width, window, wordsize, rare)
-                    }
-                };
-                assert_eq!(
-                    log, reference_log,
-                    "round {round} form {form} masked {masked}: rare calls"
-                );
-                assert_eq!(
-                    got, reference,
-                    "round {round} form {form} masked {masked}: table"
-                );
-            }
+        // With and without `PF`, which needs the X_PREFETCH_AHEAD entries; LOSAT_X_TBXUNITMASK:
+        // the `XMasked` instances too, with the mask of all ones (the same cells as `XUnmasked`).
+        for form in 0..4 {
+            let mut got = table.clone();
+            let mut log = Vec::new();
+            let ptr = got.as_mut_ptr();
+            let rare = |cell: usize, q: u32, s: u32| {
+                log.push((cell, q, s));
+                // SAFETY: cell < width, the table's length (the loop's bound).
+                unsafe { rare_and_other(ptr, width, cell, s, window) };
+            };
+            let hits = pairs.as_ptr();
+            let cells = XUnmasked { lo: lo_biased };
+            let all = XMasked {
+                lo: lo_biased,
+                mask: u32::MAX,
+            };
+            // SAFETY: n entries and X_PREFETCH_AHEAD more; every cell is below width; `fits`
+            // holds, every flag-0 value is below bias + chunk_len + window, and every hit's q - s -
+            // `lo_biased` (s with the bias) in exact integers is its cell.
+            unsafe {
+                match form {
+                    0 => x_hits_bf::<_, false>(ptr, hits, n, cells, width, window, wordsize, rare),
+                    1 => x_hits_bf::<_, true>(ptr, hits, n, cells, width, window, wordsize, rare),
+                    2 => x_hits_bf::<_, false>(ptr, hits, n, all, width, window, wordsize, rare),
+                    _ => x_hits_bf::<_, true>(ptr, hits, n, all, width, window, wordsize, rare),
+                }
+            };
+            assert_eq!(log, reference_log, "round {round} form {form}: rare calls");
+            assert_eq!(got, reference, "round {round} form {form}: table");
         }
     }
     assert!(taken.iter().all(|&t| t > 1000), "outcomes {taken:?}");
@@ -369,7 +314,7 @@ fn bf_scans_equal_the_reference_scans() {
         .map(crate::utils::matrix::aa_char_to_ncbistdaa)
         .collect();
     let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let mut rng = Rng(0x41b0_f00d_2026_1019);
+    let mut rng = Random::xorshift_star(0x41b0_f00d_2026_1019);
     let mut outcomes = [0u64; 7];
     let mut batched_units = 0usize;
     for case in 0..16 {
@@ -461,39 +406,17 @@ fn bf_scans_equal_the_reference_scans() {
                 for (o, c) in outcomes.iter_mut().zip(count.0) {
                     *o += c;
                 }
-                // LOSAT_X_TBXHITSTEP: both forms of the loop (`STEP`).
-                for (pf, step) in [(false, true), (true, true), (false, false), (true, false)] {
+                for pf in [false, true] {
                     let mut got: Vec<InitHSP> = Vec::new();
-                    match (pf, step) {
-                        (true, true) => {
-                            pp.scan_unit_bf::<_, true, true, 0>(&unit, &inp, &mut scratch, &mut got)
-                        }
-                        (false, true) => pp.scan_unit_bf::<_, false, true, 0>(
-                            &unit,
-                            &inp,
-                            &mut scratch,
-                            &mut got,
-                        ),
-                        (true, false) => pp.scan_unit_bf::<_, true, false, 0>(
-                            &unit,
-                            &inp,
-                            &mut scratch,
-                            &mut got,
-                        ),
-                        (false, false) => pp.scan_unit_bf::<_, false, false, 0>(
-                            &unit,
-                            &inp,
-                            &mut scratch,
-                            &mut got,
-                        ),
+                    if pf {
+                        pp.scan_unit_bf::<_, true, 0>(&unit, &inp, &mut scratch, &mut got);
+                    } else {
+                        pp.scan_unit_bf::<_, false, 0>(&unit, &inp, &mut scratch, &mut got);
                     }
-                    assert_eq!(
-                        got, reference,
-                        "case {case} frame {f} group {g} pf {pf} step {step}"
-                    );
+                    assert_eq!(got, reference, "case {case} frame {f} group {g} pf {pf}");
                     assert!(
                         scratch.x_left(chunk.length, window) == left,
-                        "case {case} frame {f} group {g} pf {pf} step {step}: table"
+                        "case {case} frame {f} group {g} pf {pf}: table"
                     );
                 }
                 let mut compact: Vec<XUnitHsp> = Vec::new();
@@ -505,7 +428,7 @@ fn bf_scans_equal_the_reference_scans() {
                     &mut compact_ref,
                     &mut XNoProbe,
                 );
-                pp.scan_unit_bf::<_, false, true, 0>(&unit, &inp, &mut scratch, &mut compact);
+                pp.scan_unit_bf::<_, false, 0>(&unit, &inp, &mut scratch, &mut compact);
                 assert_eq!(
                     compact, compact_ref,
                     "case {case} frame {f} group {g}: compact"
@@ -518,16 +441,7 @@ fn bf_scans_equal_the_reference_scans() {
                 for len in [1, 3, 16] {
                     let mut got: Vec<InitHSP> = Vec::new();
                     if len == 3 {
-                        pp.scan_unit_batched_hits::<_, true, true, true, 0>(
-                            &unit,
-                            &inp,
-                            &mut scratch,
-                            &mut got,
-                            len,
-                        );
-                    } else if len == 16 {
-                        // LOSAT_X_TBXHITSTEP=0's loop.
-                        pp.scan_unit_batched_hits::<_, false, true, false, 0>(
+                        pp.scan_unit_batched_hits::<_, true, true, 0>(
                             &unit,
                             &inp,
                             &mut scratch,
@@ -535,7 +449,7 @@ fn bf_scans_equal_the_reference_scans() {
                             len,
                         );
                     } else {
-                        pp.scan_unit_batched_hits::<_, false, true, true, 0>(
+                        pp.scan_unit_batched_hits::<_, false, true, 0>(
                             &unit,
                             &inp,
                             &mut scratch,

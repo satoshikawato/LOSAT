@@ -12,15 +12,14 @@ use super::engine::{MovedSetUp, RpsQuery};
 use super::profile::{ProfileRead, RowAfter};
 use super::redo::RpsQueryStats;
 use super::rescale::{residue_probabilities, rps_rescale_pssm};
+use super::score_check::ScoreCheck;
+use super::shares::{ProfileShares, RpsProfileScratch};
 use super::volumes::ProfileLetters;
 use super::RPS_K_MULT;
 use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
-use crate::algorithm::pssm_search::gapalign::PssmGapScratch;
-use crate::algorithm::pssm_search::redo1::smith_waterman::PssmSwScratch;
 use crate::algorithm::pssm_search::redo1::{FrameSubject, ProteinSubject};
-use crate::algorithm::pssm_search::rows::QueryPssm;
 use crate::algorithm::pssm_search::traceback0::{trace_hsps, TraceHsps, TraceSubject};
 use crate::common::GapEditOp;
 use crate::stats::BlastGumbelBlk;
@@ -73,15 +72,9 @@ pub(crate) struct RpsTraceback<'a> {
     pub(crate) program: &'static str,
 }
 
-/// The memory of one worker's traceback.
+/// The memory of one worker's traceback, but the profiles' (`RpsProfileScratch`).
+#[derive(Default)]
 pub(crate) struct RpsTraceScratch {
-    pub(super) gap: PssmGapScratch,
-    pub(super) pssm: QueryPssm,
-    /// The frequency-ratio rows of the profile being redone, as the `.freq` file holds them
-    /// (`TracebackProfile::freq_rows` reads the ratios from these bytes).
-    pub(super) freq_bytes: Vec<u8>,
-    /// The Smith-Waterman redo's memory (`-use_sw_tback`).
-    pub(super) sw: PssmSwScratch,
     /// The array that the next query's hit list is built on (`BlastpHitList::on_array`): the
     /// array of the worker's last hit list, emptied (`keep_exact`), whose reservations (NCBI's
     /// pointer array, 100 lists and doubling up to the hit list size) the next list then makes
@@ -91,14 +84,23 @@ pub(crate) struct RpsTraceScratch {
 }
 
 impl RpsTraceScratch {
-    pub(crate) fn new() -> Self {
-        Self {
-            gap: PssmGapScratch::new(),
-            pssm: QueryPssm::new(Vec::new()),
-            freq_bytes: Vec::new(),
-            sw: PssmSwScratch::new(),
-            lists: Vec::new(),
+    /// The hit list of a query from its lists `traced` in the stream's order, sorted by E-value, or
+    /// `None` without a list.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1272-1306
+    pub(super) fn hit_list(
+        &mut self,
+        hitlist_size: usize,
+        traced: impl Iterator<Item = BlastpHspList>,
+    ) -> Option<BlastpHitList> {
+        let mut traced = traced.peekable();
+        traced.peek()?;
+        let mut hit_list = BlastpHitList::on_array(hitlist_size, std::mem::take(&mut self.lists));
+        for list in traced {
+            hit_list.update(list);
         }
+        hit_list.sort_by_evalue();
+        Some(hit_list)
     }
 
     /// A traced query's hit list in its final form (`finish_volume_list`,
@@ -129,6 +131,25 @@ impl RpsTraceScratch {
 pub(crate) struct RpsTraced {
     pub(crate) hit_list: Option<BlastpHitList>,
     pub(crate) k_mark: Option<u32>,
+}
+
+/// What the traceback of each list of a query without the redo reads (`RpsTraceback::trace_list`).
+struct TracedQuery<'a> {
+    query: &'a RpsQuery<'a>,
+    q_idx: u32,
+    gumbel: Option<&'a BlastGumbelBlk>,
+    /// A protein query's letters.
+    letters: &'a [u8],
+    /// The letters of the contexts (`frame_letters`).
+    frames: &'a [&'a [u8]],
+    probabilities: &'a [f64; crate::core::blast_util::BLASTAA_SIZE],
+}
+
+/// The traceback of a list without the redo: whether the list wrote its K (its rescaled PSSM
+/// exists; a translated query's never does), and the list, if an HSP is left.
+struct TracedList {
+    wrote_k: bool,
+    list: Option<BlastpHspList>,
 }
 
 /// The letters of a query's contexts without their sentinels, in the context order (NCBI's
@@ -201,9 +222,10 @@ pub(super) fn swap_roles(hsp_list: &mut BlastpHspList, query_length: impl Fn(i32
 /// count but the aligned sequences of their scope (the outfmt 0 `Identities`, the tabular
 /// `nident`, `pident` and `mismatch`), so the HSPs of a run whose writer prints the HSP's count
 /// (outfmt 0, the default outfmt 6 and 7) take these; a tabular report with a field list counts on
-/// its rows and keeps the traceback's count, which opens NCBI's alignment block for `nident`
-/// (`blastp::tabular::needs_rows`, `rps_hooks::rps_search`). The roles are swapped already
-/// (`swap_roles`: query offsets on the user query, subject offsets on the profile).
+/// its rows and keeps the traceback's count, by which NCBI reads the subject for `nident` alone
+/// (`blastp::tabular::needs_rows`, `rps_hooks::rps_search`). The traceback's count stays with the
+/// HSP for its Seq-align's `num_ident` (`BlastpHsp::replace_num_ident`). The roles are
+/// swapped already (`swap_roles`: query offsets on the user query, subject offsets on the profile).
 /// An HSP that the engine handed back uncounted (`BlastpHsp::engine_uncounted`: a list that the
 /// redo hands back raw) keeps its counts of 0: the reports' recount counts its identities and
 /// positives on the letters and its Seq-align keeps 0
@@ -253,7 +275,9 @@ pub(super) fn formatter_identities<'l>(
                 }
             }
             hsp.mismatch += hsp.num_ident as i64 - num_ident as i64;
-            hsp.num_ident = num_ident;
+            if hsp.num_ident != num_ident {
+                hsp.replace_num_ident(num_ident);
+            }
             hsp.identity = if hsp.length > 0 {
                 (num_ident as f64 * 100.0) / (hsp.length as f64)
             } else {
@@ -309,13 +333,16 @@ impl RpsTraceback<'_> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1272-1306
     /// The lists are read in the stream's order (`stream_lists`); a list's traceback reads
     /// nothing another writes, and the hit list's order is total, so the read order changes only
-    /// the K that the last list leaves (`RpsTraced::k_mark`).
+    /// the K that the last list leaves (`RpsTraced::k_mark`) and which error ends the query: the
+    /// first in that order. The threads of `shares` take lists.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn trace_query(
         &self,
         prelim: BlastpHitList<XPrelimHsp>,
         query: &RpsQuery<'_>,
         q_idx: u32,
         gumbel: Option<&BlastGumbelBlk>,
+        shares: ProfileShares<'_>,
         scratch: &mut RpsTraceScratch,
     ) -> Result<RpsTraced> {
         let first = &query.frames[0];
@@ -350,7 +377,7 @@ impl RpsTraceback<'_> {
                 let buffer = translation_buffer(query);
                 self.trace_query_redo(
                     redo,
-                    lists,
+                    &lists,
                     &buffer,
                     FrameSubject {
                         frames: &frames,
@@ -358,127 +385,166 @@ impl RpsTraceback<'_> {
                     },
                     q_idx,
                     statistics,
+                    shares,
                     scratch,
                 )
             } else {
                 self.trace_query_redo(
                     redo,
-                    lists,
+                    &lists,
                     letters,
                     ProteinSubject,
                     q_idx,
                     statistics,
+                    shares,
                     scratch,
                 )
             };
         }
-        let probabilities = residue_probabilities(letters);
-        let frames = frame_letters(query);
+        let traced_query = TracedQuery {
+            query,
+            q_idx,
+            gumbel,
+            letters,
+            frames: &frame_letters(query),
+            probabilities: &residue_probabilities(letters),
+        };
+        let traced = shares.each(lists.len(), |scratch, index| {
+            self.trace_list(&traced_query, &lists[index], scratch)
+        })?;
+        // The last list that wrote its K.
+        let k_mark = (lists.iter().zip(&traced).rev())
+            .find(|(_, traced)| traced.wrote_k)
+            .map(|(list, _)| list.oid);
+        let traced = traced.into_iter().filter_map(|traced| traced.list);
+        Ok(RpsTraced {
+            hit_list: scratch.hit_list(self.hitlist_size, traced),
+            k_mark,
+        })
+    }
+
+    /// The traceback of one preliminary list without the redo (`trace_query`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1184-1275
+    #[inline(never)]
+    fn trace_list(
+        &self,
+        traced_query: &TracedQuery<'_>,
+        list: &BlastpHspList<XPrelimHsp>,
+        scratch: &mut RpsProfileScratch,
+    ) -> Result<TracedList> {
+        let &TracedQuery {
+            query,
+            q_idx,
+            gumbel,
+            letters,
+            frames,
+            probabilities,
+        } = traced_query;
+        let translated = query.frames[0].frame != 0;
         let x_drop_final = self.x_drop_final_of(q_idx);
-        let mut hit_list: Option<BlastpHitList> = None;
-        let mut k_mark: Option<u32> = None;
-        for list in lists {
-            let oid = list.oid as usize;
-            // The profile as NCBI's traceback reads it: `L_pin` (its `.pin` length) its length,
-            // its `.psq` letters, its rows from its offset (`TracebackProfile`).
-            let profile = self.letters.profile(list.oid, self.offsets, self.program)?;
-            let length = profile.length();
-            let consensus = profile.letters();
-            let hsps = list.hsps.iter().map(|hsp| hsp.hsp);
-            let (hsps, karlin, stat_length) = if translated {
-                // The profile's rows at the database's scale, without the rescale and the K of
-                // composition-based statistics 0 (blast_traceback.c:1184-1198); each HSP aligns
-                // on its frame after the containment test (blast_traceback.c:402-417).
-                let rows = profile.mapped_rows(self.rows, self.row_after());
-                let reads = profile.trace_reads(ProfileRead::StartInMapping);
-                let (hsps, stat_length) = trace_hsps(
-                    &TraceHsps {
-                        rows: &rows,
-                        query_nomask: consensus,
-                        query_length: length,
-                        tree_query_bound: length as i32 + 1,
-                        subject: TraceSubject::Frames {
-                            frames: &frames,
-                            // NCBI reference (598d8ae6):
-                            // c++/src/algo/blast/core/blast_traceback.c:371-373 (the subject's
-                            // length is 0 for a translated subject: `subject_blk->length`, the
-                            // frames with their sentinels, over `CODON_LENGTH`)
-                            tree_bound: (query.translation_length() / 3) as i32 + 1,
-                        },
-                        gap_open: self.gap_open,
-                        gap_extend: self.gap_extend,
-                        x_drop_final,
-                        contained_before: true,
-                        matrix: self.matrix,
-                        reads: Some(&reads),
-                    },
-                    hsps,
-                    &mut scratch.gap,
-                );
-                profile.check()?;
-                (hsps, self.gapped, stat_length)
-            } else {
-                let profile_rows = profile.rows(self.rows, self.row_after(), self.alphabet)?;
-                if !rps_rescale_pssm(
-                    (
-                        crate::stats::lookup_protein_params_ungapped(self.matrix).lambda,
-                        self.scale,
-                    ),
-                    &probabilities,
-                    &profile_rows,
-                    self.alphabet,
-                    &mut scratch.pssm.rows,
-                )? {
-                    continue;
-                }
-                k_mark = Some(list.oid);
-                // `trace_reads` refuses a start at or past the `L_pin` rows before the alignment
-                // reads them (read D), so the alignment reads the rescaled matrix as it is.
-                let reads = profile.trace_reads(ProfileRead::Start);
-                let (hsps, _) = trace_hsps(
-                    &TraceHsps {
-                        rows: &scratch.pssm,
-                        query_nomask: consensus,
-                        query_length: length,
-                        tree_query_bound: length as i32 + 1,
-                        subject: TraceSubject::One(letters),
-                        gap_open: self.gap_open,
-                        gap_extend: self.gap_extend,
-                        x_drop_final,
-                        contained_before: false,
-                        matrix: self.matrix,
-                        reads: Some(&reads),
-                    },
-                    hsps,
-                    &mut scratch.gap,
-                );
-                profile.check()?;
-                let karlin = KarlinParams {
-                    k: RPS_K_MULT * self.karlin_k[oid],
-                    ..self.gapped
-                };
-                (hsps, karlin, length)
-            };
-            let mut hsp_list = BlastpHspList {
-                oid: list.oid,
-                query_index: q_idx,
-                hsps,
-                best_evalue: f64::MAX,
-            };
-            self.post_update(&mut hsp_list, &karlin, query, gumbel, length, stat_length);
-            if hsp_list.hsps.is_empty() {
-                continue;
+        let oid = list.oid as usize;
+        // The profile as NCBI's traceback reads it: `L_pin` (its `.pin` length) its length,
+        // its `.psq` letters, its rows from its offset (`TracebackProfile`).
+        let profile = self.letters.profile(list.oid, self.offsets, self.program)?;
+        if let Some(rows) = profile.rows_past_own(self.rows, self.row_after()) {
+            ScoreCheck {
+                checked: None,
+                alphabet: self.alphabet,
+                program: self.program,
             }
-            hit_list
-                .get_or_insert_with(|| {
-                    BlastpHitList::on_array(self.hitlist_size, std::mem::take(&mut scratch.lists))
-                })
-                .update(hsp_list);
+            .rows(oid, &rows)?;
         }
-        if let Some(hit_list) = hit_list.as_mut() {
-            hit_list.sort_by_evalue();
-        }
-        Ok(RpsTraced { hit_list, k_mark })
+        let length = profile.length();
+        let consensus = profile.letters();
+        let hsps = list.hsps.iter().map(|hsp| hsp.hsp);
+        let (hsps, karlin, stat_length) = if translated {
+            // The profile's rows at the database's scale, without the rescale and the K of
+            // composition-based statistics 0 (blast_traceback.c:1184-1198); each HSP aligns
+            // on its frame after the containment test (blast_traceback.c:402-417).
+            let rows = profile.mapped_rows(self.rows, self.row_after());
+            let reads = profile.trace_reads(ProfileRead::StartInMapping);
+            let (hsps, stat_length) = trace_hsps(
+                &TraceHsps {
+                    rows: &rows,
+                    query_nomask: consensus,
+                    query_length: length,
+                    tree_query_bound: length as i32 + 1,
+                    subject: TraceSubject::Frames {
+                        frames,
+                        // NCBI reference (598d8ae6):
+                        // c++/src/algo/blast/core/blast_traceback.c:371-373 (the subject's
+                        // length is 0 for a translated subject: `subject_blk->length`, the
+                        // frames with their sentinels, over `CODON_LENGTH`)
+                        tree_bound: (query.translation_length() / 3) as i32 + 1,
+                    },
+                    gap_open: self.gap_open,
+                    gap_extend: self.gap_extend,
+                    x_drop_final,
+                    contained_before: true,
+                    matrix: self.matrix,
+                    reads: Some(&reads),
+                },
+                hsps,
+                &mut scratch.gap,
+            );
+            profile.check()?;
+            (hsps, self.gapped, stat_length)
+        } else {
+            let profile_rows = profile.rows(self.rows, self.row_after(), self.alphabet)?;
+            if !rps_rescale_pssm(
+                (
+                    crate::stats::lookup_protein_params_ungapped(self.matrix).lambda,
+                    self.scale,
+                ),
+                probabilities,
+                &profile_rows,
+                self.alphabet,
+                &mut scratch.pssm.rows,
+            )? {
+                return Ok(TracedList {
+                    wrote_k: false,
+                    list: None,
+                });
+            }
+            // `trace_reads` refuses a start at or past the `L_pin` rows before the alignment
+            // reads them (read D), so the alignment reads the rescaled matrix as it is.
+            let reads = profile.trace_reads(ProfileRead::Start);
+            let (hsps, _) = trace_hsps(
+                &TraceHsps {
+                    rows: &scratch.pssm,
+                    query_nomask: consensus,
+                    query_length: length,
+                    tree_query_bound: length as i32 + 1,
+                    subject: TraceSubject::One(letters),
+                    gap_open: self.gap_open,
+                    gap_extend: self.gap_extend,
+                    x_drop_final,
+                    contained_before: false,
+                    matrix: self.matrix,
+                    reads: Some(&reads),
+                },
+                hsps,
+                &mut scratch.gap,
+            );
+            profile.check()?;
+            let karlin = KarlinParams {
+                k: RPS_K_MULT * self.karlin_k[oid],
+                ..self.gapped
+            };
+            (hsps, karlin, length)
+        };
+        let mut hsp_list = BlastpHspList {
+            oid: list.oid,
+            query_index: q_idx,
+            hsps,
+            best_evalue: f64::MAX,
+        };
+        self.post_update(&mut hsp_list, &karlin, query, gumbel, length, stat_length);
+        Ok(TracedList {
+            wrote_k: !translated,
+            list: (!hsp_list.hsps.is_empty()).then_some(hsp_list),
+        })
     }
 
     /// `s_HSPListPostTracebackUpdate` of one list: the roles switched back, then each HSP's

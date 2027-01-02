@@ -18,10 +18,11 @@ use temp_support::TempPath;
 
 use losat::api::{
     describe, read_fasta, read_input_file, read_input_records, read_inputs, run, run_batches,
-    run_blastdbcmd, run_collect, run_collect_written, run_convert2blastmask, run_dustmasker,
-    run_makeblastdb, run_makembindex, run_segmasker, run_to_file, run_windowmasker, validate,
-    Error, FastaRecord, HspRecord, Inputs, MessageSeverity, Outcome, Program, QueryMessage, Role,
-    Strand, TableRow, ValueKind, API_OWNED,
+    run_blastdb_aliastool, run_blastdbcheck, run_blastdbcmd, run_collect, run_collect_written,
+    run_convert2blastmask, run_dustmasker, run_makeblastdb, run_makembindex, run_makeprofiledb,
+    run_rpsbproc, run_segmasker, run_to_file, run_windowmasker, validate, Error, FastaRecord,
+    HspRecord, Inputs, MessageSeverity, Outcome, Program, QueryMessage, Role, Strand, TableRow,
+    ValueKind, API_OWNED,
 };
 
 /// One search: a program, two fixtures of `tests/fasta`, options and the formats to compare.
@@ -104,7 +105,30 @@ const CASES: &[Case] = &[
         options: &["-evalue", "1e-5", "-num_iterations", "3"],
         formats: &["6", "0", "7"],
     },
+    // deltablast's one round of a query batch of three queries.
+    Case {
+        program: Program::Deltablast,
+        query: "../db_search/delta/q_three.faa",
+        subject: "../db_search/delta/subj_serpin.faa",
+        options: &["-rpsdb", DOMAINS],
+        formats: &["6", "0", "7"],
+    },
 ];
+
+/// A domain database of deltablast's `-rpsdb`; that of its default, `cdd_delta`, is not the tests'.
+const DOMAINS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/db_search/delta/deltatest"
+);
+
+/// `options` with those that every search of `program` here needs: deltablast's `-rpsdb`.
+fn search_options(program: Program, options: &[&'static str]) -> Vec<&'static str> {
+    let mut options = options.to_vec();
+    if program == Program::Deltablast {
+        options.extend(["-rpsdb", DOMAINS]);
+    }
+    options
+}
 
 /// The psiblast rounds case above.
 const ROUNDS_CASE: usize = 8;
@@ -131,7 +155,7 @@ fn temp_path(name: &str) -> PathBuf {
 /// (`LOSAT_BLASTX_WORKER_LOG`, which the `blastx-worker-probe` feature requires, stays). NCBI's
 /// variables (`NCBI_*`, `BLASTDB`, ...) stay: the library's calls in this process read them at
 /// their start, as the command line does, so that both see the same environment.
-fn command(binary: &str) -> Command {
+pub(crate) fn command(binary: &str) -> Command {
     let mut command = Command::new(binary);
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -246,7 +270,7 @@ fn api(case: &Case, query: &Path, subject: &Path, extra: &[&str]) -> Outcome {
 
 /// The line ranges of a tabular report: one per row (not the comments of outfmt 7, nor the empty
 /// line and `Search has CONVERGED!` that psiblast writes after a query's rounds converged).
-fn rows(report: &[u8]) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn rows(report: &[u8]) -> Vec<std::ops::Range<usize>> {
     let mut rows = Vec::new();
     let mut start = 0;
     for (at, &byte) in report.iter().enumerate() {
@@ -498,11 +522,12 @@ const RANGE_CASES: &[Case] = &[
 ];
 
 /// Every typed column of the HSP records, in the order of `check_columns`.
-const COLUMNS: &str = "6 length nident positive mismatch gapopen gaps qlen slen qstart qend \
+pub(crate) const COLUMNS: &str =
+    "6 length nident positive mismatch gapopen gaps qlen slen qstart qend \
      sstart send qframe sframe sstrand score bitscore evalue qaccver saccver pident";
 
 /// One row of `COLUMNS` against the record of its HSP.
-fn check_columns(context: &str, hsp: &HspRecord, row: &[u8]) {
+pub(crate) fn check_columns(context: &str, hsp: &HspRecord, row: &[u8]) {
     let row = std::str::from_utf8(row).unwrap().trim_end();
     let fields: Vec<&str> = row.split('\t').collect();
     assert_eq!(fields.len(), 21, "{context}: {row}");
@@ -653,11 +678,11 @@ fn check_ranges(
     assert_eq!(hsp.subject_frame.is_some(), translated_subject, "{context}");
     let protein_query = matches!(
         program,
-        Program::Blastp | Program::Psiblast | Program::Tblastn
+        Program::Blastp | Program::Psiblast | Program::Deltablast | Program::Tblastn
     );
     let protein_subject = matches!(
         program,
-        Program::Blastp | Program::Psiblast | Program::Blastx
+        Program::Blastp | Program::Psiblast | Program::Deltablast | Program::Blastx
     );
     assert_eq!(hsp.query_strand.is_none(), protein_query, "{context}");
     assert_eq!(hsp.subject_strand.is_none(), protein_subject, "{context}");
@@ -680,7 +705,7 @@ const NUCLEOTIDE: &str = "ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATTAGCTTTGTGAAAAGCCAT
 /// The letters that `program` reads for the input of `role`.
 fn letters_of(program: Program, role: Role) -> &'static str {
     match (program, role) {
-        (Program::Blastp | Program::Psiblast, _)
+        (Program::Blastp | Program::Psiblast | Program::Deltablast, _)
         | (Program::Blastx, Role::Subject)
         | (Program::Tblastn, Role::Query) => PROTEIN,
         _ => NUCLEOTIDE,
@@ -736,9 +761,17 @@ fn the_typed_values_are_the_columns_of_the_tabular_report() {
     }
     assert_eq!(
         programs.len(),
-        Program::ALL.len(),
-        "every program is a case"
+        subject_programs().count(),
+        "every program with subject records is a case"
     );
+}
+
+/// The programs that search subject records: all but those of a profile database.
+fn subject_programs() -> impl Iterator<Item = Program> {
+    Program::ALL
+        .iter()
+        .copied()
+        .filter(|program| !matches!(program, Program::Rpsblast | Program::Rpstblastn))
 }
 
 /// `<Statistics_NAME>value` of an `Iteration` of outfmt 5.
@@ -751,7 +784,7 @@ fn statistic(iteration: &str, name: &str) -> f64 {
 
 /// Each query's statistics against the `Statistics` of its `Iteration`, the first `iterations`
 /// of the report being those of `searched`, in order; a query without a valid context prints -1.
-fn check_statistics(context: &str, outcome: &Outcome, xml: &str, searched: &[usize]) {
+pub(crate) fn check_statistics(context: &str, outcome: &Outcome, xml: &str, searched: &[usize]) {
     let iterations: Vec<&str> = xml.split("<Iteration>").skip(1).collect();
     assert_eq!(iterations.len(), searched.len(), "{context}: iterations");
     for (iteration, &query) in iterations.iter().zip(searched) {
@@ -800,7 +833,16 @@ fn the_statistics_are_those_of_the_xml_report() {
         let typed = search_case(case, &query_bytes, &subject_bytes, &["6"]);
         assert_eq!(typed.query_stats.len(), queries.len(), "{context}");
         let xml = xml_report(case, &fixture(case.query), &fixture(case.subject));
-        let searched: Vec<usize> = (0..queries.len()).collect();
+        // deltablast's round 1 has a result, an `Iteration`, for each subject record.
+        let results = match case.program {
+            Program::Deltablast => read_fasta(case.program, Role::Subject, &subject_bytes)
+                .unwrap()
+                .len(),
+            _ => 1,
+        };
+        let searched: Vec<usize> = (0..queries.len())
+            .flat_map(|query| vec![query; results])
+            .collect();
         check_statistics(&context, &typed, &xml, &searched);
         assert!(
             typed.query_stats.iter().any(Option::is_some),
@@ -883,7 +925,7 @@ fn the_records_and_the_statistics_change_nothing_at_the_edges_of_the_inputs() {
     // `run_collect` asks each program for its hit list and the query statistics, `run` for
     // neither: without records, without residues, or with one of them missing, both give the
     // same reports and diagnostics, or the same error.
-    for program in Program::ALL {
+    for program in subject_programs() {
         let inputs = |role: Role| -> Vec<Vec<FastaRecord>> {
             let letters = letters_of(program, role);
             [
@@ -896,7 +938,7 @@ fn the_records_and_the_statistics_change_nothing_at_the_edges_of_the_inputs() {
             .map(|fasta| read_fasta(program, role, fasta.as_bytes()).unwrap())
             .collect()
         };
-        let search = validate(program, &[]).unwrap();
+        let search = validate(program, &search_options(program, &[])).unwrap();
         let formats = ["6", "0"];
         for query in &inputs(Role::Query) {
             for subject in &inputs(Role::Subject) {
@@ -1076,8 +1118,8 @@ fn the_batches_at_two_threads_are_the_whole_search_and_the_command_lines() {
 #[test]
 fn the_messages_of_the_run_come_once_with_the_first_batch() {
     // `-max_target_seqs 1` has a warning of the run, a subject without residues another.
-    for program in Program::ALL {
-        let options: &'static [&'static str] = &["-max_target_seqs", "1"];
+    for program in subject_programs() {
+        let options = search_options(program, &["-max_target_seqs", "1"]).leak();
         let case = Case {
             program,
             query: "",
@@ -1086,10 +1128,11 @@ fn the_messages_of_the_run_come_once_with_the_first_batch() {
             formats: &[],
         };
         // A query longer than each program's batch size, twice, and one without residues
-        // (with psiblast, that one and the next are a batch that `CPsiBlast` does not take).
+        // (with psiblast and deltablast, that one and the next are a batch that `CPsiBlast` does
+        // not take).
         let letters = letters_of(program, Role::Query);
         let long = letters.repeat(25_000 / letters.len());
-        let empty = if program == Program::Psiblast {
+        let empty = if matches!(program, Program::Psiblast | Program::Deltablast) {
             ""
         } else {
             ">q3\n"
@@ -1267,14 +1310,17 @@ fn parsed_ids_show_as_on_the_command_line() {
 }
 
 /// Line RG-XT item X7-6: a `-parse_deflines` query whose Seq-id a subject record holds with other
-/// contents (the x76 fixtures: blastp's `lcl|kco1`, blastx's `lcl|kcd8`, which NCBI finds as the
-/// subject; rows `db.x76.blastp.own_lcl.p2.*` and `db.x76.blastx.disp.p1.f6`). The records of
+/// contents (the x76 fixtures: blastp's and psiblast's `lcl|kco1`, blastx's `lcl|kcd8`, which NCBI
+/// finds as the subject; rows `db.x76.{blastp,psiblast}.own_lcl.p2.*` and
+/// `db.x76.blastx.disp.p1.f6`). The records of
 /// `read_input_records` keep the ids of their reading, and their search resolves the find as the
-/// command line does: its reports are the command line's. `read_inputs`, whose records leave
-/// those ids, refuses the query, and so does a search of `read_input_records`' fields without
+/// command line does (BLASTP and BLASTX find none: each hit is the subject's own record, in the
+/// pairwise report too): its reports are the command line's. `read_inputs`, whose records leave
+/// those ids, refuses PSIBLAST's query, and so does a search of `read_input_records`' fields without
 /// them, where their subjects find it (where the search meets the query, line RG-XT item
 /// lib-refusal-order-fmt); with subjects of another reading that do not, the search is the
-/// command line's of those subjects.
+/// command line's of those subjects. BLASTP's and BLASTX's queries are refused nowhere: every
+/// reading gives the command line's reports.
 #[test]
 fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
     let fixture = |name: &str| {
@@ -1290,7 +1336,18 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
             "lcl|kco1",
             &["6", "0"][..],
         ),
-        (Program::Blastx, "qpn_disp_1.fna", "lcl|kcd8", &["6"][..]),
+        (
+            Program::Blastx,
+            "qpn_disp_1.fna",
+            "lcl|kcd8",
+            &["6", "0"][..],
+        ),
+        (
+            Program::Psiblast,
+            "qpp_own_lcl_2.faa",
+            "lcl|kco1",
+            &["6", "0"][..],
+        ),
     ] {
         let case = Case {
             program,
@@ -1308,7 +1365,7 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
         let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
         // (a) The records with the ids of their reading: the command line's reports, each format
         // in a call of its own as each is a run of the command line (a call's reports check a
-        // find together: blastp's table beside its pairwise report keeps LOSAT's refusal).
+        // find together: psiblast's table beside its pairwise report keeps LOSAT's refusal).
         let records = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
         for outfmt in formats {
             let outcome = run_collect(&search, records.inputs().named(names.0, names.1), &[outfmt])
@@ -1322,18 +1379,41 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
             );
             assert!(!outcome.hsps.is_empty(), "{program} -outfmt {outfmt}");
         }
-        // (b) `read_inputs` refuses the query, in the words of LOSAT's refusal.
-        let refused = read_inputs(&search, &query_bytes, &subject_bytes).unwrap_err();
-        assert!(matches!(refused, Error::Input(_)), "{program}: {refused}");
-        let words = format!("a query and a subject record have the Seq-id {id} under");
-        assert!(refused.to_string().contains(&words), "{program}: {refused}");
-        // (c) The fields of the records without their reading's ids: the same refusal, where the
-        // search meets the query (`Error::Search`, as a reader's error that it meets).
+        let read = read_inputs(&search, &query_bytes, &subject_bytes);
         let lost = Inputs::new(&records.query, &records.subject).named(names.0, names.1);
-        let error = run_collect(&search, lost, formats).unwrap_err();
-        assert!(matches!(error, Error::Search(_)), "{program}: {error}");
-        assert_eq!(error.to_string(), refused.to_string(), "{program}");
-        assert_eq!(batches_error(&search, lost), Some(error), "{program}");
+        if matches!(program, Program::Blastp | Program::Blastx) {
+            // (b), (c) The records of `read_inputs`, and the fields of the records without their
+            // reading's ids: the command line's reports.
+            let (queries, subjects) = read.unwrap_or_else(|error| panic!("{program}: {error}"));
+            let of_read = Inputs::new(&queries, &subjects).named(names.0, names.1);
+            for (reading, inputs) in [("read_inputs", of_read), ("the fields", lost)] {
+                for outfmt in formats {
+                    let context = format!("{program} {reading} -outfmt {outfmt}");
+                    let outcome = run_collect(&search, inputs, &[outfmt])
+                        .unwrap_or_else(|error| panic!("{context}: {error}"));
+                    let (bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+                    assert!(
+                        outcome.reports[0].bytes == bytes,
+                        "{context}\n--- api\n{}\n--- cli\n{}",
+                        String::from_utf8_lossy(&outcome.reports[0].bytes),
+                        String::from_utf8_lossy(&bytes)
+                    );
+                }
+                assert_eq!(batches_error(&search, inputs), None, "{program} {reading}");
+            }
+        } else {
+            // (b) `read_inputs` refuses the query, in the words of LOSAT's refusal.
+            let refused = read.unwrap_err();
+            assert!(matches!(refused, Error::Input(_)), "{program}: {refused}");
+            let words = format!("a query and a subject record have the Seq-id {id} under");
+            assert!(refused.to_string().contains(&words), "{program}: {refused}");
+            // (c) The fields of the records without their reading's ids: the same refusal, where
+            // the search meets the query (`Error::Search`, as a reader's error that it meets).
+            let error = run_collect(&search, lost, formats).unwrap_err();
+            assert!(matches!(error, Error::Search(_)), "{program}: {error}");
+            assert_eq!(error.to_string(), refused.to_string(), "{program}");
+            assert_eq!(batches_error(&search, lost), Some(error), "{program}");
+        }
         // (d) Subjects of another reading that do not find the query: no refusal, the command
         // line's reports of those subjects.
         let others: String = std::str::from_utf8(&subject_bytes)
@@ -1367,7 +1447,8 @@ fn a_subject_found_as_a_query_is_resolved_as_the_command_line() {
 /// length, identities and letters, as the command line's (rows `db.x76.blastp.own_lcl.p2.f*`,
 /// `db.x76.blastp.weak_unver.p2.f6`, `db.x76.blastn.own_lcl.p2.f*`, `db.x76.tblastx.own_lcl.p2.f*`),
 /// and so do those of a database sequence found as a query (rows `db.x72.bp.own_lcl.*`,
-/// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`; BLASTX's and TBLASTN's id and length).
+/// `db.x72.bn.own_lcl.*`, `db.x72.tx.own_lcl.*`). Those of BLASTN, BLASTP, BLASTX, TBLASTN and
+/// TBLASTX hold the record's own values, as their rows do.
 #[test]
 fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
     let fixture = |name: &str| {
@@ -1380,7 +1461,9 @@ fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
         (Program::Blastp, "qpp_own_lcl_2.faa", "kcp.fa"),
         (Program::Blastp, "qpp_weak_unver_2.faa", "kcp.fa"),
         (Program::Blastn, "qnn_own_lcl_2.fna", "kcn.fa"),
+        (Program::Tblastn, "qnp_own_ref_1.faa", "kcn.fa"),
         (Program::Tblastx, "qnn_own_lcl_2.fna", "kcn.fa"),
+        (Program::Blastx, "qpn_own_lcl_1.fna", "kcp.fa"),
     ] {
         let case = Case {
             program,
@@ -1420,9 +1503,19 @@ fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
             "db_search/kb12c/kcn",
         ),
         (
+            Program::Tblastn,
+            "db_search/x76/qnp_weak_pir_2.faa",
+            "db_search/kb12c/kcn",
+        ),
+        (
             Program::Tblastx,
             "db_search/kb12c/qnn_own_lcl_2.fna",
             "db_search/kb12c/kcn",
+        ),
+        (
+            Program::Blastx,
+            "db_search/x76/qpn_own_lcl_1.fna",
+            "db_search/kb12c/kcp",
         ),
     ] {
         let case = DatabaseCase {
@@ -1442,40 +1535,29 @@ fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
         };
         check_found_records(&context, collect, |outfmt| case.cli(outfmt));
     }
-    // Fix round F3 (review RR-c3b, N7): BLASTX's and TBLASTN's records of a database sequence
-    // found as a query hold the found query's `saccver` and `slen`, as their tables (whose letter
-    // columns NCBI refuses for such a sequence) print them; the reviewer's cells, one per case.
+    // Fix round F3 (review RR-c3b, N7): the records of a database sequence that a query's id finds,
+    // in BLASTX's search, hold the sequence's own `saccver` and `slen`, as its table prints them
+    // (line RG-ID E3: the rows of NCBI BLAST+ 2.17.0 for a query of another id, 2027-01-01); one
+    // cell per case.
     const IDS: &str = "6 qseqid sseqid saccver slen evalue bitscore";
     for (program, query, db, found) in [
         (
             Program::Blastx,
             "db_search/x76/qpn_own_lcl_1.fna",
             "db_search/kb12c/kcp",
-            ("kco1", 480),
+            ("kco1", 120),
         ),
         (
             Program::Blastx,
             "db_search/x76/qpn_weak_pir_2.fna",
             "db_search/kb12c/kcp",
-            ("KCPIR7", 960),
+            ("KCPIR7", 120),
         ),
         (
             Program::Blastx,
             "db_search/x76/qpn_weak_unver_2.fna",
             "db_search/kb12c/kcp",
-            ("KCW91004.1", 960),
-        ),
-        (
-            Program::Tblastn,
-            "db_search/x76/qnp_own_ref_1.faa",
-            "db_search/kb12c/kcn",
-            ("NM_912002.1", 121),
-        ),
-        (
-            Program::Tblastn,
-            "db_search/x76/qnp_weak_pir_2.faa",
-            "db_search/kb12c/kcn",
-            ("KCPIR7", 320),
+            ("KCW91004", 120),
         ),
     ] {
         let case = DatabaseCase {
@@ -1515,7 +1597,7 @@ fn the_records_of_a_subject_found_as_a_query_are_the_columns_of_its_rows() {
                 (hsp.subject_id.as_bytes(), hsp.subject_length as i64)
                     == (found.0.as_bytes(), found.1)
             }),
-            "{context}: no record of the found query {found:?}"
+            "{context}: no record of {found:?}"
         );
     }
 }
@@ -1567,10 +1649,13 @@ fn check_found_records(
 
 /// Line RG-XT item X7-6, fix round F2 of #1991 (review R-c, FINDING 1): a call of several formats
 /// checks a `-subject` find with the reports of every format of the call, as the command line
-/// checks it with its one format's. BLASTX's `lcl|kcd8` (row `db.x76.blastx.disp.p1.f6`), which
-/// its table writes and its pairwise report refuses (the command line's `-outfmt 0`), is refused
-/// in a call of the formats 6 and 0 in either order, in the words of that refusal: the table
-/// first never lets the pairwise report write the subject's own record.
+/// checks it with its one format's. PSIBLAST's search of row
+/// `db.x76.psiblast.two_ids_abort.f1.reject`, which its table writes and its query-anchored report
+/// refuses (the command line's `-outfmt 1`), is refused
+/// in a call of the formats 6 and 1 in either order, in the words of that refusal: the table
+/// first never lets the other report write the subject's own record. (BLASTN, BLASTP, BLASTX,
+/// TBLASTN and TBLASTX, whose hits are their own records, write both:
+/// `a_subject_found_as_a_query_is_resolved_as_the_command_line`.)
 #[test]
 fn a_call_of_several_formats_checks_a_subject_find_with_every_format() {
     let fixture = |name: &str| {
@@ -1579,37 +1664,40 @@ fn a_call_of_several_formats_checks_a_subject_find_with_every_format() {
             .join(name)
     };
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
-    let (query_path, subject_path) = (fixture("qpn_disp_1.fna"), fixture("kcp.fa"));
+    let (query_path, subject_path) = (fixture("qpp_two_ids.faa"), fixture("sp_two_ids_abort.fa"));
     let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
-    let cli = cli_output(
-        "blastx",
-        &[
-            &["-query", names.0, "-subject", names.1],
-            options,
-            &["-outfmt", "0"],
-        ]
-        .concat(),
+    let command_line = |outfmt: &str| {
+        let paths = ["-query", names.0, "-subject", names.1];
+        cli_output(
+            "psiblast",
+            &[&paths, options, &["-outfmt", outfmt]].concat(),
+        )
+    };
+    assert!(
+        command_line("6").status.success(),
+        "psiblast -outfmt 6: written"
     );
+    let cli = command_line("1");
     assert!(
         !cli.status.success(),
-        "blastx -outfmt 0: {}",
+        "psiblast -outfmt 1: {}",
         String::from_utf8_lossy(&cli.stderr)
     );
-    let search = validate(Program::Blastx, options).unwrap();
+    let search = validate(Program::Psiblast, options).unwrap();
     let records = read_input_records(
         &search,
         &std::fs::read(&query_path).unwrap(),
         &std::fs::read(&subject_path).unwrap(),
     )
     .unwrap();
-    for formats in [&["6", "0"][..], &["0", "6"][..]] {
+    for formats in [&["6", "1"][..], &["1", "6"][..]] {
         let error = run_collect(&search, records.inputs().named(names.0, names.1), formats)
             .err()
-            .unwrap_or_else(|| panic!("blastx {formats:?}: written"));
+            .unwrap_or_else(|| panic!("psiblast {formats:?}: written"));
         assert!(
             cli.stderr
                 .ends_with(&[b"Error: ", error.message(), b"\n"].concat()),
-            "blastx {formats:?}\n--- api\n{error}\n--- cli\n{}",
+            "psiblast {formats:?}\n--- api\n{error}\n--- cli\n{}",
             String::from_utf8_lossy(&cli.stderr)
         );
     }
@@ -1679,10 +1767,11 @@ fn a_call_of_several_formats_writes_a_subject_find_as_each_format_alone() {
 /// (`lcl|kco1`) or weakly (`gb|KCW91004.1`) is written in every mix of the pairwise report, XML and
 /// the tables, each format as its call alone and the command line write it (as the differential
 /// driver `tests/multi_format_diff.py` finds; a `-subject` record:
-/// `a_call_of_several_formats_writes_a_subject_find_as_each_format_alone`). A database record
-/// of the generated id of a query without `-parse_deflines` (`db_search/of1/qid`), which the
-/// pairwise report refuses alone and the tables write, fails the call with the pairwise report's
-/// own error, the command line's.
+/// `a_call_of_several_formats_writes_a_subject_find_as_each_format_alone`), and so is a database
+/// record of the generated id of a query without `-parse_deflines` (`db_search/of1/qid`), which
+/// BLASTP writes as its own record (#2709; NCBI BLAST+ 2.17.0 writes the same where the record has
+/// another id, 2027-01-01). PSIBLAST's pairwise report refuses that record alone and its tables write
+/// it: its call of them fails with the pairwise report's own error, the command line's.
 #[test]
 fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
     const SETS: [&[&str]; 4] = [&["0", "6"], &["0", "6", "7"], &["5", "6"], &["0", "5"]];
@@ -1740,15 +1829,25 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
         };
         check(&context, &collect, &|outfmt| case.cli(outfmt));
     }
-    // The generated id `Query_1`, a record of the database: the pairwise report refuses it alone.
-    let case = DatabaseCase {
-        program: Program::Blastp,
+    // The generated id `Query_1`, a record of the database: BLASTP writes the record, PSIBLAST's
+    // pairwise report refuses it alone.
+    let qid = |program| DatabaseCase {
+        program,
         query: "db_search/of1/qid_q1.fa",
         db: "db_search/of1/qid",
         options: &[],
     };
+    let case = qid(Program::Blastp);
     let (_, records, search) = case.read();
     let (db, query_name) = (engine_tests(case.db), engine_tests(case.query));
+    let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
+    let collect = |formats: &[&str]| {
+        run_collect(&search, inputs, formats)
+            .unwrap_or_else(|error| panic!("blastp qid {formats:?}: {error}"))
+    };
+    check("blastp qid", &collect, &|outfmt| case.cli(outfmt));
+    let case = qid(Program::Psiblast);
+    let (_, records, search) = case.read();
     let inputs = Inputs::database(&records, &db).named(&query_name, "ignored");
     for outfmt in ["6", "7"] {
         let bytes = run_collect(&search, inputs, &[outfmt])
@@ -1763,7 +1862,13 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
     }
     let refusal = run_collect(&search, inputs, &["0"]).expect_err("qid -outfmt 0 alone: written");
     let output = command(env!("CARGO_BIN_EXE_losat"))
-        .args(["blastp", "-query", query_name.as_str(), "-db", db.as_str()])
+        .args([
+            "psiblast",
+            "-query",
+            query_name.as_str(),
+            "-db",
+            db.as_str(),
+        ])
         .args(["-outfmt", "0"])
         .output()
         .expect("run the command line");
@@ -1840,22 +1945,11 @@ fn a_tblastx_call_places_the_seq_aligns_of_a_shared_id_by_the_subjects_own_lengt
     }
 }
 
-/// Line RG-XT item X7-2h step 4: BLASTN's and TBLASTX's calls of several formats decide a
-/// database record found as a query (by its own id, `lcl|kco1`, or weakly, `pir||KCPIR7`) format
-/// by format (`query_bioseq::per_format`), as the call of each format alone does: each format of
-/// BLASTN's `[0, 6, 7, 17]` and `[6, 7, 18]` and TBLASTX's `[5, 6]`, `[6, 7, 18]` and `[0, 6, 7]`
-/// writes the bytes of its call alone, which are the command line's (SAM but for its `@PG` command
-/// line; TBLASTX's pairwise report writes the found query since line RG item X7-3 PR-D, rows
-/// `db.x73.tbx.own_lcl.mp2d.f0` and `db.x73.tbx.weak_pir.mp2d.f0`). Step 5: TBLASTN's protein
-/// queries of the same ids against `kcn`, and BLASTX's nucleotide queries against `kcp`, write the
-/// Seq-annots, the organism report, a table of ids and the pairwise report alone (`[8, 18]`,
-/// `[18, 6 qaccver saccver sseqid]`, `[0, 8]`, `[8, 0]`; the pairwise report since X7-3 PR-D, rows
-/// `db.x73.tbn.own_lcl.mp2d.f0`, `db.x73.bx.own_lcl.mp2d.f0` and their `weak_pir` rows of the same
-/// query files' letters), and their BLAST XML and default tables refuse the finds alone, so a call
-/// with one of them fails with the error of its first format that fails alone (`FailsCall`), also
-/// where that format comes after one that writes the find (`[0, 5]`, `[8, 5]`: BLASTX's call
-/// judged the find by its first format's report alone and wrote the BLAST XML of `[8, 5]` that its
-/// command line refuses).
+/// Line RG-XT item X7-2h steps 4 and 5: a call of several formats on a database that holds a record
+/// with the id of a query (`lcl|kco1`) or one that matches it weakly (`pir||KCPIR7`). BLASTN,
+/// TBLASTX, TBLASTN and BLASTX write each hit as the database's own record
+/// (PD-LOSAT-NCBI-DEFECTS #2700, #2579, #2736, #2707), and each format of a call writes the bytes of
+/// its call alone, which are the command line's (SAM but for its `@PG` command line).
 #[test]
 fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
@@ -1863,27 +1957,18 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
         "db_search/kb12c/qnn_own_lcl_2.fna",
         "db_search/kb12c/qnn_weak_pir_2.fna",
     ];
-    let protein_written: &[&[&str]] = &[
-        &["8", "18"],
-        &["18", "6 qaccver saccver sseqid"],
-        &["0", "8"],
-        &["8", "0"],
-    ];
-    let protein_refused: &[&[&str]] = &[&["0", "5"], &["5", "0"], &["8", "5"], &["18", "7"]];
-    let cases: [(Program, [&str; 2], &str, &[&[&str]], &[&[&str]]); 4] = [
+    let cases: [(Program, [&str; 2], &str, &[&[&str]]); 4] = [
         (
             Program::Blastn,
             nucleotide,
             "db_search/kb12c/kcn",
             &[&["0", "6", "7", "17"], &["6", "7", "18"]],
-            &[],
         ),
         (
             Program::Tblastx,
             nucleotide,
             "db_search/kb12c/kcn",
             &[&["5", "6"], &["6", "7", "18"], &["0", "6", "7"]],
-            &[],
         ),
         (
             Program::Tblastn,
@@ -1892,18 +1977,31 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
                 "db_search/kb12c/qpp_weak_pir_2.faa",
             ],
             "db_search/kb12c/kcn",
-            protein_written,
-            protein_refused,
+            &[
+                &["8", "18"],
+                &["18", "6 qaccver saccver sseqid"],
+                &["0", "5"],
+                &["8", "5"],
+                &["6", "7", "18"],
+            ],
         ),
         (
             Program::Blastx,
             nucleotide,
             "db_search/kb12c/kcp",
-            protein_written,
-            protein_refused,
+            &[
+                &["8", "18"],
+                &["18", "6 qaccver saccver sseqid"],
+                &["0", "8"],
+                &["8", "0"],
+                &["0", "5"],
+                &["5", "0"],
+                &["8", "5"],
+                &["18", "7"],
+            ],
         ),
     ];
-    for (program, queries, db, written, refused) in cases {
+    for (program, queries, db, written) in cases {
         for query in queries {
             let case = DatabaseCase {
                 program,
@@ -1939,45 +2037,6 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
                     }
                 }
             }
-            if refused.is_empty() {
-                continue;
-            }
-            let alone =
-                run_collect(&search, inputs, &["5"]).expect_err("the BLAST XML alone: written");
-            let output = command(env!("CARGO_BIN_EXE_losat"))
-                .args([
-                    program.name(),
-                    "-query",
-                    query_name.as_str(),
-                    "-db",
-                    db.as_str(),
-                ])
-                .args(options)
-                .args(["-outfmt", "5"])
-                .output()
-                .expect("run the command line");
-            assert!(
-                !output.status.success()
-                    && output
-                        .stderr
-                        .ends_with(&[b"Error: ", alone.message(), b"\n"].concat()),
-                "{context} -outfmt 5\n--- api\n{alone}\n--- cli\n{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            for &formats in refused {
-                let error = run_collect(&search, inputs, formats)
-                    .expect_err("a call with a format that refuses alone: written");
-                // The error of the call's first format that fails alone, its command line's.
-                let first = formats
-                    .iter()
-                    .find_map(|&outfmt| run_collect(&search, inputs, &[outfmt]).err())
-                    .expect("a format of the call fails alone");
-                assert_eq!(
-                    error.to_string(),
-                    first.to_string(),
-                    "{context} {formats:?}"
-                );
-            }
         }
     }
 }
@@ -1985,19 +2044,13 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
 /// The variable that runs [`run_batches_later_batch_finds_child`] in its child process.
 const LATER_BATCH_CHILD: &str = "LOSAT_TEST_LATER_BATCH_CHILD";
 
-/// Line RG-XT item X7-6, fix round F1 of #1991 (review R-b, FINDING 1): NCBI's scope keeps a
-/// `-subject` record's first lookup for the run, and LOSAT refuses a record that its scope finds as
-/// a query of a batch after the first. `run_batches` searches each batch in a call of its own,
-/// which does not see the queries of the calls before it: under `BATCH_SIZE=1` BLASTN's call of
-/// the second query refuses the record that the scope finds as that query (R-b's mb3,
-/// `qnn_batch_later.fna`), and the record found as the first batch's query (mb2,
-/// `qnn_batch_first.fna`), which that call cannot see (an over-refusal of `run_batches` alone: the
-/// command line keeps the first batch's found records for the later batches and writes that hit as
-/// NCBI does, fix round F3, review RR N2 and X7-6d), after the first call's hits, with the command
-/// line's words. The variable is set in a child process (`LATER_BATCH_CHILD`), not in this one,
-/// whose other tests run at once.
+/// A `-subject` record with the id of a query is shown as itself, whichever batch the query is in:
+/// `run_batches` under `BATCH_SIZE=1` gives every batch of BLASTN's `qnn_batch_later.fna` (the
+/// record `gb|KCW91004|`, the second batch's query `gb|KCW91004.1|`) and `qnn_batch_first.fna`
+/// (`lcl|kco1`, the first batch's), with the rows of the command line. The variable is set in a child
+/// process (`LATER_BATCH_CHILD`), not in this one, whose other tests run at once.
 #[test]
-fn run_batches_refuses_a_subject_found_as_a_query_of_a_later_batch() {
+fn run_batches_gives_a_subject_with_a_query_s_id_as_itself() {
     run_in_child(
         "run_batches_later_batch_finds_child",
         &[("BATCH_SIZE", "1"), (LATER_BATCH_CHILD, "1")],
@@ -2020,9 +2073,9 @@ fn run_batches_later_batch_finds_child() {
     let search = validate(Program::Blastn, options).unwrap();
     let subject_path = fixture("kcn.fa");
     let subject_bytes = std::fs::read(&subject_path).unwrap();
-    for (query, id) in [
-        ("qnn_batch_later.fna", "gb|KCW91004.1|"),
-        ("qnn_batch_first.fna", "lcl|kco1"),
+    for (query, subject) in [
+        ("qnn_batch_later.fna", "KCW91004"),
+        ("qnn_batch_first.fna", "kco1"),
     ] {
         let query_path = fixture(query);
         let query_bytes = std::fs::read(&query_path).unwrap();
@@ -2030,17 +2083,14 @@ fn run_batches_later_batch_finds_child() {
         let inputs = records
             .inputs()
             .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
-        let batches: Vec<_> = run_batches(&search, inputs).unwrap().collect();
-        assert_eq!(batches.len(), 2, "{query}");
-        let first = batches[0]
-            .as_ref()
-            .unwrap_or_else(|error| panic!("{query}: {error}"));
-        assert_eq!(first.query_indices, 0..1, "{query}");
-        let refusal = batches[1].as_ref().map(|_| ()).unwrap_err().to_string();
-        let words = format!("a query and a subject record have the Seq-id {id} under");
-        assert!(refusal.contains(&words), "{query}: {refusal}");
-        // The command line under the same `BATCH_SIZE`: the first batch's rows, then the refusal of
-        // the later batch's find; NCBI's rows where the found query is the first batch's.
+        let mut hits = Vec::new();
+        for (at, batch) in run_batches(&search, inputs).unwrap().enumerate() {
+            let batch = batch.unwrap_or_else(|error| panic!("{query}: {error}"));
+            assert_eq!(batch.query_indices, at..at + 1, "{query}");
+            hits.push(batch.hsps.len());
+        }
+        assert_eq!(hits.len(), 2, "{query}");
+        // The command line under the same `BATCH_SIZE`.
         let output = command(env!("CARGO_BIN_EXE_losat"))
             .arg("blastn")
             .arg("-query")
@@ -2048,24 +2098,18 @@ fn run_batches_later_batch_finds_child() {
             .arg("-subject")
             .arg(&subject_path)
             .args(options)
-            .args(["-outfmt", "6"])
+            .args(["-outfmt", "6 saccver"])
             .output()
             .expect("run the command line");
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if query == "qnn_batch_first.fna" {
-            assert!(output.status.success(), "{query}: {stderr}");
-            let ncbi = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/db_search/db.x76.blastn.batch_first.f6.out");
-            assert_eq!(output.stdout, std::fs::read(ncbi).unwrap(), "{query}");
-            continue;
-        }
-        assert!(!output.status.success(), "{query}");
-        assert!(stderr.contains(&words), "{query}: {stderr}");
-        let rows = output
-            .stdout
-            .split(|&byte| byte == b'\n')
-            .filter(|row| !row.is_empty());
-        assert_eq!(rows.count(), first.hsps.len(), "{query}");
+        assert!(output.status.success(), "{query}: {stderr}");
+        assert!(stderr.is_empty(), "{query}: {stderr}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(stdout.lines().count(), hits.iter().sum(), "{query}");
+        assert!(
+            stdout.lines().any(|name| name == subject),
+            "{query}: {stdout}"
+        );
     }
 }
 
@@ -2075,9 +2119,11 @@ const QUERY_PAIR_CHILD: &str = "LOSAT_TEST_QUERY_PAIR_CHILD";
 /// Line DBID item s7v (review 15 of #2247): `gb|AAA00001.1|` and then `gb|AAA00001|` are the
 /// queries and the subjects of one call, one query a batch, and the first query hits the second
 /// subject: NCBI writes the first query in its place, then exits 3 (PSI-BLAST: crashes). The
-/// records of `read_inputs` carry no scope, so the call reads its own, and refuses the pair with
-/// the command line's words (row `db.x7.s7.v.bp.lat.reject`); in the scope of the subjects alone it
-/// wrote the second subject's own row. In the other order it writes NCBI's four rows. The variable
+/// records of `read_inputs` carry no scope, so PSI-BLAST's call reads its own, and refuses the pair
+/// with the command line's words; in the scope of the subjects alone it
+/// wrote the second subject's own row. In the other order it writes NCBI's four rows. BLASTP's hits
+/// are their own records (line RG-ID E5): it writes each query's rows in both orders, those of
+/// NCBI BLAST+ 2.17.0 for subjects of other ids (2027-01-01). The variable
 /// is set in a child process (`QUERY_PAIR_CHILD`), not in this one, whose other tests run at once.
 #[test]
 fn run_refuses_a_pair_of_queries_and_subjects_in_two_batches() {
@@ -2103,13 +2149,27 @@ fn run_refuses_a_pair_of_queries_and_subjects_child() {
             let inputs = Inputs::new(&queries, &subjects);
             run_collect(&search, inputs, &["6 qseqid sseqid slen length"])
         };
-        let refusal = written("v_lat.fa").expect_err("the pair: written");
-        assert!(
-            refusal
-                .to_string()
-                .contains("a query and a subject record have the Seq-id gb|AAA00001.1| under"),
-            "{program:?}: {refusal}"
-        );
+        let pair = written("v_lat.fa");
+        if program == Program::Blastp {
+            let report = pair.unwrap_or_else(|error| panic!("{program:?}: {error}"));
+            let [v, u] = ["gb|AAA00001.1|", "gb|AAA00001|"];
+            assert_eq!(
+                String::from_utf8_lossy(&report.reports[0].bytes),
+                format!(
+                    "{v}\t{u}\t106\t50\n\
+                     {v}\t{v}\t50\t50\n\
+                     {u}\t{u}\t106\t106\n\
+                     {u}\t{v}\t50\t50\n"
+                ),
+            );
+        } else {
+            let refusal = pair.expect_err("the pair: written");
+            let words = "a query and a subject record have the Seq-id gb|AAA00001.1| under";
+            assert!(
+                refusal.to_string().contains(words),
+                "{program:?}: {refusal}"
+            );
+        }
         let outcome = written("v_latr.fa").unwrap_or_else(|error| panic!("{program:?}: {error}"));
         assert_eq!(outcome.reports[0].bytes, ncbi, "{program:?}");
     }
@@ -2138,13 +2198,12 @@ fn run_writes_a_copy_of_a_subject_that_another_subject_finds() {
 const ARCHIVE_FIRST_FIND_CHILD: &str = "LOSAT_TEST_ARCHIVE_FIRST_FIND_CHILD";
 
 /// Line RG-XT item X7-6c (lead decision 5): under `BATCH_SIZE=1` the BLASTX and TBLASTN archives
-/// (outfmt 11) of `-subject` records under `-parse_deflines` write in the second batch the first
-/// batch's query `pir||KCPIR7`, found for the record `pir|KCPIR7|` (rows
-/// `db.x76.blastx.batch_first.f11` and `db.x76.tblastn.batch_first.f11`, NCBI's bytes): a library
-/// call of the archive alone writes the command line's bytes, as its archive's finds are those that
-/// the run's resolve decided, which no per-pair check judges again (that check reads the queries of
-/// the batch on, and refused the second batch: BLASTX's library alone, TBLASTN's library and
-/// command line, whose batches share one loop). The variable is set in a child process
+/// (outfmt 11) of `-subject` records under `-parse_deflines` whose first batch's query
+/// `pir||KCPIR7` matches the record `pir|KCPIR7|` write the record itself (rows
+/// `db.x76.tblastn.batch_first.f11` and `db.x76.blastx.batch_first.f11`), and a library call of the
+/// archive alone writes the command line's bytes. Before, a check of each pair, which reads the
+/// queries of the batch on, refused the second batch: BLASTX's library alone, TBLASTN's library and
+/// command line, whose batches share one loop. The variable is set in a child process
 /// (`ARCHIVE_FIRST_FIND_CHILD`), not in this one, whose other tests run at once.
 #[test]
 fn run_writes_the_archive_of_a_first_batch_find_as_the_command_line() {
@@ -2224,13 +2283,13 @@ fn run_archive_of_a_first_batch_find_child() {
 }
 
 /// Line RG-XT item X7-6c, fix round 1 of #2096: BLASTX's `-subject` archive (outfmt 11) under
-/// `-query_loc`, alone in a library call, writes the rows' NCBI bytes: a found query that the
-/// batch keeps with no reported pair (`db.x76.blastx.qloc_nohit.f11`) and one that `-query_loc`
-/// skips, whose whole sequence fills the record's place (`db.x76.blastx.qloc_skip.f11`); a
-/// reported pair of a found query is refused (`db.x76.blastx.qloc.f11.reject`), as BLASTP and
-/// TBLASTN refuse it. The library's inputs are in memory, which it reads again for the skipped
-/// record; the command line on its standard input, which cannot be read again, holds that record
-/// instead and writes the same bytes (and the same refusal).
+/// `-query_loc`, alone in a library call, writes the rows' NCBI bytes where a query's Seq-id matches
+/// a subject's: of a query that the batch keeps with no reported pair
+/// (`db.x76.blastx.qloc_nohit.f11`), of one that `-query_loc` skips (`db.x76.blastx.qloc_skip.f11`)
+/// and of one with a reported pair (`db.x76.blastx.qloc.f11`). The archive holds the subject's own
+/// record, the protein, in its place (line RG-ID E3: the rows are NCBI's archives of the searches
+/// whose ids do not match; with these ids it puts the query's nucleotides there). The library's inputs are in memory; the command line on its standard
+/// input, which cannot be read again, writes the same bytes.
 #[test]
 fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
     let fixture = |name: &str| {
@@ -2244,10 +2303,10 @@ fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
         (
             "qpn_weak_pir_1.fna",
             "421-480",
-            Some("db.x76.blastx.qloc_nohit.f11"),
+            "db.x76.blastx.qloc_nohit.f11",
         ),
-        ("skip_q.fna", "421-480", Some("db.x76.blastx.qloc_skip.f11")),
-        ("qpn_weak_pir_1.fna", "2-180", None),
+        ("skip_q.fna", "421-480", "db.x76.blastx.qloc_skip.f11"),
+        ("qpn_weak_pir_1.fna", "2-180", "db.x76.blastx.qloc.f11"),
     ] {
         let context = format!("{query} -query_loc {range}");
         let options = ["-query_loc", range, "-evalue", "1e-10", "-parse_deflines"];
@@ -2274,15 +2333,6 @@ fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
             std::str::from_utf8(&query_bytes).unwrap(),
         );
         let stderr = String::from_utf8_lossy(&cli.stderr);
-        let Some(row) = row else {
-            let error = outcome.map(|_| ()).unwrap_err().to_string();
-            assert_eq!(cli.status.code(), Some(1), "{context}: {stderr}");
-            assert!(
-                stderr.contains(error.trim()),
-                "{context}: {error}\n{stderr}"
-            );
-            continue;
-        };
         outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
         // NCBI's bytes as LOSAT writes them (its own name in the archive, `wording`).
         let frozen = std::fs::read(fixture(&format!("fixtures/db_search/{row}.out"))).unwrap();
@@ -2308,7 +2358,7 @@ fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
 /// 11`), beside BLASTP's default table, which reads the found query's letters, beside BLAST XML
 /// and beside BLASTN's SAM, each report is the command line's run of that format alone (rows
 /// `db.x76.blastp.own_lcl.p2.f0`, `db.x76.blastp.own_lcl.p2.f7`, `db.x76.blastp.own_lcl.p2.f5`,
-/// `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f0`, `db.x76.blastn.own_lcl.p2.f7`,
+/// `db.x76.blastp.own_lcl.p2.f11`, `db.x76.blastn.own_lcl.p2.f7`,
 /// `db.x76.blastn.own_lcl.p2.f17`), where a check of the call's formats together refused the
 /// reported record beside the table, XML and SAM.
 #[test]
@@ -2462,10 +2512,16 @@ fn records_of(program: Program, role: Role, ids: &[&[u8]], title: &[u8]) -> Vec<
 fn the_ids_are_the_bytes_of_the_tabular_report() {
     let query_ids: [&[u8]; 2] = [b"q\xE9", "q\u{e9}".as_bytes()];
     let subject_ids: [&[u8]; 2] = [b"s\x80\xFF", "s\u{e9}\u{20ac}".as_bytes()];
-    for program in Program::ALL {
+    for program in subject_programs() {
         let query = records_of(program, Role::Query, &query_ids, b" a title");
         let subject = records_of(program, Role::Subject, &subject_ids, b" a title");
-        let pairs = ids_of_the_rows(program, &[], (&query, &subject), (&query_ids, &subject_ids));
+        let options = search_options(program, &[]).leak();
+        let pairs = ids_of_the_rows(
+            program,
+            options,
+            (&query, &subject),
+            (&query_ids, &subject_ids),
+        );
         assert_eq!(pairs.len(), 4, "{program}: every query hits every subject");
     }
 }
@@ -2479,12 +2535,12 @@ fn the_ids_are_the_bytes_of_the_tabular_report() {
 fn a_parsed_id_stops_before_a_byte_that_is_not_ascii() {
     let deflines: [&[u8]; 2] = [b"lcl|q\xE9", b"gb|AB\xE9001.1|"];
     let (query_ids, subject_ids): ([&[u8]; 2], [&[u8]; 1]) = ([b"q", b"AB"], [b"s1"]);
-    for program in Program::ALL {
+    for program in subject_programs() {
         let query = records_of(program, Role::Query, &deflines, b" t");
         let subject = records_of(program, Role::Subject, &[b"s1"], b" t");
         let pairs = ids_of_the_rows(
             program,
-            &["-parse_deflines"],
+            search_options(program, &["-parse_deflines"]).leak(),
             (&query, &subject),
             (&query_ids, &subject_ids),
         );
@@ -2510,7 +2566,7 @@ fn the_value_kinds_read_the_defaults_of_the_options() {
         kind_of(Program::Tblastn, "-soft_masking"),
         ValueKind::Boolean
     );
-    for program in Program::ALL {
+    for &program in Program::ALL {
         for parameter in describe(program).parameters {
             let flag = format!("{program} {}", parameter.flag);
             assert_eq!(
@@ -2564,7 +2620,7 @@ fn every_structured_format_is_the_command_lines() {
 }
 
 /// The file of `outfmt` and the side files next to it, by name, removed.
-fn take_files(directory: &Path) -> Vec<(String, Vec<u8>)> {
+pub(crate) fn take_files(directory: &Path) -> Vec<(String, Vec<u8>)> {
     let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(directory)
         .unwrap()
         .map(|entry| {
@@ -3862,9 +3918,10 @@ fn a_pssm_query_is_the_command_lines() {
         run_collect(&ranged, Inputs::pssm(&missing, &[]), &["6"]),
         Err(Error::Argv(_))
     ));
-    // Under `-parse_deflines` a subject record with the PSSM query's id is refused, as on the
-    // command line (the fixtures `db.ps.q1b.rej.subj.pd`, `db.tbn.inpssm.q1b.rej.subj.pd`): the
-    // records of `read_inputs` were read in a scope of their own.
+    // Under `-parse_deflines` a subject record with the PSSM query's id is refused by psiblast, as on
+    // the command line (the fixture `db.ps.q1b.rej.subj.pd`): the records of `read_inputs` were read
+    // in a scope of their own. TBLASTN writes it as itself: NCBI BLAST+ 2.17.0's row (2027-01-01)
+    // where the record is `gi|777|ref|NM_000777.5|` or `gi|888|ref|NM_000888.5|`, its id put back.
     for (program, subject) in [
         (Program::Psiblast, "fasta/psiblast/q1_subj_ids.faa"),
         (Program::Tblastn, "fasta/psiblast/q1b_gi_nt.fna"),
@@ -3873,7 +3930,15 @@ fn a_pssm_query_is_the_command_lines() {
         let (_, subjects) =
             read_inputs(&search, b"", &std::fs::read(engine_tests(subject)).unwrap()).unwrap();
         let pssm = PathBuf::from(engine_tests("fixtures/pssm/q1b_gi.asn"));
-        let error = run_collect(&search, Inputs::pssm(&pssm, &subjects), &["6"]).unwrap_err();
+        let outcome = run_collect(&search, Inputs::pssm(&pssm, &subjects), &["6"]);
+        if program == Program::Tblastn {
+            assert_eq!(
+                String::from_utf8_lossy(&outcome.unwrap().reports[0].bytes),
+                "4504347\tNM_000558.5\t100.000\t30\t0\t0\t1\t30\t38\t127\t2.38e-17\t56.9\n"
+            );
+            continue;
+        }
+        let error = outcome.unwrap_err();
         assert!(
             error
                 .to_string()
@@ -3990,177 +4055,245 @@ fn weak_id_family_subjects_by_format() {
 }
 
 /// Such a pair of which one record has no title (`x7s7/v_map_s.fa`: `gb|AAA00001| part A` and
-/// `gb|AAA00001.1|`): a call is refused with the command line's message where one of its formats
-/// makes titles (row `db.x7.s7.v.bp.map1.reject`); the tables, the archive and `run_batches` take
-/// the records.
+/// `gb|AAA00001.1|`): a call of PSIBLAST is refused with the command line's message where one of its
+/// formats makes titles; the tables, the archive and `run_batches` take the records. BLASTP writes
+/// each hit as its own record (#2709), the untitled one too, in every format (row
+/// `db.x7.s7.v.bp.map1.reject`, NCBI's bytes).
 #[test]
 fn an_untitled_weak_pair_is_refused_where_a_format_makes_titles() {
-    let search = validate(Program::Blastp, &["-parse_deflines", "-evalue", "1e-3"]).unwrap();
-    let (queries, subjects) = read_inputs(
-        &search,
-        &std::fs::read(engine_tests("db_search/x7s7/v_map_q.fa")).unwrap(),
-        &std::fs::read(engine_tests("db_search/x7s7/v_map_s.fa")).unwrap(),
-    )
-    .unwrap();
-    let inputs = Inputs::new(&queries, &subjects);
-    for formats in [&["0"][..], &["0", "6"], &["6", "0"], &["11", "5"]] {
-        let error = run_collect(&search, inputs, formats).unwrap_err();
-        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
-        assert_eq!(
-            error.to_string(),
-            untitled_pair_refusal("gb|AAA00001.1|"),
-            "{formats:?}"
-        );
-    }
-    for formats in [&["6"][..], &["11"], &["11", "6"]] {
-        let outcome = run_collect(&search, inputs, formats)
-            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
-        assert!(
-            outcome
-                .reports
-                .iter()
-                .all(|report| !report.bytes.is_empty()),
-            "{formats:?}"
-        );
-    }
-    let batches: Vec<_> = run_batches(&search, inputs)
-        .unwrap()
-        .collect::<Result<_, _>>()
+    let [query, subject] =
+        ["v_map_q.fa", "v_map_s.fa"].map(|name| engine_tests(&format!("db_search/x7s7/{name}")));
+    let options: &'static [&'static str] = &["-parse_deflines", "-evalue", "1e-3"];
+    for program in [Program::Psiblast, Program::Blastp] {
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        let search = validate(program, options).unwrap();
+        let (queries, subjects) = read_inputs(
+            &search,
+            &std::fs::read(&query).unwrap(),
+            &std::fs::read(&subject).unwrap(),
+        )
         .unwrap();
-    let whole = run_collect(&search, inputs, &["6"]).unwrap();
-    assert!(!whole.hsps.is_empty());
-    assert_eq!(
-        batches.iter().map(|batch| batch.hsps.len()).sum::<usize>(),
-        whole.hsps.len()
-    );
+        let inputs = Inputs::new(&queries, &subjects).named(&query, &subject);
+        for formats in [&["0"][..], &["0", "6"], &["6", "0"], &["11", "5"]] {
+            let outcome = run_collect(&search, inputs, formats);
+            if program == Program::Blastp {
+                let outcome =
+                    outcome.unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"));
+                for report in outcome
+                    .reports
+                    .iter()
+                    .filter(|report| report.outfmt != "11")
+                {
+                    let (bytes, _) = cli(&case, query.as_ref(), subject.as_ref(), &report.outfmt);
+                    assert!(
+                        !bytes.is_empty() && report.bytes == bytes,
+                        "{program} {formats:?}: -outfmt {}",
+                        report.outfmt
+                    );
+                }
+                continue;
+            }
+            let error = outcome.unwrap_err();
+            assert!(
+                matches!(error, Error::Search(_)),
+                "{program} {formats:?}: {error:?}"
+            );
+            assert_eq!(
+                error.to_string(),
+                untitled_pair_refusal(program, "gb|AAA00001.1|"),
+                "{program} {formats:?}"
+            );
+        }
+        for formats in [&["6"][..], &["11"], &["11", "6"]] {
+            let outcome = run_collect(&search, inputs, formats)
+                .unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"));
+            assert!(
+                outcome
+                    .reports
+                    .iter()
+                    .all(|report| !report.bytes.is_empty()),
+                "{program} {formats:?}"
+            );
+        }
+        let batches: Vec<_> = run_batches(&search, inputs)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let whole = run_collect(&search, inputs, &["6"]).unwrap();
+        assert!(!whole.hsps.is_empty());
+        assert_eq!(
+            batches.iter().map(|batch| batch.hsps.len()).sum::<usize>(),
+            whole.hsps.len()
+        );
+    }
 }
 
-/// LOSAT's refusal of BLASTP of a pair of one accession with and without a version of which one
+/// LOSAT's refusal of `program` of a pair of one accession with and without a version of which one
 /// record has no title; `id`: the later record's.
-fn untitled_pair_refusal(id: &str) -> String {
+fn untitled_pair_refusal(program: Program, id: &str) -> String {
     format!(
         "two subject records have the accession of {id} with and without a version under \
          -parse_deflines, one of them without a title (NCBI BLAST+'s reports make one and may \
-         then show one record in the other's place); this is not supported by LOSAT's BLASTP"
+         then show one record in the other's place); this is not supported by LOSAT's {}",
+        program.name().to_uppercase()
     )
 }
 
 /// The `-subject` records of two readings in one call: a pair that they join is judged as a pair
 /// of one reading is, and two records of one id are refused, as the reader refuses them in one
-/// file.
+/// file. PSIBLAST refuses a pair of one weak family with an untitled record where a format makes
+/// titles; BLASTP writes each as its own record (#2709; the lines of NCBI BLAST+ 2.17.0 where the
+/// untitled record has an id of another family, 2027-01-01).
 #[test]
 fn the_subjects_of_two_readings_are_judged_as_one() {
     const LETTERS: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
-    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
-    let read = |defline: &str| {
-        read_inputs(
-            &search,
-            format!(">q1 a\n{LETTERS}\n").as_bytes(),
-            format!(">{defline}\n{LETTERS}\n").as_bytes(),
-        )
-        .unwrap()
-    };
-    let joined = |first: &str, second: &str| {
-        let ((queries, mut subjects), (_, more)) = (read(first), read(second));
-        subjects.extend(more);
-        (queries, subjects)
-    };
-    let formats: [&[&str]; 4] = [&["0"], &["6"], &["11"], &["0", "6"]];
+    for program in [Program::Psiblast, Program::Blastp] {
+        let search = validate(program, &["-parse_deflines"]).unwrap();
+        let read = |defline: &str| {
+            read_inputs(
+                &search,
+                format!(">q1 a\n{LETTERS}\n").as_bytes(),
+                format!(">{defline}\n{LETTERS}\n").as_bytes(),
+            )
+            .unwrap()
+        };
+        let joined = |first: &str, second: &str| {
+            let ((queries, mut subjects), (_, more)) = (read(first), read(second));
+            subjects.extend(more);
+            (queries, subjects)
+        };
+        let formats: [&[&str]; 4] = [&["0"], &["6"], &["11"], &["0", "6"]];
 
-    let (queries, subjects) = joined("gb|AAA00001| x", "gb|AAA00001.1| y");
-    for formats in formats {
-        run_collect(&search, Inputs::new(&queries, &subjects), formats)
-            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
-    }
-
-    let (queries, subjects) = joined("gb|AAA00001|", "gb|AAA00001.1| y");
-    let inputs = Inputs::new(&queries, &subjects);
-    for formats in formats {
-        let outcome = run_collect(&search, inputs, formats);
-        if formats.contains(&"0") {
-            let error = outcome.unwrap_err();
-            assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
-            assert_eq!(
-                error.to_string(),
-                untitled_pair_refusal("gb|AAA00001.1|"),
-                "{formats:?}"
-            );
-        } else {
-            outcome.unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        let (queries, subjects) = joined("gb|AAA00001| x", "gb|AAA00001.1| y");
+        for formats in formats {
+            run_collect(&search, Inputs::new(&queries, &subjects), formats)
+                .unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"));
         }
-    }
-    let hsps: usize = run_batches(&search, inputs)
-        .unwrap()
-        .map(|batch| batch.unwrap().hsps.len())
-        .sum();
-    assert_eq!(hsps, 2);
 
-    let (queries, subjects) = joined("gb|AAA00001.1| x", "gb|AAA00001.1| y");
-    let inputs = Inputs::new(&queries, &subjects);
-    let refused = |error: Error, context: &str| {
-        assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
-        assert!(
-            error
-                .to_string()
-                .starts_with("two subject records have the Seq-id gb|AAA00001.1| "),
-            "{context}: {error}"
-        );
-    };
-    for formats in formats {
-        refused(
-            run_collect(&search, inputs, formats).unwrap_err(),
-            &format!("{formats:?}"),
-        );
+        let (queries, subjects) = joined("gb|AAA00001|", "gb|AAA00001.1| y");
+        let inputs = Inputs::new(&queries, &subjects);
+        for formats in formats {
+            let outcome = run_collect(&search, inputs, formats);
+            if program == Program::Psiblast && formats.contains(&"0") {
+                let error = outcome.unwrap_err();
+                assert!(
+                    matches!(error, Error::Search(_)),
+                    "{program} {formats:?}: {error:?}"
+                );
+                assert_eq!(
+                    error.to_string(),
+                    untitled_pair_refusal(program, "gb|AAA00001.1|"),
+                    "{program} {formats:?}"
+                );
+            } else {
+                let outcome =
+                    outcome.unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"));
+                if let Some(report) = outcome.reports.iter().find(|report| report.outfmt == "0") {
+                    let report = String::from_utf8_lossy(&report.bytes);
+                    for title in ["AAA00001.1 y", "AAA00001 unnamed protein product"] {
+                        assert!(
+                            report.contains(&format!("\n>{title}\n")),
+                            "{program} {formats:?}: {report}"
+                        );
+                    }
+                }
+            }
+        }
+        let hsps: usize = run_batches(&search, inputs)
+            .unwrap()
+            .map(|batch| batch.unwrap().hsps.len())
+            .sum();
+        assert_eq!(hsps, 2);
+
+        let (queries, subjects) = joined("gb|AAA00001.1| x", "gb|AAA00001.1| y");
+        let inputs = Inputs::new(&queries, &subjects);
+        let refused = |error: Error, context: &str| {
+            assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("two subject records have the Seq-id gb|AAA00001.1| "),
+                "{context}: {error}"
+            );
+        };
+        for formats in formats {
+            refused(
+                run_collect(&search, inputs, formats).unwrap_err(),
+                &format!("{program} {formats:?}"),
+            );
+        }
+        let Err(error) = run_batches(&search, inputs) else {
+            panic!("run_batches searched two records of one id");
+        };
+        refused(error, "run_batches");
     }
-    let Err(error) = run_batches(&search, inputs) else {
-        panic!("run_batches searched two records of one id");
-    };
-    refused(error, "run_batches");
 }
 
 /// The subjects of one reading that another reading's join (`InputRecords::subject`): the call
-/// judges its subjects as those of one reading, whatever a call before it judged.
+/// judges its subjects as those of one reading, whatever a call before it judged. The pair with an
+/// untitled record is PSIBLAST's refusal; BLASTP writes both records (#2709).
 #[test]
 fn subjects_that_join_a_reading_are_judged_with_it() {
     const LETTERS: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
-    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
-    let read = |query: &str, defline: &str| {
-        read_input_records(
-            &search,
-            query.as_bytes(),
-            format!(">{defline}\n{LETTERS}\n").as_bytes(),
-        )
-        .unwrap()
-    };
-    let query = format!(">q1 a\n{LETTERS}\n");
-    let mut records = read(&query, "gb|AAA00001|");
-    let alone = run_collect(&search, records.inputs(), &["0"]).unwrap();
-    records.subject.extend(read("", "gb|AAA00001.1| y").subject);
-    for formats in [&["0"][..], &["6", "0"]] {
-        let error = run_collect(&search, records.inputs(), formats).unwrap_err();
-        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
-        assert_eq!(
-            error.to_string(),
-            untitled_pair_refusal("gb|AAA00001.1|"),
-            "{formats:?}"
-        );
-    }
-    let table = run_collect(&search, records.inputs(), &["6"]).unwrap();
-    assert_eq!(table.hsps.len(), 2);
-    // The reading's own subjects again: no pair is left.
-    records.subject.truncate(1);
-    let again = run_collect(&search, records.inputs(), &["0"]).unwrap();
-    assert_eq!(again.reports[0].bytes, alone.reports[0].bytes);
+    for program in [Program::Psiblast, Program::Blastp] {
+        let search = validate(program, &["-parse_deflines"]).unwrap();
+        let read = |query: &str, defline: &str| {
+            read_input_records(
+                &search,
+                query.as_bytes(),
+                format!(">{defline}\n{LETTERS}\n").as_bytes(),
+            )
+            .unwrap()
+        };
+        let query = format!(">q1 a\n{LETTERS}\n");
+        let mut records = read(&query, "gb|AAA00001|");
+        let alone = run_collect(&search, records.inputs(), &["0"]).unwrap();
+        records.subject.extend(read("", "gb|AAA00001.1| y").subject);
+        for formats in [&["0"][..], &["6", "0"]] {
+            let outcome = run_collect(&search, records.inputs(), formats);
+            if program == Program::Blastp {
+                let outcome =
+                    outcome.unwrap_or_else(|error| panic!("{program} {formats:?}: {error}"));
+                assert_eq!(outcome.hsps.len(), 2, "{program} {formats:?}");
+                continue;
+            }
+            let error = outcome.unwrap_err();
+            assert!(
+                matches!(error, Error::Search(_)),
+                "{program} {formats:?}: {error:?}"
+            );
+            assert_eq!(
+                error.to_string(),
+                untitled_pair_refusal(program, "gb|AAA00001.1|"),
+                "{program} {formats:?}"
+            );
+        }
+        let table = run_collect(&search, records.inputs(), &["6"]).unwrap();
+        assert_eq!(table.hsps.len(), 2);
+        // The reading's own subjects again: no pair is left.
+        records.subject.truncate(1);
+        let again = run_collect(&search, records.inputs(), &["0"]).unwrap();
+        assert_eq!(again.reports[0].bytes, alone.reports[0].bytes);
 
-    records.subject.extend(read("", "gb|AAA00001| y").subject);
-    for formats in [&["0"][..], &["6"], &["11"]] {
-        let error = run_collect(&search, records.inputs(), formats).unwrap_err();
-        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
-        let error = error.to_string();
-        assert!(
-            error.starts_with("two subject records have the Seq-id gb|AAA00001| "),
-            "{formats:?}: {error}"
-        );
+        records.subject.extend(read("", "gb|AAA00001| y").subject);
+        for formats in [&["0"][..], &["6"], &["11"]] {
+            let error = run_collect(&search, records.inputs(), formats).unwrap_err();
+            assert!(
+                matches!(error, Error::Search(_)),
+                "{program} {formats:?}: {error:?}"
+            );
+            let error = error.to_string();
+            assert!(
+                error.starts_with("two subject records have the Seq-id gb|AAA00001| "),
+                "{program} {formats:?}: {error}"
+            );
+        }
     }
 }
 
@@ -4265,18 +4398,19 @@ fn records_that_join_a_reading_run_as_those_of_one_file() {
         assert_eq!(batches(records.inputs()), batches(whole.inputs()), "{name}");
     }
 
-    // NCBI BLAST+ 2.17.0 shows the subject `gb|AAA00001|` as the query in that run (its letters,
-    // title and length).
+    // The subject `gb|AAA00001|` is written as itself, with its title and length 58: the rows of
+    // NCBI BLAST+ 2.17.0's run of the same records with `gb|AAA00001.1|` and `gb|AAA00001|` of the
+    // subjects written `gb|BBB00001.1|` and `gb|CCC00001|`, those names put back (2027-01-01;
+    // with the ids as they are NCBI shows that subject as the query: 50 and the query's title).
     let mut records = read(&query, &query);
     records.subject.extend(read("", &version).subject);
     let table = run(records.inputs(), "6 qseqid sseqid slen").unwrap();
     assert_eq!(
-        table,
-        "gb|AAA00001.1|\tgb|AAA00001.1|\t50\n".repeat(2),
+        table, "gb|AAA00001.1|\tgb|AAA00001.1|\t50\ngb|AAA00001.1|\tgb|AAA00001|\t58\n",
         "{table}"
     );
     let report = run(records.inputs(), "0").unwrap();
-    assert!(!report.contains("stitle") && !report.contains("Length=58"));
+    assert!(report.contains("AAA00001 stitle") && report.contains("Length=58"));
 }
 
 /// All against all of one file whose subjects share a weak key (`x7s7/s_xy.fa`: one name under two
@@ -5019,15 +5153,16 @@ fn a_psiblast_call_with_xml2_and_another_format_writes_each_format_alone_for_a_f
     }
 }
 
-/// The variable that runs [`blastp_blocks_hand_over_child`] and
-/// [`blastp_blocks_hand_over_writer_child`] in their child processes, with their `-outfmt`.
+/// The variable that runs [`blocks_hand_over_child`] and [`blocks_hand_over_writer_child`] in their
+/// child processes, with their program and `-outfmt` ([`hand_over_case`]).
 const HAND_OVER_CHILD: &str = "LOSAT_TEST_HAND_OVER_CHILD";
 
-/// A `-query` file, its `-db` names and the options with which a blastp block alone refuses and the
+/// A `-query` file, its `-db` names and the options with which a psiblast block alone refuses and the
 /// search of all queries writes `outfmt` (`BATCH_SIZE=1`, `PRE_FETCH_SEQS_LIMIT=2`, blocks of 1),
 /// the databases in `directory` where the case makes them. Outfmt 5: a lookup that is cut at two
 /// sequences (input M3 of review 13 of #2201). The others: definition lines of one record, which a
-/// query outside the block loads (input M1, `RefusedByBlocks` of `blastp_prelim_blocks.rs`).
+/// query outside the block loads (input M1, `RefusedByBlocks` of `blastp_prelim_blocks.rs`). blastp,
+/// whose inputs these were, looks no id up since #2709: its blocks write them.
 fn refused_by_blocks(outfmt: &str, directory: &Path) -> (String, String, &'static [&'static str]) {
     if outfmt == "5" {
         let db = ["psort_h2", "psort_hr"];
@@ -5075,26 +5210,38 @@ fn refused_by_blocks(outfmt: &str, directory: &Path) -> (String, String, &'stati
     )
 }
 
-/// The record of `LOSAT_X_REACH` in `reach` shows a call's search in blocks and, after it, the
-/// search of all queries: without the hand-over a test of it would show nothing.
-fn assert_handed_over(reach: &Path, outfmt: &str) {
+/// The record of `LOSAT_X_REACH` in `reach` shows a call's search in blocks and, where it is
+/// `handed_over`, the search of all queries after it (else not): without it a test of the hand-over
+/// would show nothing.
+fn assert_blocks_ran(reach: &Path, handed_over: bool, case: &str) {
     let sides: String = take_files(reach)
         .into_iter()
         .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
         .collect();
+    let row = format!("LOSAT_X_BPQBLOCK\t1\t{}\t", u8::from(handed_over));
     assert!(
-        sides.contains("LOSAT_X_BPQBLOCK\t1\t1\t"),
-        "outfmt {outfmt} was not handed over: {sides}"
+        sides.contains(&row),
+        "{case}: wanted handed over {handed_over}: {sides}"
     );
 }
 
-/// A blastp block that LOSAT refuses hands the call over to the search of all queries
+/// A psiblast block that LOSAT refuses hands the call over to the search of all queries
 /// (`blast_engine/x_hand_over.rs`): a call's files get the bytes of the command line's search of all
-/// queries, each once.
+/// queries, each once. psiblast has no such input in outfmt 13 to 16, and blastp none at all
+/// (`a_block_that_refuses_hands_the_run_over_to_the_search_of_all_queries` of
+/// `blastp_prelim_blocks.rs`): its blocks write the same inputs, each byte once too.
 #[test]
-fn a_blastp_call_that_its_blocks_hand_over_writes_each_byte_once() {
-    for outfmt in ["0", "5", "13", "15"] {
-        hand_over_in_child("blastp_blocks_hand_over_child", outfmt);
+fn a_call_that_its_blocks_hand_over_writes_each_byte_once() {
+    for (program, outfmt) in [
+        ("psiblast", "0"),
+        ("psiblast", "5"),
+        ("psiblast", "7 std qcovs"),
+        ("blastp", "0"),
+        ("blastp", "5"),
+        ("blastp", "13"),
+        ("blastp", "15"),
+    ] {
+        hand_over_in_child("blocks_hand_over_child", program, outfmt);
     }
 }
 
@@ -5102,15 +5249,25 @@ fn a_blastp_call_that_its_blocks_hand_over_writes_each_byte_once() {
 /// (`x_hand_over::XWritten`), with which the bytes of the search of all queries are compared. A call
 /// with several outputs is not searched in blocks (`x_query_block_plan`).
 #[test]
-fn a_blastp_call_with_a_writer_that_its_blocks_hand_over_writes_each_byte_once() {
-    for outfmt in ["0", "5", "15", "1"] {
-        hand_over_in_child("blastp_blocks_hand_over_writer_child", outfmt);
+fn a_call_with_a_writer_that_its_blocks_hand_over_writes_each_byte_once() {
+    for (program, outfmt) in [
+        ("psiblast", "0"),
+        ("psiblast", "5"),
+        ("psiblast", "1"),
+        ("blastp", "0"),
+        ("blastp", "5"),
+        ("blastp", "15"),
+        ("blastp", "1"),
+    ] {
+        hand_over_in_child("blocks_hand_over_writer_child", program, outfmt);
     }
 }
 
-/// Runs the child test `test` for `outfmt`; its call must be handed over.
-fn hand_over_in_child(test: &str, outfmt: &str) {
+/// Runs the child test `test` for `program` and `outfmt`; its call must be handed over in psiblast
+/// and not in blastp.
+fn hand_over_in_child(test: &str, program: &str, outfmt: &str) {
     let reach = temp_path("handoverreach");
+    let case = format!("{program} {outfmt}");
     run_in_child(
         test,
         &[
@@ -5118,24 +5275,31 @@ fn hand_over_in_child(test: &str, outfmt: &str) {
             ("BATCH_SIZE", "1"),
             ("LOSAT_X_BPQBLOCK", "1"),
             ("LOSAT_X_REACH", reach.to_str().unwrap()),
-            (HAND_OVER_CHILD, outfmt),
+            (HAND_OVER_CHILD, &case),
         ],
     );
-    assert_handed_over(&reach, outfmt);
+    assert_blocks_ran(&reach, program == "psiblast", &case);
+}
+
+/// The program and the `-outfmt` of [`HAND_OVER_CHILD`]; `None` without it.
+fn hand_over_case() -> Option<(Program, String)> {
+    let case = std::env::var(HAND_OVER_CHILD).ok()?;
+    let (program, outfmt) = case.split_once(' ').expect("the program and its -outfmt");
+    Some((Program::parse(program).unwrap(), outfmt.to_owned()))
 }
 
 /// The run of the first test above in its child process; without [`HAND_OVER_CHILD`] it does
 /// nothing.
 #[test]
-fn blastp_blocks_hand_over_child() {
-    let Ok(outfmt) = std::env::var(HAND_OVER_CHILD) else {
+fn blocks_hand_over_child() {
+    let Some((program, outfmt)) = hand_over_case() else {
         return;
     };
     let (inputs_directory, directory) = (temp_path("handoverinput"), temp_path("handover"));
     std::fs::create_dir_all(&inputs_directory).unwrap();
     std::fs::create_dir_all(&directory).unwrap();
     let (query, db, options) = refused_by_blocks(&outfmt, &inputs_directory);
-    let search = validate(Program::Blastp, options).unwrap();
+    let search = validate(program, options).unwrap();
     let (records, _) = read_inputs(&search, &std::fs::read(&query).unwrap(), &[]).unwrap();
     let inputs = Inputs::database(&records, &db).named(&query, "ignored");
     let out = directory.join("report.out");
@@ -5144,7 +5308,8 @@ fn blastp_blocks_hand_over_child() {
     losat::write_reach_report();
     let files = take_files(&directory);
     let output = command(env!("CARGO_BIN_EXE_losat"))
-        .args(["blastp", "-query", query.as_str(), "-db", db.as_str()])
+        .arg(program.name())
+        .args(["-query", query.as_str(), "-db", db.as_str()])
         .args(options)
         .args(["-outfmt", outfmt.as_str(), "-out"])
         .arg(&out)
@@ -5152,22 +5317,28 @@ fn blastp_blocks_hand_over_child() {
         .output()
         .expect("run the command line");
     assert!(output.status.success(), "{output:?}");
-    assert!(files == take_files(&directory), "outfmt {outfmt}: files");
-    assert_eq!(diagnostics, output.stderr, "outfmt {outfmt}: the posts");
+    assert!(
+        files == take_files(&directory),
+        "{program} outfmt {outfmt}: files"
+    );
+    assert_eq!(
+        diagnostics, output.stderr,
+        "{program} outfmt {outfmt}: the posts"
+    );
     let _ = std::fs::remove_dir_all(&inputs_directory);
 }
 
 /// The run of the second test above in its child process; without [`HAND_OVER_CHILD`] it does
 /// nothing.
 #[test]
-fn blastp_blocks_hand_over_writer_child() {
-    let Ok(outfmt) = std::env::var(HAND_OVER_CHILD) else {
+fn blocks_hand_over_writer_child() {
+    let Some((program, outfmt)) = hand_over_case() else {
         return;
     };
     let directory = temp_path("handoverinput");
     std::fs::create_dir_all(&directory).unwrap();
     let (query, db, options) = refused_by_blocks(&outfmt, &directory);
-    let search = validate(Program::Blastp, options).unwrap();
+    let search = validate(program, options).unwrap();
     let (records, _) = read_inputs(&search, &std::fs::read(&query).unwrap(), &[]).unwrap();
     let inputs = Inputs::database(&records, &db).named(&query, "ignored");
     let mut written = Vec::new();
@@ -5181,25 +5352,34 @@ fn blastp_blocks_hand_over_writer_child() {
     .unwrap();
     losat::write_reach_report();
     let output = command(env!("CARGO_BIN_EXE_losat"))
-        .args(["blastp", "-query", query.as_str(), "-db", db.as_str()])
+        .arg(program.name())
+        .args(["-query", query.as_str(), "-db", db.as_str()])
         .args(options)
         .args(["-outfmt", outfmt.as_str()])
         .env("LOSAT_X_BPQBLOCK", "0")
         .output()
         .expect("run the command line");
     assert!(output.status.success(), "{output:?}");
-    assert!(written == output.stdout, "outfmt {outfmt}: the writer");
-    assert_eq!(diagnostics, output.stderr, "outfmt {outfmt}: the posts");
+    assert!(
+        written == output.stdout,
+        "{program} outfmt {outfmt}: the writer"
+    );
+    assert_eq!(
+        diagnostics, output.stderr,
+        "{program} outfmt {outfmt}: the posts"
+    );
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// The variable that runs [`blastp_split_call_whose_lookup_throws`] in the child process of
-/// [`a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone`].
+/// The variable that runs [`psiblast_split_call_whose_lookup_throws`] in the child process of
+/// [`a_psiblast_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone`].
 const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2973
-// A BLASTP call of outfmt 0 and 6 with `-num_descriptions 3`, whose hit list sizes differ (250 and
-// 500), searches the two formats apart (`api::run`, one search a hit list size). With
+// A PSIBLAST call (BLASTP shows each hit as its own record since #2709, looks no id up, and throws
+// nowhere here: NCBI 2.17.0 with other ids and both databases in version 4, 2027-01-01; in version 5
+// `lda`, which has no accession table, stops NCBI whatever the ids are) of outfmt 0 and
+// 6 with `-num_descriptions 3`, whose hit list sizes differ (250 and 500), searches the two formats apart (`api::run`, one search a hit list size). With
 // `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1` (each query a batch), queries np900 (multidb ldp's
 // `ref|NP_000900.1|`) then ldo_g on `lda ldp`: outfmt 6 alone reads its first batch's reported
 // sequences one by one, and the lookup of `ref|NP_000002.1|` beside lda, which has no accession
@@ -5217,9 +5397,9 @@ const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
 // 2026-12-26: until then such a call gave outfmt 6's error in both orders, and the report of
 // outfmt 0 held its prolog).
 #[test]
-fn a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
+fn a_psiblast_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
     run_in_child(
-        "blastp_split_call_whose_lookup_throws",
+        "psiblast_split_call_whose_lookup_throws",
         &[
             ("PRE_FETCH_SEQS_LIMIT", "1"),
             ("BATCH_SIZE", "1"),
@@ -5230,7 +5410,7 @@ fn a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
 
 /// The run of the test above in its child process; without [`SPLIT_THROW_CHILD`] it does nothing.
 #[test]
-fn blastp_split_call_whose_lookup_throws() {
+fn psiblast_split_call_whose_lookup_throws() {
     if std::env::var_os(SPLIT_THROW_CHILD).is_none() {
         return;
     }
@@ -5245,10 +5425,10 @@ fn blastp_split_call_whose_lookup_throws() {
         letters("ldp.fa", "ref|NP_000900.1| "),
         letters("ldo_short.faa", "ldo_g ")
     );
-    let records = read_fasta(Program::Blastp, Role::Query, fasta.as_bytes()).unwrap();
+    let records = read_fasta(Program::Psiblast, Role::Query, fasta.as_bytes()).unwrap();
     let db = ["lda", "ldp"].map(|name| engine_tests(&format!("db_search/multidb/{name}")));
     let db = db.join(" ");
-    let search = validate(Program::Blastp, &["-num_descriptions", "3"]).unwrap();
+    let search = validate(Program::Psiblast, &["-num_descriptions", "3"]).unwrap();
     let inputs = Inputs::database(&records, &db);
     for formats in [["0", "6"], ["6", "0"]] {
         let alone: Vec<Option<String>> = formats
@@ -5359,15 +5539,16 @@ fn blastp_split_call_whose_lookup_throws() {
     // One search of every format, those above 4 first (`-num_descriptions 500`: each format's hit
     // list size is 500), of each program: against the lists of the rows above, and with the sums
     // that outfmt 0 refuses before the search (`db`: the protein list of the first rows). Outfmt 0
-    // and 6 alone fail alike on BLASTN's and BLASTX's list without the sums, which is no row.
+    // and 6 alone write alike on the lists of BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX without
+    // the sums, which is no row: these show each hit's own record and look none up.
     let sums_ld = format!("{sums} {sums} {db}");
     for (name, program, nucleotide_query, lists) in [
-        ("blastp", Program::Blastp, false, &[&db, &sums_ld][..]),
+        ("blastp", Program::Blastp, false, &[&sums_ld][..]),
         ("psiblast", Program::Psiblast, false, &[&db, &sums_ld][..]),
         ("blastn", Program::Blastn, true, &[&sums_ldn][..]),
         ("blastx", Program::Blastx, true, &[&sums_ld][..]),
-        ("tblastn", Program::Tblastn, false, &[&ldn, &sums_ldn][..]),
-        ("tblastx", Program::Tblastx, true, &[&ldn, &sums_ldn][..]),
+        ("tblastn", Program::Tblastn, false, &[&sums_ldn][..]),
+        ("tblastx", Program::Tblastx, true, &[&sums_ldn][..]),
     ] {
         let search = validate(program, &["-num_descriptions", "500"]).unwrap();
         let query = match nucleotide_query {
@@ -5386,7 +5567,7 @@ fn blastp_split_call_whose_lookup_throws() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// A row of [`blastp_split_call_whose_lookup_throws`]: outfmt 0 of `formats` alone fails, with an
+/// A row of [`psiblast_split_call_whose_lookup_throws`]: outfmt 0 of `formats` alone fails, with an
 /// error that outfmt 6 alone does not give, and the call fails, through `run_collect` and `run`,
 /// with the alone error of the first of `formats` that fails alone; what the failed call wrote of
 /// each format is a start of what that format alone writes (nothing where it writes nothing). What
@@ -5721,7 +5902,7 @@ fn the_api_owns_the_inputs_and_the_outputs() {
         let error = validate(program, &[&flag, "x"]).unwrap_err();
         assert!(matches!(error, Error::Argv(_)), "{flag}: {error}");
         assert!(error.to_string().starts_with(&flag), "{flag}: {error}");
-        for program in Program::ALL {
+        for &program in Program::ALL {
             assert!(
                 describe(program)
                     .parameters
@@ -5859,7 +6040,9 @@ fn read_inputs_without_a_first_defline_end_with_the_command_line_message() {
 /// The small records of `tests/fasta/outfmt11` that a program searches in the tests of failures.
 fn small_inputs(program: Program) -> (PathBuf, PathBuf) {
     let (query, subject) = match program {
-        Program::Blastp | Program::Psiblast => ("arch_bp_q.faa", "arch_bp_s.faa"),
+        Program::Blastp | Program::Psiblast | Program::Deltablast => {
+            ("arch_bp_q.faa", "arch_bp_s.faa")
+        }
         Program::Blastx => ("arch_bx_q.fna", "arch_bx_s.faa"),
         Program::Tblastn => ("arch_tbn_q.faa", "arch_tbn_s.fna"),
         _ => ("arch_tbx_q.fna", "arch_tbx_s.fna"),
@@ -5885,7 +6068,11 @@ fn cli_output(program: &str, words: &[&str]) -> std::process::Output {
 /// (`"losat"`), or the reader's error of a file that does not open (`read_input_file`: an
 /// `Error::Input` of NCBI's `Command line argument error: `) without its last newlines
 /// (`"reader"`); `None` when none gives it.
-fn failure_rule(stderr: &[u8], diagnostics: &[u8], error: &Error) -> Option<&'static str> {
+pub(crate) fn failure_rule(
+    stderr: &[u8],
+    diagnostics: &[u8],
+    error: &Error,
+) -> Option<&'static str> {
     let tail = stderr.strip_prefix(diagnostics)?;
     if tail == error.message() {
         Some("ncbi")
@@ -5961,10 +6148,11 @@ fn a_report_that_cannot_be_written_fails_as_the_command_lines_out() {
     let full = directory.join("full");
     std::os::unix::fs::symlink("/dev/full", &full).unwrap();
     let full_name = full.to_str().unwrap();
-    for program in Program::ALL {
+    for program in subject_programs() {
         let (query, subject) = small_inputs(program);
         let (query_name, subject_name) = (query.to_str().unwrap(), subject.to_str().unwrap());
-        let search = validate(program, &["-max_target_seqs", "1"]).unwrap();
+        let options = search_options(program, &["-max_target_seqs", "1"]);
+        let search = validate(program, &options).unwrap();
         let query_bytes = std::fs::read(&query).unwrap();
         let subject_bytes = std::fs::read(&subject).unwrap();
         let (queries, subjects) = read_inputs(&search, &query_bytes, &subject_bytes).unwrap();
@@ -5974,17 +6162,11 @@ fn a_report_that_cannot_be_written_fails_as_the_command_lines_out() {
             let cli = cli_output(
                 program.name(),
                 &[
-                    "-query",
-                    query_name,
-                    "-subject",
-                    subject_name,
-                    "-max_target_seqs",
-                    "1",
-                    "-outfmt",
-                    outfmt.as_str(),
-                    "-out",
-                    full_name,
-                ],
+                    &options[..],
+                    &["-query", query_name, "-subject", subject_name],
+                    &["-outfmt", outfmt.as_str(), "-out", full_name],
+                ]
+                .concat(),
             );
             let mut diagnostics = Vec::new();
             let inputs = Inputs::new(&queries, &subjects).named(query_name, subject_name);
@@ -6109,8 +6291,9 @@ fn a_directory_input_is_read_as_the_command_line_reads_it() {
     for name in names {
         std::fs::create_dir_all(directory.join(name)).unwrap();
     }
-    for program in Program::ALL {
+    for program in subject_programs() {
         let (query, subject) = small_inputs(program);
+        let options = search_options(program, &[]);
         for name in names {
             let named = directory.join(name);
             for (query, subject) in [(&named, &subject), (&query, &named)] {
@@ -6120,16 +6303,14 @@ fn a_directory_input_is_read_as_the_command_line_reads_it() {
                 let cli = cli_output(
                     program.name(),
                     &[
-                        "-query",
-                        query_name,
-                        "-subject",
-                        subject_name,
-                        "-outfmt",
-                        "6",
-                    ],
+                        &options[..],
+                        &["-query", query_name, "-subject", subject_name],
+                        &["-outfmt", "6"],
+                    ]
+                    .concat(),
                 );
                 let (result, report, diagnostics) =
-                    search_of_files(program, &[], query, subject, "6");
+                    search_of_files(program, &options, query, subject, "6");
                 let stderr = String::from_utf8_lossy(&cli.stderr);
                 match result {
                     Ok(()) => {
@@ -6270,7 +6451,7 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
     let not_fasta = not_fasta.to_str().unwrap();
     let db = work.join("db");
     let db = db.to_str().unwrap();
-    let runs: [(&str, Tool, Vec<&str>); 7] = [
+    let runs: [(&str, Tool, Vec<&str>); 11] = [
         ("blastdbcmd", run_blastdbcmd, vec!["-db", missing, "-info"]),
         (
             "dustmasker",
@@ -6288,6 +6469,25 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
             vec!["-ustat", missing, "-in", missing],
         ),
         ("makembindex", run_makembindex, vec!["-input", missing]),
+        ("rpsbproc", run_rpsbproc, vec!["-i", missing, "-d", missing]),
+        (
+            "makeprofiledb",
+            run_makeprofiledb,
+            vec!["-in", missing, "-out", db],
+        ),
+        (
+            "blastdb_aliastool",
+            run_blastdb_aliastool,
+            vec![
+                "-db", "x", "-dbtype", "prot", "-gilist", missing, "-out", db,
+            ],
+        ),
+        // Its report goes to the output; a report file that cannot be made is an argument error.
+        (
+            "blastdbcheck",
+            run_blastdbcheck,
+            vec!["-db", "x", "-logfile", missing],
+        ),
         (
             "makeblastdb",
             run_makeblastdb,
@@ -6380,7 +6580,7 @@ fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
         &mut dyn std::io::Write,
         &mut dyn std::io::Write,
     ) -> Result<(), Error>;
-    let tools: [(&str, Tool); 8] = [
+    let tools: [(&str, Tool); 12] = [
         ("makeblastdb", run_makeblastdb),
         ("blastdbcmd", run_blastdbcmd),
         ("dustmasker", run_dustmasker),
@@ -6388,7 +6588,11 @@ fn a_tools_version_or_help_that_cannot_be_written_is_a_failed_write() {
         ("windowmasker", run_windowmasker),
         ("convert2blastmask", run_convert2blastmask),
         ("makembindex", run_makembindex),
+        ("makeprofiledb", run_makeprofiledb),
+        ("blastdb_aliastool", run_blastdb_aliastool),
+        ("blastdbcheck", run_blastdbcheck),
         ("blast_formatter", losat::api::run_blast_formatter),
+        ("rpsbproc", run_rpsbproc),
     ];
     for (name, tool) in tools {
         for word in ["-version", "-version-full", "-help", "-h"] {
@@ -6602,7 +6806,7 @@ type ToolCall = fn(
 // read its arguments). A search has no output for it: `validate` gives the help as `Error::Argv`.
 #[test]
 fn a_help_word_is_the_tools_output_and_the_searchs_error() {
-    let tools: [(&str, ToolCall); 7] = [
+    let tools: [(&str, ToolCall); 11] = [
         ("makeblastdb", run_makeblastdb),
         ("blastdbcmd", run_blastdbcmd),
         ("dustmasker", run_dustmasker),
@@ -6610,6 +6814,10 @@ fn a_help_word_is_the_tools_output_and_the_searchs_error() {
         ("windowmasker", run_windowmasker),
         ("convert2blastmask", run_convert2blastmask),
         ("makembindex", run_makembindex),
+        ("makeprofiledb", run_makeprofiledb),
+        ("blastdb_aliastool", run_blastdb_aliastool),
+        ("blastdbcheck", run_blastdbcheck),
+        ("rpsbproc", run_rpsbproc),
     ];
     for (name, tool) in tools {
         for word in ["-h", "-help"] {
@@ -6645,6 +6853,241 @@ fn a_help_word_is_the_tools_output_and_the_searchs_error() {
         match validate(Program::Blastp, &[word]) {
             Err(Error::Argv(help)) => assert_eq!(help, cli.stdout, "blastp {word}"),
             other => panic!("blastp {word}: {other:?}"),
+        }
+    }
+}
+
+// A post of the configuration load (NCBI's warning on a malformed `-conffile`) that the file of
+// `-logfile` does not take: a help or a dry run after it ends as a failed write, on the command
+// line and in the library, a tool of `ncbi_app` and makeblastdb alike (line RG's RGCUT-1, Owner
+// 2026-12-04 Q-RGCUT=A: a failed run never ends well).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_after_a_post_that_the_logfile_does_not_take_is_a_failed_write() {
+    let malformed =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rpsbproc/conf/bom2.ini");
+    let start = ["-conffile", malformed.to_str().unwrap(), "-logfile"];
+    let runs: [(&str, ToolCall, &[&str]); 4] = [
+        ("dustmasker", run_dustmasker, &["-help"]),
+        ("dustmasker", run_dustmasker, &["-dryrun"]),
+        ("makeblastdb", run_makeblastdb, &["-help"]),
+        (
+            "makeblastdb",
+            run_makeblastdb,
+            &["-dryrun", "-in", "x.fa", "-dbtype", "nucl"],
+        ),
+    ];
+    let failure = "BLAST failed to write output";
+    for (name, tool, words) in runs {
+        for (log, status) in [("/dev/null", 0), ("/dev/full", 6)] {
+            let case = format!("{name} {words:?} -logfile {log}");
+            let words = [words, &start, &[log]].concat();
+            let cli = cli_output(name, &words);
+            assert_eq!(cli.status.code(), Some(status), "{case}");
+            let text = match status {
+                0 => String::new(),
+                _ => format!("{failure}\n"),
+            };
+            assert_eq!(String::from_utf8_lossy(&cli.stderr), text, "{case}");
+            let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+            let result = tool(&words, &mut std::io::empty(), &mut output, &mut diagnostics);
+            let expected = match status {
+                0 => Ok(()),
+                _ => Err(Error::Search(failure.into())),
+            };
+            assert_eq!(result, expected, "{case}");
+            assert_eq!((output, diagnostics), (cli.stdout, cli.stderr), "{case}");
+        }
+    }
+}
+
+/// The files of `dir` by name, the build's date in them replaced
+/// (`makeprofiledb_fixtures::masked`).
+fn profile_database_files(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().unwrap();
+            let bytes = std::fs::read(entry.path()).unwrap();
+            let bytes = crate::makeprofiledb_fixtures::masked(&name, &bytes).unwrap_or(bytes);
+            (name, bytes)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// Writes the list of the profiles `c1.smp`, `c2.smp` and `c3.smp` of the makeprofiledb fixtures
+/// into the folder `dir`, by their full paths; the list's path.
+fn profile_list(dir: &Path) -> String {
+    let profiles = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in");
+    let list: String = ["c1.smp", "c2.smp", "c3.smp"]
+        .iter()
+        .map(|name| format!("{}\n", profiles.join(name).display()))
+        .collect();
+    let path = dir.join("profiles.lst");
+    std::fs::write(&path, list).unwrap();
+    path.into_os_string().into_string().unwrap()
+}
+
+/// Two calls of `run_makeprofiledb` at the same time, one of each kind of database, both named
+/// `db` in a folder of their own: each writes the command line's files and texts.
+#[test]
+fn makeprofiledb_runs_twice_at_the_same_time() {
+    let work = TempPath::new(temp_path("profiles_at_once"));
+    std::fs::create_dir_all(work.path()).unwrap();
+    let list = profile_list(work.path());
+    let words = |kind: &str, dir: &Path| -> Vec<String> {
+        std::fs::create_dir_all(dir).unwrap();
+        let out = dir.join("db").into_os_string().into_string().unwrap();
+        ["-dbtype", kind, "-in", &list, "-title", "t", "-out", &out]
+            .map(str::to_owned)
+            .to_vec()
+    };
+    let kinds = ["rps", "delta"];
+    let expected = kinds.map(|kind| {
+        let dir = work.join(format!("cli_{kind}"));
+        let cli = command(env!("CARGO_BIN_EXE_losat"))
+            .arg("makeprofiledb")
+            .args(words(kind, &dir))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(cli.status.code(), Some(0), "{kind}: {cli:?}");
+        let files = profile_database_files(&dir);
+        assert!(files.len() > 5, "{kind}: {}", files.len());
+        (cli.stdout, cli.stderr, files)
+    });
+    for round in 0..5 {
+        let start = std::sync::Barrier::new(kinds.len());
+        std::thread::scope(|scope| {
+            for (kind, expected) in kinds.iter().zip(&expected) {
+                let dir = work.join(format!("library_{kind}_{round}"));
+                let words = words(kind, &dir);
+                let start = &start;
+                scope.spawn(move || {
+                    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                    let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+                    start.wait();
+                    run_makeprofiledb(&words, &mut std::io::empty(), &mut output, &mut diagnostics)
+                        .unwrap();
+                    assert!(
+                        (output, diagnostics, profile_database_files(&dir)) == *expected,
+                        "{kind}, round {round}: not the command line's files and texts"
+                    );
+                });
+            }
+        });
+    }
+}
+
+/// An output that fails, or whose pipe is closed, in a call of the database tools: the call
+/// returns the error of a failed write and ends no process, and the next call of the same words
+/// gives what the call before it gave (nothing of the failed call is left). In a child process
+/// (`FAILED_OUTPUT_CHILD`): no database passes blastdbcheck where no taxonomy database is found.
+#[test]
+fn a_database_tools_failed_output_is_an_error_of_that_call_alone() {
+    let taxonomy =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdbcheck/files/tax/good");
+    run_in_child(
+        "a_database_tools_failed_output_child",
+        &[
+            ("BLASTDB", taxonomy.to_str().unwrap()),
+            (FAILED_OUTPUT_CHILD, "1"),
+        ],
+    );
+}
+
+/// Marks the child process of the test above.
+const FAILED_OUTPUT_CHILD: &str = "LOSAT_TEST_FAILED_OUTPUT_CHILD";
+
+/// The run of the test above in its child process; without [`FAILED_OUTPUT_CHILD`] it does
+/// nothing.
+#[test]
+fn a_database_tools_failed_output_child() {
+    if std::env::var_os(FAILED_OUTPUT_CHILD).is_none() {
+        return;
+    }
+    struct Failing(std::io::ErrorKind);
+    impl std::io::Write for Failing {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(self.0.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(self.0.into())
+        }
+    }
+    let work = TempPath::new(temp_path("failed_output"));
+    std::fs::create_dir_all(work.path()).unwrap();
+    let list = profile_list(work.path());
+    let folder = work.join("profiles");
+    std::fs::create_dir_all(&folder).unwrap();
+    let out = folder.join("db");
+    let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdb_aliastool/in");
+    let (ids, proteins) = (inputs.join("ids.bsl"), inputs.join("p4"));
+    let runs: [(&str, ToolCall, Vec<&str>); 3] = [
+        (
+            // Over a database of the name: "Deleted existing BLAST database ...".
+            "makeprofiledb",
+            run_makeprofiledb,
+            vec!["-in", &list, "-out", out.to_str().unwrap()],
+        ),
+        (
+            "blastdb_aliastool",
+            run_blastdb_aliastool,
+            vec!["-seqid_file_info", ids.to_str().unwrap()],
+        ),
+        (
+            "blastdbcheck",
+            run_blastdbcheck,
+            vec!["-db", proteins.to_str().unwrap(), "-full"],
+        ),
+    ];
+    for (name, tool, words) in runs {
+        let run = || {
+            let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+            let result = tool(&words, &mut std::io::empty(), &mut output, &mut diagnostics);
+            assert_eq!(result, Ok(()), "{name}");
+            (output, diagnostics, profile_database_files(&folder))
+        };
+        if name == "makeprofiledb" {
+            run();
+        }
+        let before = run();
+        assert!(!before.0.is_empty(), "{name}: no output to fail");
+        for kind in [std::io::ErrorKind::Other, std::io::ErrorKind::BrokenPipe] {
+            let mut diagnostics = Vec::new();
+            let error = tool(
+                &words,
+                &mut std::io::empty(),
+                &mut Failing(kind),
+                &mut diagnostics,
+            )
+            .expect_err(name);
+            assert_eq!(
+                error.to_string(),
+                "BLAST failed to write output",
+                "{name} ({kind:?})"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&diagnostics),
+                "BLAST failed to write output\n",
+                "{name} ({kind:?})"
+            );
+            let after = run();
+            assert!(
+                (&after.1, &after.2) == (&before.1, &before.2),
+                "{name}: the diagnostics and files of the call after {kind:?}"
+            );
+            // makeprofiledb stops at the closed pipe with the old database deleted, as the
+            // command line does, so the call after it finds none to delete.
+            let output = if name == "makeprofiledb" {
+                run().0
+            } else {
+                after.0
+            };
+            assert!(output == before.0, "{name}: the output after {kind:?}");
         }
     }
 }
@@ -6729,7 +7172,8 @@ fn a_query_row_that_starts_with_gaps_counts_as_the_table() {
 /// reports showed the subject's own record where NCBI shows the query), where the search meets
 /// the query (`Error::Search`, line RG-XT item lib-refusal-order-fmt). Subjects of another
 /// reading that find no query, and a query of a subject's defline and letters (one record with
-/// it, as in one reading), are the command line's reports.
+/// it, as in one reading), are the command line's reports. BLASTN, BLASTP, BLASTX, TBLASTN and
+/// TBLASTX refuse no such query: `two_readings_are_as_one_where_hits_are_their_own_records`.
 #[test]
 fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
     let fixture = |name: &str| {
@@ -6738,14 +7182,139 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
             .join(name)
     };
     let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
-    for (program, query, id, formats) in [
+    let (program, query) = (Program::Psiblast, "qpp_own_lcl_2.faa");
+    let (id, formats) = ("lcl|kco1", ["6", "0"]);
+    let case = Case {
+        program,
+        query: "",
+        subject: "",
+        options,
+        formats: &[],
+    };
+    let (query_path, subject_path) = (fixture(query), fixture("kcp.fa"));
+    let (query_bytes, subject_bytes) = (
+        std::fs::read(&query_path).unwrap(),
+        std::fs::read(&subject_path).unwrap(),
+    );
+    let search = validate(program, options).unwrap();
+    let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+    let refused = read_inputs(&search, &query_bytes, &subject_bytes).unwrap_err();
+    let (queries, _) = read_inputs(&search, &query_bytes, b"").unwrap();
+    let (_, subjects) = read_inputs(&search, b"", &subject_bytes).unwrap();
+    let two = Inputs::new(&queries, &subjects).named(names.0, names.1);
+    let error = match run_collect(&search, two, &formats) {
+        Ok(outcome) => panic!(
+            "{program}: no refusal of {id}; the reports:\n{}",
+            String::from_utf8_lossy(&outcome.reports[0].bytes)
+        ),
+        Err(error) => error,
+    };
+    assert!(matches!(error, Error::Search(_)), "{program}: {error}");
+    assert_eq!(error.to_string(), refused.to_string(), "{program}");
+    let words = format!("a query and a subject record have the Seq-id {id} under");
+    assert!(error.to_string().contains(&words), "{program}: {error}");
+    assert_eq!(batches_error(&search, two), Some(error), "{program}");
+    // Subjects of another reading with other ids: the command line's reports.
+    let records: Vec<String> = std::str::from_utf8(&subject_bytes)
+        .unwrap()
+        .split('>')
+        .skip(1)
+        .map(|record| format!(">{record}"))
+        .collect();
+    let holds_id = |record: &String| record.lines().next().unwrap().contains(&id[4..]);
+    let others: String = records
+        .iter()
+        .filter(|record| !holds_id(record))
+        .cloned()
+        .collect();
+    let others_path = temp_path("x76_two_others.fa");
+    std::fs::write(&others_path, &others).unwrap();
+    let (_, other_subjects) = read_inputs(&search, b"", others.as_bytes()).unwrap();
+    let distinct =
+        Inputs::new(&queries, &other_subjects).named(names.0, others_path.to_str().unwrap());
+    let outcome = run_collect(&search, distinct, &["6"])
+        .unwrap_or_else(|error| panic!("{program} others: {error}"));
+    let (bytes, _) = cli(&case, &query_path, &others_path, "6");
+    assert!(
+        outcome.reports[0].bytes == bytes,
+        "{program} others\n--- api\n{}\n--- cli\n{}",
+        String::from_utf8_lossy(&outcome.reports[0].bytes),
+        String::from_utf8_lossy(&bytes)
+    );
+    assert!(!outcome.hsps.is_empty(), "{program} others");
+    let _ = std::fs::remove_file(&others_path);
+    // A query of the subject's own defline and letters: one record with it, the command line's
+    // reports.
+    let same: String = records
+        .iter()
+        .filter(|record| holds_id(record))
+        .cloned()
+        .collect();
+    let same_path = temp_path("x76_two_same.faa");
+    std::fs::write(&same_path, &same).unwrap();
+    let (same_queries, _) = read_inputs(&search, same.as_bytes(), b"").unwrap();
+    let one = Inputs::new(&same_queries, &subjects).named(same_path.to_str().unwrap(), names.1);
+    for outfmt in formats {
+        let outcome = run_collect(&search, one, &[outfmt])
+            .unwrap_or_else(|error| panic!("{program} same -outfmt {outfmt}: {error}"));
+        let (bytes, _) = cli(&case, &same_path, &subject_path, outfmt);
+        assert!(
+            outcome.reports[0].bytes == bytes,
+            "{program} same -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",
+            String::from_utf8_lossy(&outcome.reports[0].bytes),
+            String::from_utf8_lossy(&bytes)
+        );
+        assert!(!outcome.hsps.is_empty(), "{program} same -outfmt {outfmt}");
+    }
+    let _ = std::fs::remove_file(&same_path);
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+/// BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX show each hit as the record that it is aligned to
+/// (line RG-ID), so a query whose Seq-id a subject record has with other contents (`lcl|kcd8`,
+/// `lcl|kco1`) is searched whatever reading gave the records: one `read_inputs` call, two of them
+/// (the queries, the subjects) or the fields of `read_input_records` give the command line's report
+/// in every format, with the subject's own title where a format has it, and its hits in
+/// `run_batches`.
+#[test]
+fn two_readings_are_as_one_where_hits_are_their_own_records() {
+    let fixture = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/x76")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-evalue", "1e-10", "-parse_deflines"];
+    for (program, query, subject, title) in [
         (
             Program::Blastp,
             "qpp_own_lcl_2.faa",
-            "lcl|kco1",
-            &["6", "0"][..],
+            "kcp.fa",
+            "kc12c own_lcl subject",
         ),
-        (Program::Blastx, "qpn_disp_1.fna", "lcl|kcd8", &["6"][..]),
+        (
+            Program::Blastn,
+            "qnn_own_lcl_2.fna",
+            "kcn.fa",
+            "kc12c own_lcl subject",
+        ),
+        (
+            Program::Blastx,
+            "qpn_disp_1.fna",
+            "kcp.fa",
+            "kc12c disp subject",
+        ),
+        (
+            Program::Tblastx,
+            "qnn_own_lcl_2.fna",
+            "kcn.fa",
+            "kc12c own_lcl subject",
+        ),
+        (
+            Program::Tblastn,
+            "qnp_disp_1.faa",
+            "kcn.fa",
+            "kc12c disp subject",
+        ),
     ] {
         let case = Case {
             program,
@@ -6754,87 +7323,48 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
             options,
             formats: &[],
         };
-        let (query_path, subject_path) = (fixture(query), fixture("kcp.fa"));
+        let (query_path, subject_path) = (fixture(query), fixture(subject));
         let (query_bytes, subject_bytes) = (
             std::fs::read(&query_path).unwrap(),
             std::fs::read(&subject_path).unwrap(),
         );
         let search = validate(program, options).unwrap();
         let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
-        let refused = read_inputs(&search, &query_bytes, &subject_bytes).unwrap_err();
+        let one = read_inputs(&search, &query_bytes, &subject_bytes)
+            .unwrap_or_else(|error| panic!("{program}: {error}"));
         let (queries, _) = read_inputs(&search, &query_bytes, b"").unwrap();
         let (_, subjects) = read_inputs(&search, b"", &subject_bytes).unwrap();
-        let two = Inputs::new(&queries, &subjects).named(names.0, names.1);
-        let error = match run_collect(&search, two, formats) {
-            Ok(outcome) => panic!(
-                "{program}: no refusal of {id}; the reports:\n{}",
-                String::from_utf8_lossy(&outcome.reports[0].bytes)
-            ),
-            Err(error) => error,
-        };
-        assert!(matches!(error, Error::Search(_)), "{program}: {error}");
-        assert_eq!(error.to_string(), refused.to_string(), "{program}");
-        let words = format!("a query and a subject record have the Seq-id {id} under");
-        assert!(error.to_string().contains(&words), "{program}: {error}");
-        assert_eq!(batches_error(&search, two), Some(error), "{program}");
-        // Subjects of another reading with other ids: the command line's reports.
-        let records: Vec<String> = std::str::from_utf8(&subject_bytes)
-            .unwrap()
-            .split('>')
-            .skip(1)
-            .map(|record| format!(">{record}"))
-            .collect();
-        let holds_id = |record: &String| record.lines().next().unwrap().contains(&id[4..]);
-        let others: String = records
-            .iter()
-            .filter(|record| !holds_id(record))
-            .cloned()
-            .collect();
-        let others_path = temp_path("x76_two_others.fa");
-        std::fs::write(&others_path, &others).unwrap();
-        let (_, other_subjects) = read_inputs(&search, b"", others.as_bytes()).unwrap();
-        let distinct =
-            Inputs::new(&queries, &other_subjects).named(names.0, others_path.to_str().unwrap());
-        let outcome = run_collect(&search, distinct, &["6"])
-            .unwrap_or_else(|error| panic!("{program} others: {error}"));
-        let (bytes, _) = cli(&case, &query_path, &others_path, "6");
-        assert!(
-            outcome.reports[0].bytes == bytes,
-            "{program} others\n--- api\n{}\n--- cli\n{}",
-            String::from_utf8_lossy(&outcome.reports[0].bytes),
-            String::from_utf8_lossy(&bytes)
-        );
-        // BLASTX's query finds no other subject at this e-value; BLASTP's does.
-        let none = matches!(program, Program::Blastx);
-        assert_eq!(outcome.hsps.is_empty(), none, "{program} others");
-        let _ = std::fs::remove_file(&others_path);
-        // BLASTP's query of the subject's own defline and letters: one record with it, the
-        // command line's reports (BLASTX's query is of the other molecule type).
-        if !matches!(program, Program::Blastp) {
-            continue;
+        let fields = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        for outfmt in ["0", "1", "5", "6", "11", "15"] {
+            let (bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+            if outfmt != "6" {
+                let report = String::from_utf8_lossy(&bytes);
+                assert!(
+                    report.contains(title),
+                    "{program} -outfmt {outfmt}\n{report}"
+                );
+            }
+            for (reading, inputs) in [
+                ("one reading", Inputs::new(&one.0, &one.1)),
+                ("two readings", Inputs::new(&queries, &subjects)),
+                ("the fields", Inputs::new(&fields.query, &fields.subject)),
+            ] {
+                let context = format!("{program}, {reading}, -outfmt {outfmt}");
+                let inputs = inputs.named(names.0, names.1);
+                let outcome = run_collect(&search, inputs, &[outfmt])
+                    .unwrap_or_else(|error| panic!("{context}: {error}"));
+                assert!(
+                    outcome.reports[0].bytes == bytes,
+                    "{context}\n--- api\n{}\n--- cli\n{}",
+                    String::from_utf8_lossy(&outcome.reports[0].bytes),
+                    String::from_utf8_lossy(&bytes)
+                );
+                assert!(!outcome.hsps.is_empty(), "{context}");
+                if outfmt == "6" {
+                    assert_eq!(batches_error(&search, inputs), None, "{context}");
+                }
+            }
         }
-        let same: String = records
-            .iter()
-            .filter(|record| holds_id(record))
-            .cloned()
-            .collect();
-        let same_path = temp_path("x76_two_same.faa");
-        std::fs::write(&same_path, &same).unwrap();
-        let (same_queries, _) = read_inputs(&search, same.as_bytes(), b"").unwrap();
-        let one = Inputs::new(&same_queries, &subjects).named(same_path.to_str().unwrap(), names.1);
-        for outfmt in formats {
-            let outcome = run_collect(&search, one, &[outfmt])
-                .unwrap_or_else(|error| panic!("{program} same -outfmt {outfmt}: {error}"));
-            let (bytes, _) = cli(&case, &same_path, &subject_path, outfmt);
-            assert!(
-                outcome.reports[0].bytes == bytes,
-                "{program} same -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",
-                String::from_utf8_lossy(&outcome.reports[0].bytes),
-                String::from_utf8_lossy(&bytes)
-            );
-            assert!(!outcome.hsps.is_empty(), "{program} same -outfmt {outfmt}");
-        }
-        let _ = std::fs::remove_file(&same_path);
     }
 }
 
@@ -6856,7 +7386,8 @@ fn batches_error(search: &losat::api::Search, inputs: Inputs<'_>) -> Option<Erro
 /// line refuses is the call's error, as in a call of one reading of the records
 /// (`read_input_records`) and on LOSAT's command line (before: the refusal of the query; dev
 /// d3f21b4132 and NCBI BLAST+ 2.17.0 probed 2026-12-23 by line RG-XT: NCBI refuses `blastx
-/// -outfmt 17` of such records with SAM's error, LOSAT's command line too).
+/// -outfmt 17` of such records with SAM's error, LOSAT's command line too). BLASTN, BLASTP, BLASTX,
+/// TBLASTN and TBLASTX, which refuse no such query, give the same errors.
 #[test]
 fn a_query_that_two_readings_refuse_comes_after_the_formats_and_the_options() {
     let fixture = |name: &str| {
@@ -7744,17 +8275,12 @@ fn the_query_cover_is_the_tables_and_not_qcovs() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:612-660
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
-/// Subjects whose Seq-ids match but which are not one FASTA id, which the table shows in one row:
-/// the `-subject` records `emb||LOCUSW` (the query's letters 601-1020) and `gb||LOCUSW` (1-600)
-/// under `-parse_deflines` (row `db.x7.s7.bn.cov6` of
-/// LOSAT/tests/db_search_manifest/blastn.x7.tsv). NCBI's `qcovs` is the cover of the HSPs of both,
-/// 100, on the row of the first in the hit list, `gb||LOCUSW`, and `N/A` on that of `emb||LOCUSW`
-/// (NCBI's report `tests/fixtures/db_search/db.x7.s7.bn.cov6.out`, which the library's equals);
-/// each of the two has the values of the table's one row of them, whose Query Cover is that cover
-/// (no `-query_loc`, and a `qcovs` of 100 is no rounded value), as the one row of the same call's
-/// `-outfmt 0 -sorthits 0` table shows (`-sorthits` sorts no outfmt above 4).
+/// Subjects whose Seq-ids match are two hits, each with the cover of its own HSPs: the `-subject`
+/// records `emb||LOCUSW` (letters 601-1020 of the query of 1020, 41 %) and `gb||LOCUSW` (1-600, 59 %)
+/// under `-parse_deflines`, in `qcovs`, `qcovus` and `qcovhsp`, in the call's rows and in the same
+/// call's `-outfmt 0` table, as in NCBI BLAST+ 2.17.0 where their ids do not match (2027-01-01).
 #[test]
-fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
+fn subjects_whose_ids_match_have_each_its_own_cover() {
     let search = validate(Program::Blastn, &["-parse_deflines", "-sorthits", "0"]).unwrap();
     let records = read_input_records(
         &search,
@@ -7768,10 +8294,9 @@ fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
         &["6 qseqid sseqid qcovs qcovus qcovhsp", "0"],
     )
     .unwrap();
-    let frozen = std::fs::read(engine_tests("fixtures/db_search/db.x7.s7.bn.cov6.out")).unwrap();
     assert_eq!(
         String::from_utf8_lossy(&outcome.reports[0].bytes),
-        String::from_utf8_lossy(&frozen)
+        "ref|NM_000009.1|\tgb||LOCUSW\t59\t59\t59\nref|NM_000009.1|\temb||LOCUSW\t41\t41\t41\n"
     );
     // The hit list's order: gb||LOCUSW (record 1), then emb||LOCUSW (record 0).
     let subjects: Vec<_> = outcome
@@ -7784,13 +8309,14 @@ fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
         .iter()
         .map(|subject| *outcome.subject_row(subject).expect("the subject's row"))
         .collect();
-    assert_eq!(rows[1], rows[0]);
-    assert_eq!(rows[0].query_cover, Some(100));
+    let covers: Vec<_> = rows.iter().map(|row| row.query_cover).collect();
+    assert_eq!(covers, [Some(59), Some(41)]);
     let tables = table_rows(std::str::from_utf8(&outcome.reports[1].bytes).unwrap());
     assert_eq!(tables.len(), 1);
-    assert_eq!(tables[0].len(), 1, "one row of both subjects");
-    assert_eq!(tables[0][0][1..], table_cells(&rows[0]));
-    assert_eq!(tables[0][0][3], "100%");
+    assert_eq!(tables[0].len(), 2, "a row of each subject");
+    for (shown, row) in tables[0].iter().zip(&rows) {
+        assert_eq!(shown[1..], table_cells(row));
+    }
 }
 
 /// The search of one section of tests/fixtures/db_search/joined_rows.ncbi.txt, and the
@@ -7813,7 +8339,8 @@ impl<'a> NcbiTable<'a> {
         let (command, report) = section.split_once('\n').unwrap();
         let words: Vec<&str> = command.split(' ').collect();
         let program = Program::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .find(|program| program.name() == words[0])
             .unwrap();
         let path = |at: usize, option: &str| {
@@ -7868,54 +8395,44 @@ impl<'a> NcbiTable<'a> {
         }
     }
 
+    /// Whether each hit is its own record, in a row of its own.
+    fn own_records(&self) -> bool {
+        matches!(
+            self.program,
+            Program::Blastn
+                | Program::Blastp
+                | Program::Blastx
+                | Program::Tblastn
+                | Program::Tblastx
+        )
+    }
+
     /// The names (`sseqid`) of the database sequences whose HSPs are in the table's row `shown`:
     /// the bit scores of NCBI's `-outfmt 6` for them add up to the row's Total Score.
     fn sequences(&self, shown: &str) -> &'static [&'static str] {
-        let (kind, program) = self.name.split_once('.').unwrap();
-        match (kind, shown) {
-            ("joined", "AF000040.1") => &["gb|AF000040.1|", "gb|AF000040|"],
-            ("joined", "DDD00004") => &["gb|DDD00004|", "gb|DDD00004.1|"],
-            ("m2", "JHT00001") => &["gb|JHT00001.1|", "gb|JHT00001|"],
-            ("m2" | "kb12i", "JHT00002.1") => &["gb|JHT00002.1|"],
-            ("kb12i", "1ABC" | "1ABC_A") => &["Unknown", "pdb|1ABC|A"],
-            // The second record's Seq-align id is gb|JHT00001|, which matches the ids of both
-            // others, whose versions differ; NCBI's lookup of it finds the first record.
-            ("so", "JHT00001.1") => &["gb|JHT00001.1|"; 2],
-            ("hs", "JHT00001.1") if program == "tblastx" => &["gb|JHT00001.1|"; 2],
-            ("hs", "JHT00001.2") if program == "tblastx" => &["gb|JHT00001.2|"],
-            ("hs" | "hs3", "JHT00001.1") => &["gb|JHT00001.1|", "gb|JHT00001.1|", "gb|JHT00001.2|"],
+        if self.own_records() {
+            return match shown {
+                "DDD00004" => &["gb|DDD00004|"],
+                "DDD00004.1" => &["gb|DDD00004.1|"],
+                "AF000040.1" => &["gb|AF000040.1|"],
+                "AF000040" => &["gb|AF000040|"],
+                "JHT00001" => &["gb|JHT00001|"],
+                "JHT00001.1" => &["gb|JHT00001.1|"],
+                "JHT00001.2" => &["gb|JHT00001.2|"],
+                "JHT00002.1" => &["gb|JHT00002.1|"],
+                "1ABC_A" => &["pdb|1ABC|A"],
+                "1ABC" => &["pdb|1ABC| "],
+                _ => panic!("{}: {shown}", self.name),
+            };
+        }
+        match (self.name, shown) {
+            ("joined.psiblast", "DDD00004") => &["gb|DDD00004|", "gb|DDD00004.1|"],
             _ => panic!("{}: {shown}", self.name),
         }
     }
 
-    /// For three hits whose ids match in a chain, searched with `-sorthsps 3` or `4` (`hs3-3`,
-    /// `hs3-4`): the first row, from 0, that holds an HSP of each, in the search's order gb|JHT00001.1|,
-    /// gb|JHT00001| (which NCBI's lookup names as the first) and gb|JHT00001.2|. The scores and
-    /// ranges of the HSPs in NCBI's report, whose alignments are in the table's order, say which
-    /// HSP is in which row.
-    fn first_rows(&self) -> Option<[usize; 3]> {
-        match self.name.split_once('.').unwrap() {
-            // The HSPs of the first two are in both rows, those of the third in the first row: the
-            // second row is no sequence's.
-            ("hs3-3", "tblastx") => Some([0, 0, 0]),
-            // One row: the sort leaves the HSPs' order.
-            ("hs3-3", "blastn") => Some([0, 0, 0]),
-            ("hs3-3", _) => Some([1, 1, 0]),
-            ("hs3-4", _) => Some([0, 1, 1]),
-            _ => None,
-        }
-    }
-
-    /// The names of the sequences of each query's rows, each with its row's cells: in the order of
-    /// the hits for those of `first_rows`, else by the rows.
+    /// The names of the sequences of each query's rows, each with its row's cells.
     fn expected(&self) -> Vec<(usize, &'static str, Vec<String>)> {
-        if let Some(rows) = self.first_rows() {
-            assert_eq!(self.queries.len(), 1, "{}", self.name);
-            let names = ["gb|JHT00001.1|", "gb|JHT00001.1|", "gb|JHT00001.2|"];
-            return (names.into_iter().zip(rows))
-                .map(|(name, row)| (0, name, self.queries[0][row].1.clone()))
-                .collect();
-        }
         let mut expected = Vec::new();
         for (q_idx, rows) in self.queries.iter().enumerate() {
             for (shown, cells) in rows {
@@ -7925,35 +8442,22 @@ impl<'a> NcbiTable<'a> {
         }
         expected
     }
-
-    /// Words of the refusal of the search's own `-outfmt 0`, if LOSAT refuses it.
-    fn refusal(&self) -> Option<&'static str> {
-        match self.name.split_once('.').unwrap().0 {
-            // Copies of one record, or neighbours that the sort makes: one hit, as NCBI shows it.
-            "so" | "m2" | "hs" => None,
-            "kb12i" => Some("puts it next to database sequence"),
-            _ => Some("have Seq-align ids that NCBI BLAST+ takes for one sequence"),
-        }
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1104
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
 /// The rows of the description table (`Inputs::subject_rows`) of database sequences whose
-/// Seq-align ids NCBI BLAST+ takes for one sequence and that follow each other in the table's
-/// order, which are one row of NCBI's table: each has that row's cells, those of NCBI BLAST+
-/// 2.17.0, whether or not the sequences are copies of one record. The pairs, by the search's
-/// order (`joined`, `so`), by `-sorthits 2` (`m2`), and with an id that NCBI finds no Bioseq for
-/// (`kb12i`); three ids of which the first and the third do not match (`hs3`), also joined by
-/// `-sorthsps 2` (`hs`), and with their HSPs in two rows by `-sorthsps 3` and `4` (`hs3-3`,
-/// `hs3-4`; blastn's `hs3-3` stays one row), where a sequence that has HSPs in both has the values
-/// of the first. The call is not refused, whatever tables it writes, and writes what a call that
-/// does not ask writes; the
-/// batches, which write outfmt 6, have the same rows (those of `kb12i` are refused by that format,
-/// asked or not). A call whose own format is 0, which writes the names and the letters of the
-/// sequences, writes NCBI's table where they are copies or the sort makes them neighbours; it is
-/// refused as without the rows where they follow each other in the search's order and are not
-/// copies, and where the sort joins an id that NCBI finds no Bioseq for.
+/// Seq-align ids NCBI BLAST+ takes for one sequence. The pairs, by the search's order (`joined`,
+/// `so`), by `-sorthits 2` (`m2`), and with an id that NCBI finds no Bioseq for (`kb12i`); three
+/// ids of which the first and the third do not match (`hs3`), also joined by `-sorthsps 2` (`hs`),
+/// and with their HSPs in two rows by `-sorthsps 3` and `4` (`hs3-3`, `hs3-4`). BLASTN, BLASTP,
+/// BLASTX, TBLASTN and TBLASTX have a row for each of the sequences, its own. In PSIBLAST
+/// (`joined`) the two are one row of NCBI's table: each has that row's cells, those of NCBI BLAST+
+/// 2.17.0. A call that asks for the rows is not refused and writes what a call that does not ask
+/// writes; the batches, which write outfmt 6, have the same rows. A call whose own format is 0,
+/// which writes the names and the letters of the sequences, writes NCBI's table; PSIBLAST's is
+/// refused, as without the rows, where the two follow each other in the search's order and are not
+/// copies of one record.
 #[test]
 fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
     let tables = engine_tests("fixtures/db_search/joined_rows.ncbi.txt");
@@ -7998,10 +8502,8 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
             found.push((*q_idx, names[first], table.cells(row)));
             first += subject.hsps.len();
         }
-        if table.first_rows().is_none() {
-            found.sort();
-            expected.sort();
-        }
+        found.sort();
+        expected.sort();
         if found != expected {
             differences.push(format!(
                 "{context}\n  LOSAT {found:?}\n  NCBI  {expected:?}"
@@ -8029,9 +8531,9 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
             );
         }
         let batches =
-            |asked: bool| {
+            || {
                 let mut found = Vec::new();
-                let inputs = Inputs::database(&records, &table.db).subject_rows(asked);
+                let inputs = Inputs::database(&records, &table.db).subject_rows(true);
                 for batch in run_batches(&search, inputs)? {
                     let batch = batch?;
                     found.extend(batch.queries().flat_map(|query| query.subjects()).map(
@@ -8043,22 +8545,9 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
                 }
                 Ok::<_, Error>(found)
             };
-        if context.starts_with("kb12i.") {
-            // The batches write outfmt 6, whose `saccver` NCBI stops at for the id that it finds
-            // no Bioseq for: refused, whether or not the call asks for the rows.
-            let refusal = batches(false).expect_err(context);
-            let message = String::from_utf8_lossy(refusal.message());
-            assert!(
-                message.contains("at the sacc or saccver of its row"),
-                "{context}: {message}"
-            );
-            let asked = batches(true).expect_err(context);
-            assert_eq!(asked.message(), refusal.message(), "{context}");
-        } else {
-            let batched = batches(true).unwrap_or_else(|error| panic!("{context}: {error}"));
-            let rows: Vec<_> = rows.iter().map(|&(q, s, row)| (q, s, Some(row))).collect();
-            assert_eq!(batched, rows, "{context}: run_batches");
-        }
+        let batched = batches().unwrap_or_else(|error| panic!("{context}: {error}"));
+        let rows: Vec<_> = rows.iter().map(|&(q, s, row)| (q, s, Some(row))).collect();
+        assert_eq!(batched, rows, "{context}: run_batches");
 
         // Outfmt 0 has NCBI's table, or is refused, in any place among the formats, and asking
         // changes nothing.
@@ -8068,7 +8557,7 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
             call(&["6 qseqid evalue", "0"], false),
             call(&["6 qseqid evalue", "0"], true),
         ];
-        let Some(words) = table.refusal() else {
+        if table.own_records() {
             for outcome in calls {
                 let outcome = outcome.unwrap_or_else(|error| panic!("{context}: {error}"));
                 let report = &outcome.reports.last().unwrap().bytes;
@@ -8084,7 +8573,8 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
             }
             compared += 1;
             continue;
-        };
+        }
+        let words = "have Seq-align ids that NCBI BLAST+ takes for one sequence";
         let errors = calls.map(|outcome| outcome.expect_err(context));
         for error in &errors {
             assert!(matches!(error, Error::Search(_)), "{context}: {error:?}");
@@ -8100,33 +8590,54 @@ fn the_rows_of_hits_joined_by_id_are_those_of_ncbis_table() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1104
 /// The rows of three `-subject` records under `-parse_deflines` whose ids match in a chain, the
-/// first and the third not: `-sorthsps 3` and `4` put an HSP of the third next to one of the
-/// first, where NCBI's table starts a new row. The cells are those of NCBI BLAST+ 2.17.0
-/// (`-outfmt 0`, 2026-12-28); the sequences are those of the `hs3` searches of
-/// `the_rows_of_hits_joined_by_id_are_those_of_ncbis_table`.
+/// first and the third not. In BLASTP, BLASTX and TBLASTN each record has its own row whatever the
+/// sort (PD-LOSAT-NCBI-DEFECTS #2709, #2707 and #2736): NCBI's table with the ids `pdb|1ABC|AA`,
+/// `pdb|2XYZ|` and `pdb|3UVW|BB`, which do not match (2027-01-02); of TBLASTN that of the sections
+/// `hs3.tblastn`, `hs3-3.tblastn` and `hs3-4.tblastn` of `fixtures/db_search/joined_rows.ncbi.txt`. The sequences are those of the `hs3` searches
+/// of `the_rows_of_hits_joined_by_id_are_those_of_ncbis_table`.
 #[test]
 fn subject_records_that_the_hsp_sort_parts_have_the_rows_of_ncbis_table() {
     let read = |path: &str| std::fs::read_to_string(engine_tests(path)).unwrap();
-    let query = read("db_search/ids/psort_qs.faa");
-    let subjects = read("db_search/ids/psort_hs.faa")
-        .replace(">gb|JHT00001.1| record one\n", ">pdb|1ABC|AA\n")
-        .replace(">gb|JHT00001| record one again\n", ">pdb|1ABC|\n")
-        .replace(">gb|JHT00001.2| record one, new\n", ">pdb|1ABC|BB\n");
-    assert_eq!(subjects.matches(">pdb|1ABC|").count(), 3);
-    let whole = ["130", "289", "100%", "9e-45", "97%"];
-    let (first, last) = (
-        ["58.2", "58.2", "24%", "2e-16", "100%"],
-        ["130", "231", "100%", "9e-45", "97%"],
+    let protein = (Program::Blastp, "psort_qs.faa", "psort_hs.faa", &[][..]);
+    let translated = (
+        Program::Blastx,
+        "nsort_q.fna",
+        "psort_hs.faa",
+        &["-query_loc", "1-315"][..],
     );
-    let (one, two) = (
+    let back_translated = (Program::Tblastn, "psort_qs.faa", "nsort_hs.fna", &[][..]);
+    let own = [
         ["130", "130", "60%", "9e-45", "97%"],
-        ["100", "158", "48%", "1e-32", "92%"],
-    );
-    for (sort, expected) in [
-        ("0", [whole; 3]),
-        ("3", [last, last, first]),
-        ("4", [one, two, two]),
+        ["100", "100", "48%", "1e-32", "92%"],
+        ["58.2", "58.2", "24%", "2e-16", "100%"],
+    ];
+    let own_translated = [
+        ["130", "130", "20%", "1e-44", "97%"],
+        ["100", "100", "16%", "1e-32", "92%"],
+        ["58.2", "58.2", "8%", "2e-16", "100%"],
+    ];
+    let own_back_translated = [
+        ["130", "130", "60%", "1e-44", "97%"],
+        ["100", "100", "48%", "1e-32", "92%"],
+        ["58.2", "58.2", "24%", "2e-16", "100%"],
+    ];
+    for ((program, query, subjects, location), sort, expected) in [
+        (protein, "0", own),
+        (protein, "3", own),
+        (protein, "4", own),
+        (translated, "0", own_translated),
+        (translated, "3", own_translated),
+        (translated, "4", own_translated),
+        (back_translated, "0", own_back_translated),
+        (back_translated, "3", own_back_translated),
+        (back_translated, "4", own_back_translated),
     ] {
+        let query = read(&format!("db_search/ids/{query}"));
+        let subjects = read(&format!("db_search/ids/{subjects}"))
+            .replace(">gb|JHT00001.1| record one\n", ">pdb|1ABC|AA\n")
+            .replace(">gb|JHT00001| record one again\n", ">pdb|1ABC|\n")
+            .replace(">gb|JHT00001.2| record one, new\n", ">pdb|1ABC|BB\n");
+        assert_eq!(subjects.matches(">pdb|1ABC|").count(), 3);
         let options = [
             "-parse_deflines",
             "-evalue",
@@ -8136,7 +8647,8 @@ fn subject_records_that_the_hsp_sort_parts_have_the_rows_of_ncbis_table() {
             "-sorthsps",
             sort,
         ];
-        let search = validate(Program::Blastp, &options).unwrap();
+        let options = [&options[..], location].concat();
+        let search = validate(program, &options).unwrap();
         let records = read_input_records(&search, query.as_bytes(), subjects.as_bytes()).unwrap();
         let outcome =
             run_collect(&search, records.inputs().subject_rows(true), &["6 sseqid"]).unwrap();
@@ -8152,7 +8664,7 @@ fn subject_records_that_the_hsp_sort_parts_have_the_rows_of_ncbis_table() {
             .map(|cells| cells.map(str::to_string))
             .enumerate()
             .collect();
-        assert_eq!(rows, expected, "-sorthsps {sort}");
+        assert_eq!(rows, expected, "{program} -sorthsps {sort}");
     }
 }
 
@@ -8203,7 +8715,9 @@ fn the_rows_of_an_empty_handle_that_the_sort_keeps_apart_are_its_own() {
 /// `gb|JHT00001|` of `ids/[np]sort_m1`, whose id NCBI finds as `gb|JHT00001.1|`. Each of the two
 /// has that row's values, those of NCBI BLAST+ 2.17.0 (rows `db.sortjoin.<program>.sh2.0` and
 /// `.m1.sh2.0` of tests/db_search_manifest), in the five programs, beside a table that reads
-/// nothing of the subject, an archive and a Seq-annot.
+/// nothing of the subject, an archive and a Seq-annot. BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX have
+/// one row for the copies too, but show the two records of `m1` as two hits, each with its own values
+/// (NCBI's table of the same search where the three records have ids that do not match).
 #[test]
 fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
     let sort = &["-sorthits", "2"];
@@ -8220,7 +8734,9 @@ fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
             let report = std::fs::read_to_string(engine_tests(&report)).unwrap();
             let mut expected = Vec::new();
             for [name, cells @ ..] in table_rows(&report).concat() {
-                if name == joined {
+                // The tables of `m1` have a row for each of the two.
+                let own = db == "m1";
+                if name == joined && !own {
                     expected.push(cells.clone());
                 }
                 expected.push(cells);
@@ -8246,10 +8762,10 @@ fn the_sequences_that_the_sort_puts_in_one_row_each_have_its_values() {
     }
 }
 
-/// The rows of NCBI BLAST+ 2.17.0 of one record as a query and as a subject under
-/// `-parse_deflines` in the query-anchored formats, and in the pairwise format (`-outfmt 0`) of the
-/// first gap row (`tests/db_search_manifest`:
-/// `db.of1.tx.self.f1` and `.f4`, `db.of1.tx.self.ql.f1`, `db.of1.tx.self.noseg.f1`,
+/// The searches of one record as a query and as a subject under `-parse_deflines` in the
+/// query-anchored formats, and in the pairwise format (`-outfmt 0`) of the first gap row (rows of
+/// `tests/db_search_manifest`:
+/// `db.of1.tx.self.ql.f1` and `.mts1.f1`, `db.of1.tx.throw.si.f1`, `.si.b1.f2` and `.il.f4`,
 /// `db.of1.bn.selfrc.f1`, `db.of1.bn.selfrc.lc.f3`, `db.of1.bp.self1.f1` to `.f4`; and a record
 /// with a gap line and one of its defline and letters, which NCBI's reader makes one record:
 /// `tests/outfmt0_manifest.tsv` `pd.self.gap.tblastx.0`, `.1`, `.s.1` and `.s.4` (line RG-XT item
@@ -8263,6 +8779,13 @@ type OneRecordRow = (
     &'static [&'static str],
 );
 const ONE_RECORD_ROWS: &[OneRecordRow] = &[
+    (
+        Program::Blastp,
+        "db_search/of1/selfseg3.fa",
+        "db_search/of1/selfseg3.fa",
+        &["-parse_deflines", "-seg", "yes"],
+        &["1", "2", "3", "4"],
+    ),
     (
         Program::Tblastx,
         "db_search/of1/txself.fa",
@@ -8331,6 +8854,33 @@ const ONE_RECORD_ROWS: &[OneRecordRow] = &[
     ),
     (
         Program::Tblastx,
+        "db_search/of1/txrep2.fa",
+        "db_search/of1/txrep2.fa",
+        &[
+            "-parse_deflines",
+            "-query_loc",
+            "1-300",
+            "-subject_loc",
+            "301-600",
+        ],
+        &["1"],
+    ),
+    (
+        Program::Tblastx,
+        "db_search/of1/txrep2b.fa",
+        "db_search/of1/txrep2.fa",
+        &["-parse_deflines", "-subject_loc", "301-600"],
+        &["3"],
+    ),
+    (
+        Program::Tblastx,
+        "db_search/of1/txmg0.fa",
+        "db_search/of1/txmg0s.fa",
+        &["-parse_deflines", "-seg", "no", "-subject_loc", "154-303"],
+        &["4"],
+    ),
+    (
+        Program::Tblastx,
         "db_search/of1/txgapq.fa",
         "db_search/of1/txgapq2.fa",
         &["-parse_deflines"],
@@ -8349,8 +8899,9 @@ const ONE_RECORD_ROWS: &[OneRecordRow] = &[
 /// and as a subject by another is one record with it, as in one reading of both (before: only a
 /// reading of both marked it, `BelievedIds::shared`, so the query-anchored formats wrote the
 /// subject's rows apart from the query's, and wrote the section that NCBI BLAST+ aborts on): the
-/// command line's reports, which are the frozen rows of NCBI BLAST+ (`ONE_RECORD_ROWS`), and its
-/// refusal of the section that NCBI aborts on (`db.of1.bp.selfseg3.reject`).
+/// command line's reports (`ONE_RECORD_ROWS`). TBLASTX's and BLASTP's have the subject's rows apart
+/// from the query's in every reading (line RG-ID E1 and E5), BLASTP's also in the section that NCBI
+/// aborts on (`selfseg3.fa`).
 #[test]
 fn one_record_of_two_readings_is_one_record_as_in_one_reading() {
     let input = |name: &str| {
@@ -8389,149 +8940,17 @@ fn one_record_of_two_readings_is_one_record_as_in_one_reading() {
             );
         }
     }
-    // BLASTP's section that NCBI BLAST+ aborts on: refused, as one reading refuses it.
-    let path = input("db_search/of1/selfseg3.fa");
-    let bytes = std::fs::read(&path).unwrap();
-    let search = validate(Program::Blastp, &["-parse_deflines", "-seg", "yes"]).unwrap();
-    let one = read_input_records(&search, &bytes, &bytes).unwrap();
-    let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
-    let (_, subjects) = read_inputs(&search, b"", &bytes).unwrap();
-    for outfmt in ["1", "2", "3", "4"] {
-        let refused = run_collect(&search, one.inputs(), &[outfmt]).unwrap_err();
-        assert!(
-            refused
-                .to_string()
-                .contains("is both a query and a subject under -parse_deflines"),
-            "-outfmt {outfmt}: {refused}"
-        );
-        let two = run_collect(&search, Inputs::new(&queries, &subjects), &[outfmt]);
-        assert_eq!(
-            two.map(drop).map_err(|error| error.to_string()),
-            Err(refused.to_string()),
-            "-outfmt {outfmt}"
-        );
-    }
 }
 
-/// Line RG-XT item lib-two-read-tx-anchored (review RVLTR4 T1): where NCBI BLAST+ 2.17.0 stops with
-/// an error on a record's alignments with itself in a query-anchored report (TBLASTX: its merge of
-/// the record's rows into the query's own row throws; the command line writes the report up to the
-/// query's description table, then NCBI's error, exit status 255; rows `db.of1.tx.throw.si.f1`,
-/// `.si.q2.f3` and `.il.f4` of `tests/db_search_manifest`), the record read as a query by one
-/// `read_inputs` call and as a subject by another gives the command line's report up to there and
-/// that error (`Error::Search`, NCBI's message as it is: `failure_rule`), as one reading of both
-/// does (before: the two readings kept the subject's rows apart from the query's, no merge threw,
-/// and the call wrote a whole report).
+/// Line RG-XT item lib-two-read-tx-anchored: a record read as a query by one `read_inputs` call and as
+/// a subject by another is one record with it in the query-anchored reports of its batch (TBLASTX
+/// `-outfmt 1`, as row `db.of1.tx.self.b1.f1`), also where the subjects have the id of a query of a later
+/// batch with other contents. TBLASTX refuses no such query (its hits are their own records, line RG-ID
+/// E1; before, the refusal ended the search in that batch), so every batch's report is the command
+/// line's. The batches: the record and four queries of other letters fill NCBI's first query batch of
+/// TBLASTX (10002 letters); the second holds a fifth one and the query `kfound`.
 #[test]
-fn a_record_of_two_readings_gets_ncbi_s_error_on_its_alignments_with_itself() {
-    let input = |name: &str| {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/db_search/of1")
-            .join(name)
-    };
-    // (query, subject, options, outfmt): `Start iterator already exists for seq2` (`x_Merge`),
-    // after another query's report in one batch, and `Infinite loop detected` (`Build`).
-    let rows: [(&str, &str, &[&str], &str); 3] = [
-        (
-            "txrep2.fa",
-            "txrep2.fa",
-            &[
-                "-parse_deflines",
-                "-query_loc",
-                "1-300",
-                "-subject_loc",
-                "301-600",
-            ],
-            "1",
-        ),
-        (
-            "txrep2b.fa",
-            "txrep2.fa",
-            &["-parse_deflines", "-subject_loc", "301-600"],
-            "3",
-        ),
-        (
-            "txmg0.fa",
-            "txmg0s.fa",
-            &["-parse_deflines", "-seg", "no", "-subject_loc", "154-303"],
-            "4",
-        ),
-    ];
-    for (query, subject, options, outfmt) in rows {
-        let context = format!("tblastx {query} {subject} {options:?} -outfmt {outfmt}");
-        let (query_path, subject_path) = (input(query), input(subject));
-        let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
-        let mut words = vec!["-query", names.0, "-subject", names.1];
-        words.extend(options);
-        words.extend(["-outfmt", outfmt]);
-        let cli = cli_output("tblastx", &words);
-        assert_eq!(cli.status.code(), Some(255), "{context}");
-        let (query_bytes, subject_bytes) = (
-            std::fs::read(&query_path).unwrap(),
-            std::fs::read(&subject_path).unwrap(),
-        );
-        let search = validate(Program::Tblastx, options).unwrap();
-        let one = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
-        let (queries, _) = read_inputs(&search, &query_bytes, b"").unwrap();
-        let (_, subjects) = read_inputs(&search, b"", &subject_bytes).unwrap();
-        let readings = [
-            ("one reading", one.inputs()),
-            ("two readings", Inputs::new(&queries, &subjects)),
-        ];
-        for (reading, inputs) in readings {
-            let inputs = inputs.named(names.0, names.1);
-            let (mut written, mut diagnostics) = (Vec::new(), Vec::new());
-            let result = run(
-                &search,
-                inputs,
-                &mut [(outfmt, &mut written)],
-                &mut diagnostics,
-            );
-            let Err(error) = result else {
-                panic!(
-                    "{context}, {reading}: a report where NCBI stops with its error\n{}",
-                    String::from_utf8_lossy(&written)
-                );
-            };
-            assert!(
-                matches!(error, Error::Search(_)),
-                "{context}, {reading}: {error:?}"
-            );
-            assert_eq!(
-                failure_rule(&cli.stderr, &diagnostics, &error),
-                Some("ncbi"),
-                "{context}, {reading}: the command line's {:?}, the library's {:?} and {error:?}",
-                String::from_utf8_lossy(&cli.stderr),
-                String::from_utf8_lossy(&diagnostics)
-            );
-            assert!(
-                written == cli.stdout,
-                "{context}, {reading}\n--- library\n{}\n--- cli\n{}",
-                String::from_utf8_lossy(&written),
-                String::from_utf8_lossy(&cli.stdout)
-            );
-            let collected = run_collect(&search, inputs, &[outfmt]).map(drop);
-            assert_eq!(
-                collected.map_err(|error| error.to_string()),
-                Err(error.to_string()),
-                "{context}, {reading}"
-            );
-        }
-    }
-}
-
-/// Line RG-XT items lib-two-read-tx-anchored and lib-refusal-order-fmt together: a record read as
-/// a query by one `read_inputs` call and as a subject by another, in a query batch before the
-/// batch of a later query that the subjects find as a record with other contents, is one record
-/// with it in the reports of the batches before (TBLASTX `-outfmt 1`: the subject's rows stacked
-/// on the query's, as in row `db.of1.tx.self.f1`), and the refusal of the later query ends the
-/// search in its batch (`Error::Search`, in the words of `read_inputs`' refusal of one reading of
-/// both), where the command line's run of those queries and a record that its reader fails on in
-/// that place fails: the command line's report up to its error. The batches: the record and four
-/// queries of other letters fill NCBI's first query batch of TBLASTX (10002 letters); the second
-/// holds a fifth one and the refused query.
-#[test]
-fn a_record_of_two_readings_is_one_record_in_the_batches_before_a_refused_query() {
+fn a_record_of_two_readings_is_one_record_beside_a_query_of_a_subjects_id() {
     let directory = TempPath::keep_on_failure(temp_path("two_readings_mark_end"));
     std::fs::create_dir_all(&directory).unwrap();
     let record = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1/txself.fa");
@@ -8563,10 +8982,9 @@ fn a_record_of_two_readings_is_one_record_in_the_batches_before_a_refused_query(
         ));
     }
     let subject = [record, record_of("lcl|kfound a subject", 13, 300)].concat();
-    let query = [before.clone(), record_of("lcl|kfound a query", 17, 300)].concat();
-    let failing = [before, b">bad\nACGTAC%%%%\n".to_vec()].concat();
+    let query = [before, record_of("lcl|kfound a query", 17, 300)].concat();
     let (query_path, subject_path) = (directory.join("q.fa"), directory.join("s.fa"));
-    std::fs::write(&query_path, &failing).unwrap();
+    std::fs::write(&query_path, &query).unwrap();
     std::fs::write(&subject_path, &subject).unwrap();
     let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
     let words = [
@@ -8580,10 +8998,7 @@ fn a_record_of_two_readings_is_one_record_in_the_batches_before_a_refused_query(
     ];
     let cli = cli_output("tblastx", &words);
     let stderr = String::from_utf8_lossy(&cli.stderr);
-    assert!(
-        !cli.status.success(),
-        "the command line's reader error: {stderr}"
-    );
+    assert!(cli.status.success(), "{stderr}");
     let title = b"self record with repeats on both strands";
     assert!(
         cli.stdout
@@ -8592,14 +9007,88 @@ fn a_record_of_two_readings_is_one_record_in_the_batches_before_a_refused_query(
         "the record's report in the first batch: {stderr}"
     );
     let search = validate(Program::Tblastx, &["-parse_deflines"]).unwrap();
-    let refused = read_inputs(&search, &query, &subject).unwrap_err();
     let (queries, _) = read_inputs(&search, &query, b"").unwrap();
     let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
     let two = Inputs::new(&queries, &subjects).named(names.0, names.1);
     let (mut written, mut diagnostics) = (Vec::new(), Vec::new());
-    let error = run(&search, two, &mut [("1", &mut written)], &mut diagnostics).unwrap_err();
-    assert!(matches!(error, Error::Search(_)), "{error:?}");
-    assert_eq!(error.to_string(), refused.to_string());
+    run(&search, two, &mut [("1", &mut written)], &mut diagnostics).unwrap();
+    assert!(
+        written == cli.stdout,
+        "--- two readings\n{}\n--- cli\n{}",
+        String::from_utf8_lossy(&written),
+        String::from_utf8_lossy(&cli.stdout)
+    );
+}
+
+/// Line RG-XT item lib-two-read-tx-anchored: a record read as a query by one `read_inputs` call and
+/// as a subject by another is one record with it in the reports (TBLASTX `-outfmt 1`, as row
+/// `db.of1.tx.self.b1.f1`), also where a query of a later batch has the id of a subject record with
+/// other contents, which TBLASTX searches like the others (its hits are their own records): the
+/// command line's report. The batches: the record and four queries of other letters fill NCBI's
+/// first query batch of TBLASTX (10002 letters); the second holds a fifth one and that query.
+#[test]
+fn a_record_of_two_readings_is_one_record_before_a_query_whose_id_a_subject_has() {
+    let directory = TempPath::keep_on_failure(temp_path("two_readings_mark_end"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let record = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/of1/txself.fa");
+    let record = std::fs::read(record).unwrap();
+    // A record `name` of `length` letters of `ACGT`, the same for the same `seed`, 60 a line.
+    let record_of = |name: &str, seed: u64, length: usize| -> Vec<u8> {
+        let mut state = seed;
+        let letters: Vec<u8> = (0..length)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                b"ACGT"[((state >> 33) % 4) as usize]
+            })
+            .collect();
+        let mut text = format!(">{name}\n").into_bytes();
+        for line in letters.chunks(60) {
+            text.extend_from_slice(line);
+            text.push(b'\n');
+        }
+        text
+    };
+    let mut before = record.clone();
+    for (index, seed) in [3, 5, 7, 11, 19].into_iter().enumerate() {
+        before.extend(record_of(
+            &format!("lcl|fill{index} other letters"),
+            seed,
+            3000,
+        ));
+    }
+    let subject = [record, record_of("lcl|kfound a subject", 13, 300)].concat();
+    let query = [before, record_of("lcl|kfound a query", 17, 300)].concat();
+    let (query_path, subject_path) = (directory.join("q.fa"), directory.join("s.fa"));
+    std::fs::write(&query_path, &query).unwrap();
+    std::fs::write(&subject_path, &subject).unwrap();
+    let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+    let words = [
+        "-query",
+        names.0,
+        "-subject",
+        names.1,
+        "-parse_deflines",
+        "-outfmt",
+        "1",
+    ];
+    let cli = cli_output("tblastx", &words);
+    let stderr = String::from_utf8_lossy(&cli.stderr);
+    assert!(cli.status.success(), "{stderr}");
+    let title = b"self record with repeats on both strands";
+    assert!(
+        cli.stdout
+            .windows(title.len())
+            .any(|window| window == title),
+        "the record's report in the first batch: {stderr}"
+    );
+    let search = validate(Program::Tblastx, &["-parse_deflines"]).unwrap();
+    let (queries, _) = read_inputs(&search, &query, b"").unwrap();
+    let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
+    let two = Inputs::new(&queries, &subjects).named(names.0, names.1);
+    let (mut written, mut diagnostics) = (Vec::new(), Vec::new());
+    run(&search, two, &mut [("1", &mut written)], &mut diagnostics).unwrap();
     assert!(
         written == cli.stdout,
         "--- two readings\n{}\n--- cli\n{}",
@@ -9461,3 +9950,9 @@ fn a_call_that_fails_keeps_the_messages_given_before_the_error() {
     assert!(batches.next().unwrap().is_err());
     assert!(batches.failed_query_messages().is_empty());
 }
+
+#[path = "library_api/columns.rs"]
+mod columns;
+
+#[path = "library_api/batch_state.rs"]
+mod batch_state;

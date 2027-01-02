@@ -32,7 +32,7 @@ use crate::blastinput::seq_range;
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
 use crate::core::blast_hits::has_seqalign;
-use crate::core::psi::{create_pssm_from_cdd, validate_cd_msa};
+use crate::core::psi::{create_pssm_from_cdd, validate_cd_msa, KarlinBlk};
 use crate::report::pairwise::PairwiseDatabase;
 use crate::seqdb::rps::CdProfileFiles;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
@@ -43,27 +43,120 @@ use crate::stats::setup::ContextEffLengths;
 /// `ResolvedBlastpArgs::delta`.
 pub(crate) struct DeltaRun {
     options: DeltaOptions,
+    /// The run's `ResolvedBlastpArgs::first_query_ordinal`: above 0, a later query batch of the
+    /// library's `run_batches`.
+    first_query_ordinal: usize,
     lcase_masking: bool,
     /// The run's `ResolvedBlastpArgs::old_fsc`: `-searchsp` sets the process's OLD_FSC
     /// (blast_args.cpp:303-307), which the domain search reads too (blast_stat.c:922-923), though
     /// its options take neither `-searchsp`'s value nor deltablast's other options.
     old_fsc: bool,
-    /// The application's settings (`search_cli`), which the domain database is opened with.
+    /// The application's settings (`set_settings`), which the domain database is opened with.
     settings: Mutex<Option<ApplicationSettings>>,
     side: Mutex<Option<Arc<DomainSide>>>,
-    /// `-show_domain_hits`: the domain database's report (`PairwiseDatabase`), which the outfmt 0
-    /// prolog and epilog show before `-db`'s (`open_shown_database`).
-    shown_database: Mutex<Option<Arc<PairwiseDatabase>>>,
-    /// `-show_domain_hits`: the lines of the domain database of deltablast's scope that its open
-    /// did not write ([`ScopeLines`]).
-    shown_scope_cerr: Arc<ScopeLines>,
-    /// `-show_domain_hits`: whether NCBI's scope has a data loader of the domain database's own
-    /// (`open_shown_database`: `-rpsdb` does not name `-db`), which it asks before `-db`'s
-    /// (`DeltaRun::scope_domain`).
-    own_loader: std::sync::atomic::AtomicBool,
     /// Whether the run looks the names of its subjects' taxids up (`looks_tax_names_up`), which the
     /// domain database does with `-show_domain_hits` (`open_side`).
     looks_tax_names_up: std::sync::atomic::AtomicBool,
+}
+
+/// What the searches of a run share of deltablast's domain search (`DeltaOptions::domain_run`).
+/// Its clones share one state, as those of `PssmVersions` do: each search of a run resolves its own
+/// clone of the run's arguments. The command line's run has one of its own; the library's calls
+/// share that of their databases (`api::start::give_domain_run`).
+#[derive(Clone, Default)]
+pub(crate) struct DomainRun {
+    /// The settings of the run's application start, which a search of records has from here; `None`
+    /// on the command line, which gives its own (`give_delta_settings`).
+    settings: Option<Arc<ApplicationSettings>>,
+    held: Arc<Mutex<HeldDomain>>,
+    /// `-show_domain_hits`: the lines of the domain database of deltablast's scope that its open
+    /// did not write ([`ScopeLines`]), once a run: a later query batch takes those that the batches
+    /// before it left.
+    scope_lines: Arc<ScopeLines>,
+}
+
+/// The domain database of a run ([`DomainRun`]).
+#[derive(Default)]
+struct HeldDomain {
+    database: super::HeldBlastp,
+    /// Whether a search of this run opened the database: a later query batch then goes on with it.
+    /// The batches before one can open none, and a session's call before is another run
+    /// ([`DomainRun::begin_run`]).
+    opened_in_run: bool,
+    /// What the run has shown so far for the ids that its scope asked for ([`DomainSide::answers`]),
+    /// for its next query batch, whose asks join those of the batches before; no other search's.
+    answers: database::LoaderAnswers,
+    /// `-show_domain_hits`: what the run opened for its report (`DeltaRun::open_shown_database`).
+    shown: Option<ShownDomain>,
+    /// What the run's query batches so far left to the next one.
+    carried: Carried,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:127-146
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
+/// What NCBI's application and its options keep from one query batch to the next: the command
+/// line's run searches all its batches in one search, each of the library's query batches is
+/// one (`DeltaRun::take_carried`). psiblast keeps neither: it resets both after each query
+/// (psiblast_app.cpp:530-532).
+#[derive(Default)]
+pub(super) struct Carried {
+    /// Whether a PSSM search reset composition-based statistics 2 or 3 in the run's options to 1,
+    /// with its warning.
+    pub(super) mode_reset: bool,
+    /// The Karlin-Altschul blocks that the next ASCII PSSM of a batch's first query prints
+    /// (`m_AncillaryData`; `None`: that PSSM's own).
+    pub(super) ascii: Option<Vec<(&'static str, KarlinBlk)>>,
+}
+
+/// `-show_domain_hits`: the domain database as the run's formatter shows it
+/// (`DeltaRun::open_shown_database`).
+struct ShownDomain {
+    /// Its report, which the outfmt 0 prolog and epilog show before `-db`'s.
+    report: Arc<PairwiseDatabase>,
+    /// Whether NCBI's scope has a data loader of its own for it (`-rpsdb` does not name `-db`),
+    /// which the scope asks before `-db`'s (`DeltaRun::scope_domain`).
+    own_loader: bool,
+}
+
+/// Its name only: it is the run's state, not an option of it (`cli::reader::options_tests`).
+impl std::fmt::Debug for DomainRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DomainRun")
+    }
+}
+
+impl DomainRun {
+    /// This state for a search of a run whose application start has the settings `settings`.
+    pub(crate) fn with_settings(&self, settings: &ApplicationSettings) -> Self {
+        Self {
+            settings: Some(Arc::new(settings.clone())),
+            ..self.clone()
+        }
+    }
+
+    /// The settings of the run's start ([`DomainRun::with_settings`]).
+    pub(super) fn settings(&self) -> Option<&ApplicationSettings> {
+        self.settings.as_deref()
+    }
+
+    /// A new run on the held database: a session's call after another
+    /// (`api::start::HeldStart::begin_call`), or a query batch after one that panicked
+    /// ([`DeltaRun`]'s `drop`).
+    pub(crate) fn begin_run(&self) {
+        let mut held = self.held();
+        held.opened_in_run = false;
+        held.answers = Default::default();
+        held.shown = None;
+        held.carried = Carried::default();
+    }
+
+    /// The run's state. A search that panics drops the database that it reads and starts the run
+    /// anew ([`DeltaRun`]'s `drop`), so the state after a panic is good.
+    fn held(&self) -> std::sync::MutexGuard<'_, HeldDomain> {
+        self.held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -103,13 +196,22 @@ pub(crate) struct DomainFormatter {
     /// written, resets them in the options that the formatter reads
     /// (`in_pssm::position_based_mode`).
     pub(crate) cbs: i32,
-    /// `true` when `-num_iterations 1`: NCBI writes only the archive for `-outfmt 11` and skips
-    /// domain results. `false` when `-num_iterations != 1`: NCBI calls `PrintOneResultSet` on
-    /// domain results even for `-outfmt 11`, falling through to pairwise format.
-    pub(crate) skip_archive: bool,
+    /// Whether the section is a pairwise report in the run's BLAST archive
+    /// ([`section_in_archive`]).
+    pub(crate) in_archive: bool,
     /// The lines of the domain database of deltablast's scope not written at its open
-    /// (`DeltaRun::shown_scope_cerr`).
+    /// (`DomainRun::scope_lines`).
     scope_cerr: Arc<ScopeLines>,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,409-418
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1472
+/// Whether a domain section of `-show_domain_hits` is a pairwise report in the BLAST archive of a
+/// run with `-outfmt` `outfmt`: NCBI gives the domain results of a run of rounds (not of
+/// `one_round`) to `PrintOneResultSet` for every format, and that function knows no archive and
+/// goes on to the pairwise report. The one place that decides it.
+pub(crate) fn section_in_archive(outfmt: impl AsRef<[u8]>, one_round: bool) -> bool {
+    !one_round && super::blastp_is_archive(outfmt)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
@@ -180,9 +282,52 @@ impl std::fmt::Debug for DeltaRun {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DeltaRun")
             .field("options", &self.options)
+            .field("first_query_ordinal", &self.first_query_ordinal)
             .field("lcase_masking", &self.lcase_masking)
             .field("old_fsc", &self.old_fsc)
             .finish_non_exhaustive()
+    }
+}
+
+// No NCBI counterpart: NCBI's deltablast is one search.
+/// The end of the search gives its domain database to the run's next one ([`DomainRun`]), after an
+/// error too. A search that panics drops it, as it drops the database of `-db`
+/// (`common::held_database::HeldDatabase`), and a query batch after it starts as a run's first.
+impl Drop for DeltaRun {
+    fn drop(&mut self) {
+        let side = self
+            .side
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if std::thread::panicking() {
+            self.options.domain_run.begin_run();
+            return;
+        }
+        let Some(side) = side else {
+            return;
+        };
+        let side = Arc::try_unwrap(side);
+        debug_assert!(
+            side.is_ok(),
+            "deltablast's domain database outlives its search: the next one opens it again"
+        );
+        if let Ok(DomainSide {
+            mut database,
+            shares_db,
+            answers,
+            ..
+        }) = side
+        {
+            if shares_db {
+                database.end_sharing();
+            }
+            let mut held = self.options.domain_run.held();
+            held.database.give_back(database);
+            held.answers = answers
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
     }
 }
 
@@ -191,6 +336,9 @@ impl std::fmt::Debug for DeltaRun {
 pub(super) struct DomainSide {
     args: ResolvedBlastpArgs,
     database: database::BlastpDatabase,
+    /// Whether the run has a `-db`, whose state of the warning of a UTF8String (`open_side`) and
+    /// whose taxonomy database (`DeltaRun::cdd_domains`) the domain database takes.
+    shares_db: bool,
     /// `.wcounts` and `.obsr`, opened by the first query's PSSM (`x_FillHitsData`), after the
     /// domain search whether it found a domain or not.
     files: Mutex<Option<Arc<CdProfileFiles>>>,
@@ -307,26 +455,38 @@ pub(super) fn note_handle_sets(handle: &crate::report::archive::OptionsHandle) -
 }
 
 impl DeltaRun {
-    pub(crate) fn new(options: DeltaOptions, lcase_masking: bool, old_fsc: bool) -> Self {
+    pub(crate) fn new(
+        options: DeltaOptions,
+        first_query_ordinal: usize,
+        lcase_masking: bool,
+        old_fsc: bool,
+    ) -> Self {
         Self {
             options,
+            first_query_ordinal,
             lcase_masking,
             old_fsc,
             settings: Mutex::new(None),
             side: Mutex::new(None),
-            shown_database: Mutex::new(None),
-            shown_scope_cerr: Arc::default(),
-            own_loader: std::sync::atomic::AtomicBool::new(false),
             looks_tax_names_up: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
     /// The application's settings and whether the run looks the names of its subjects' taxids up
-    /// (`looks_tax_names_up`), given by the command line before the first domain search.
+    /// (`looks_tax_names_up`), given before the first domain search (`give_delta_settings`).
     pub(super) fn set_settings(&self, settings: ApplicationSettings, looks_tax_names_up: bool) {
         *self.settings.lock().expect("deltablast's settings") = Some(settings);
         self.looks_tax_names_up
             .store(looks_tax_names_up, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The application's settings (`set_settings`).
+    fn settings(&self) -> Result<ApplicationSettings> {
+        self.settings
+            .lock()
+            .expect("deltablast's settings")
+            .clone()
+            .ok_or_else(|| anyhow!("LOSAT internal error: deltablast has no application settings"))
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
@@ -345,14 +505,17 @@ impl DeltaRun {
     /// database is the search's (its lines are the search's), and reads the domain sections'
     /// subjects through it, so the open's other lines never come (probe O4-11 of line RG-F3:
     /// `-db dt_sqffn -rpsdb dt_sqffn` 3 lines, `-rpsdb ./dt_sqffn` 4).
+    /// Once a run: a later query batch of the library shows what the batches before it opened
+    /// (`HeldDomain::shown`), and the lines that wait are those that they left.
     pub(super) fn open_shown_database(
         &self,
         search_db: Option<&[u8]>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<()> {
-        let Some(settings) = self.settings.lock().expect("deltablast's settings").clone() else {
+        if self.first_query_ordinal > 0 && self.options.domain_run.held().shown.is_some() {
             return Ok(());
-        };
+        }
+        let settings = self.settings()?;
         let Some(name) = self.options.domain.db.as_deref() else {
             return Ok(());
         };
@@ -370,32 +533,41 @@ impl DeltaRun {
         read.map_err(|error| {
             crate::algorithm::common::database::database_error(error, "DELTABLAST")
         })?;
+        let own_loader = search_db != Some(name);
         let scope_cerr = db.take_search_cerr();
-        *self
-            .shown_scope_cerr
-            .0
-            .lock()
-            .expect("deltablast's scope lines") = if search_db == Some(name) {
-            Vec::new()
-        } else {
-            scope_cerr
-        };
-        self.own_loader.store(
-            search_db != Some(name),
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        *self
-            .shown_database
-            .lock()
-            .expect("deltablast's domain database report") = Some(Arc::new(
-            crate::algorithm::common::database::pairwise_database(&db),
-        ));
+        let run = &self.options.domain_run;
+        *run.scope_lines.0.lock().expect("deltablast's scope lines") =
+            if own_loader { scope_cerr } else { Vec::new() };
+        let report = Arc::new(crate::algorithm::common::database::pairwise_database(&db));
+        run.held().shown = Some(ShownDomain { report, own_loader });
         Ok(())
+    }
+
+    /// `-show_domain_hits` with a domain loader of the scope's own (`ShownDomain::own_loader`).
+    fn own_loader(&self) -> bool {
+        self.options.show_domain_hits
+            && (self.options.domain_run.held().shown.as_ref()).is_some_and(|shown| shown.own_loader)
     }
 
     /// Whether the run reports each query's domain search (`-show_domain_hits`).
     pub(super) fn show_domain_hits(&self) -> bool {
         self.options.show_domain_hits
+    }
+
+    /// What the query batches before this search left to it: nothing in a run's first search, which
+    /// is no later query batch. (A batch in which `-query_loc` leaves no query is the run's last: a
+    /// record left out adds nothing to the size of its batch, `seq_range::next_ranged_batch`.)
+    pub(super) fn take_carried(&self) -> Carried {
+        let carried = std::mem::take(&mut self.options.domain_run.held().carried);
+        match self.first_query_ordinal {
+            0 => Carried::default(),
+            _ => carried,
+        }
+    }
+
+    /// Leaves `carried` to the run's next query batch.
+    pub(super) fn leave_carried(&self, carried: Carried) {
+        self.options.domain_run.held().carried = carried;
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -405,9 +577,7 @@ impl DeltaRun {
     /// it, and where `-rpsdb` names `-db` (the scope then takes `-db`'s loader,
     /// `open_shown_database`).
     pub(super) fn scope_domain(&self) -> Option<Arc<DomainSide>> {
-        if !self.options.show_domain_hits
-            || !self.own_loader.load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if !self.own_loader() {
             return None;
         }
         self.opened_side()
@@ -424,25 +594,21 @@ impl DeltaRun {
     /// `-show_domain_hits` with a domain loader of the scope's own (`scope_domain`): the lines that
     /// its first ask posts ([`ScopeLines`]), for the main report's batches.
     pub(super) fn scope_lines(&self) -> Option<&ScopeLines> {
-        (self.options.show_domain_hits
-            && self.own_loader.load(std::sync::atomic::Ordering::Relaxed))
-        .then_some(&*self.shown_scope_cerr)
+        self.own_loader()
+            .then_some(&*self.options.domain_run.scope_lines)
     }
 
     /// `-show_domain_hits`: the domain database's report for the outfmt 0 prolog and epilog
     /// (`open_shown_database`); `None` without the option.
     pub(crate) fn shown_database(&self) -> Option<Arc<PairwiseDatabase>> {
-        self.shown_database
-            .lock()
-            .expect("deltablast's domain database report")
-            .clone()
+        let held = self.options.domain_run.held();
+        held.shown.as_ref().map(|shown| Arc::clone(&shown.report))
     }
 
     /// `-show_domain_hits`: the domain sections' calls of a batch whose domain search gave
     /// `domains` (`DomainReports`), for deltablast's arguments `args`, its `-db` (`database`),
-    /// and whether the run is one round (`one_round`: `-outfmt 11` skips domain sections in one
-    /// round and formats them as pairwise when rounds follow); `None` without the option (or a
-    /// batch without a searched query).
+    /// and whether the run is one round (`one_round`, [`section_in_archive`]); `None` without the
+    /// option (or a batch without a searched query).
     pub(super) fn domain_reports(
         &self,
         args: &ResolvedBlastpArgs,
@@ -459,15 +625,19 @@ impl DeltaRun {
         // The formatter's options are deltablast's; the search's (and so the statistics of the
         // footer, the identities and rpsblast's table writer) stay the domain search's.
         report.parse_deflines = args.parse_deflines;
+        report.subject_ids_read = args.subject_ids_read;
         report.show_gis = args.show_gis;
         report.html = args.html.clone();
         report.is_html = args.is_html;
         report.out = args.out.clone();
         report.outfmt = args.outfmt.clone();
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:492-496
+        // The run's archive saves what its handler posts of the section, as of any report.
+        report.archive = args.archive.clone();
         report.max_target_seqs = args.max_target_seqs;
         report.num_descriptions = args.num_descriptions;
         report.num_alignments = args.num_alignments;
-        report.line_length = args.line_length;
+        report.formatting = args.formatting;
         report.sort = args.sort;
         report.num_threads = args.num_threads;
         report.first_query_ordinal = args.first_query_ordinal;
@@ -495,8 +665,11 @@ impl DeltaRun {
             cbs: i32::from(
                 args.comp_based_stats.mode != BlastpCompositionMode::NoCompositionBasedStats,
             ),
-            skip_archive: one_round,
-            scope_cerr: Arc::clone(&self.shown_scope_cerr),
+            in_archive: section_in_archive(
+                crate::utils::os_bytes::os_str_bytes(&args.outfmt),
+                one_round,
+            ),
+            scope_cerr: Arc::clone(&self.options.domain_run.scope_lines),
         }));
         Some(DomainReports { side, args: report })
     }
@@ -564,14 +737,7 @@ impl DeltaRun {
         if let Some(side) = side.as_ref() {
             return Ok(Arc::clone(side));
         }
-        let settings = self
-            .settings
-            .lock()
-            .expect("deltablast's settings")
-            .clone()
-            .ok_or_else(|| {
-                anyhow!("LOSAT internal error: deltablast has no application settings")
-            })?;
+        let settings = self.settings()?;
         let opened = Arc::new(self.open_side(&settings, diagnostics, archive, main_database)?);
         *side = Some(Arc::clone(&opened));
         Ok(opened)
@@ -579,6 +745,10 @@ impl DeltaRun {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_rps_options.cpp:53-78
+    /// The domain search's side on the run's held domain database ([`DomainRun`]): a search that
+    /// stands for a run of its own (another format's) writes what the opening wrote again
+    /// (`common::held_database::HeldDatabase::open`); a later query batch of the run, whose batches
+    /// before opened the database, goes on with it and writes nothing of the opening again.
     fn open_side(
         &self,
         settings: &ApplicationSettings,
@@ -590,6 +760,12 @@ impl DeltaRun {
         // or less is NCBI's options error of the domain search, which comes after the domain
         // database is opened (below): the check of its options runs where the search does.
         let ethresh = self.options.domain_inclusion_ethresh;
+        let mut held = self.options.domain_run.held();
+        let goes_on = self.first_query_ordinal > 0 && held.opened_in_run;
+        let mut unwritten = std::io::sink();
+        let diagnostics: &mut (dyn std::io::Write + Send) =
+            if goes_on { &mut unwritten } else { diagnostics };
+        let archive = archive.filter(|_| !goes_on);
         let mut args: BlastpArgs = (*self.options.domain).clone();
         args.matrix_search = Some(settings.matrix_search.clone());
         let mut resolved = args.check_options(diagnostics)?;
@@ -597,6 +773,11 @@ impl DeltaRun {
         // The process's OLD_FSC, which deltablast's `-searchsp` sets (row `db.dl.fsc.6`): the
         // domain search then has no Gumbel block, as its own resolve gives only for the variable.
         resolved.old_fsc = self.old_fsc;
+        // The opening's alone (`BlastpDatabase::open_held`): the domain search numbers its queries
+        // from 0 in every batch (`resolved`).
+        if goes_on {
+            args.first_query_ordinal = self.first_query_ordinal;
+        }
         let mut outputs = ReportOutputs {
             formats: Vec::new(),
             diagnostics,
@@ -613,7 +794,7 @@ impl DeltaRun {
             settings,
             &mut outputs,
             archive,
-            &mut super::HeldBlastp::default(),
+            &mut held.database,
         )?
         .ok_or_else(|| anyhow!("LOSAT internal error: deltablast opened no domain database"))?
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259,360-380
@@ -627,6 +808,10 @@ impl DeltaRun {
                     .looks_tax_names_up
                     .load(std::sync::atomic::Ordering::Relaxed),
         );
+        held.opened_in_run = true;
+        // The batches before asked NCBI's loaders, which keep what they found through the run.
+        let answers = Some(std::mem::take(&mut held.answers)).filter(|_| goes_on);
+        drop(held);
         // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:307-308
         // NCBI's warning of a UTF8String header comes once per process, of `-db`'s reads or of
         // the domain database's (the domain search's, a domain section's): the two databases have
@@ -652,8 +837,9 @@ impl DeltaRun {
         Ok(DomainSide {
             args: resolved,
             database,
+            shares_db: main_database.is_some(),
             files: Mutex::new(None),
-            answers: Mutex::default(),
+            answers: Mutex::new(answers.unwrap_or_default()),
             room: std::sync::Once::new(),
         })
     }

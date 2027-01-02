@@ -5,8 +5,7 @@
 //! `LOSAT_X_BPGAP` is in the strict set (`src/utils/xswitch.rs`): it is on by default, unless its
 //! variable is `0`. Every test states the
 //! default it runs with: the report is NCBI's with no variable, with `LOSAT_X_BPGAP=0`, with
-//! `LOSAT_X_BPGAP16=0` (the sixteen-bit rows, also in the set), with `LOSAT_X_BPGAPBAND=0`
-//! (the rows' arrays sized for the subject letters instead of the band, also in the set) and with
+//! `LOSAT_X_BPGAP16=0` (the sixteen-bit rows, also in the set) and with
 //! `LOSAT_X_BPGAP128=0` and `=2` (the sixteen-bit rows in 128 bits, the rows of WebAssembly, of
 //! aarch64 and of x86-64 without AVX2, also in the set; `=2` runs them in place of the AVX2 rows).
 //!
@@ -41,8 +40,9 @@
 //! subject.faa -num_threads 1`).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
+
+use crate::support::{expect_counts, losat, write_fasta, LosatCommand};
 
 const OUTFMT: &str = "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore score";
 
@@ -169,20 +169,6 @@ impl Rng {
     }
 }
 
-fn fasta(records: &[(String, Vec<u8>)]) -> String {
-    let mut text = String::new();
-    for (name, residues) in records {
-        text.push('>');
-        text.push_str(name);
-        text.push('\n');
-        for line in residues.chunks(60) {
-            text.push_str(std::str::from_utf8(line).expect("letters"));
-            text.push('\n');
-        }
-    }
-    text
-}
-
 /// The query and subject files, written once.
 fn inputs() -> &'static (PathBuf, PathBuf) {
     static FILES: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
@@ -255,8 +241,8 @@ fn write_inputs(
         .join(name);
     std::fs::create_dir_all(&dir).expect("work directory");
     let files = (dir.join("query.faa"), dir.join("subject.faa"));
-    std::fs::write(&files.0, fasta(queries)).expect("query file");
-    std::fs::write(&files.1, fasta(subjects)).expect("subject file");
+    write_fasta(files.0.clone(), queries, 60);
+    write_fasta(files.1.clone(), subjects, 60);
     files
 }
 
@@ -279,10 +265,8 @@ fn psiblast(cbs: &str, threads: usize, variables: &[(&str, &str)]) -> (String, S
     run("psiblast", psiblast_inputs(), &args, threads, variables)
 }
 
-/// One run of `program` on `files` (query, subject) with `args`, with `variables` and no other
-/// `LOSAT_*` variable except `LOSAT_BLASTX_WORKER_LOG` (a build with the worker probe writes to it
-/// as soon as a pool starts, so the caller's value is kept, or a file of the tests is named).
-/// Returns the report and standard error.
+/// One run of `program` on `files` (query, subject) with `args` and `variables`. Returns the
+/// report and standard error.
 fn run(
     program: &str,
     files: &(PathBuf, PathBuf),
@@ -290,34 +274,18 @@ fn run(
     threads: usize,
     variables: &[(&str, &str)],
 ) -> (String, String) {
-    const WORKER_LOG: &str = "LOSAT_BLASTX_WORKER_LOG";
     let (query, subject) = files;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let name_text = name.to_string_lossy();
-        if name_text.starts_with("LOSAT_") && name_text != WORKER_LOG {
-            command.env_remove(name);
-        }
-    }
-    if std::env::var_os(WORKER_LOG).is_none() {
-        command.env(WORKER_LOG, query.with_file_name("worker.log"));
-    }
-    command.envs(variables.iter().copied());
-    let output = command
+    let run = losat()
         .arg(program)
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
+        .query(query)
+        .subject(subject)
         .args(args)
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    assert!(output.status.success(), "{stderr}");
+        .threads(threads)
+        .vars(variables)
+        .ok();
     (
-        String::from_utf8(output.stdout).expect("UTF-8 report"),
-        stderr,
+        String::from_utf8(run.stdout).expect("UTF-8 report"),
+        run.stderr,
     )
 }
 
@@ -354,7 +322,6 @@ fn restricted_gapped_alignments_match_ncbi_with_and_without_the_switch() {
             &[][..],
             &[("LOSAT_X_BPGAP", "0")][..],
             &[("LOSAT_X_BPGAP16", "0")][..],
-            &[("LOSAT_X_BPGAPBAND", "0")][..],
             &[("LOSAT_X_BPGAP128", "0")][..],
             &[("LOSAT_X_BPGAP128", "2")][..],
         ] {
@@ -403,17 +370,8 @@ fn the_128_bit_rows_compute_the_restricted_alignments_of_the_fixture() {
 
 /// The counts of `[X_STATS] BPGAP fast= not_taken=` in `stderr`.
 fn bpgap_counts(stderr: &str) -> (u64, u64) {
-    let line = stderr
-        .lines()
-        .find(|line| line.starts_with("[X_STATS] BPGAP "))
-        .unwrap_or_else(|| panic!("no BPGAP line in {stderr:?}"));
-    let count = |key: &str| -> u64 {
-        line.split_whitespace()
-            .find_map(|field| field.strip_prefix(key))
-            .and_then(|value| value.parse().ok())
-            .unwrap_or_else(|| panic!("no {key} in {line:?}"))
-    };
-    (count("fast="), count("not_taken="))
+    let [fast, not_taken] = expect_counts(stderr, "[X_STATS] BPGAP ", ["fast", "not_taken"]);
+    (fast, not_taken)
 }
 
 /// psiblast's first round of a FASTA query aligns exactly, as NCBI's (whose program is

@@ -8,7 +8,7 @@
 //! The database lists (`tests/db_search/t5`, `make_t5.py --dup-only`) hold `gb|DUP00001.1|` twice:
 //! at OID 0 (`pdo_none`, `ndo_none`) with a UTF8String title, at OID 1 (`pds`, `nds`). The first
 //! query hits OID 1, whose Seq-align id the first format's prefetch looks up (the lookup gives
-//! OID 0 first and reads its header); the second hits OID 0, whose Seq-aligns read its header.
+//! OID 0 first and reads its header; BLASTX and TBLASTX read OID 1's own); the second hits OID 0, whose Seq-aligns read its header.
 //! With one query batch both reads are of the first query's batch; under `BATCH_SIZE=1` the
 //! archive's own run makes its read at the second query. psiblast searches one query at a time
 //! (`tests/psiblast_archive_join.rs` `UTF8_LATER` holds its cases of rounds). The searches of
@@ -16,10 +16,10 @@
 //! Each environment runs in a child process of this test binary, as the variables are the
 //! process's.
 //!
-//! deltablast writes no archive after another format: the library does not run it and its
-//! command line writes one format. Its archive alone, whose posts its run of two rounds makes at
-//! the prefetch where the prefetch's limit is `INT_MAX`, is checked on the command line
-//! (`deltablast_archive_posts_where_ncbi_does`).
+//! deltablast writes no archive after another format's search: the library searches for it apart
+//! from every other format (`api::run::call_groups`), and its command line writes one format. Its
+//! archive alone, whose posts its run of two rounds makes at the prefetch where the prefetch's limit
+//! is `INT_MAX`, is checked on the command line (`deltablast_archive_posts_where_ncbi_does`).
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -117,7 +117,8 @@ const FAILING: [(Program, &str, [&str; 2]); 3] = [
 
 /// The formats written before the archive: tables that read no subject (`6` and `7` with a field
 /// list of the query and the scores), and the default table, which LOSAT refuses alone on these
-/// database lists (it writes the record of OID 0 for OID 1's id). The calls whose first format is
+/// database lists where NCBI writes the record of OID 0 for OID 1's id (BLASTX and TBLASTX write
+/// OID 1's own record). The calls whose first format is
 /// the pairwise report (`0`) are `api/local_blast_tests/archive_after_refused.rs`'s.
 const FIRST_FORMATS: [&str; 3] = ["6 qseqid evalue bitscore", "7 qseqid evalue bitscore", "6"];
 
@@ -228,29 +229,13 @@ fn child_calls() {
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
-/// Removes from `command` the variables that change what the reader prefetches or how it
-/// batches, and LOSAT's and NCBI's switches: it runs with none of them but those its caller sets.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name, and it selects nothing.
-fn without_reader_variables(command: &mut Command) {
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI")
-            || matches!(&*text, "PRE_FETCH_SEQS_LIMIT" | "BATCH_SIZE" | "BLASTDB")
-        {
-            command.env_remove(name);
-        }
-    }
-}
-
 /// Every environment of `ENVS` in a child process (`child_calls`), with none of the variables
 /// that change what the reader prefetches or how it batches but its own.
 #[test]
 fn the_archive_after_another_format_posts_where_its_own_run_does() {
     for (label, vars) in ENVS {
         let mut command = Command::new(std::env::current_exe().expect("test binary"));
-        without_reader_variables(&mut command);
+        crate::support::clean(&mut command);
         let test = match module_path!().split_once("::") {
             Some((_, path)) => format!("{path}::child_calls"),
             None => "child_calls".to_string(),
@@ -306,13 +291,12 @@ fn deltablast_archive_posts_where_ncbi_does() {
         .collect();
     let mut differences = Vec::new();
     for (iterations, limit, count, posted) in DELTABLAST_RUNS {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        without_reader_variables(&mut command);
+        let mut command = crate::support::losat();
         if let Some(limit) = limit {
             command.env("PRE_FETCH_SEQS_LIMIT", limit);
         }
         let mut child = command
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .current_dir(crate::support::crate_dir())
             .args(["deltablast", "-db", database, "-rpsdb", DELTABLAST_RPSDB])
             .args([
                 "-evalue",

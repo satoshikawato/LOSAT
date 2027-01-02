@@ -2,22 +2,10 @@ use super::super::x_ungapped_fast::build_table;
 use super::*;
 use crate::algorithm::blastp::extension::extend_two_hit;
 use crate::config::ScoringMatrix;
-
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
+use crate::utils::random_tests::Random;
 
 /// A buffer of `len` residues from `lo..hi` with the sentinel 0 at both ends.
-fn random_seq(rng: &mut Rng, len: usize, lo: u8, hi: u8) -> Vec<u8> {
+fn random_seq(rng: &mut Random, len: usize, lo: u8, hi: u8) -> Vec<u8> {
     let mut v = vec![0u8];
     for _ in 0..len {
         v.push(lo + rng.below((hi - lo) as u64) as u8);
@@ -27,7 +15,7 @@ fn random_seq(rng: &mut Rng, len: usize, lo: u8, hi: u8) -> Vec<u8> {
 }
 
 /// A mutated copy of `base` (substitutions with probability `1/rate`).
-fn mutate(rng: &mut Rng, base: &[u8], rate: u64) -> Vec<u8> {
+fn mutate(rng: &mut Random, base: &[u8], rate: u64) -> Vec<u8> {
     base.iter()
         .enumerate()
         .map(|(i, &c)| {
@@ -139,7 +127,7 @@ fn check_call_word(
 }
 
 /// Random calls on one pair; `block` and `subject` as in [`check_call`].
-fn check_pair(block: &[u8], subject: &[u8], rng: &mut Rng, calls: usize, dmax: i32) -> u64 {
+fn check_pair(block: &[u8], subject: &[u8], rng: &mut Random, calls: usize, dmax: i32) -> u64 {
     check_pair_of(ScoringMatrix::Blosum62, block, subject, rng, calls, dmax)
 }
 
@@ -148,7 +136,7 @@ fn check_pair_of(
     matrix: ScoringMatrix,
     block: &[u8],
     subject: &[u8],
-    rng: &mut Rng,
+    rng: &mut Random,
     calls: usize,
     dmax: i32,
 ) -> u64 {
@@ -161,7 +149,7 @@ fn check_pair_word(
     w: usize,
     block: &[u8],
     subject: &[u8],
-    rng: &mut Rng,
+    rng: &mut Random,
     calls: usize,
     dmax: i32,
 ) -> u64 {
@@ -179,7 +167,7 @@ fn check_pair_word(
 
 /// A query block of contexts as blastp builds it: each context's residues and its trailing
 /// sentinel.
-fn block_of(rng: &mut Rng, contexts: usize, len: usize) -> Vec<u8> {
+fn block_of(rng: &mut Random, contexts: usize, len: usize) -> Vec<u8> {
     let mut block = Vec::new();
     for _ in 0..contexts {
         let n = 1 + rng.below(len as u64) as usize;
@@ -193,7 +181,7 @@ fn block_of(rng: &mut Rng, contexts: usize, len: usize) -> Vec<u8> {
 /// several contexts.
 #[test]
 fn sentinel_extension_equals_the_reference_on_random_inputs() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     let mut compared = 0u64;
     for round in 0..400 {
         let len = match round % 4 {
@@ -231,7 +219,7 @@ fn sentinel_extension_equals_the_reference_on_random_inputs() {
 /// best value exactly, drops that equal the dropoff, repeated patterns.
 #[test]
 fn sentinel_extension_equals_the_reference_at_boundaries_and_ties() {
-    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut rng = Random::xorshift(0xD1B5_4A32_D192_ED03);
     let mut compared = 0u64;
     // Two-letter alphabets give plus, zero and minus steps in equal measure, so the score
     // returns to the same value over and over (ties) and meets best - score == dropoff.
@@ -281,7 +269,7 @@ fn sentinel_extension_equals_the_reference_at_boundaries_and_ties() {
 /// to either end of either sequence (the sentinel stops at offset -1 and at the length).
 #[test]
 fn sentinel_extension_equals_the_reference_on_very_long_walks() {
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     // 9000 tryptophans: 99,000 > 2^16 (W-W = 11)
     let mut s = vec![0u8];
     s.extend(std::iter::repeat_n(20u8, 9000));
@@ -314,7 +302,7 @@ fn sentinel_extension_equals_the_reference_on_very_long_walks() {
         let qr = rng.below(8998) as usize;
         let sr = rng.below(8998) as usize;
         let sl = sr.saturating_sub(rng.below(30) as usize);
-        let d = 20 + rng.below(100) as i32;
+        let d = rng.between(20, 119);
         check_call(&q, &s, sl, sr, qr, d);
     }
 }
@@ -323,7 +311,7 @@ fn sentinel_extension_equals_the_reference_on_very_long_walks() {
 /// sequence.
 #[test]
 fn sentinel_extension_equals_the_reference_for_sentinels_in_words() {
-    let mut rng = Rng(0x1234_5678_9ABC_DEF1);
+    let mut rng = Random::xorshift(0x1234_5678_9ABC_DEF1);
     for _ in 0..20_000 {
         let len = 4 + rng.below(40) as usize;
         let q = random_seq(&mut rng, len, 1, 28);
@@ -338,7 +326,7 @@ fn sentinel_extension_equals_the_reference_for_sentinels_in_words() {
             let at = 1 + rng.below(s.len() as u64 - 2) as usize;
             s[at] = if rng.below(2) == 0 { 20 } else { 0 };
         }
-        let d = 1 + rng.below(127) as i32;
+        let d = rng.between(1, 127);
         let qr = rng.below(block.len() as u64 + 1) as usize;
         let sr = rng.below(s.len() as u64 - 1) as usize;
         let sl = sr.saturating_sub(rng.below(8) as usize);
@@ -548,7 +536,7 @@ fn another_matrix_takes_only_the_words_its_table_takes() {
 /// The other matrices' tables on random, related and boundary inputs, as for BLOSUM62.
 #[test]
 fn sentinel_extension_of_other_matrices_equals_the_reference() {
-    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    let mut rng = Random::xorshift(0x2545_F491_4F6C_DD1D);
     let mut compared = 0u64;
     for matrix in OTHER_MATRICES {
         for round in 0..80 {
@@ -584,7 +572,7 @@ fn sentinel_extension_of_other_matrices_equals_the_reference() {
 /// the run-time word loop and its const instances give the reference's result.
 #[test]
 fn sentinel_extension_equals_the_reference_for_every_word_size() {
-    let mut rng = Rng(0x6A09_E667_F3BC_C908);
+    let mut rng = Random::xorshift(0x6A09_E667_F3BC_C908);
     let mut compared = 0u64;
     let matrices = [ScoringMatrix::Blosum62].into_iter().chain(OTHER_MATRICES);
     for matrix in matrices {

@@ -1,11 +1,13 @@
 use super::*;
-use crate::algorithm::tblastn::stage_d_stats::{
-    local_parameters_for_call, LocalParameterCall, LocalParameterOptions,
+use crate::algorithm::tblastn::trace_tests::{
+    assert_alignment_row, assert_linked_rows, assert_prelim_rows, assert_redo_params,
+    assert_stage_d_link_list_matches_trace, compo_query_info, context_row,
+    default_local_parameters, edit_ops, link_rows_by_oid, retained_lists, slices, to_ncbistdaa,
+    Folder, Row,
 };
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::stats::spouge::lookup_protein_gumbel_params;
 use crate::stats::tables::{lookup_protein_params_gapped, lookup_protein_params_ungapped};
-use std::fs;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-905;
 // c++/src/algo/blast/core/link_hsps.c:1774-1777:
@@ -93,10 +95,7 @@ fn preliminary_kappa_stream_comparator_uses_evalue_score_and_oid() {
 // with both a positive uneven-gap chain and a 21-HSP no-chain list.
 #[test]
 fn saved_code1_link_lists_match_ncbi_score_order_num_and_double_evalue() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_d/"
-    );
+    let stage_d = Folder::new("tlosan_stage_d");
     for (path, subject_nt_length, query_contexts) in [
         (
             "run_20260924/multi_query_20260924_default.trace",
@@ -109,147 +108,29 @@ fn saved_code1_link_lists_match_ncbi_score_order_num_and_double_evalue() {
             vec![(120, true)],
         ),
     ] {
-        let trace = fs::read_to_string(format!("{root}{path}")).unwrap();
+        let trace = stage_d.trace(path);
         let before: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("D_HSP\t0\tlink_before\t"))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                (
-                    f[4].parse::<usize>().unwrap(),
-                    GappedHsp {
-                        frame: f[5].parse().unwrap(),
-                        q_start: f[6].parse().unwrap(),
-                        q_end: f[7].parse().unwrap(),
-                        q_gapped_start: 0,
-                        s_start: f[8].parse().unwrap(),
-                        s_end: f[9].parse().unwrap(),
-                        s_gapped_start: f[16].parse().unwrap(),
-                        score: f[10].parse().unwrap(),
-                    },
-                )
-            })
+            .rows("D_HSP\t0\tlink_before")
+            .iter()
+            .map(Row::d_hsp)
             .collect();
-        let gapped = lookup_protein_params_gapped(ScoringMatrix::Blosum62);
-        let ungapped = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-        let gumbel = lookup_protein_gumbel_params(
-            &ProteinScoringSpec {
-                matrix: ScoringMatrix::Blosum62,
-                gap_open: 11,
-                gap_extend: 1,
-            },
-            subject_nt_length / 3,
-        )
-        .unwrap();
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:729-847:
-        let parameters = local_parameters_for_call(
+        let defaults = default_local_parameters(
             &query_contexts,
             subject_nt_length,
-            1,
-            &vec![gapped; query_contexts.len()],
-            &vec![ungapped; query_contexts.len()],
-            LocalParameterOptions {
-                expect_value: 10.0,
-                do_sum_stats: true,
-                max_intron_length: 0,
-                gap_trigger_bits: 22.0,
-                word_xdrop_bits: 7.0,
-                scale_factor: 1.0,
-                gumbel: Some(&gumbel),
-                eff_searchsp_override: None,
-                ungapped: None,
-            },
-            LocalParameterCall::Initial {
-                min_subject_length: (subject_nt_length / 3) as i32,
-                composition_based_stats: 2,
-            },
-        )
-        .unwrap();
+            (subject_nt_length / 3) as i32,
+        );
         let query_lengths: Vec<_> = query_contexts
             .iter()
             .map(|&(length, _)| length as i32)
             .collect();
-        let actual = link_preliminary_hsps(
-            &before,
-            &query_lengths,
-            &parameters.lengths,
-            subject_nt_length as i32,
-            &vec![gapped; query_contexts.len()],
-            Some(&gumbel),
-            &parameters.link.unwrap(),
-        )
-        .unwrap();
-        let after: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with("D_HSP\t0\tlink_after\t"))
-            .collect();
-        assert_eq!(actual.hsps.len(), after.len(), "{path}");
-        let list_line = trace
-            .lines()
-            .find(|line| line.starts_with("D_LIST\t0\tlink_after\t"))
-            .unwrap();
-        let list_fields: Vec<_> = list_line.split('\t').collect();
-        assert_eq!(
-            actual.best_evalue.to_bits(),
-            list_fields[6].parse::<f64>().unwrap().to_bits(),
-            "{path} list best E-value"
-        );
-        for (index, (observed, line)) in actual.hsps.iter().zip(after).enumerate() {
-            let f: Vec<_> = line.split('\t').collect();
-            assert_eq!(
-                observed.context,
-                f[4].parse::<usize>().unwrap(),
-                "{path} HSP {index}"
-            );
-            assert_eq!(
-                observed.hsp.frame,
-                f[5].parse::<i8>().unwrap(),
-                "{path} HSP {index}"
-            );
-            assert_eq!(
-                observed.hsp.q_start,
-                f[6].parse::<i32>().unwrap(),
-                "{path} HSP {index}"
-            );
-            assert_eq!(
-                observed.hsp.q_end,
-                f[7].parse::<i32>().unwrap(),
-                "{path} HSP {index}"
-            );
-            assert_eq!(
-                observed.hsp.s_start,
-                f[8].parse::<i32>().unwrap(),
-                "{path} HSP {index}"
-            );
-            assert_eq!(
-                observed.hsp.s_end,
-                f[9].parse::<i32>().unwrap(),
-                "{path} HSP {index}"
-            );
-            assert_eq!(
-                observed.hsp.score,
-                f[10].parse::<i32>().unwrap(),
-                "{path} HSP {index}"
-            );
-            assert_eq!(
-                observed.num,
-                f[12].parse::<i32>().unwrap(),
-                "{path} HSP {index}"
-            );
-            assert_eq!(
-                observed.evalue.to_bits(),
-                f[13].parse::<f64>().unwrap().to_bits(),
-                "{path} HSP {index}: actual {:.17e} expected {}",
-                observed.evalue,
-                f[13]
-            );
-        }
+        let actual = defaults.link(&before, &query_lengths, subject_nt_length as i32);
+        assert_stage_d_link_list_matches_trace(&actual, &trace, 0, path);
         if subject_nt_length == 6377 {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676: one of 21 preliminary HSPs has
             // E-value 50.221... > prelim_evalue 50 and is removed in place.
             let mut reaped = actual;
-            reap_by_evalue(&mut reaped, parameters.prelim_evalue);
-            assert_eq!(parameters.prelim_evalue, 50.0);
+            reap_by_evalue(&mut reaped, defaults.parameters.prelim_evalue);
+            assert_eq!(defaults.parameters.prelim_evalue, 50.0);
             assert_eq!(reaped.hsps.len(), 20);
             assert!(reaped.hsps.iter().all(|hsp| hsp.evalue <= 50.0));
         } else {
@@ -267,176 +148,42 @@ fn saved_code1_link_lists_match_ncbi_score_order_num_and_double_evalue() {
 // query contexts 0 and 1. The unported redo itself is not invoked here.
 #[test]
 fn scaled_postredo_relink_and_reap_match_ncbi_trace() {
-    let trace = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_d/run_20260924/multi_query_20260924_default.trace"
-    ));
-    let gapped = lookup_protein_params_gapped(ScoringMatrix::Blosum62);
-    let scaled = KarlinParams {
-        lambda: gapped.lambda / 32.0,
-        ..gapped
-    };
-    let ungapped = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let gumbel = lookup_protein_gumbel_params(
-        &ProteinScoringSpec {
-            matrix: ScoringMatrix::Blosum62,
-            gap_open: 11,
-            gap_extend: 1,
-        },
-        2_125,
-    )
-    .unwrap();
-    let query_contexts = [(120, true), (70, true), (120, false)];
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:729-847:
-    let parameters = local_parameters_for_call(
-        &query_contexts,
-        6_377,
-        1,
-        &[gapped; 3],
-        &[ungapped; 3],
-        LocalParameterOptions {
-            expect_value: 10.0,
-            do_sum_stats: true,
-            max_intron_length: 0,
-            gap_trigger_bits: 22.0,
-            word_xdrop_bits: 7.0,
-            scale_factor: 1.0,
-            gumbel: Some(&gumbel),
-            eff_searchsp_override: None,
-            ungapped: None,
-        },
-        LocalParameterCall::Initial {
-            min_subject_length: 2_125,
-            composition_based_stats: 2,
-        },
-    )
-    .unwrap();
+    let trace =
+        Folder::new("tlosan_stage_d/run_20260924").trace("multi_query_20260924_default.trace");
+    let defaults = default_local_parameters(&[(120, true), (70, true), (120, false)], 6_377, 2_125);
+    let scaled = defaults.scaled();
     let query_lengths = [120, 70, 120];
     for (link_event, reap_event) in [(3, 5), (6, 8)] {
-        let before_prefix = format!("D_HSP\t{link_event}\tlink_before\t");
         let input: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with(&before_prefix))
-            .map(|line| {
-                let f: Vec<_> = line.split('\t').collect();
-                (
-                    f[4].parse::<usize>().unwrap(),
-                    GappedHsp {
-                        frame: f[5].parse().unwrap(),
-                        q_start: f[6].parse().unwrap(),
-                        q_end: f[7].parse().unwrap(),
-                        q_gapped_start: 0,
-                        s_start: f[8].parse().unwrap(),
-                        s_end: f[9].parse().unwrap(),
-                        s_gapped_start: f[16].parse().unwrap(),
-                        score: f[10].parse().unwrap(),
-                    },
-                )
-            })
+            .rows(&format!("D_HSP\t{link_event}\tlink_before"))
+            .iter()
+            .map(Row::d_hsp)
             .collect();
         let mut actual = link_preliminary_hsps(
             &input,
             &query_lengths,
-            &parameters.lengths,
+            &defaults.parameters.lengths,
             6_377,
             &[scaled; 3],
-            Some(&gumbel),
-            &parameters.link.unwrap(),
+            Some(&defaults.gumbel),
+            &defaults.parameters.link.unwrap(),
         )
         .unwrap();
-        let after_prefix = format!("D_HSP\t{link_event}\tlink_after\t");
-        let expected: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with(&after_prefix))
-            .collect();
-        assert_eq!(actual.hsps.len(), expected.len(), "link event {link_event}");
-        for (i, (observed, row)) in actual.hsps.iter().zip(expected).enumerate() {
-            let f: Vec<_> = row.split('\t').collect();
-            assert_eq!(
-                observed.context,
-                f[4].parse::<usize>().unwrap(),
-                "event {link_event} HSP {i}"
-            );
-            assert_eq!(
-                observed.hsp.score,
-                f[10].parse::<i32>().unwrap(),
-                "event {link_event} HSP {i}"
-            );
-            assert_eq!(
-                observed.num,
-                f[12].parse::<i32>().unwrap(),
-                "event {link_event} HSP {i}"
-            );
-            assert_eq!(
-                observed.evalue.to_bits(),
-                f[13].parse::<f64>().unwrap().to_bits(),
-                "event {link_event} HSP {i}"
-            );
-        }
-        let list_prefix = format!("D_LIST\t{link_event}\tlink_after\t");
-        let list_row = trace
-            .lines()
-            .find(|line| line.starts_with(&list_prefix))
-            .unwrap();
-        assert_eq!(
-            actual.best_evalue.to_bits(),
-            list_row
-                .split('\t')
-                .nth(6)
-                .unwrap()
-                .parse::<f64>()
-                .unwrap()
-                .to_bits()
-        );
+        assert_stage_d_link_list_matches_trace(&actual, &trace, link_event, "multi_query");
         let reap_before_best = actual.best_evalue.to_bits();
         reap_by_evalue(&mut actual, 10.0);
-        let reap_prefix = format!("D_HSP\t{reap_event}\treap_after\t");
-        let kept: Vec<_> = trace
-            .lines()
-            .filter(|line| line.starts_with(&reap_prefix))
-            .collect();
+        let kept = trace.rows(&format!("D_HSP\t{reap_event}\treap_after"));
         assert_eq!(actual.hsps.len(), kept.len(), "reap event {reap_event}");
         assert_eq!(actual.best_evalue.to_bits(), reap_before_best);
         for (i, (observed, row)) in actual.hsps.iter().zip(kept).enumerate() {
-            let f: Vec<_> = row.split('\t').collect();
             assert_eq!(
-                observed.context,
-                f[4].parse::<usize>().unwrap(),
-                "reap event {reap_event} HSP {i}"
-            );
-            assert_eq!(
-                observed.hsp.frame,
-                f[5].parse::<i8>().unwrap(),
-                "reap event {reap_event} HSP {i}"
-            );
-            assert_eq!(
-                observed.hsp.q_start,
-                f[6].parse::<i32>().unwrap(),
-                "reap event {reap_event} HSP {i}"
-            );
-            assert_eq!(
-                observed.hsp.q_end,
-                f[7].parse::<i32>().unwrap(),
-                "reap event {reap_event} HSP {i}"
-            );
-            assert_eq!(
-                observed.hsp.s_start,
-                f[8].parse::<i32>().unwrap(),
-                "reap event {reap_event} HSP {i}"
-            );
-            assert_eq!(
-                observed.hsp.s_end,
-                f[9].parse::<i32>().unwrap(),
-                "reap event {reap_event} HSP {i}"
-            );
-            assert_eq!(
-                observed.hsp.score,
-                f[10].parse::<i32>().unwrap(),
+                context_row(&(observed.context, observed.hsp)),
+                context_row(&row.d_hsp()),
                 "reap event {reap_event} HSP {i}"
             );
             assert_eq!(
                 observed.evalue.to_bits(),
-                f[13].parse::<f64>().unwrap().to_bits(),
+                row.bits(13),
                 "reap event {reap_event} HSP {i}"
             );
         }
@@ -456,135 +203,50 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
     use crate::algorithm::tblastn::kappa_heap::{
         compo_early_termination, CompoHeap, CompoHeapRecord,
     };
-    use crate::algorithm::tblastn::search_gapped::{
-        preliminary_hsps_of_letters, PreliminaryProfile, TargetTranslation,
-    };
-    use crate::algorithm::tblastn::stage_d_kappa_params::{
-        local_extension_final_xdrop, local_kappa_redo_params,
-    };
+    use crate::algorithm::tblastn::search_gapped::TargetTranslation;
     use crate::algorithm::tblastn::stage_d_results::{
         KappaHspPayload, KappaResultHitList, KappaResultList,
     };
-    use crate::common::GapEditOp;
-    use crate::core::composition_adjustment::adjust_scores::{
-        read_aa_composition, BlastCompositionWorkspace,
-    };
-    use crate::core::composition_adjustment::redo_alignment::{
-        build_query_word_hashes, BlastCompoAdjustMode, BlastCompoQueryInfo, BlastCompoSequenceData,
-    };
-    use crate::stats::tables::KarlinParams;
+    use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspace;
     use crate::utils::genetic_code::GeneticCode;
-    use crate::utils::matrix::aa_char_to_ncbistdaa;
-    use crate::utils::seg::SegParams;
     use std::collections::{HashMap, HashSet};
 
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_d/kappa_heap_rejection_20260925/"
-    );
-    let read_fasta = |name: &str| -> Vec<Vec<u8>> {
-        let mut records: Vec<Vec<u8>> = Vec::new();
-        for line in fs::read_to_string(format!("{root}{name}")).unwrap().lines() {
-            if line.starts_with('>') {
-                records.push(Vec::new());
-            } else {
-                records.last_mut().unwrap().extend(line.bytes());
-            }
-        }
-        records
-    };
-    let query = read_fasta("query.faa").remove(0);
-    let subjects = read_fasta("subjects.fna");
-    let total_nt: usize = subjects.iter().map(Vec::len).sum();
+    let folder = Folder::new("tlosan_stage_d/kappa_heap_rejection_20260925");
+    let query = folder.query();
+    let subject_records = folder.fasta("subjects.fna");
+    let subjects = slices(&subject_records);
+    let total_nt: usize = subjects.iter().map(|subject| subject.len()).sum();
     assert_eq!((query.len(), subjects.len(), total_nt), (120, 112, 40320));
 
-    let trace = fs::read_to_string(format!("{root}natural_c_d_early_20260925/calls.tsv")).unwrap();
-    let params_trace =
-        fs::read_to_string(format!("{root}natural_c_d_early_20260925/parameters.tsv")).unwrap();
-    let early_trace =
-        fs::read_to_string(format!("{root}natural_c_d_early_20260925/early.tsv")).unwrap();
-    let kappa_trace =
-        fs::read_to_string(format!("{root}result_order_20260925/ncbi.trace")).unwrap();
-    let mode_trace = fs::read_to_string(format!("{root}natural_mode2_20260925/mode2.tsv")).unwrap();
+    let trace = folder.trace("natural_c_d_early_20260925/calls.tsv");
+    let params_trace = folder.text("natural_c_d_early_20260925/parameters.tsv");
+    let early_trace = folder.trace("natural_c_d_early_20260925/early.tsv");
+    let kappa_trace = folder.trace("result_order_20260925/ncbi.trace");
+    let mode_trace = folder.trace("natural_mode2_20260925/mode2.tsv");
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:515-526;
     // c++/src/algo/blast/core/blast_hits.c:767-811:
     // The broad local-subject run retains natural gapped HSPs for numeric checks.
-    let broad_report = fs::read_to_string(format!(
-        "{root}report_payload_20260925/report_fields_all.tsv"
-    ))
-    .unwrap();
-    let mut broad_by_oid: HashMap<usize, Vec<Vec<&str>>> = HashMap::new();
+    let broad_report = folder.trace("report_payload_20260925/report_fields_all.tsv");
+    let mut broad_by_oid: HashMap<usize, Vec<Row>> = HashMap::new();
     for row in broad_report.lines() {
-        let fields: Vec<_> = row.split('\t').collect();
-        if let Some(id) = fields[1].strip_prefix("weak_") {
+        if let Some(id) = row.str(1).strip_prefix("weak_") {
             let oid = id.parse::<usize>().unwrap() - 7;
-            broad_by_oid.entry(oid).or_default().push(fields);
+            broad_by_oid.entry(oid).or_default().push(row);
         }
     }
     let prelim_events: HashSet<usize> = trace
-        .lines()
-        .filter(|line| line.starts_with("D_CALL\t") && line.split('\t').nth(2) == Some("link"))
+        .rows("D_CALL")
+        .iter()
+        .filter(|row| row.str(2) == "link")
         .take(subjects.len())
-        .map(|line| line.split('\t').nth(1).unwrap().parse().unwrap())
+        .map(|row| row.get(1))
         .collect();
     assert_eq!(prelim_events.len(), 112);
-    let mut event_oid = HashMap::new();
-    for line in trace.lines().filter(|line| line.starts_with("D_LIST\t")) {
-        let f: Vec<_> = line.split('\t').collect();
-        let event: usize = f[1].parse().unwrap();
-        if prelim_events.contains(&event) && f[2] == "link_before" && f[3] != "NULL" {
-            event_oid.insert(event, f[3].parse::<usize>().unwrap());
-        }
-    }
-    let mut before: HashMap<usize, Vec<Vec<&str>>> = HashMap::new();
-    let mut after: HashMap<usize, Vec<Vec<&str>>> = HashMap::new();
-    for line in trace.lines().filter(|line| line.starts_with("D_HSP\t")) {
-        let f: Vec<_> = line.split('\t').collect();
-        let event: usize = f[1].parse().unwrap();
-        let Some(&oid) = event_oid.get(&event) else {
-            continue;
-        };
-        match f[2] {
-            "link_before" => before.entry(oid).or_default().push(f),
-            "link_after" => after.entry(oid).or_default().push(f),
-            _ => {}
-        }
-    }
-    let gapped = lookup_protein_params_gapped(ScoringMatrix::Blosum62);
-    let ungapped = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let gumbel = lookup_protein_gumbel_params(
-        &ProteinScoringSpec {
-            matrix: ScoringMatrix::Blosum62,
-            gap_open: 11,
-            gap_extend: 1,
-        },
-        (total_nt / 3) as i64,
-    )
-    .unwrap();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:729-847:
-    let parameters = local_parameters_for_call(
-        &[(query.len(), true)],
-        total_nt as i64,
-        1,
-        &[gapped],
-        &[ungapped],
-        LocalParameterOptions {
-            expect_value: 10.0,
-            do_sum_stats: true,
-            max_intron_length: 0,
-            gap_trigger_bits: 22.0,
-            word_xdrop_bits: 7.0,
-            scale_factor: 1.0,
-            gumbel: Some(&gumbel),
-            eff_searchsp_override: None,
-            ungapped: None,
-        },
-        LocalParameterCall::Initial {
-            min_subject_length: 120,
-            composition_based_stats: 2,
-        },
-    )
-    .unwrap();
+    let by_oid = link_rows_by_oid(&trace, |event| prelim_events.contains(&event));
+    let defaults = default_local_parameters(&[(query.len(), true)], total_nt, 120);
+    let gapped = defaults.gapped;
+    let gumbel = &defaults.gumbel;
+    let parameters = &defaults.parameters;
     assert!(params_trace.contains("D_PARAM_CONTEXT\t0\t25\t25\n"));
     assert_eq!(
         (
@@ -593,197 +255,70 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
         ),
         (25, 25)
     );
-    let seg = SegParams::default();
-    let word_xdrop = [parameters.cutoffs[0].word_xdrop];
-    let word_cutoff = [parameters.cutoffs[0].word_cutoff];
-    let hit_cutoff = [parameters.cutoffs[0].hit_cutoff];
-    let profile = PreliminaryProfile {
-        seg: Some(&seg),
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &word_xdrop,
-        word_cutoff: &word_cutoff,
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &hit_cutoff,
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let mut retained: Vec<(usize, LinkedHspList)> = Vec::new();
-    for (oid, subject) in subjects.iter().enumerate() {
-        let preliminary = preliminary_hsps_of_letters(&[&query], subject, 1, profile).unwrap();
-        let expected = before.get(&oid).map(Vec::as_slice).unwrap_or(&[]);
-        assert_eq!(preliminary.len(), expected.len(), "OID {oid} prelink count");
-        for ((context, hsp), row) in preliminary.iter().zip(expected) {
-            assert_eq!(*context, row[4].parse().unwrap(), "OID {oid} context");
-            assert_eq!(hsp.frame, row[5].parse().unwrap(), "OID {oid} frame");
-            assert_eq!(hsp.q_start, row[6].parse().unwrap(), "OID {oid} qstart");
-            assert_eq!(hsp.q_end, row[7].parse().unwrap(), "OID {oid} qend");
-            assert_eq!(hsp.s_start, row[8].parse().unwrap(), "OID {oid} sstart");
-            assert_eq!(hsp.s_end, row[9].parse().unwrap(), "OID {oid} send");
-            assert_eq!(hsp.score, row[10].parse().unwrap(), "OID {oid} score");
-            assert_eq!(
-                hsp.s_gapped_start,
-                row[16].parse().unwrap(),
-                "OID {oid} gapped start"
-            );
-        }
-        if preliminary.is_empty() {
-            continue;
-        }
-        let mut linked = link_preliminary_hsps(
-            &preliminary,
-            &[query.len() as i32],
-            &parameters.lengths,
-            subject.len() as i32,
-            &[gapped],
-            Some(&gumbel),
-            parameters.link.as_ref().unwrap(),
-        )
-        .unwrap();
-        let expected_linked = after.get(&oid).map(Vec::as_slice).unwrap_or(&[]);
-        assert_eq!(
-            linked.hsps.len(),
-            expected_linked.len(),
-            "OID {oid} linked count"
-        );
-        for (hsp, row) in linked.hsps.iter().zip(expected_linked) {
-            assert_eq!(
-                hsp.hsp.score,
-                row[10].parse().unwrap(),
-                "OID {oid} linked score"
-            );
-            assert_eq!(hsp.num, row[12].parse().unwrap(), "OID {oid} linked num");
-            assert_eq!(
-                hsp.evalue.to_bits(),
-                row[13].parse::<f64>().unwrap().to_bits(),
-                "OID {oid} linked E-value"
-            );
-        }
-        reap_by_evalue(&mut linked, parameters.prelim_evalue);
-        if !linked.hsps.is_empty() {
-            retained.push((oid, linked));
-        }
-    }
+    let mut retained = retained_lists(&query, &subjects, &defaults, &by_oid);
     retained.sort_by(|(oid_a, a), (oid_b, b)| {
         compare_preliminary_lists_for_kappa(*oid_a as i32, a, *oid_b as i32, b)
     });
-    let expected_stream: Vec<_> = early_trace
-        .lines()
-        .filter(|line| line.starts_with("K_EARLY_STREAM\t0\t"))
-        .collect();
+    let expected_stream = early_trace.rows("K_EARLY_STREAM\t0");
     assert_eq!(retained.len(), 27);
     assert_eq!(retained.len(), expected_stream.len());
     for ((oid, linked), row) in retained.iter().zip(expected_stream) {
-        let f: Vec<_> = row.split('\t').collect();
-        assert_eq!(*oid, f[2].parse().unwrap());
-        assert_eq!(linked.hsps.len(), f[5].parse().unwrap());
+        assert_eq!(*oid, row.get::<usize>(2));
+        assert_eq!(linked.hsps.len(), row.get::<usize>(5));
         assert_eq!(
             linked.best_evalue.to_bits(),
-            f[4].parse::<f64>().unwrap().to_bits(),
+            row.bits(4),
             "OID {oid} stream best E-value"
         );
     }
-    let early_decisions: Vec<_> = early_trace
-        .lines()
-        .filter(|line| line.starts_with("K_EARLY_EVAL\t"))
-        .collect();
+    let early_decisions = early_trace.rows("K_EARLY_EVAL");
     assert_eq!(early_decisions.len(), retained.len());
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3383-3427,
     // 3525-3535; composition_adjustment/redo_alignment.c:64,1560-1580;
     // composition_adjustment/compo_heap.c:252-275,330-391,405-410:
     // When `BlastCompo_EarlyTermination` triggers on a local match's best E-value
     // against the redone matches, frees that HSP list (`Blast_HSPListFree`) and continues.
-    let would_rows: Vec<_> = kappa_trace
-        .lines()
-        .filter(|line| line.starts_with("K_TRACE_HEAP_WOULD\t"))
-        .collect();
-    let insert_rows: Vec<_> = kappa_trace
-        .lines()
-        .filter(|line| line.starts_with("K_TRACE_HEAP_INSERT\t"))
-        .collect();
+    let would_rows = kappa_trace.rows("K_TRACE_HEAP_WOULD");
+    let insert_rows = kappa_trace.rows("K_TRACE_HEAP_INSERT");
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3683-3705;
     let postredo_calls: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("D_CALL\t"))
-        .filter(|line| line.split('\t').nth(1).unwrap().parse::<usize>().unwrap() >= 142)
+        .rows("D_CALL")
+        .into_iter()
+        .filter(|row| row.get::<usize>(1) >= 142)
         .collect();
-    assert_eq!(postredo_calls[0], "D_CALL\t142\tredo\t41\t1\t1\t1\t1");
+    assert_eq!(
+        postredo_calls[0].fields().join("\t"),
+        "D_CALL\t142\tredo\t41\t1\t1\t1\t1"
+    );
     let mut postredo_events = Vec::new();
     for triple in postredo_calls[1..].chunks_exact(3) {
-        let first: Vec<_> = triple[0].split('\t').collect();
-        assert_eq!((first[2], first[9]), ("link", "0"));
-        assert_eq!(triple[1].split('\t').nth(2), Some("evalue"));
-        assert_eq!(triple[2].split('\t').nth(2), Some("reap"));
-        postredo_events.push((
-            first[1].parse::<usize>().unwrap(),
-            triple[2]
-                .split('\t')
-                .nth(1)
-                .unwrap()
-                .parse::<usize>()
-                .unwrap(),
-        ));
+        let first = &triple[0];
+        assert_eq!((first.str(2), first.str(9)), ("link", "0"));
+        assert_eq!(triple[1].str(2), "evalue");
+        assert_eq!(triple[2].str(2), "reap");
+        postredo_events.push((first.get::<usize>(1), triple[2].get::<usize>(1)));
     }
     assert_eq!(postredo_calls[1..].len(), 33);
     assert_eq!(postredo_events.len(), 11);
-    let trace_hsps = |event: usize, stage: &str| -> Vec<Vec<&str>> {
-        trace
-            .lines()
-            .filter(|line| line.starts_with(&format!("D_HSP\t{event}\t{stage}\t")))
-            .map(|line| line.split('\t').collect())
-            .collect()
-    };
-    let heap_hsp_rows: Vec<_> = kappa_trace
-        .lines()
-        .filter(|line| line.starts_with("K_TRACE_HEAP_HSP\t"))
-        .collect();
-    let redo_rows: Vec<_> = mode_trace
-        .lines()
-        .filter(|line| line.contains("\tredo_enter\t"))
-        .collect();
+    let trace_hsps = |event: usize, stage: &str| trace.rows(&format!("D_HSP\t{event}\t{stage}"));
+    let heap_hsp_rows = kappa_trace.rows("K_TRACE_HEAP_HSP");
+    let redo_rows = mode_trace.events("K_CALL", "redo_enter");
     assert_eq!((redo_rows.len(), heap_hsp_rows.len()), (11, 11));
-    let query_aa: Vec<_> = query.iter().copied().map(aa_char_to_ncbistdaa).collect();
-    let query_infos = [BlastCompoQueryInfo {
-        origin: 0,
-        seq: BlastCompoSequenceData::from_ncbistdaa(&query_aa),
-        composition: read_aa_composition(&query_aa),
-        eff_search_space: parameters.lengths[0].eff_searchsp as f64,
-        words: Some(build_query_word_hashes(&query_aa)),
-    }];
-    let scaled = KarlinParams {
-        lambda: gapped.lambda / 32.0,
-        ..gapped
-    };
+    let query_aa = to_ncbistdaa(&query);
+    let query_infos = [compo_query_info(
+        &query_aa,
+        parameters.lengths[0].eff_searchsp as f64,
+    )];
+    let scaled = defaults.scaled();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2352-2390,2418-2479:
     // s_GetAlignParams reads the scaled score block, initial hit cutoffs,
     // extension options and ideal matrix before subject redo calls.
-    let redo_params = local_kappa_redo_params(
-        ScoringMatrix::Blosum62,
-        11,
-        1,
-        &[gapped],
-        &[true],
-        &parameters,
-        query.len() as i32,
-        BlastCompoAdjustMode::CompositionMatrixAdjust,
-        false,
-        25.0,
-        local_extension_final_xdrop(15.0, 25.0, gapped.lambda).unwrap(),
-    )
-    .unwrap();
+    let redo_params = defaults.redo_params(&[true], query.len() as i32);
     assert_eq!(
         redo_params.matrix_info.ungapped_lambda.to_bits(),
         0.0099251861761165822_f64.to_bits()
     );
-    let mut post_link = parameters.link.unwrap();
-    post_link.cutoff_small_gap = 0;
+    let post_link = defaults.post_link();
     let code = GeneticCode::try_from_id(1).unwrap();
     let mut scratch = GapAlignScratch::new();
     let mut workspace = BlastCompositionWorkspace::new_blosum62();
@@ -791,86 +326,39 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
     let mut postredo_by_oid = HashMap::new();
     let mut redo_index = 0;
     let mut edit_index = 0;
-    let edit_rows: Vec<_> = kappa_trace
-        .lines()
-        .filter(|line| line.starts_with("K_TRACE_EDIT\t"))
-        .collect();
+    let edit_rows = kappa_trace.rows("K_TRACE_EDIT");
     assert_eq!(edit_rows.len(), 12);
-    let return_rows: Vec<_> = kappa_trace
-        .lines()
-        .filter(|line| line.starts_with("K_TRACE_RETURN\t"))
-        .map(|line| line.split('\t').collect::<Vec<_>>())
-        .collect();
+    let return_rows = kappa_trace.rows("K_TRACE_RETURN");
     assert_eq!(return_rows.len(), edit_rows.len());
     let mut insert_index = 0;
     let mut heap_hsp_index = 0;
     for ((oid, linked), row) in retained.iter().zip(early_decisions) {
-        let f: Vec<_> = row.split('\t').collect();
         assert_eq!(
             linked.best_evalue.to_bits(),
-            f[2].parse::<f64>().unwrap().to_bits(),
+            row.bits(2),
             "OID {oid} early-termination input"
         );
-        assert_eq!(heap.len(), f[3].parse().unwrap(), "OID {oid} heap count");
+        assert_eq!(heap.len(), row.get::<usize>(3), "OID {oid} heap count");
         assert_eq!(
             heap.worst_evalue().to_bits(),
-            f[5].parse::<f64>().unwrap().to_bits(),
+            row.bits(5),
             "OID {oid} heap worst E-value"
         );
         let terminated = compo_early_termination(linked.best_evalue, std::slice::from_ref(&heap));
-        assert_eq!(terminated, f[7] == "1", "OID {oid} early decision");
+        assert_eq!(terminated, row.str(7) == "1", "OID {oid} early decision");
         if terminated {
             continue;
         }
-        let would: Vec<_> = would_rows[redo_index].split('\t').collect();
-        assert_eq!(*oid, would[1].parse::<usize>().unwrap());
-        let expected_prelim: Vec<_> = kappa_trace
-            .lines()
-            .filter(|line| line.starts_with(&format!("K_TRACE_PRELIM\t{redo_index}\t")))
-            .collect();
-        assert_eq!(linked.hsps.len(), expected_prelim.len());
-        for (linked, row) in linked.hsps.iter().zip(expected_prelim) {
-            let p: Vec<_> = row.split('\t').collect();
-            assert_eq!(linked.hsp.score, p[3].parse().unwrap());
-            assert_eq!(linked.hsp.frame, p[5].parse().unwrap());
-            assert_eq!(linked.hsp.q_start, p[6].parse().unwrap());
-            assert_eq!(linked.hsp.q_end, p[7].parse().unwrap());
-            assert_eq!(linked.hsp.q_gapped_start, p[8].parse().unwrap());
-            assert_eq!(linked.hsp.s_start, p[9].parse().unwrap());
-            assert_eq!(linked.hsp.s_end, p[10].parse().unwrap());
-            assert_eq!(linked.hsp.s_gapped_start, p[11].parse().unwrap());
-        }
+        let would = &would_rows[redo_index];
+        assert_eq!(*oid, would.get::<usize>(1));
+        assert_prelim_rows(&linked.hsps, &kappa_trace, redo_index);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3577-3736:
-        let redo: Vec<_> = redo_rows[redo_index].split('\t').collect();
-        let call: Vec<_> = kappa_trace
-            .lines()
-            .find(|line| line.starts_with(&format!("K_TRACE_ENTER\t{redo_index}\t")))
-            .unwrap()
-            .split('\t')
-            .collect();
-        assert_eq!(
-            redo_params.gapping_params.x_dropoff,
-            call[8].parse().unwrap()
-        );
-        assert_eq!(
-            redo_params.gapping_params.gap_open,
-            call[9].parse().unwrap()
-        );
-        assert_eq!(
-            redo_params.gapping_params.gap_extend,
-            call[10].parse().unwrap()
-        );
-        assert_eq!(
-            redo_params.score_divisor.to_bits(),
-            call[12].parse::<f64>().unwrap().to_bits()
-        );
-        assert_eq!(redo_params.cutoff_score, redo[11].parse().unwrap());
-        assert_eq!(
-            scaled.lambda.to_bits(),
-            redo[4].parse::<f64>().unwrap().to_bits()
-        );
+        let redo = &redo_rows[redo_index];
+        let call = kappa_trace.first(&format!("K_TRACE_ENTER\t{redo_index}"));
+        assert_redo_params(&redo_params, &call, redo, scaled.lambda);
+        assert_eq!(redo_params.score_divisor.to_bits(), call.bits(12));
         let preliminary_hsps: Vec<_> = linked.hsps.iter().map(|hsp| hsp.hsp).collect();
-        let subject = &subjects[*oid];
+        let subject = subjects[*oid];
         let mut redone = redo_preliminary_match(
             &preliminary_hsps,
             0,
@@ -891,11 +379,7 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
             alignments.push(alignment);
             current = alignment.next.as_deref();
         }
-        let align_prefix = format!("K_ALIGN\t{}\tredone\t", redo[1]);
-        let expected_alignments: Vec<_> = mode_trace
-            .lines()
-            .filter(|line| line.starts_with(&align_prefix))
-            .collect();
+        let expected_alignments = mode_trace.rows(&format!("K_ALIGN\t{}\tredone", redo.str(1)));
         assert_eq!(
             alignments.len(),
             expected_alignments.len(),
@@ -903,19 +387,8 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
         );
         let alignment_count = alignments.len();
         for (alignment, row) in alignments.iter().zip(expected_alignments) {
-            let f: Vec<_> = row.split('\t').collect();
-            assert_eq!(
-                alignment.score,
-                f[5].parse().unwrap(),
-                "OID {oid} redo score"
-            );
-            assert_eq!(alignment.matrix_adjust_rule as i32, f[6].parse().unwrap());
-            assert_eq!(alignment.query_index, f[7].parse().unwrap());
-            assert_eq!(alignment.query_start, f[8].parse().unwrap());
-            assert_eq!(alignment.query_end, f[9].parse().unwrap());
-            assert_eq!(alignment.match_start, f[10].parse().unwrap());
-            assert_eq!(alignment.match_end, f[11].parse().unwrap());
-            assert_eq!(alignment.frame, f[12].parse().unwrap());
+            assert_alignment_row(alignment, &row, &format!("OID {oid} redo"));
+            assert_eq!(alignment.query_index, row.get(7));
         }
         drop(alignments);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:305-358:
@@ -925,17 +398,6 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
             alignment_count,
             "OID {oid} conversion count"
         );
-        let encode = |script: &[GapEditOp]| -> String {
-            script
-                .iter()
-                .map(|op| match op {
-                    GapEditOp::Sub(n) => format!("3:{n}"),
-                    GapEditOp::Del(n) => format!("0:{n}"),
-                    GapEditOp::Ins(n) => format!("6:{n}"),
-                })
-                .collect::<Vec<_>>()
-                .join("\t")
-        };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:305-358:
         // Every editScript moves into its own new_hsp before HSP score sorting.
         // Compare (score, endpoints, script) in sorted record order against
@@ -949,26 +411,22 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
                     value.hsp.q_end,
                     value.hsp.s_start,
                     value.hsp.s_end,
-                    encode(&value.edit_script),
+                    edit_ops(&value.edit_script).join("\t"),
                 )
             })
             .collect();
         let mut expected_edits: Vec<_> = return_rows
             .iter()
-            .filter(|row| row[1].parse::<usize>().unwrap() == redo_index)
+            .filter(|row| row.get::<usize>(1) == redo_index)
             .map(|row| {
-                let script_index: usize = row[2].parse().unwrap();
+                let script_index: usize = row.get(2);
                 (
-                    row[4].parse::<i32>().unwrap(),
-                    row[5].parse::<i32>().unwrap(),
-                    row[6].parse::<i32>().unwrap(),
-                    row[7].parse::<i32>().unwrap(),
-                    row[8].parse::<i32>().unwrap(),
-                    edit_rows[script_index]
-                        .split('\t')
-                        .skip(3)
-                        .collect::<Vec<_>>()
-                        .join("\t"),
+                    row.get::<i32>(4),
+                    row.get::<i32>(5),
+                    row.get::<i32>(6),
+                    row.get::<i32>(7),
+                    row.get::<i32>(8),
+                    edit_rows[script_index].fields()[3..].join("\t"),
                 )
             })
             .collect();
@@ -991,37 +449,16 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
             .map(|index| owned[index].take().unwrap())
             .collect();
         let (link_event, reap_event) = postredo_events[redo_index];
-        let list_prefix = format!("D_LIST\t{link_event}\tlink_before\t");
-        let list: Vec<_> = trace
-            .lines()
-            .find(|line| line.starts_with(&list_prefix))
-            .unwrap()
-            .split('\t')
-            .collect();
-        assert_eq!(
-            *oid,
-            list[3].parse().unwrap(),
-            "OID {oid} postredo link order"
-        );
+        let list = trace.first(&format!("D_LIST\t{link_event}\tlink_before"));
+        assert_eq!(*oid, list.get::<usize>(3), "OID {oid} postredo link order");
         let before_redo_link = trace_hsps(link_event, "link_before");
         assert_eq!(
             input.len(),
             before_redo_link.len(),
             "OID {oid} containment count"
         );
-        for ((context, hsp), row) in input.iter().zip(&before_redo_link) {
-            assert_eq!(*context, row[4].parse().unwrap());
-            assert_eq!(hsp.frame, row[5].parse().unwrap());
-            assert_eq!(
-                (hsp.q_start, hsp.q_end, hsp.s_start, hsp.s_end),
-                (
-                    row[6].parse().unwrap(),
-                    row[7].parse().unwrap(),
-                    row[8].parse().unwrap(),
-                    row[9].parse().unwrap()
-                )
-            );
-            assert_eq!(hsp.score, row[10].parse().unwrap());
+        for (input, row) in input.iter().zip(&before_redo_link) {
+            assert_eq!(context_row(input), context_row(&row.d_hsp()));
         }
         let mut postredo = link_preliminary_hsps(
             &input,
@@ -1029,42 +466,22 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
             &parameters.lengths,
             subject.len() as i32,
             &[scaled],
-            Some(&gumbel),
+            Some(gumbel),
             &post_link,
         )
         .unwrap();
         let linked_redo = trace_hsps(link_event, "link_after");
-        assert_eq!(
-            postredo.hsps.len(),
-            linked_redo.len(),
-            "OID {oid} relink count"
-        );
-        for (hsp, row) in postredo.hsps.iter().zip(&linked_redo) {
-            assert_eq!(hsp.hsp.score, row[10].parse().unwrap());
-            assert_eq!(hsp.num, row[12].parse().unwrap());
-            assert_eq!(
-                hsp.evalue.to_bits(),
-                row[13].parse::<f64>().unwrap().to_bits()
-            );
-        }
+        assert_linked_rows(&postredo.hsps, &linked_redo, &format!("OID {oid} relink"));
         reap_by_evalue(&mut postredo, 10.0);
         let reaped_redo = trace_hsps(reap_event, "reap_after");
-        assert_eq!(
-            postredo.hsps.len(),
-            reaped_redo.len(),
-            "OID {oid} postredo reap count"
+        assert_linked_rows(
+            &postredo.hsps,
+            &reaped_redo,
+            &format!("OID {oid} postredo reap"),
         );
-        for (hsp, row) in postredo.hsps.iter().zip(&reaped_redo) {
-            assert_eq!(hsp.hsp.score, row[10].parse().unwrap());
-            assert_eq!(hsp.num, row[12].parse().unwrap());
-            assert_eq!(
-                hsp.evalue.to_bits(),
-                row[13].parse::<f64>().unwrap().to_bits()
-            );
-        }
         assert_eq!(
             postredo.best_evalue.to_bits(),
-            would[2].parse::<f64>().unwrap().to_bits(),
+            would.bits(2),
             "OID {oid} postredo E-value"
         );
         let candidate = CompoHeapRecord {
@@ -1072,7 +489,7 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
             best_evalue: postredo.best_evalue,
             best_score: postredo.hsps[0].hsp.score,
         };
-        assert_eq!(candidate.best_score, would[3].parse().unwrap());
+        assert_eq!(candidate.best_score, would.get(3));
         let bits =
             normalize_postredo_scores(&mut postredo, scaled.lambda, gapped.k.glibc_ln(), 32.0);
         let mut target = TargetTranslation::new(subject, &code);
@@ -1114,15 +531,12 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
                 }
             })
             .collect();
-        assert_eq!(heap.would_insert(candidate), would[9] == "1");
-        if would[9] == "1" {
-            let insert: Vec<_> = insert_rows[insert_index].split('\t').collect();
-            assert_eq!(*oid, insert[1].parse::<usize>().unwrap());
-            assert_eq!(
-                candidate.best_evalue.to_bits(),
-                insert[2].parse::<f64>().unwrap().to_bits()
-            );
-            assert_eq!(candidate.best_score, insert[3].parse().unwrap());
+        assert_eq!(heap.would_insert(candidate), would.str(9) == "1");
+        if would.str(9) == "1" {
+            let insert = &insert_rows[insert_index];
+            assert_eq!(*oid, insert.get::<usize>(1));
+            assert_eq!(candidate.best_evalue.to_bits(), insert.bits(2));
+            assert_eq!(candidate.best_score, insert.get(3));
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:515-526,3687-3713:
             // The wider output has the same natural top-subject alignments,
             // including the two-HSP OID 5 and gapped OIDs 9, 7, 2 and 1.
@@ -1135,46 +549,14 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
             for ((hsp, payload), fields) in
                 postredo.hsps.iter().zip(&report_payloads).zip(broad_rows)
             {
-                assert_eq!(
-                    hsp.hsp.score,
-                    fields[2].parse().unwrap(),
-                    "OID {oid} broad score"
-                );
-                assert_eq!(
-                    payload.num_ident,
-                    fields[3].parse().unwrap(),
-                    "OID {oid} broad identity"
-                );
-                assert_eq!(
-                    payload.num_positives,
-                    fields[4].parse().unwrap(),
-                    "OID {oid} positives"
-                );
-                assert_eq!(
-                    payload.align_length,
-                    fields[5].parse().unwrap(),
-                    "OID {oid} length"
-                );
-                assert_eq!(
-                    payload.mismatches,
-                    fields[6].parse().unwrap(),
-                    "OID {oid} mismatch"
-                );
-                assert_eq!(
-                    payload.gap_letters,
-                    fields[7].parse().unwrap(),
-                    "OID {oid} gaps"
-                );
-                assert_eq!(
-                    payload.gap_opens,
-                    fields[8].parse().unwrap(),
-                    "OID {oid} gap opens"
-                );
-                assert_eq!(
-                    hsp.hsp.frame,
-                    fields[13].parse().unwrap(),
-                    "OID {oid} frame"
-                );
+                assert_eq!(hsp.hsp.score, fields.get(2), "OID {oid} broad score");
+                assert_eq!(payload.num_ident, fields.get(3), "OID {oid} broad identity");
+                assert_eq!(payload.num_positives, fields.get(4), "OID {oid} positives");
+                assert_eq!(payload.align_length, fields.get(5), "OID {oid} length");
+                assert_eq!(payload.mismatches, fields.get(6), "OID {oid} mismatch");
+                assert_eq!(payload.gap_letters, fields.get(7), "OID {oid} gaps");
+                assert_eq!(payload.gap_opens, fields.get(8), "OID {oid} gap opens");
+                assert_eq!(hsp.hsp.frame, fields.get(13), "OID {oid} frame");
                 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1348-1383:
                 // Negative frames use subject_length - 3*end + frame + 1
                 // for from, and subject_length - 3*offset + frame for to.
@@ -1188,30 +570,14 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
                         length - 3 * hsp.hsp.s_end + frame + 2,
                     )
                 };
-                assert_eq!(
-                    hsp.hsp.q_start + 1,
-                    fields[9].parse().unwrap(),
-                    "OID {oid} query start"
-                );
-                assert_eq!(
-                    hsp.hsp.q_end,
-                    fields[10].parse().unwrap(),
-                    "OID {oid} query end"
-                );
-                assert_eq!(
-                    subject_start,
-                    fields[11].parse().unwrap(),
-                    "OID {oid} subject start"
-                );
-                assert_eq!(
-                    subject_end,
-                    fields[12].parse().unwrap(),
-                    "OID {oid} subject end"
-                );
+                assert_eq!(hsp.hsp.q_start + 1, fields.get(9), "OID {oid} query start");
+                assert_eq!(hsp.hsp.q_end, fields.get(10), "OID {oid} query end");
+                assert_eq!(subject_start, fields.get(11), "OID {oid} subject start");
+                assert_eq!(subject_end, fields.get(12), "OID {oid} subject end");
             }
             let expected_hsps: Vec<_> = heap_hsp_rows[heap_hsp_index..]
                 .iter()
-                .take_while(|row| row.split('\t').nth(1) == Some(would[1]))
+                .take_while(|row| row.str(1) == would.str(1))
                 .collect();
             assert_eq!(
                 postredo.hsps.len(),
@@ -1219,24 +585,15 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
                 "OID {oid} heap HSP count"
             );
             for (index, (hsp, row)) in postredo.hsps.iter().zip(expected_hsps.iter()).enumerate() {
-                let f: Vec<_> = row.split('\t').collect();
-                assert_eq!(hsp.hsp.score, f[3].parse().unwrap(), "OID {oid} raw score");
-                assert_eq!(
-                    bits[index].to_bits(),
-                    f[4].parse::<f64>().unwrap().to_bits(),
-                    "OID {oid} bit score"
-                );
-                assert_eq!(
-                    hsp.evalue.to_bits(),
-                    f[5].parse::<f64>().unwrap().to_bits(),
-                    "OID {oid} E-value"
-                );
+                assert_eq!(hsp.hsp.score, row.get(3), "OID {oid} raw score");
+                assert_eq!(bits[index].to_bits(), row.bits(4), "OID {oid} bit score");
+                assert_eq!(hsp.evalue.to_bits(), row.bits(5), "OID {oid} E-value");
                 assert_eq!(
                     identities[index],
-                    f[6].parse().unwrap(),
+                    row.get::<usize>(6),
                     "OID {oid} identities"
                 );
-                assert_eq!(hsp.hsp.frame, f[8].parse().unwrap());
+                assert_eq!(hsp.hsp.frame, row.get(8));
                 assert_eq!(
                     (
                         hsp.hsp.q_start,
@@ -1244,14 +601,9 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
                         hsp.hsp.s_start,
                         hsp.hsp.s_end
                     ),
-                    (
-                        f[9].parse().unwrap(),
-                        f[10].parse().unwrap(),
-                        f[11].parse().unwrap(),
-                        f[12].parse().unwrap()
-                    )
+                    (row.get(9), row.get(10), row.get(11), row.get(12))
                 );
-                assert_eq!(hsp.num, f[13].parse().unwrap());
+                assert_eq!(hsp.num, row.get(13));
             }
             heap_hsp_index += expected_hsps.len();
             assert!(heap.insert(candidate).is_none());
@@ -1266,43 +618,26 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2494-2515;
     // c++/src/algo/blast/core/blast_hits.c:3243-3297,3420-3437:
-    let result_in: Vec<_> = kappa_trace
-        .lines()
-        .filter(|line| line.starts_with("K_TRACE_RESULT_UPDATE_IN\t"))
-        .collect();
-    let result_out: Vec<_> = kappa_trace
-        .lines()
-        .filter(|line| line.starts_with("K_TRACE_RESULT_UPDATE_OUT\t"))
-        .collect();
-    let mut payloads: Vec<Vec<Vec<&str>>> = Vec::new();
-    for line in kappa_trace.lines() {
-        if line.starts_with("K_TRACE_RESULT_UPDATE_OUT\t") {
+    let result_in = kappa_trace.rows("K_TRACE_RESULT_UPDATE_IN");
+    let result_out = kappa_trace.rows("K_TRACE_RESULT_UPDATE_OUT");
+    let mut payloads: Vec<Vec<Row>> = Vec::new();
+    for row in kappa_trace.lines() {
+        if row.name() == "K_TRACE_RESULT_UPDATE_OUT" {
             payloads.push(Vec::new());
-        } else if line.starts_with("K_TRACE_RESULT_HSP\t") {
-            payloads
-                .last_mut()
-                .unwrap()
-                .push(line.split('\t').collect());
+        } else if row.name() == "K_TRACE_RESULT_HSP" {
+            payloads.last_mut().unwrap().push(row);
         }
     }
     let mut result = KappaResultHitList::new(2).unwrap();
-    for (index, (input, output)) in result_in.iter().zip(&result_out).enumerate() {
-        let incoming: Vec<_> = input.split('\t').collect();
-        let expected: Vec<_> = output.split('\t').collect();
+    for (index, (incoming, expected)) in result_in.iter().zip(&result_out).enumerate() {
         let popped = heap.pop().unwrap();
-        assert_eq!(popped.subject_index, incoming[1].parse().unwrap());
-        assert_eq!(result.lists().len(), incoming[2].parse().unwrap());
-        assert_eq!(
-            result.worst_evalue().to_bits(),
-            incoming[4].parse::<f64>().unwrap().to_bits()
-        );
-        assert_eq!(result.low_score(), incoming[5].parse().unwrap());
+        assert_eq!(popped.subject_index, incoming.get(1));
+        assert_eq!(result.lists().len(), incoming.get::<usize>(2));
+        assert_eq!(result.worst_evalue().to_bits(), incoming.bits(4));
+        assert_eq!(result.low_score(), incoming.get(5));
         let (hsps, report_payloads) = postredo_by_oid.remove(&popped.subject_index).unwrap();
-        assert_eq!(
-            hsps.best_evalue.to_bits(),
-            incoming[7].parse::<f64>().unwrap().to_bits()
-        );
-        assert_eq!(hsps.hsps[0].hsp.score, incoming[8].parse().unwrap());
+        assert_eq!(hsps.best_evalue.to_bits(), incoming.bits(7));
+        assert_eq!(hsps.hsps[0].hsp.score, incoming.get(8));
         result
             .update(KappaResultList {
                 oid: popped.subject_index,
@@ -1310,20 +645,17 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
                 payloads: report_payloads,
             })
             .unwrap();
-        assert_eq!(result.lists().len(), expected[3].parse().unwrap());
-        assert_eq!(
-            result.worst_evalue().to_bits(),
-            expected[4].parse::<f64>().unwrap().to_bits()
-        );
-        assert_eq!(result.low_score(), expected[5].parse().unwrap());
-        assert_eq!(result.heapified(), expected[6] == "1");
+        assert_eq!(result.lists().len(), expected.get::<usize>(3));
+        assert_eq!(result.worst_evalue().to_bits(), expected.bits(4));
+        assert_eq!(result.low_score(), expected.get(5));
+        assert_eq!(result.heapified(), expected.str(6) == "1");
         assert_eq!(
             result
                 .lists()
                 .iter()
                 .map(|list| list.oid)
                 .collect::<Vec<_>>(),
-            expected[7..]
+            expected.fields()[7..]
                 .iter()
                 .map(|value| value.parse::<i32>().unwrap())
                 .collect::<Vec<_>>()
@@ -1345,17 +677,10 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
         {
             assert_eq!(
                 (*list_index, *oid, *hsp_index),
-                (
-                    row[1].parse().unwrap(),
-                    row[2].parse().unwrap(),
-                    row[3].parse().unwrap()
-                )
+                (row.get(1), row.get(2), row.get(3))
             );
-            assert_eq!(hsp.hsp.score, row[4].parse().unwrap());
-            assert_eq!(
-                hsp.evalue.to_bits(),
-                row[5].parse::<f64>().unwrap().to_bits()
-            );
+            assert_eq!(hsp.hsp.score, row.get(4));
+            assert_eq!(hsp.evalue.to_bits(), row.bits(5));
             assert_eq!(
                 (
                     hsp.hsp.q_start,
@@ -1363,30 +688,19 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
                     hsp.hsp.s_start,
                     hsp.hsp.s_end
                 ),
-                (
-                    row[6].parse().unwrap(),
-                    row[7].parse().unwrap(),
-                    row[8].parse().unwrap(),
-                    row[9].parse().unwrap()
-                )
+                (row.get(6), row.get(7), row.get(8), row.get(9))
             );
-            assert_eq!(hsp.hsp.frame, row[10].parse().unwrap());
-            assert_eq!(hsp.num, row[11].parse().unwrap());
+            assert_eq!(hsp.hsp.frame, row.get(10));
+            assert_eq!(hsp.num, row.get(11));
             let report = &result.lists()[*list_index].payloads[*hsp_index];
-            let heap_row: Vec<_> = heap_hsp_rows
+            let heap_row = heap_hsp_rows
                 .iter()
                 .find(|saved| {
-                    let saved: Vec<_> = saved.split('\t').collect();
-                    saved[1] == oid.to_string() && saved[2] == hsp_index.to_string()
+                    saved.str(1) == oid.to_string() && saved.str(2) == hsp_index.to_string()
                 })
-                .unwrap()
-                .split('\t')
-                .collect();
-            assert_eq!(
-                report.bit_score.to_bits(),
-                heap_row[4].parse::<f64>().unwrap().to_bits()
-            );
-            assert_eq!(report.num_ident, heap_row[6].parse().unwrap());
+                .unwrap();
+            assert_eq!(report.bit_score.to_bits(), heap_row.bits(4));
+            assert_eq!(report.num_ident, heap_row.get(6));
             assert!(!report.edit_script.is_empty());
         }
     }
@@ -1394,51 +708,41 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
     assert!(heap.pop().is_none());
     assert!(postredo_by_oid.is_empty());
     result.reverse_order();
-    let reverse: Vec<_> = kappa_trace
-        .lines()
-        .find(|line| line.starts_with("K_TRACE_RESULT_REVERSE_OUT\t0\t"))
-        .unwrap()
-        .split('\t')
-        .collect();
+    let reverse = kappa_trace.first("K_TRACE_RESULT_REVERSE_OUT\t0");
     assert_eq!(
         result
             .lists()
             .iter()
             .map(|list| list.oid)
             .collect::<Vec<_>>(),
-        reverse[3..]
+        reverse.fields()[3..]
             .iter()
             .map(|value| value.parse::<i32>().unwrap())
             .collect::<Vec<_>>()
     );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:526-529;
     // c++/src/algo/blast/core/blast_hits.c:745-836,965-991:
-    let report_rows =
-        fs::read_to_string(format!("{root}report_payload_20260925/report_fields.tsv")).unwrap();
-    let report_rows: Vec<_> = report_rows.lines().collect();
+    let report_trace = folder.trace("report_payload_20260925/report_fields.tsv");
+    let report_rows = report_trace.lines();
     assert_eq!(result.lists().len(), report_rows.len());
-    for (list, row) in result.lists().iter().zip(report_rows) {
-        let fields: Vec<_> = row.split('\t').collect();
+    for (list, fields) in result.lists().iter().zip(report_rows) {
         let expected_id = match list.oid {
             10 => "weak_17",
             11 => "weak_18",
             _ => unreachable!(),
         };
-        assert_eq!(fields[1], expected_id);
+        assert_eq!(fields.str(1), expected_id);
         let hsp = &list.hsps.hsps[0];
         let payload = &list.payloads[0];
-        assert_eq!(hsp.hsp.score, fields[2].parse().unwrap());
-        assert_eq!(payload.num_ident, fields[3].parse().unwrap());
-        assert_eq!(payload.num_positives, fields[4].parse().unwrap());
-        assert_eq!(payload.align_length, fields[5].parse().unwrap());
-        assert_eq!(payload.mismatches, fields[6].parse().unwrap());
-        assert_eq!(payload.gap_letters, fields[7].parse().unwrap());
-        assert_eq!(payload.gap_opens, fields[8].parse().unwrap());
+        assert_eq!(hsp.hsp.score, fields.get(2));
+        assert_eq!(payload.num_ident, fields.get(3));
+        assert_eq!(payload.num_positives, fields.get(4));
+        assert_eq!(payload.align_length, fields.get(5));
+        assert_eq!(payload.mismatches, fields.get(6));
+        assert_eq!(payload.gap_letters, fields.get(7));
+        assert_eq!(payload.gap_opens, fields.get(8));
     }
-    let edits: Vec<_> = kappa_trace
-        .lines()
-        .filter(|line| line.starts_with("K_TRACE_EDIT\t"))
-        .collect();
+    let edits = kappa_trace.rows("K_TRACE_EDIT");
     assert_eq!(edits.len(), 12);
     for list in result.lists() {
         let edit_index = match list.oid {
@@ -1447,20 +751,12 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
             _ => unreachable!(),
         };
         let script = &list.payloads[0].edit_script;
-        let ops: Vec<_> = script
-            .iter()
-            .map(|op| match op {
-                GapEditOp::Sub(n) => format!("3:{n}"),
-                GapEditOp::Del(n) => format!("0:{n}"),
-                GapEditOp::Ins(n) => format!("6:{n}"),
-            })
-            .collect();
         let expected = format!(
             "K_TRACE_EDIT\t{edit_index}\t{}\t{}",
             script.len(),
-            ops.join("\t")
+            edit_ops(script).join("\t")
         );
-        assert_eq!(expected, edits[edit_index]);
+        assert_eq!(expected, edits[edit_index].fields().join("\t"));
     }
 }
 

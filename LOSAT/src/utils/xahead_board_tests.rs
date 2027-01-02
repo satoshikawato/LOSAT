@@ -7,6 +7,7 @@
 //! per helping thread, freed when it leaves, also for two loops at once.
 
 use super::XAheadBoard;
+use crate::utils::random_tests::Random;
 use crate::utils::thread_wait_tests::{wait_for, Signal};
 use crate::utils::threading::XIdle;
 use crate::utils::xahead::Ahead;
@@ -710,13 +711,8 @@ fn run_loop_two_loops_hold_one_scratch_per_helping_thread() {
     within_a_minute(|| {
         let n = 3000;
         let value = |index: usize| -> u64 {
-            let mut x = index as u64 ^ 0x9E37_79B9_7F4A_7C15;
-            for _ in 0..(index % 5) * 2000 {
-                x = x
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-            }
-            x
+            let mut random = Random::lcg(index as u64);
+            (0..(index % 5) * 2000).fold(index as u64, |sum, _| sum ^ random.next())
         };
         let serial = (0..n).fold(0u64, |sum, index| {
             sum.wrapping_mul(31).wrapping_add(value(index))

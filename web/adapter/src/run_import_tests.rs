@@ -30,7 +30,8 @@ fn frozen(name: &str) -> Vec<u8> {
     losat::web_adapter::losat_bytes(&bytes).into_owned()
 }
 
-/// The rows of `import_cases.tsv` named `I.<program>.sub.alone`: the program, the strategy file,
+/// The rows of `import_cases.tsv` named `I.<program>.sub.alone`, and `I.<program>.sub_ids.alone`,
+/// whose subjects have ids of their own: the program, the strategy file,
 /// and the files of NCBI's standard output and standard error.
 fn rows() -> Vec<(String, String, String, String)> {
     let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
@@ -39,7 +40,11 @@ fn rows() -> Vec<(String, String, String, String)> {
         .filter_map(|line| {
             let cells: Vec<&str> = line.split('\t').collect();
             let name = cells.first()?;
-            name.ends_with(".sub.alone").then_some(())?;
+            let kinds = [".sub.alone", ".sub_ids.alone"];
+            kinds
+                .iter()
+                .any(|kind| name.ends_with(kind))
+                .then_some(())?;
             let file = cells[2].strip_prefix("-import_search_strategy {ss}/")?;
             Some((
                 cells[1].to_string(),
@@ -368,8 +373,8 @@ fn a_registered_strategy_is_the_command_lines_import() {
     let rows = rows();
     assert_eq!(
         rows.len(),
-        5,
-        "one strategy of subject sequences per program"
+        10,
+        "two strategies of subject sequences per program"
     );
     for (program, file, out, err) in rows {
         let name = format!("ss/{file}");
@@ -1596,6 +1601,8 @@ fn the_sequences_of_a_strategy_are_those_its_run_reads() {
     for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
         files.push(format!("{program}.sub"));
         files.push(format!("{program}.subown"));
+        files.push(format!("{program}.sub_ids"));
+        files.push(format!("{program}.sub_names"));
     }
     let mut failed = Vec::new();
     for file in &files {
@@ -1603,12 +1610,17 @@ fn the_sequences_of_a_strategy_are_those_its_run_reads() {
         let name = format!("given/{file}.ss");
         let handle = register_strategy(&name, &bytes);
         let program = file.split('.').next().unwrap();
+        // The text alone gives subjects the ids of their own that it shows with `-parse_deflines`.
+        let own_ids = file.ends_with(".sub_ids") || file.ends_with(".sub_names");
         for more in [&[][..], &["-parse_deflines"]] {
+            if own_ids && more.is_empty() {
+                continue;
+            }
             let own = [&[program, "-import_search_strategy", &name][..], more].concat();
             let (answer, query, subject) = given_inputs(&own).unwrap();
-            // Saved from a run of `-query_loc 10-100`; `RequiredEnd` 99 is read as an open end.
+            // Saved from a run of `-query_loc 10-100`.
             let (range, location) = match *file == "blastn.sub_qloc" {
-                true => ("[10,99]", &["-query_loc", "10-99"][..]),
+                true => ("[10,100]", &["-query_loc", "10-100"][..]),
                 false => ("null", &[][..]),
             };
             assert_eq!(
@@ -1772,7 +1784,13 @@ fn a_strategy_gives_what_the_argv_does_not_override() {
         ("blastn.db", &["-db", "d"], true, "null", none),
         ("tblastx.sub", &[], true, "null", sequences),
         // The strategy's range is of its own queries, and `-query_loc` takes its place.
-        ("blastn.sub_qloc", &["-subject", "s"], true, "[10,99]", none),
+        (
+            "blastn.sub_qloc",
+            &["-subject", "s"],
+            true,
+            "[10,100]",
+            none,
+        ),
         (
             "blastn.sub_qloc",
             &["-query", "q"],

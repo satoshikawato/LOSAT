@@ -29,6 +29,7 @@ use super::queries::{render_queries, RenderError, Rendered, Text};
 use super::request::{Queries, Request, Subject};
 use super::Stop as RequestStop;
 use crate::blastinput::app::Program;
+use crate::blastinput::fasta_reader::believed::StrategySubjects;
 use crate::cli::{Commands, NativeError};
 use crate::ncbi_exception::NcbiException;
 use crate::report::archive::options::{Param, ParamValue, RemoteOptions};
@@ -717,6 +718,10 @@ pub(crate) struct ImportRun {
     /// The strategy's subject Bioseqs as FASTA text (`queries::render_subjects`), read in place
     /// of `-subject` and named in no report (`User specified sequence set.`).
     pub(crate) subjects: Option<std::sync::Arc<StrategyText>>,
+    /// The ids of these subjects, which their reader takes beside the text (`subject_source`);
+    /// none where it reads the text as any `-subject` file: each subject's one id is the
+    /// `Subject_N` that the reader gives it, and the run has no `-parse_deflines`.
+    pub(crate) subject_ids: Option<std::sync::Arc<StrategySubjects>>,
     /// The strategy's subject Bioseqs as read, for the archive's request
     /// (`archive::ArchiveRequest::subjects`), where the run may write one (`import_into`).
     pub(crate) subject_bioseqs: Option<std::sync::Arc<Vec<Value>>>,
@@ -763,6 +768,45 @@ impl ImportRun {
         inputs.imported = import.map(|run| run.recorded.clone());
         inputs.imported_subjects = import.and_then(|run| run.subject_bioseqs.clone());
         inputs.application = import.map(|run| run.app.ncbi_name());
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:354-367
+    /// Whether `-subject` records of the run have ids of their own: with `-parse_deflines`
+    /// (`parse_deflines`, which alone decides how the queries are read), or where a subject Bioseq
+    /// of the strategy (`import`) has another id than the reader's, as NCBI searches each Bioseq
+    /// under its own.
+    pub(crate) fn subject_ids_read(import: Option<&ImportRun>, parse_deflines: bool) -> bool {
+        parse_deflines || import.is_some_and(|run| run.subject_ids.is_some())
+    }
+
+    /// The reader `config` of the run's `-subject` records: for a strategy's (`import`), which are
+    /// Bioseqs (`ReaderConfig::of_bioseqs`), without the ids of their lines, as the ids come beside
+    /// the text (`subject_source`); else with `-parse_deflines` or without it (`parse_deflines`).
+    pub(crate) fn subject_config(
+        import: Option<&ImportRun>,
+        parse_deflines: bool,
+        config: crate::blastinput::fasta_reader::ReaderConfig,
+    ) -> crate::blastinput::fasta_reader::ReaderConfig {
+        let of_strategy = import.is_some_and(|run| run.subjects.is_some());
+        config
+            .with_parse_deflines(parse_deflines && !of_strategy)
+            .with_of_bioseqs(of_strategy)
+    }
+
+    /// The source of the run's `-subject` records, which `open` opens with the reader that it gets
+    /// (`config` as `subject_config` makes it); a strategy's records get their ids
+    /// (`subject_ids`). The one place where a run opens its subjects.
+    pub(crate) fn subject_source<R: std::io::Read, G: crate::blastinput::fasta_reader::Growth>(
+        import: Option<&ImportRun>,
+        parse_deflines: bool,
+        config: crate::blastinput::fasta_reader::ReaderConfig,
+        open: impl FnOnce(
+            crate::blastinput::fasta_reader::ReaderConfig,
+        ) -> crate::blastinput::fasta_reader::FastaInputSource<R, G>,
+    ) -> crate::blastinput::fasta_reader::FastaInputSource<R, G> {
+        let mut source = open(Self::subject_config(import, parse_deflines, config));
+        source.set_strategy_subjects(import.and_then(|run| run.subject_ids.clone()));
+        source
     }
 
     /// The query range of a search of the import `import` and the argument `query_loc`
@@ -984,9 +1028,9 @@ pub(crate) fn start(
 
 impl Start {
     /// The run state of the import: the subjects rendered for a reader with or without
-    /// `-parse_deflines`, the strategy's query range unless the command line gives `-query_loc`
-    /// (`query_loc`), the queries moved in (no copy), and the warnings of the options for the
-    /// strategy's program and task; with `archive`, the subject Bioseqs too (moved).
+    /// `-parse_deflines` and their ids, the strategy's query range unless the command line gives
+    /// `-query_loc` (`query_loc`), the queries moved in (no copy), and the warnings of the options
+    /// for the strategy's program and task; with `archive`, the subject Bioseqs too (moved).
     pub(crate) fn run(
         &mut self,
         parse_deflines: bool,
@@ -994,19 +1038,24 @@ impl Start {
         archive: bool,
         program: &str,
     ) -> Result<ImportRun> {
-        let mut subject_bioseqs = None;
+        let (mut subject_bioseqs, mut subject_ids) = (None, None);
+        // The subjects' molecule is that of the strategy's program, as its database's
+        // (`StrategyReads::database_type`).
+        let protein = !self.imported.program().subject_is_nucleotide();
         let subjects = match &mut self.imported.subject {
             Some(ImportedSubject::Sequences(bioseqs)) => {
                 let values: Vec<V<'_>> = bioseqs
                     .iter()
                     .map(|bioseq| V::new(named::BIOSEQ, bioseq))
                     .collect();
-                let text = super::queries::render_subjects(
+                let (text, ids) = super::queries::render_subjects(
                     &values,
+                    protein,
                     parse_deflines,
                     strategy_text(self.imported.to_files, "subject")?,
                 )
                 .map_err(|error| render_error(error, program))?;
+                subject_ids = ids.map(std::sync::Arc::new);
                 subject_bioseqs = archive.then(|| std::sync::Arc::new(std::mem::take(bioseqs)));
                 Some(std::sync::Arc::new(StrategyText::new(text)))
             }
@@ -1021,6 +1070,7 @@ impl Start {
                 .take()
                 .map(|text| std::sync::Arc::new(StrategyText::new(text))),
             subjects,
+            subject_ids,
             subject_bioseqs,
             warnings: self.imported.warnings.clone(),
             option_warnings: ignored_option_warnings(
@@ -1105,8 +1155,10 @@ impl Start {
     /// of `CQueryOptionsArgs`: `None` when the command line gives `-query_loc` (its
     /// `ExtractAlgorithmOptions` sets the range again) or the strategy has none. A range without
     /// a start or an end keeps `kEmptyRange`'s bound, which `record_interval` reads as NCBI's
-    /// reader does; a range whose end comes before its start (NCBI's error at the first query)
-    /// is not modelled.
+    /// reader does. A range of one letter or of none is refused (NCBI's error at the first query,
+    /// or, for an end at the first or second letter, a search from the start on): a run saves one where
+    /// the first query ends at the start of its `-query_loc`, or one letter before it, and the range
+    /// that its other queries were searched in is then not in the file.
     fn query_range(
         &self,
         given: Option<&std::ffi::OsStr>,
@@ -1119,27 +1171,21 @@ impl Start {
         if given.is_some() {
             return Ok(None);
         }
-        let range = SequenceRange {
-            from: range.from as usize,
-            to: range.to_open.wrapping_sub(1) as usize,
-        };
-        let from = if range.from == SequenceRange::EMPTY_FROM {
+        let start = if range.from == SeqRange::EMPTY.from {
             0
         } else {
             range.from
         };
-        let to = if range.to == SequenceRange::EMPTY_TO {
-            0
-        } else {
-            range.to
-        };
-        if to > 0 && to < from {
+        if range.to_open.saturating_sub(start) < 2 {
             return Err(unported(
-                "a search strategy whose query range ends before its start",
+                "a search strategy whose saved query range has fewer than two letters",
                 program,
             ));
         }
-        Ok(Some(range))
+        Ok(Some(SequenceRange {
+            from: range.from as usize,
+            to: (range.to_open - 1) as usize,
+        }))
     }
 
     /// LOSAT's refusal of a setter that the program does not take from a strategy, the option

@@ -1,0 +1,232 @@
+Blast4-request ::= {
+  body queue-search {
+    program "blastp",
+    service "rpsblast",
+    queries bioseq-set {
+      seq-set {
+        seq {
+          id {
+            local str "Query_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">allx a query of X only"
+                }
+              }
+            },
+            title "allx a query of X only"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 60,
+            seq-data ncbieaa "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+XXXXXXXXXXXX"
+          }
+        }
+      }
+    },
+    subject database "mat2v",
+    algorithm-options {
+      {
+        name "EvalueThreshold",
+        value cutoff e-value { 1, 10, 1 }
+      },
+      {
+        name "MaskAtHash",
+        value boolean FALSE
+      },
+      {
+        name "SegFiltering",
+        value boolean FALSE
+      },
+      {
+        name "HitlistSize",
+        value integer 500
+      },
+      {
+        name "CompositionBasedStats",
+        value integer 1
+      },
+      {
+        name "SmithWatermanMode",
+        value boolean FALSE
+      }
+    }
+  }
+}
+Blast4-request ::= {
+  body queue-search {
+    program "blastp",
+    service "rpsblast",
+    queries bioseq-set {
+      seq-set {
+        seq {
+          id {
+            local str "Query_2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">oj_tk TK-TMK with an O at 30 and a J at 60"
+                }
+              }
+            },
+            title "oj_tk TK-TMK with an O at 30 and a J at 60"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 398,
+            seq-data ncbieaa "MQLILSHHLTMAGRVELVTGPMFAGKSTYOKNIYQQENGGNKHCLFVK
+HSLETRYGCGTJTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTS
+DQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRDCYKKINKKKNKGKL
+VVLEGGDRCGKSTQAKLLLTNKNSPLYGGEYMCFPDRSSHTGKLINDYLTKKIELDDHAAHLLFSANRWEVCSKIKQL
+LDDGIHVVMDRYYYSGIVFSLARGVDTVEWCSASDEGLPQPDLVLLMLLDVEKCSNRDTFGVERFETNSIQERARALF
+LDLANKDEKNVWIKVDARGTIEEVQTKIINIVYNIVEE"
+          }
+        }
+      }
+    },
+    subject database "mat2v",
+    algorithm-options {
+      {
+        name "EvalueThreshold",
+        value cutoff e-value { 1, 10, 1 }
+      },
+      {
+        name "MaskAtHash",
+        value boolean FALSE
+      },
+      {
+        name "SegFiltering",
+        value boolean FALSE
+      },
+      {
+        name "HitlistSize",
+        value integer 500
+      },
+      {
+        name "CompositionBasedStats",
+        value integer 1
+      },
+      {
+        name "SmithWatermanMode",
+        value boolean FALSE
+      },
+      {
+        name "DbLength",
+        value big-integer 370
+      },
+      {
+        name "MatrixName",
+        value string "PAM30"
+      },
+      {
+        name "GapOpeningCost",
+        value integer 9
+      },
+      {
+        name "GapExtensionCost",
+        value integer 1
+      }
+    }
+  }
+}
+oj_tk	CDD:101	98.947	190	2	0	1	190	1	190	6.06e-115	317
+oj_tk	CDD:102	27.907	43	23	3	208	244	100	140	0.032	22.1
+oj_tk	CDD:102	29.167	24	14	1	345	365	95	118	2.0	16.2
+oj_tk	CDD:102	25.000	20	15	0	228	247	83	102	3.2	15.3
+oj_tk	CDD:102	42.857	7	4	0	87	93	29	35	4.3	14.9
+Blast4-request ::= {
+  body queue-search {
+    program "blastp",
+    service "rpsblast",
+    queries bioseq-set {
+      seq-set {
+        seq {
+          id {
+            local str "Query_3"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">rr_part ribonucleotide reductase residues 281-520"
+                }
+              }
+            },
+            title "rr_part ribonucleotide reductase residues 281-520"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 240,
+            seq-data ncbieaa "KGSPISSWSGTHPGLMAFLQIFNVSVKKVSQGGDKRRGAAAIYISDWH
+LDVKDFIDCRKNAGNEDLRTRDLFPAIWVSDLFMERVKAGKNWSLMCPHECPGLSDVHGEEFKALYEKYEAEGKGKEV
+VKARALFDQINSARIETGTPYVCFKDTINRKSNQENVGIIKSSNLCTEIVQYSDSEETAVCNLASIAVNKFVKYSPIP
+SLRPYVDYREMKRVVKIMTRNLDKVIDVNFYAVDKT"
+          }
+        }
+      }
+    },
+    subject database "mat2v",
+    algorithm-options {
+      {
+        name "EvalueThreshold",
+        value cutoff e-value { 1, 10, 1 }
+      },
+      {
+        name "MaskAtHash",
+        value boolean FALSE
+      },
+      {
+        name "SegFiltering",
+        value boolean FALSE
+      },
+      {
+        name "HitlistSize",
+        value integer 500
+      },
+      {
+        name "CompositionBasedStats",
+        value integer 1
+      },
+      {
+        name "SmithWatermanMode",
+        value boolean FALSE
+      },
+      {
+        name "DbLength",
+        value big-integer 370
+      },
+      {
+        name "MatrixName",
+        value string "PAM30"
+      },
+      {
+        name "GapOpeningCost",
+        value integer 9
+      },
+      {
+        name "GapExtensionCost",
+        value integer 1
+      },
+      {
+        name "EffectiveSearchSpace",
+        value big-integer 136928
+      }
+    }
+  }
+}
+rr_part	CDD:102	100.000	180	0	0	21	200	1	180	5.78e-125	386
+rr_part	CDD:101	34.483	29	18	1	200	228	131	158	0.15	18.1

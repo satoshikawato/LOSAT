@@ -16,58 +16,19 @@
 //! without letters and the PemoMJNVA genome) gives HSPs in both genomes.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod reach_support;
+use crate::support::temp::TempPath;
+use crate::support::{fasta, letters, losat, scratch, write_fasta, LosatCommand, Reach};
 
 const SWITCH: &str = "LOSAT_X_TBXSTORE";
 const OFF: (&str, &str) = ("LOSAT_X_TBXSTORE", "0");
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with the given variables as its only `LOSAT_*` variables that choose a code path.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
-/// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing.
-fn losat(switches: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(switches.iter().copied());
-    command
-}
-
-fn letters(name: &str) -> Vec<u8> {
-    std::fs::read_to_string(fasta(name))
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with('>'))
-        .flat_map(|line| line.trim().bytes())
-        .collect()
-}
-
-fn record(defline: &str, letters: &[u8]) -> String {
-    let mut text = format!(">{defline}\n");
-    for line in letters.chunks(70) {
-        text.push_str(std::str::from_utf8(line).unwrap());
-        text.push('\n');
-    }
-    text
-}
 
 /// The query and subject files, in a directory of the test's own: `subjects` (MelaMJNV with
 /// ambiguity codes, a record without letters, PemoMJNVA), `genomes` (the two genomes only, for
 /// `-subject_loc`, whose interval would start past the end of the empty record and stop the
 /// reading there) and `rna` (PemoMJNVA's `T` written `U` and `u` in part).
 struct Inputs {
-    dir: PathBuf,
+    _dir: TempPath,
     query: PathBuf,
     subjects: PathBuf,
     genomes: PathBuf,
@@ -76,12 +37,14 @@ struct Inputs {
 
 impl Inputs {
     fn new(test: &str) -> Self {
-        let dir =
-            std::env::temp_dir().join(format!("losat-tblastx-store-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let query = dir.join("q.fna");
-        std::fs::write(&query, record("mje6k", &letters("MjeNMV.fasta")[..6000])).unwrap();
-        let mut mela = letters("MelaMJNV.fasta");
+        let dir = scratch(&format!("losat-tblastx-store-{test}"));
+        let sequence = |name: &str| letters(&fasta(name)).into_bytes();
+        let query = write_fasta(
+            dir.join("q.fna"),
+            &[("mje6k", &sequence("MjeNMV.fasta")[..6000])],
+            70,
+        );
+        let mut mela = sequence("MelaMJNV.fasta");
         let iupac = b"NRYKMSWBDHVnrykmswbdhv-";
         for (n, at) in (1_000..mela.len()).step_by(997).enumerate() {
             mela[at] = iupac[n % iupac.len()];
@@ -92,23 +55,28 @@ impl Inputs {
         for (start, len) in [(20_000, 300), (196_500, 250)] {
             mela[start..start + len].fill(b'N');
         }
-        let mela = record("mela MelaMJNV with ambiguity codes", &mela);
-        let pemo_letters = letters("PemoMJNVA.fasta");
-        let pemo = record("pemo PemoMJNVA", &pemo_letters);
-        let subjects = dir.join("s.fna");
-        std::fs::write(&subjects, mela.clone() + ">empty no letters\n" + &pemo).unwrap();
-        let genomes = dir.join("g.fna");
-        std::fs::write(&genomes, mela.clone() + &pemo).unwrap();
-        let mut rna_letters = pemo_letters;
+        let mela = ("mela MelaMJNV with ambiguity codes", mela.as_slice());
+        let pemo_letters = sequence("PemoMJNVA.fasta");
+        let pemo = ("pemo PemoMJNVA", pemo_letters.as_slice());
+        let subjects = write_fasta(
+            dir.join("s.fna"),
+            &[mela, ("empty no letters", &[]), pemo],
+            70,
+        );
+        let genomes = write_fasta(dir.join("g.fna"), &[mela, pemo], 70);
+        let mut rna_letters = pemo_letters.clone();
         for (at, base) in rna_letters[..50_000].iter_mut().enumerate() {
             if *base == b'T' {
                 *base = if at < 40_000 { b'U' } else { b'u' };
             }
         }
-        let rna = dir.join("r.fna");
-        std::fs::write(&rna, mela + &record("pemo PemoMJNVA as RNA", &rna_letters)).unwrap();
+        let rna = write_fasta(
+            dir.join("r.fna"),
+            &[mela, ("pemo PemoMJNVA as RNA", rna_letters.as_slice())],
+            70,
+        );
         Self {
-            dir,
+            _dir: dir,
             query,
             subjects,
             genomes,
@@ -123,31 +91,18 @@ impl Inputs {
         subjects: &Path,
         options: &[&str],
         switches: &[(&str, &str)],
-    ) -> (Vec<u8>, Vec<u8>, (bool, bool)) {
-        let reach = reach_support::Reach::new("tblastx_store");
+    ) -> (Vec<u8>, String, (bool, bool)) {
+        let reach = Reach::new("tblastx_store");
         let mut variables = switches.to_vec();
         variables.push(reach.var());
-        let output = losat(&variables)
+        let run = losat()
             .arg("tblastx")
-            .arg("-query")
-            .arg(&self.query)
-            .arg("-subject")
-            .arg(subjects)
+            .query(&self.query)
+            .subject(subjects)
             .args(options)
-            .output()
-            .expect("run LOSAT");
-        assert!(
-            output.status.success(),
-            "{switches:?} {options:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        (output.stdout, output.stderr, reach.sides(SWITCH))
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+            .vars(&variables)
+            .ok();
+        (run.stdout, run.stderr, reach.sides(SWITCH))
     }
 }
 
@@ -179,7 +134,7 @@ fn packed_records_give_the_same_reports() {
     }
     let (_, messages, _) = inputs.tblastx(&inputs.subjects, &["-outfmt", "6"], &[]);
     assert!(
-        String::from_utf8_lossy(&messages).contains("Subject sequence contains no data"),
+        messages.contains("Subject sequence contains no data"),
         "the empty record's warning"
     );
 }

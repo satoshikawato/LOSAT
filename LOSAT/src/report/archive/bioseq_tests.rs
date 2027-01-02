@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// The `DefLine` field is the raw line through `NStr::PrintableString` (fasta.cpp:601) in the
 /// default `fNewLine_Quote` mode: a line feed, which only a record the library builds can
@@ -17,7 +18,7 @@ fn the_defline_field_quotes_a_line_feed() {
         protein: true,
         hist: false,
     };
-    write_bioseq(&mut enc, &bioseq);
+    write_bioseq(&mut enc, &bioseq, &mut |_| {});
     assert_eq!(enc.error(), None);
     let text = String::from_utf8(buf).unwrap();
     assert!(text.contains(r#"str ">a\nb""#), "{text}");
@@ -66,7 +67,7 @@ fn a_ranged_record_s_bioseq_holds_ncbi_s_seq_hist_alignment() {
     let mut buf = Vec::new();
     let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
     for record in &records {
-        write_bioseq(&mut enc, &record.bioseq(false));
+        write_bioseq(&mut enc, &record.bioseq(false), &mut |_| {});
     }
     assert_eq!(enc.error(), None);
     let text = String::from_utf8(buf).unwrap();
@@ -164,7 +165,7 @@ fn only_a_record_read_with_the_ids_holds_the_seq_hist_alignment() {
         let mut buf = Vec::new();
         let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
         for record in &records {
-            write_bioseq(&mut enc, &record.bioseq(false));
+            write_bioseq(&mut enc, &record.bioseq(false), &mut |_| {});
         }
         assert_eq!(enc.error(), None);
         let text = String::from_utf8(buf).unwrap();
@@ -203,27 +204,49 @@ fn nucleotides_pack_into_two_or_four_bits() {
     assert_eq!(pack_nucleotides(b"RYK"), (false, vec![0x5a, 0xc0]));
 }
 
-// The next test calls the packing by four and through the table directly, whose letters count with
-// any LOSAT_X_ARCHPACK value; it and the test of the counters after it take this lock, so that it
-// cannot add to the counters while the other reads them.
-static PACKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1441-1449
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:1045-1056
+/// `pack_nucleotides` one letter at a time.
+fn pack_nucleotides_by_letter(letters: &[u8]) -> (bool, Vec<u8>) {
+    let two_bit = |letter: &u8| {
+        b"ACGT"
+            .iter()
+            .position(|base| *base == letter.to_ascii_uppercase())
+    };
+    let Some(codes) = letters.iter().map(two_bit).collect::<Option<Vec<_>>>() else {
+        return (false, pack_ncbi4na_by_letter(letters));
+    };
+    let mut packed = vec![0u8; letters.len().div_ceil(4)];
+    for (index, code) in codes.into_iter().enumerate() {
+        packed[index / 4] |= (code as u8) << (6 - 2 * (index % 4));
+    }
+    (true, packed)
+}
 
-/// LOSAT_X_ARCHPACK: the packing four letters (`ncbi2na`) or two (`ncbi4na`) at a time gives the
-/// bytes of the packing one letter at a time (`=0`) for every byte at every position of a group of
-/// four, every length up to 9 around each, and random sequences of A, C, G, T in either case with
-/// and without one other byte (an ambiguity code, `U`, `-`, a control byte or a byte above 0x7F)
-/// at a random place.
+/// `pack_ncbi4na` one letter at a time.
+fn pack_ncbi4na_by_letter(letters: &[u8]) -> Vec<u8> {
+    let mut packed = vec![0u8; letters.len().div_ceil(2)];
+    for (index, &letter) in letters.iter().enumerate() {
+        let code = ncbi4na_code(letter.to_ascii_uppercase());
+        packed[index / 2] |= code << (4 - 4 * (index % 2));
+    }
+    packed
+}
+
+/// The packing four letters (`ncbi2na`) or two (`ncbi4na`) at a time gives the bytes of the packing
+/// one letter at a time for every byte at every position of a group of four, every length up to 9
+/// around each, and random sequences of A, C, G, T in either case with and without one other byte
+/// (an ambiguity code, `U`, `-`, a control byte or a byte above 0x7F) at a random place.
 #[test]
 fn the_packing_by_four_gives_the_packing_by_letter() {
-    let _one_at_a_time = PACKING.lock().unwrap_or_else(|e| e.into_inner());
     let check = |letters: &[u8]| {
         assert_eq!(
-            pack_nucleotides_by_four(letters),
+            pack_nucleotides(letters),
             pack_nucleotides_by_letter(letters),
             "{letters:?}"
         );
         assert_eq!(
-            pack_ncbi4na_by_table(letters),
+            pack_ncbi4na(letters),
             pack_ncbi4na_by_letter(letters),
             "{letters:?}"
         );
@@ -238,63 +261,70 @@ fn the_packing_by_four_gives_the_packing_by_letter() {
             }
         }
     }
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     for _ in 0..2000 {
-        let length = (next() % 300) as usize;
-        let mut letters: Vec<u8> = (0..length)
-            .map(|_| b"ACGTacgt"[(next() % 8) as usize])
-            .collect();
+        let length = random.below(300_usize);
+        let mut letters: Vec<u8> = (0..length).map(|_| random.pick(b"ACGTacgt")).collect();
         check(&letters);
         if length > 0 {
-            let at = (next() % length as u64) as usize;
-            letters[at] = b"NRYKMSWBDHVU-\x01\xe9n"[(next() % 16) as usize];
+            let at = random.below(length);
+            letters[at] = random.pick(b"NRYKMSWBDHVU-\x01\xe9n");
             check(&letters);
         }
     }
 }
 
-/// LOSAT_X_ARCHPACK, with the `xstats` feature: by default `pack_nucleotides` packs a sequence of
-/// A, C, G and T four letters a byte and one with an N through the table, and `pack_ncbi4na`
-/// (blast_formatter's loader, whose run prints no exit line) through the table; with `=0` none of
-/// them does. The counters are the process's: the test takes `PACKING`, so the test that calls the
-/// packers directly cannot add to them between the two loads; the other tests of the library pack
-/// through the switch, so with `=0` they add nothing, and by default they only add, far fewer
-/// letters than the 4,194,304 of each sequence here, so they cannot make up for a path that packed
-/// nothing.
-#[cfg(feature = "xstats")]
+/// A Bioseq of some megabytes of packed letters is written with its bytes handed on inside its
+/// `Seq-data` (`hand_on`): the bytes are those of the Bioseq written whole, and the encoder's
+/// buffer stays small, in each encoding of the archive.
 #[test]
-fn the_default_packs_by_four_and_through_the_table() {
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    let _one_at_a_time = PACKING.lock().unwrap_or_else(|e| e.into_inner());
-    let length = 1 << 22;
-    let acgt = b"ACGT".repeat(length / 4);
+fn a_long_bioseq_is_handed_on_inside_its_letters() {
+    use crate::report::archive::writer::FLUSH_BYTES;
+    use crate::report::serial::asn_ber::AsnBinaryEncoder;
+    use crate::report::serial::asn_text::AsnTextEncoder;
+    use crate::report::serial::encoder::Traced;
+    use crate::report::serial::xml::XmlEncoder;
+    let acgt = b"ACGT".repeat(1 << 21);
     let mut with_n = acgt.clone();
-    with_n[length / 2] = b'N';
-    let cases: [(&str, &AtomicU64, &dyn Fn()); 3] = [
-        ("pack_nucleotides, A C G T", &X_ARCHPACK_NCBI2NA, &|| {
-            pack_nucleotides(&acgt);
-        }),
-        ("pack_nucleotides, an N", &X_ARCHPACK_NCBI4NA, &|| {
-            pack_nucleotides(&with_n);
-        }),
-        ("pack_ncbi4na", &X_ARCHPACK_NCBI4NA, &|| {
-            pack_ncbi4na(&acgt);
-        }),
-    ];
-    for (name, counter, pack) in cases {
-        let before = counter.load(Relaxed);
-        pack();
-        let added = counter.load(Relaxed) - before;
-        if x_archpack() {
-            assert!(added >= length as u64, "{name}: {added}");
-        } else {
-            assert_eq!(added, 0, "{name}");
+    with_n[1 << 20] = b'N';
+    for letters in [&acgt, &with_n] {
+        let bioseq = BioseqInput {
+            id: "Subject_1",
+            ids: None,
+            seq_loc: None,
+            defline: std::borrow::Cow::Borrowed(b">s"),
+            title: b"s",
+            letters: BioseqLetters::Ascii(letters),
+            protein: false,
+            hist: false,
+        };
+        macro_rules! check {
+            ($name:literal, $new:expr) => {
+                let mut whole = Vec::new();
+                write_bioseq(&mut $new(&mut whole), &bioseq, &mut |_| {});
+                assert!(whole.len() >= 2 << 20, "{}: {}", $name, whole.len());
+                let (mut buf, mut handed) = (Vec::new(), Vec::new());
+                let mut enc = $new(&mut buf);
+                write_bioseq(&mut enc, &bioseq, &mut |enc| {
+                    if enc.buffered() >= FLUSH_BYTES {
+                        enc.flush_to(&mut handed, false).unwrap();
+                    }
+                });
+                enc.flush_to(&mut handed, true).unwrap();
+                assert_eq!(enc.error(), None);
+                drop(enc);
+                assert!(handed == whole, "{}: the bytes differ", $name);
+                assert!(buf.capacity() <= 200_000, "{}: {}", $name, buf.capacity());
+            };
         }
+        check!("ASN.1 text", |buf| Traced::new(AsnTextEncoder::new(buf), 0)
+            .passing());
+        check!("ASN.1 binary", |buf| Traced::new(
+            AsnBinaryEncoder::new(buf),
+            0
+        )
+        .passing());
+        check!("XML", |buf| Traced::xml(XmlEncoder::archive(buf), 0)
+            .passing());
     }
 }

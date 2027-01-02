@@ -307,6 +307,7 @@ fn tabular_row(set: &DeflineSet, protein: bool) -> Option<Vec<String>> {
         gap_opens: 0,
         gaps: 0,
         num_ident: 1,
+        engine_ident: 1,
         q_frame: 0,
         s_frame: 0,
         rows: None,
@@ -2003,6 +2004,37 @@ fn utf8_strings_read_with_the_member_of_ncbis_warning() {
     assert_eq!(super::ber::utf8_string_path(&after), None);
 }
 
+/// A record with one line of one Seq-id is read into lists of exactly that room, and a line's two
+/// Seq-ids too (a report holds the set of each reported subject), and `release_unused` cuts the
+/// longer lists of the 18S sample, whose lines and Seq-ids stay as they are.
+#[test]
+fn a_kept_set_holds_no_unused_room() {
+    let one = decode_full_set(&record_of(REVIEW_RECORD)).unwrap();
+    assert_eq!((one.deflines.len(), one.deflines.capacity()), (1, 1));
+    let ids = &one.deflines[0].ids;
+    assert_eq!((ids.len(), ids.capacity()), (1, 1));
+    let mut lines = 0;
+    for (_, record) in sample_18s() {
+        let read = decode_full_set(&record).unwrap();
+        for line in read.deflines.iter().filter(|line| line.ids.len() == 2) {
+            assert_eq!(line.ids.capacity(), 2, "two Seq-ids, before any cut");
+        }
+        let mut kept = read.clone();
+        kept.deflines.reserve(3);
+        for line in &mut kept.deflines {
+            line.ids.reserve(3);
+        }
+        kept.release_unused();
+        assert_eq!(kept, read);
+        assert_eq!(kept.deflines.capacity(), kept.deflines.len());
+        for line in &kept.deflines {
+            assert_eq!(line.ids.capacity(), line.ids.len());
+            lines = lines.max(line.ids.len());
+        }
+    }
+    assert!(lines > 1, "a line with two Seq-ids");
+}
+
 /// `decode_full_set_in` over a set kept from other records gives what `decode_full_set` gives for
 /// each record alone: the 18S sample (lines with memberships, taxids and two Seq-ids), the review
 /// probe's record (a `general` id), a parsed `other` id with a UTF8String accession, a title and
@@ -2232,9 +2264,8 @@ fn a_subject_is_one_sequence_with_a_query_that_ncbis_scope_finds_for_it() {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`)
 // Fix round 2 of line RG-X item X7-1w (probes fw and fs): NCBI's scope finds a `-subject`
-// `ref|NP_000001|` as the query `ref|NP_000001.1|` (refused in every program; BLASTX and TBLASTN
-// with their own text), not a `-subject` `ref|NP_000001.1|` beside the query `ref|NP_000001|`, which
-// every program runs (BLASTX and TBLASTN stop at the report, `serial::seqalign::subject_remap_stop`).
+// `ref|NP_000001|` as the query `ref|NP_000001.1|`, not a
+// `-subject` `ref|NP_000001.1|` beside the query `ref|NP_000001|`, which every program runs.
 #[test]
 fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_query_runs() {
     use super::id_scope::{Collision, IdScope, RecordMark};
@@ -2645,7 +2676,7 @@ fn matching_ids_are_the_less_specific_forms_ncbi_gives() {
     let pdb = PdbSeqId {
         mol: b"1ABC".to_vec(),
         chain: Some(65),
-        rel: Some(super::model::Date::Str(b"2001".to_vec())),
+        rel: Some(Box::new(super::model::Date::Str(b"2001".to_vec()))),
         chain_id: None,
     };
     assert_eq!(
@@ -2841,7 +2872,7 @@ fn mapper_handle_hashes_matches_mapper_synonyms_across_all_seqid_forms() {
         ParsedSeqId::Pdb(PdbSeqId {
             mol: b"1ABC".to_vec(),
             chain: Some(i32::from(b'A')),
-            rel: Some(Date::Str(b"2020-01-01".to_vec())),
+            rel: Some(Box::new(Date::Str(b"2020-01-01".to_vec()))),
             chain_id: None,
         }),
         ParsedSeqId::Pdb(PdbSeqId {

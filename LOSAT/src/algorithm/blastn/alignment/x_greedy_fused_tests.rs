@@ -1,21 +1,6 @@
 use super::super::{blast_greedy_align, GapPrelimEditBlock};
 use super::*;
-
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-    fn pick<T: Copy>(&mut self, values: &[T]) -> T {
-        values[self.below(values.len() as u64) as usize]
-    }
-}
+use crate::utils::random_tests::Random;
 
 /// One call of `BLAST_GreedyAlign` without an edit block on unpacked sequences.
 struct Problem {
@@ -103,7 +88,7 @@ fn assert_same_memory(a: &GreedyNonAffineMem, b: &GreedyNonAffineMem, what: &str
 /// Related sequences (60-100 % identity, substitutions and indels), ambiguity bytes in one or
 /// both, sometimes a fence byte in `seq2`, unrelated tails, bytes after `len1` / `len2` that
 /// must not be read; lengths 0-20 often, up to about 4,000.
-fn problem(rng: &mut Rng) -> Problem {
+fn problem(rng: &mut Random) -> Problem {
     let template_len = match rng.below(8) {
         0..=2 => rng.below(21),
         3 | 4 => 21 + rng.below(100),
@@ -195,11 +180,11 @@ fn problem(rng: &mut Rng) -> Problem {
     // that stop the loop at max_dist
     let initial = 1000.min(len2 / 2 + 1);
     let max_dist = match rng.below(6) {
-        0 => 1 + rng.below(4) as i32,
-        1 => 1 + rng.below(12) as i32,
+        0 => 1 + rng.below(4),
+        1 => 1 + rng.below(12),
         2 | 3 => initial,
         4 => 2 * initial,
-        _ => initial.min(30) + rng.below(40) as i32,
+        _ => initial.min(30) + rng.below(40),
     };
     Problem {
         seq1,
@@ -227,7 +212,7 @@ fn x_fused_greedy_matches_reference_on_call_sequences() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(2000);
-    let mut rng = Rng(0x7F4A_7C15_9E37_79B9);
+    let mut rng = Random::xorshift(0x7F4A_7C15_9E37_79B9);
     let (mut converged, mut stopped, mut fences, mut early, mut gated) = (0, 0, 0, 0, 0);
     let mut calls = 0usize;
     let mut unit_costs = 0usize;
@@ -381,16 +366,16 @@ fn x_fused_greedy_fence_inside_the_loop() {
 /// `x_cell_cold` leaves from the same inputs; with the sentry `x_cell_cold` sets the fence.
 #[test]
 fn past_seq1_end_branch_equals_x_cell_cold() {
-    let mut rng = Rng(0x005E_ED0F_E1D5_u64);
+    let mut rng = Random::xorshift(0x005E_ED0F_E1D5_u64);
     let (mut inline, mut fenced) = (0usize, 0usize);
     for _ in 0..4000 {
-        let len1 = 8 + rng.below(41) as i32;
-        let len2 = 8 + rng.below(41) as i32;
+        let len1 = rng.between(8, 48);
+        let len2 = rng.between(8, 48);
         let seq1: Vec<u8> = (0..len1).map(|_| rng.below(4) as u8).collect();
         let mut seq2: Vec<u8> = (0..len2).map(|_| rng.below(4) as u8).collect();
         let reverse = rng.below(2) == 0;
         let seq2_index = rng.below(len2 as u64) as i32;
-        let seq1_index = len1 + 1 + rng.below(5) as i32;
+        let seq1_index = len1 + 1 + rng.below(5);
         let sentry = rng.below(2) == 0;
         let at = if reverse {
             len2 - 1 - seq2_index
@@ -400,7 +385,7 @@ fn past_seq1_end_branch_equals_x_cell_cold() {
         if sentry {
             seq2[at] = FENCE_SENTRY;
         }
-        let k = 2 + rng.below(6) as i32;
+        let k = rng.between(2, 7);
         let init_extent = rng.below((len1 + len2 + 16) as u64) as i32 - 5;
         let init_diag = 1 + rng.below((k - 1) as u64) as i32;
         let best = if init_extent > 0 {
@@ -409,16 +394,16 @@ fn past_seq1_end_branch_equals_x_cell_cold() {
             X_NO_BEST
         };
         let hot = XHot {
-            diag_lower: rng.below(19) as i32 - 9,
-            diag_upper: rng.below(19) as i32 - 9,
+            diag_lower: rng.below(19) - 9,
+            diag_upper: rng.below(19) - 9,
             best,
         };
         let cold_in = XColdState {
             end1_reached: rng.below(2) == 0,
             end2_reached: rng.below(2) == 0,
-            seed_start_q: rng.below(9) as i32 - 1,
-            seed_start_s: rng.below(9) as i32 - 1,
-            longest_match_run: rng.below(6) as i32,
+            seed_start_q: rng.below(9) - 1,
+            seed_start_s: rng.below(9) - 1,
+            longest_match_run: rng.below(6),
             fence_hit: false,
         };
         let hot_tuple = |h: &XHot| (h.diag_lower, h.diag_upper, h.best);
@@ -535,15 +520,15 @@ fn x_best_key_matches_reference_update_across_extremes() {
         check_seq(seq);
     }
 
-    let mut rng = Rng(0xB357_C0DE_5EED_u64);
+    let mut rng = Random::xorshift(0xB357_C0DE_5EED_u64);
     let mut seq = Vec::with_capacity(32);
     for _ in 0..2000 {
         seq.clear();
-        let mut k = 1 + rng.below(50) as i32;
+        let mut k = rng.between(1, 50);
         for _ in 0..32 {
-            let extent = rng.below(20) as i32 - 5;
+            let extent = rng.between(-5, 14);
             seq.push((extent, k));
-            k += 1 + rng.below(10) as i32;
+            k += 1 + rng.below(10);
         }
         check_seq(&seq);
     }

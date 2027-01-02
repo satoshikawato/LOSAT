@@ -6,33 +6,15 @@
 //! with a database that has no accession table (`multidb/lda`). NCBI BLAST+ 2.17.0 does not look
 //! that accession up: its data loader holds it from the second batch's load, the last one, and
 //! NCBI writes the second holder's letters for the subject (exit status 0; the review's probe,
-//! D/logs/tbx_stream_off/l3probe). LOSAT refuses the batch, naming that holder (OID 1), in BLASTP
-//! and TBLASTN, which hold their batches, and in BLASTN both as it streams its reports and with
-//! `LOSAT_X_RPTSTREAM=0`, which holds them (`common::database::TaxdbRun::loads_at_stop`: each held
-//! batch a note of its own, as the stream records them).
+//! D/logs/tbx_stream_off/l3probe). BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX look no accession up, as
+//! they show each hit as the record it is aligned to: they have no such stop, and write each batch's
+//! own sequence, as NCBI does where the three have ids of their own. PSIBLAST and DELTABLAST look it
+//! up, and LOSAT refuses the third batch, naming the second holder (OID 1). BLASTN is here both as it streams
+//! its reports and with `LOSAT_X_RPTSTREAM=0`, which holds them.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.env_remove("BLASTDB");
-    command
-}
-
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-db-stop-held-batches-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use crate::support::{losat, makeblastdb, records_between, scratch, test_file, LosatCommand, Run};
 
 /// `count` random residues after a methionine (no stop codon in their back-translation).
 fn protein(seed: u64, count: usize) -> String {
@@ -70,141 +52,176 @@ fn record(defline: &str, letters: &str) -> String {
     text
 }
 
-/// The record of `fasta` whose definition line starts with `id`.
-fn record_of(fasta: &Path, id: &str) -> String {
-    let text = format!("\n{}", std::fs::read_to_string(fasta).unwrap());
-    let start = text.find(&format!("\n>{id}")).unwrap() + 1;
-    let end = text[start..]
-        .find("\n>")
-        .map_or(text.len(), |end| start + end + 1);
-    text[start..end].to_owned()
+/// The databases `h1*` and `h2*` in `dir` of one sequence each (`one`, `two`), both of the accession
+/// `accession` under gis of their own. Their names sort before `lda*` and `ldp*`, so that the
+/// sequences' OIDs follow the list's order wherever the run's directory is (NCBI BLAST+ and LOSAT
+/// gave `multidb`'s volumes the first OIDs for names `one*` and `two*` in a directory under the
+/// home's `.cache`).
+fn holders(dir: &Path, accession: &str, one: &str, two: &str, dbtype: &str) -> [String; 2] {
+    [("8001", "one", one), ("8002", "two", two)].map(|(gi, which, letters)| {
+        let name = format!("h{}{dbtype}", &gi[3..]);
+        let defline = format!("gi|{gi}|ref|{accession}| holder {which} of the stopping accession");
+        let fasta = dir.join(format!("{name}.fa"));
+        std::fs::write(&fasta, record(&defline, letters)).unwrap();
+        makeblastdb(
+            &fasta,
+            dbtype,
+            &dir.join(name),
+            &["-parse_seqids", "-blastdb_version", "5"],
+        )
+    })
+}
+
+/// The query file `name` in `dir`: `one`, `two` and the record `third`.
+fn queries(dir: &Path, name: &str, one: &str, two: &str, third: String) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(
+        &path,
+        record("q1 of holder one", one) + &record("q2 of holder two", two) + &third,
+    )
+    .unwrap();
+    path
+}
+
+/// The list of the holders' databases, then `multidb/lda` and `multidb/ldp` of `suffix`.
+fn list([a, b]: &[String; 2], suffix: &str) -> String {
+    let multidb = test_file("db_search/multidb");
+    format!(
+        "{a} {b} {} {}",
+        multidb.join(format!("lda{suffix}")).display(),
+        multidb.join(format!("ldp{suffix}")).display()
+    )
+}
+
+fn run(program: &str, query: &Path, dbs: &str, stream: bool) -> Run {
+    let mut command = losat();
+    command
+        .arg(program)
+        .arg("-query")
+        .arg(query)
+        .args(["-db", dbs, "-evalue", "1e-10", "-outfmt", "6"])
+        .env("BATCH_SIZE", "1");
+    if !stream {
+        command.env("LOSAT_X_RPTSTREAM", "0");
+    }
+    command.run()
 }
 
 #[test]
-fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let multidb = manifest.join("tests/db_search/multidb");
-    let dir = temp_dir("names");
-    let database = |name: &str, defline: &str, letters: &str, dbtype: &str| {
-        let fasta = dir.join(format!("{name}.fa"));
-        std::fs::write(&fasta, record(defline, letters)).unwrap();
-        let db = dir.join(name).to_str().unwrap().to_owned();
-        let output = losat()
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&fasta)
-            .args(["-dbtype", dbtype, "-parse_seqids", "-blastdb_version", "5"])
-            .args(["-out", &db])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        db
-    };
+fn each_batch_writes_its_own_sequence_where_an_accession_has_several_holders() {
+    let dir = scratch("losat-db-stop-held-batches-names");
     let (one, two) = (protein(81, 200), protein(82, 200));
-    // The names `h1*` and `h2*` sort before `lda*` and `ldp*`, so that the sequences' OIDs follow
-    // the list's order wherever the run's directory is (NCBI BLAST+ and LOSAT gave `multidb`'s
-    // volumes the first OIDs for names `one*` and `two*` in a directory under the home's `.cache`).
-    let holders = |accession: &str, one: &str, two: &str, dbtype: &str| {
-        [("8001", "one", one), ("8002", "two", two)].map(|(gi, which, letters)| {
-            database(
-                &format!("h{}{dbtype}", &gi[3..]),
-                &format!("gi|{gi}|ref|{accession}| holder {which} of the stopping accession"),
-                letters,
-                dbtype,
-            )
-        })
-    };
-    let [pa, pb] = holders("NP_000002.1", &one, &two, "prot");
-    let [na, nb] = holders("NM_000002.1", &coding(&one), &coding(&two), "nucl");
-    let queries = |name: &str, one: &str, two: &str, third: String| {
-        let path = dir.join(name);
-        std::fs::write(
-            &path,
-            record("q1 of holder one", one) + &record("q2 of holder two", two) + &third,
-        )
-        .unwrap();
-        path
-    };
+    let nucleotide = holders(&dir, "NM_000002.1", &coding(&one), &coding(&two), "nucl");
     let proteins = queries(
+        &dir,
         "q.faa",
         &one,
         &two,
-        record_of(&multidb.join("mix2_q.faa"), "P69905.2"),
+        records_between(
+            &test_file("db_search/multidb").join("mix2_q.faa"),
+            "P69905.2",
+            "P69905.2",
+        ),
     );
     let nucleotides = queries(
+        &dir,
         "q.fna",
         &coding(&one),
         &coding(&two),
-        record_of(&multidb.join("mix2_q.fna"), "ENST00000320868.9"),
+        records_between(
+            &test_file("db_search/multidb").join("mix2_q.fna"),
+            "ENST00000320868.9",
+            "ENST00000320868.9",
+        ),
     );
-    let list = |a: &str, b: &str, suffix: &str| {
-        format!(
-            "{a} {b} {} {}",
-            multidb.join(format!("lda{suffix}")).display(),
-            multidb.join(format!("ldp{suffix}")).display()
-        )
-    };
-    let run = |program: &str, query: &Path, dbs: &str, stream: bool| -> Output {
-        let mut command = losat();
-        command
-            .arg(program)
-            .arg("-query")
-            .arg(query)
-            .args(["-db", dbs, "-evalue", "1e-10", "-outfmt", "6"])
-            .env("BATCH_SIZE", "1");
-        if !stream {
-            command.env("LOSAT_X_RPTSTREAM", "0");
-        }
-        command.output().unwrap()
-    };
     for (program, query, dbs, stream, accession) in [
-        ("blastp", &proteins, list(&pa, &pb, ""), true, "NP_000002.1"),
         (
-            "tblastn",
-            &proteins,
-            list(&na, &nb, "n"),
+            "blastn",
+            &nucleotides,
+            list(&nucleotide, "n"),
             true,
             "NM_000002.1",
         ),
         (
             "blastn",
             &nucleotides,
-            list(&na, &nb, "n"),
-            true,
-            "NM_000002.1",
-        ),
-        (
-            "blastn",
-            &nucleotides,
-            list(&na, &nb, "n"),
+            list(&nucleotide, "n"),
             false,
             "NM_000002.1",
         ),
     ] {
         let output = run(program, query, &dbs, stream);
         let case = format!("{program} stream={stream}");
-        assert_eq!(output.status.code(), Some(1), "{case}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let last = stderr.lines().last().unwrap_or_default();
-        assert!(
-            last.starts_with(&format!(
-                "Error: database sequence 3 has the Seq-align id ref|{accession}|, whose lookup in the database fails"
-            )) && last.contains(
-                "but which NCBI's prefetch may not look up: another sequence of the database (OID 1) holds an id"
-            ),
-            "{case}: {stderr}"
-        );
-        // BLASTN's stream writes the two batches before; the programs that hold them refuse
-        // before the first byte.
-        let rows: Vec<String> = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(|line| line.split('\t').take(2).collect::<Vec<_>>().join(" "))
+        // Each query is a copy of the sequence of its batch: 600, 600 and 577 letters.
+        assert_eq!(output.code, Some(0), "{case}: {output:?}");
+        assert!(output.stderr.is_empty(), "{case}: {output:?}");
+        let stdout = output.text();
+        let rows: Vec<Vec<&str>> = (stdout.lines())
+            .map(|line| line.split('\t').take(4).collect())
             .collect();
-        let want: &[&str] = match (program, stream) {
-            ("blastn", true) => &["q1 NM_000002.1", "q2 NM_000002.1"],
-            _ => &[],
-        };
+        let row = |query, letters| vec![query, accession, "100.000", letters];
+        let want = [
+            row("q1", "600"),
+            row("q2", "600"),
+            row("ENST00000320868.9", "577"),
+        ];
         assert_eq!(rows, want, "{case}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    // NCBI BLAST+ 2.17.0 (2027-01-01) on the same sequences in version 4 databases, the holders'
+    // ids `ref|NM_100001.1|` and `ref|NM_100002.1|`, or `ref|NM_300007.1|` and `ref|NM_300008.1|`,
+    // the old id put back.
+    let output = run("tblastn", &proteins, &list(&nucleotide, "n"), true);
+    assert_eq!(output.stderr, "", "tblastn");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "q1\tNM_000002.1\t100.000\t200\t0\t0\t1\t200\t1\t600\t3.33e-157\t422\n\
+         q2\tNM_000002.1\t100.000\t200\t0\t0\t1\t200\t1\t600\t5.19e-148\t398\n\
+         P69905.2\tNM_000002.1\t100.000\t142\t0\t0\t1\t142\t38\t463\t9.85e-105\t286\n",
+        "tblastn"
+    );
+    assert_eq!(output.code, Some(0), "tblastn");
+}
+
+/// PSIBLAST and DELTABLAST, which look their hits up, refuse the third batch in the words of the
+/// holder that the loader keeps (OID 1, of the second batch), in each format that loads its
+/// subjects (`common::database::TaxdbRun::loads_at_stop`). NCBI BLAST+ 2.17.0 goes on there (exit
+/// status 0).
+#[test]
+fn a_stop_after_the_batches_before_names_the_holder_of_the_later_batch() {
+    let dir = scratch("losat-db-stop-held-batches-refused");
+    let (one, two) = (protein(81, 200), protein(82, 200));
+    let proteins = holders(&dir, "NP_000002.1", &one, &two, "prot");
+    let mix = test_file("db_search/multidb").join("mix2_q.faa");
+    let third = records_between(&mix, "P69905.2", "P69905.2");
+    let query = queries(&dir, "q.faa", &one, &two, third);
+    let domains = test_file("db_search/delta/deltatest");
+    for (program, options) in [
+        ("psiblast", vec![]),
+        ("psiblast", vec!["-num_iterations", "2"]),
+        ("deltablast", vec!["-rpsdb", domains.to_str().unwrap()]),
+    ] {
+        for outfmt in ["0", "5", "6", "15"] {
+            let output = losat()
+                .arg(program)
+                .arg("-query")
+                .arg(&query)
+                .args(["-db", &list(&proteins, ""), "-evalue", "1e-10"])
+                .args(["-outfmt", outfmt])
+                .args(&options)
+                .env("BATCH_SIZE", "1")
+                .run();
+            let case = format!("{program} {options:?} -outfmt {outfmt}");
+            let last = output.stderr.lines().last().unwrap_or_default();
+            assert!(
+                last.starts_with(
+                    "Error: database sequence 3 has the Seq-align id ref|NP_000002.1|, whose lookup in the database fails"
+                ) && last.contains(
+                    "but which NCBI's prefetch may not look up: another sequence of the database (OID 1) holds an id"
+                ) && last.contains("and the run loaded that sequence before the batch"),
+                "{case}: {}",
+                output.stderr
+            );
+            assert_eq!(output.code, Some(1), "{case}: {}", output.stderr);
+        }
+    }
 }

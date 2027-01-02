@@ -249,7 +249,9 @@ class BuildsMatchTheWorkflowsTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        contract = json.loads((REPO_ROOT / "docs/release/v0.2.0_rc_contract.json").read_text(encoding="utf-8"))
+        version = re.search(r'^version = "(.+)"', (REPO_ROOT / "LOSAT/Cargo.toml").read_text(encoding="utf-8"), re.M)
+        assert version is not None
+        contract = json.loads((REPO_ROOT / f"docs/release/v{version[1]}_rc_contract.json").read_text(encoding="utf-8"))
         cls.artifacts = [a for a in contract["artifacts"] if a["kind"] != "source"]
         cls.builds = {(b.group, b.triple, b.flags) for b in tpl.BUILDS}
 
@@ -264,16 +266,17 @@ class BuildsMatchTheWorkflowsTests(unittest.TestCase):
             contract.add((artifact["target"], self.flags_of(command)))
         self.assertEqual(self.of_group(tpl.CLI), contract)
 
-    def test_the_cli_rows_are_what_the_release_readiness_workflow_builds(self) -> None:
-        text = (REPO_ROOT / ".github/workflows/release-readiness-v020.yml").read_text(encoding="utf-8")
+    def test_the_cli_rows_are_what_the_release_candidate_workflow_builds(self) -> None:
+        text = (REPO_ROOT / ".github/workflows/release-candidate.yml").read_text(encoding="utf-8")
         native = {m for m in re.findall(r"target_triple: (\S+)", text) if m != "source" and not m.startswith("wasm32")}
         wasm = {(m[0], self.flags_of(m[1])) for m in
                 re.findall(r"cargo build --release --bin losat --target (\S+)([^\n]*?) --locked", text)}
         self.assertEqual({t for t, _ in self.of_group(tpl.CLI)}, native | {t for t, _ in wasm})
         for triple, flags in wasm:
             self.assertIn((triple, flags), self.of_group(tpl.CLI))
-        # The native job builds with the default features and no --target (the runner's own host).
-        self.assertIn("cd LOSAT && cargo build --release --bin losat --locked", text)
+        # The native job builds with the default features for the runner's own host.
+        self.assertIn("run: cd LOSAT && cargo build --release --bin losat --locked\n", text)
+        self.assertIn('cargo zigbuild --release --bin losat --locked --target "$TARGET_TRIPLE.2.17")', text)
         self.assertEqual({flags for triple, flags in self.of_group(tpl.CLI) if triple in native}, {()})
 
     def test_the_wheel_rows_are_the_runners_of_python_wheels(self) -> None:
@@ -361,17 +364,24 @@ class RepositoryTests(unittest.TestCase):
     def test_every_linked_license_text_is_present(self) -> None:
         text = (REPO_ROOT / tpl.GENERATED).read_text(encoding="utf-8")
         for needle in ("1. CRATES", "2. THE RUST STANDARD LIBRARY", "3. WASI-LIBC",
-                       "4. WHAT ZIG LINKS INTO THE LINUX WHEELS OF PYLOSAT", "6. APACHE LICENSE, VERSION 2.0",
+                       "4. WHAT ZIG LINKS INTO THE LINUX FILES", "5. MICROSOFT'S C RUNTIME IN LOSAT.EXE", "7. APACHE LICENSE, VERSION 2.0",
                        "NOTICE 1", "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION",
                        "libc-top-half/musl/COPYRIGHT", "libc-bottom-half/cloudlibc/LICENSE",
                        "--- lib/libunwind/LICENSE.TXT ---", "Copyright (c) Zig contributors"):
             self.assertIn(needle, text)
 
-    def test_the_zig_input_is_the_zig_that_links_the_linux_wheels(self) -> None:
-        # python-wheels.yml installs ziglang==ZIG_VERSION and links the Linux wheels with --zig.
-        workflow = (REPO_ROOT / ".github" / "workflows" / "python-wheels.yml").read_text(encoding="utf-8")
-        pins = sorted(set(re.findall(r"ziglang==([0-9][^\s\"']*)", workflow)))
+    def test_the_zig_input_is_the_zig_that_links_the_linux_files(self) -> None:
+        # python-wheels.yml and release-candidate.yml install the ziglang==ZIG_VERSION of requirements-zig.txt, by
+        # its hashes; the wheels link with --zig.
+        github = REPO_ROOT / ".github"
+        pins = re.findall(r"ziglang==([0-9][^\s\"']*)", (github / "requirements-zig.txt").read_text(encoding="utf-8"))
         self.assertEqual(pins, [tpl.ZIG_VERSION])
+        # The wheels' step runs in python/, and a change of the pin starts a wheels run.
+        for name, path in (("release-candidate.yml", ".github/"), ("python-wheels.yml", "../.github/")):
+            workflow = (github / "workflows" / name).read_text(encoding="utf-8")
+            self.assertNotIn("ziglang==", workflow, name)
+            self.assertIn(f"--require-hashes --only-binary=:all: -r {path}requirements-zig.txt", workflow, name)
+        self.assertEqual(workflow.count("      - '.github/requirements-zig.txt'\n"), 2)
         self.assertIn("--zig --compatibility manylinux2014", workflow)
         meta = tpl.read_bundle(tpl.INPUTS / tpl.ZIG_BUNDLE)[0][0]
         self.assertEqual(meta["version"], tpl.ZIG_VERSION)

@@ -14,7 +14,8 @@
 //! byte that the wrap looks at.
 
 use super::encoder::{
-    drop_front, Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition,
+    drop_front, octets_part_end, Encoder, Replaced, ReplacedChar, SerialError, Stream,
+    StreamPosition,
 };
 use super::real::write_asn_text_double;
 use crate::utils::byte_search::{count_byte, find_last_byte};
@@ -25,17 +26,20 @@ const STRING_WRAP: usize = 78;
 /// The line length from which an OCTET STRING starts a new line (`WrapAt` at 78 with `false`).
 const OCTET_WRAP: usize = 78;
 
-/// The two hexadecimal digits of each byte value (`octets`).
-const HEX_PAIRS: [[u8; 2]; 256] = {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut pairs = [[0; 2]; 256];
-    let mut byte = 0;
-    while byte < 256 {
-        pairs[byte] = [HEX[byte >> 4], HEX[byte & 0xf]];
-        byte += 1;
-    }
-    pairs
-};
+/// The bytes that `hex_block` takes: more than the digits of a line stand for, a multiple of 16.
+const HEX_BLOCK: usize = 48;
+
+/// The two hexadecimal digits of each byte of `bytes`. The compiler vectorizes this spelling
+/// (x86-64: 2.6 instructions a byte of a long string in `octets_part`, 7.2 from a table of the 256
+/// pairs). Of one that writes the high digits and then the low ones into the result it vectorizes
+/// the digits alone, not their pairing.
+#[inline(always)]
+fn hex_block(bytes: &[u8; HEX_BLOCK]) -> [[u8; 2]; HEX_BLOCK] {
+    let digit = |nibble: u8| nibble + b'0' + u8::from(nibble > 9) * (b'A' - b'0' - 10);
+    let high: [u8; HEX_BLOCK] = std::array::from_fn(|i| digit(bytes[i] >> 4));
+    let low: [u8; HEX_BLOCK] = std::array::from_fn(|i| digit(bytes[i] & 0xf));
+    std::array::from_fn(|i| [high[i], low[i]])
+}
 
 /// The spaces of an indentation that `AsnTextEncoder::line_break` copies with its `,` and end of
 /// line in one copy of a fixed length.
@@ -211,6 +215,27 @@ impl<'b> AsnTextEncoder<'b> {
             self.eols += 1;
             self.line_length = 0;
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:868-895
+    // NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:381-393
+    /// The digits of the next bytes of an OCTET STRING, on a new line if this one is full, up to
+    /// the end of the line: the first bytes of `block`, at most `left` of them (what `block` holds
+    /// behind those is not written). Returns how many bytes they are.
+    ///
+    /// Each byte's wrap test comes before its two digits: after a test the line holds
+    /// `line_length` < `OCTET_WRAP` bytes, and the tests of the next bytes fail until the line
+    /// reaches `OCTET_WRAP`, so the bytes up to there (`(OCTET_WRAP - line_length).div_ceil(2)`)
+    /// are written at once: the digits of the whole block (a copy of a length known at compile time
+    /// is a few stores), cut back to those of the line.
+    #[inline(always)]
+    fn octet_line(&mut self, block: &[u8; HEX_BLOCK], left: usize) -> usize {
+        self.wrap_at_line_length(OCTET_WRAP);
+        let count = left.min((OCTET_WRAP - self.line_length).div_ceil(2));
+        self.out.extend_from_slice(hex_block(block).as_flattened());
+        self.out.truncate(self.out.len() - 2 * (HEX_BLOCK - count));
+        self.line_length += 2 * count;
+        count
     }
 
     /// `COStreamBuffer::PutEolAtWordEnd` of `lineLength`: inserts an end of line (without
@@ -399,34 +424,30 @@ impl Encoder for AsnTextEncoder<'_> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:868-895
     /// NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:381-393
     ///
-    /// Each byte's wrap test comes before its two digits: after a test the line holds
-    /// `line_length` < `OCTET_WRAP` bytes, and the tests of the next bytes fail until the line
-    /// reaches `OCTET_WRAP`, so the bytes up to there (`(OCTET_WRAP - line_length).div_ceil(2)`)
-    /// are written at once: 8 bytes as one copy of their 16 digits (a copy of a length known at
-    /// compile time is a few stores), the bytes after the last 8 one by one.
-    fn octets(&mut self, value: &[u8]) {
-        self.put(b"'");
-        let mut rest = value;
-        while !rest.is_empty() {
-            self.wrap_at_line_length(OCTET_WRAP);
-            let count = rest.len().min((OCTET_WRAP - self.line_length).div_ceil(2));
-            let (bytes, tail) = rest.split_at(count);
-            let mut groups = bytes.chunks_exact(8);
-            for group in &mut groups {
-                let mut digits = [0; 16];
-                for (pair, &byte) in digits.chunks_exact_mut(2).zip(group) {
-                    pair.copy_from_slice(&HEX_PAIRS[usize::from(byte)]);
-                }
-                self.out.extend_from_slice(&digits);
-            }
-            for &byte in groups.remainder() {
-                self.out.extend_from_slice(&HEX_PAIRS[usize::from(byte)]);
-            }
-            self.line_length += 2 * count;
-            rest = tail;
+    /// Every line of the part is written from a block (`octet_line`), the last ones from a copy of
+    /// the bytes left with zeros behind them, as many as make a block from any of those bytes on.
+    /// A part's first test of the line reads the column where the part before it ended
+    /// (`line_length`).
+    fn octets_part(&mut self, value: &[u8], at: usize) -> usize {
+        if at == 0 {
+            self.put(b"'");
         }
-        self.wrap_at_line_length(OCTET_WRAP);
-        self.put(b"'H");
+        let end = octets_part_end(value.len(), at);
+        let mut rest = &value[at..end];
+        while let Some(block) = rest.first_chunk() {
+            rest = &rest[self.octet_line(block, HEX_BLOCK)..];
+        }
+        let mut tail = [0; 2 * HEX_BLOCK];
+        tail[..rest.len()].copy_from_slice(rest);
+        let mut written = 0;
+        while let (Some(block), 1..) = (tail[written..].first_chunk(), rest.len() - written) {
+            written += self.octet_line(block, rest.len() - written);
+        }
+        if end == value.len() {
+            self.wrap_at_line_length(OCTET_WRAP);
+            self.put(b"'H");
+        }
+        end
     }
 
     /// `WriteStringStore` writes the bytes as `WriteString` does.

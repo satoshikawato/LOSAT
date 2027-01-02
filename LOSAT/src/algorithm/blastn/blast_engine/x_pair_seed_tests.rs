@@ -503,6 +503,8 @@ fn seed_stage_on_strips_equals_one_scan() {
             small_na_word: false,
             diagnostics: false,
             helpers: None,
+            one_subject_owner: true,
+            s_id: "",
             ranges_can_step_back: false,
             timing: None,
             from: ScanPoint::START,
@@ -1121,6 +1123,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                 small_na_word: false,
                 diagnostics: false,
                 helpers: None,
+                one_subject_owner: true,
+                s_id: "",
                 ranges_can_step_back: false,
                 timing: timing.as_ref(),
                 from: ScanPoint::START,
@@ -1293,7 +1297,9 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     own: &mut part::PartScratch::default(),
                                     pool: None,
                                 },
+                                &mut DiagLatest::default(),
                             )
+                            .is_some()
                         });
                         assert!(ran, "{at} threads {threads}");
                         check(&hash, &hits, &format!("run threads {threads}"));

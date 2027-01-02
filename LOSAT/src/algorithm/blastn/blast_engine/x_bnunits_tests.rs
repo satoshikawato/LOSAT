@@ -9,22 +9,9 @@ use crate::algorithm::blastn::lookup::{
 };
 use crate::core::blast_encoding::{encode_iupac_to_blastna, encode_subject_ncbi2na_packed};
 use crate::utils::dust::MaskedInterval;
+use crate::utils::random_tests::Random;
 
-struct Lcg(u64);
-impl Lcg {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0 >> 33
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n.max(1)
-    }
-}
-
-fn random_dna(rng: &mut Lcg, len: usize) -> Vec<u8> {
+fn random_dna(rng: &mut Random, len: usize) -> Vec<u8> {
     (0..len).map(|_| b"ACGT"[rng.below(4) as usize]).collect()
 }
 
@@ -40,7 +27,7 @@ struct Subject {
 /// Random ranges from `at` to the subject's end: most 30-2,029 bases long, one in ten 1-20 bases
 /// (shorter than most words: the walk skips them), with gaps of 1-120 bases, the last perhaps at
 /// the subject's end.
-fn random_ranges(rng: &mut Lcg, mut at: usize, s_len: usize, ranges: &mut Vec<(i32, i32)>) {
+fn random_ranges(rng: &mut Random, mut at: usize, s_len: usize, ranges: &mut Vec<(i32, i32)>) {
     while at < s_len {
         let len = if rng.below(10) == 0 {
             1 + rng.below(20) as usize
@@ -56,7 +43,7 @@ fn random_ranges(rng: &mut Lcg, mut at: usize, s_len: usize, ranges: &mut Vec<(i
 /// Three subjects of `s_len` random letters: unmasked; masked with random ranges; masked with
 /// ranges stored out of order (600-699 before 100-199) and short ones (3-17, 250, 900-919) before
 /// random ranges.
-fn subjects(rng: &mut Lcg, s_len: usize) -> Vec<Subject> {
+fn subjects(rng: &mut Random, s_len: usize) -> Vec<Subject> {
     let letters = random_dna(rng, s_len);
     let packed = encode_subject_ncbi2na_packed(&letters);
     let mut random = Vec::new();
@@ -202,7 +189,7 @@ fn same(a: &[Word], b: &[Word], what: &str) {
 
 /// The discontiguous tables of every template (word size 11 and 12, coding, optimal and both,
 /// lengths 16, 18 and 21) for a random query (the walks read only their templates).
-fn disc_tables(rng: &mut Lcg) -> Vec<TwoStageLookup> {
+fn disc_tables(rng: &mut Random) -> Vec<TwoStageLookup> {
     let q_len = 1200;
     let query = random_dna(rng, q_len);
     let minus = reverse_complement(&query);
@@ -309,7 +296,7 @@ fn checks_of(ranges: &[(usize, usize)], step: usize, seg: usize) -> usize {
 // and return no stop.
 #[test]
 fn segments_give_the_reference_words() {
-    let mut rng = Lcg(0xB2_0517_5EED);
+    let mut rng = Random::lcg(0xB2_0517_5EED);
     let tables = disc_tables(&mut rng);
     let walks = walks(&tables);
     let subjects = subjects(&mut rng, 20_000);
@@ -343,7 +330,7 @@ fn segments_give_the_reference_words() {
 // gives the reference's words too.
 #[test]
 fn a_split_leaves_a_prefix_and_its_point_resumes_it() {
-    let mut rng = Lcg(0x5711_7A7E);
+    let mut rng = Random::lcg(0x5711_7A7E);
     let tables = disc_tables(&mut rng);
     let walks = walks(&tables);
     let subjects = subjects(&mut rng, 3_000);
@@ -517,7 +504,7 @@ fn the_split_hook_waits_for_a_segment_in_one_of_many_sequences() {
 /// (two of them reverse complements; about one letter in 40, then one in 12, drawn again), so
 /// that every part of the chunk has initial hits.
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-fn split_subject(rng: &mut Lcg, query: &[u8]) -> Vec<u8> {
+fn split_subject(rng: &mut Random, query: &[u8]) -> Vec<u8> {
     let mut subject = Vec::new();
     for copy in 0..4u64 {
         subject.extend(random_dna(rng, 10_000));
@@ -661,7 +648,7 @@ fn splits_give_the_reference(
     );
     assert_eq!(
         base.stages,
-        vec![ChunkStage::Reference; base.kinds.len()],
+        vec![ChunkStage::Alone; base.kinds.len()],
         "{key}: the stages of a split that never stops"
     );
     let check = |seg: usize, at: usize| {
@@ -710,9 +697,10 @@ fn splits_give_the_reference(
         check(3, 2) > 0,
         "{key}: no stop in segments of three grid points"
     );
-    let mut rng = Lcg(key
-        .bytes()
-        .fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b))));
+    let mut rng = Random::lcg(
+        key.bytes()
+            .fold(7u64, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b))),
+    );
     for _ in 0..3 {
         let seg = 1 + rng.below(2 * seg as u64) as usize;
         let at = rng.below(8) as usize;
@@ -728,7 +716,7 @@ fn splits_give_the_reference(
 /// subject (`split_subject`).
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 fn split_inputs(seed: u64, len: usize) -> (Vec<u8>, Vec<u8>) {
-    let mut rng = Lcg(seed);
+    let mut rng = Random::lcg(seed);
     let query = random_dna(&mut rng, len);
     let subject = split_subject(&mut rng, &query);
     (query, subject)
@@ -850,17 +838,7 @@ fn a_dc_megablast_array_split_at_any_check_gives_the_reference() {
 fn a_multi_thread_subject_search_ends_with_no_thread_counted() {
     use std::sync::atomic::Ordering;
     fn letters(length: usize, seed: u64) -> String {
-        let mut state = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (0..length)
-            .map(|_| {
-                state = state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                b"ACGT"[(state >> 33) as usize % 4] as char
-            })
-            .collect()
+        String::from_utf8(random_dna(&mut Random::lcg(seed), length)).unwrap()
     }
     let query = letters(600, 1);
     let mut subjects = String::new();
@@ -973,13 +951,13 @@ fn a_lone_subject_takes_its_stage_at_the_start() {
     }
 }
 
-// Stage D2c: a chunk whose scan is one strip (400 grid points at most) runs no stage although
-// three threads are idle: nothing of it can be shared. Fails on stage D2b, where such a chunk took
+// Stage D2c: a chunk whose scan is one strip (400 grid points at most) runs no stage with helpers
+// (dc-megablast runs its stage on the chunk's thread alone) although three threads are idle: nothing of it can be shared. Fails on stage D2b, where such a chunk took
 // its stage at the start (tables, strip buffers and a merge for a helper without a strip).
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
 fn a_chunk_of_one_strip_runs_no_stage() {
-    let query = random_dna(&mut Lcg(108), 8_500);
+    let query = random_dna(&mut Random::lcg(108), 8_500);
     let subject = &query[2_000..2_400];
     for (key, task) in [
         ("bnunitsonemb", "megablast"),
@@ -1002,7 +980,7 @@ fn a_chunk_of_one_strip_runs_no_stage() {
                 && record
                     .stages
                     .iter()
-                    .all(|&stage| stage == ChunkStage::Reference),
+                    .all(|&stage| stage == ChunkStage::Alone),
             "{key}: the stages {:?}",
             record.stages
         );

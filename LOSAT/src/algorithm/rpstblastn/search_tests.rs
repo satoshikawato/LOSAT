@@ -40,7 +40,7 @@ fn the_frames_of_a_query_are_blastxs_contexts() {
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
     let segs = RpsFrameSegs::new(prepared.contexts.len());
-    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs);
     assert_eq!(queries.len(), 2);
     let frames: Vec<i8> = queries[0].frames.iter().map(|f| f.frame).collect();
     assert_eq!(frames, [1, 2, 3, -1, -2, -3]);
@@ -81,7 +81,7 @@ fn options_and_frames(extra: &[&str]) -> Vec<usize> {
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
     let segs = RpsFrameSegs::new(prepared.contexts.len());
-    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs);
     for frame in &queries[0].frames {
         assert_eq!(frame.valid, frame.length() > 0);
     }
@@ -97,7 +97,7 @@ fn the_preliminary_stat_length_is_the_last_frame_with_letters() {
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
     let segs = RpsFrameSegs::new(prepared.contexts.len());
-    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs);
     // Frames of 59 letters: +1 19, +2 19, +3 19, -1 19, -2 19, -3 19 ((59 - i) / 3).
     assert_eq!(queries[0].stat_length(), queries[0].frames[5].length());
     let options_plus = options(&["-strand", "plus"]);
@@ -105,7 +105,7 @@ fn the_preliminary_stat_length_is_the_last_frame_with_letters() {
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
     let segs = RpsFrameSegs::new(prepared.contexts.len());
-    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs);
     assert_eq!(queries[0].stat_length(), 19);
     // A query of 4 letters: one letter in frames +1, -1 only (frames +2, +3: (4 - 1) / 3 =
     // 1, (4 - 2) / 3 = 0 letters).
@@ -113,7 +113,7 @@ fn the_preliminary_stat_length_is_the_last_frame_with_letters() {
     let parameters = score_block(&prepared);
     let masked = vec![None; prepared.contexts.len()];
     let segs = RpsFrameSegs::new(prepared.contexts.len());
-    let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+    let queries = frame_queries(&prepared, &parameters, &masked, &segs);
     let lengths: Vec<usize> = queries[0].frames.iter().map(RpsFrame::length).collect();
     assert_eq!(lengths, [1, 1, 0, 1, 1, 0]);
     assert_eq!(queries[0].stat_length(), 1);
@@ -131,7 +131,7 @@ fn the_translation_buffer_has_ncbis_layout() {
         let parameters = score_block(&prepared);
         let masked = vec![None; prepared.contexts.len()];
         let segs = RpsFrameSegs::new(prepared.contexts.len());
-        let queries = frame_queries(&prepared, &parameters, &masked, &segs, true);
+        let queries = frame_queries(&prepared, &parameters, &masked, &segs);
         let first = prepared.contexts[0].offset;
         let contexts: Vec<(usize, usize)> = prepared.contexts[..NUM_FRAMES]
             .iter()
@@ -356,11 +356,9 @@ fn an_ungapped_search_is_refused() {
         search: RpsSearch::default(),
         ungapped: false,
         several_volumes: false,
-        costs: None,
         strategy_db_length: None,
         units: None,
         strategy: false,
-        setup: None,
     };
     assert!(search.check_options().is_ok());
     search.search.sum_stats = true;
@@ -528,9 +526,18 @@ fn window_errors(
     database: &BlastxDatabase,
     batches: &[&[FastaRecord]],
 ) -> Vec<Option<std::result::Result<(), String>>> {
+    next_window_errors(search, database, batches, &mut RpsVolumeSetup::new(PROGRAM))
+}
+
+/// `window_errors` of a window of a run whose windows before have left `setup`.
+fn next_window_errors(
+    search: &TranslatedRpsSearch,
+    database: &BlastxDatabase,
+    batches: &[&[FastaRecord]],
+    setup: &mut RpsVolumeSetup,
+) -> Vec<Option<std::result::Result<(), String>>> {
     let options = options(&[]);
     let volumes = RpsVolumeSet::of(database.x_seqdb());
-    let setup = RpsVolumeSetup::new(PROGRAM);
     let units = RpsUnits::of(database.x_seqdb(), database.statistics(), 0, 0, PROGRAM).unwrap();
     search
         .search_window(
@@ -539,7 +546,7 @@ fn window_errors(
             database,
             &volumes,
             &units,
-            &setup,
+            setup,
             &crate::utils::threading::SearchPool::x_serial(),
             &RpsWorkers::new(1),
         )
@@ -575,11 +582,9 @@ fn a_volumes_refusal_leaves_the_earlier_batches_to_meet_later_volumes() {
         search: RpsSearch::default(),
         ungapped: false,
         several_volumes: true,
-        costs: None,
         strategy_db_length: None,
         units: None,
         strategy: false,
-        setup: None,
     };
     search.search.x_drop_gapped_bits = Some(1e9);
     let n_only = [record("n", &[b'N'; 210])];
@@ -632,11 +637,9 @@ fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
             search: RpsSearch::default(),
             ungapped,
             several_volumes: false,
-            costs: None,
             strategy_db_length: None,
             units: None,
             strategy: false,
-            setup: None,
         };
         search.search.sum_stats = sum_stats;
         let outcome = window_errors(&search, &database, &[&n_only, &valid]);
@@ -679,11 +682,9 @@ fn the_options_refusals_come_at_the_first_batch_with_a_valid_frame() {
         search: RpsSearch::default(),
         ungapped: true,
         several_volumes: true,
-        costs: None,
         strategy_db_length: None,
         units: None,
         strategy: false,
-        setup: None,
     };
     let outcome = window_errors(&search, &missing, &[&n_only, &valid]);
     assert!(
@@ -708,11 +709,9 @@ fn a_missing_freq_file_fails_the_first_batch_before_the_options_refusals() {
         search: RpsSearch::default(),
         ungapped: false,
         several_volumes: false,
-        costs: None,
         strategy_db_length: None,
         units: None,
         strategy: false,
-        setup: None,
     };
     search.search.sum_stats = true;
     search.search.requested_cbs = 1;
@@ -814,13 +813,21 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
     );
     let mut joined = vec![Some(hit_list(&[twin, copy, other]))];
     assert_eq!(
-        report_ordinal_ids(db, &mut joined, 1, PROGRAM, true).unwrap(),
+        report_ordinal_ids(db, &mut joined, 1, PROGRAM, true, false).unwrap(),
         None
     );
     assert_eq!(oids(&joined), [1, 1, 0]);
+    // A program that shows every hit as its own sequence counts the copy so too, and keeps it
+    // as itself.
+    let mut joined = vec![Some(hit_list(&[twin, copy, other]))];
+    assert_eq!(
+        report_ordinal_ids(db, &mut joined, 1, PROGRAM, true, true).unwrap(),
+        None
+    );
+    assert_eq!(oids(&joined), [1, db.outside_ordinal(copy).unwrap(), 0]);
     let mut apart = vec![Some(hit_list(&[twin, other, copy]))];
     assert_eq!(
-        report_ordinal_ids(db, &mut apart, 1, PROGRAM, true)
+        report_ordinal_ids(db, &mut apart, 1, PROGRAM, true, false)
             .unwrap()
             .map(|dropped| dropped.hsps),
         Some(vec![1])
@@ -829,7 +836,7 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
     let database = open(1, "dup");
     let db = database.x_seqdb();
     let mut unfound = vec![Some(hit_list(&[twin, copy, other]))];
-    let error = report_ordinal_ids(db, &mut unfound, 1, PROGRAM, true).unwrap_err();
+    let error = report_ordinal_ids(db, &mut unfound, 1, PROGRAM, true, false).unwrap_err();
     assert!(
         error.to_string().contains(&format!(
             "a hit of the profile of OID {twin} outside the RPS-BLAST database's alias files' FIRST_OID, LAST_OID and OIDLIST (NCBI BLAST+ 2.17.0's report does not find it"
@@ -858,13 +865,24 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
         let database = open(2, copy_dir);
         let db = database.x_seqdb();
         let mut found_other = vec![Some(hit_list(&[twin, copy, other]))];
-        let error = report_ordinal_ids(db, &mut found_other, 1, PROGRAM, true).unwrap_err();
+        let error = report_ordinal_ids(db, &mut found_other, 1, PROGRAM, true, false).unwrap_err();
         assert!(
             error.to_string().contains(&format!(
                 "a hit of the profile of OID {copy} outside the RPS-BLAST database's alias files' FIRST_OID, LAST_OID and OIDLIST, whose Seq-id NCBI BLAST+ 2.17.0's report finds in another record or other letters (the profile of OID {twin})"
             )),
             "{copy_dir}: {error}"
         );
+        // A program that shows every hit as its own sequence counts the two as two subjects: the
+        // second is past the cut.
+        let mut two = vec![Some(hit_list(&[twin, copy, other]))];
+        assert_eq!(
+            report_ordinal_ids(db, &mut two, 1, PROGRAM, true, true)
+                .unwrap()
+                .map(|dropped| dropped.hsps),
+            Some(vec![1]),
+            "{copy_dir}"
+        );
+        assert_eq!(oids(&two), [1, 0], "{copy_dir}");
     }
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -908,7 +926,7 @@ fn a_profile_out_of_the_range_whose_id_lookup_throws_is_kept_by_its_oid() {
             num_hits: 0,
         })];
         assert_eq!(
-            report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false).unwrap(),
+            report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false, false).unwrap(),
             None,
             "{alias}"
         );
@@ -964,7 +982,7 @@ fn a_profile_out_of_the_range_past_the_cut_keeps_its_list_where_its_id_lookup_th
         hsplist_current: 0,
         num_hits: 0,
     })];
-    let unlisted = report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false)
+    let unlisted = report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false, false)
         .unwrap()
         .unwrap();
     assert_eq!(unlisted.hsps, [1]);
@@ -993,11 +1011,9 @@ fn a_batchs_cutoff_refusal_comes_before_an_earlier_querys_search_error() {
         search: RpsSearch::default(),
         ungapped: false,
         several_volumes: false,
-        costs: None,
         strategy_db_length: None,
         units: None,
         strategy: false,
-        setup: None,
     };
     search.search.x_drop_ungapped_bits = Some(9e6);
     let repeat = b"TGGTGTTGC".repeat(20);
@@ -1033,4 +1049,48 @@ fn only_the_first_footer_shows_the_redos_k() {
         footer_gapped_k(&[None, None], &karlin_k, 0.041, true),
         [0.041; 2]
     );
+}
+
+// A window opens each volume's files anew: a file that changed since the window before is read
+// and checked again (`RpsVolumeSetup::open`; `reopen` would search on with what is kept). Another
+// scoring of the first or the last volume is refused, which the run took before its first window;
+// a volume between them is searched with its new one.
+#[test]
+fn a_file_changed_between_two_windows_of_a_run_is_checked_again() {
+    for (name, volume, searched) in [
+        ("rps_mini", "rps_mini", false),
+        ("rps_mini3v", "rps_mini3v.00", false),
+        ("rps_mini3v", "rps_mini3v.01", true),
+        ("rps_mini3v", "rps_mini3v.02", false),
+    ] {
+        let (dir, database) = rps_database(name, &[], &format!("win_{volume}"));
+        let search = TranslatedRpsSearch {
+            search: RpsSearch::default(),
+            ungapped: false,
+            several_volumes: name != volume,
+            strategy_db_length: None,
+            units: None,
+            strategy: false,
+        };
+        let hit = [hit_record()];
+        let mut setup = RpsVolumeSetup::new(PROGRAM);
+        for _ in 0..2 {
+            let outcome = next_window_errors(&search, &database, &[&hit], &mut setup);
+            assert!(matches!(outcome[0], Some(Ok(()))), "{volume}: {outcome:?}");
+        }
+        let aux = dir.join(format!("{volume}.aux"));
+        let text = std::fs::read_to_string(&aux).unwrap();
+        let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
+        // The set-up reads a file again where its times differ.
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        std::fs::write(&aux, format!("BLOSUM45\n14\n2\n{values}")).unwrap();
+        let outcome = next_window_errors(&search, &database, &[&hit], &mut setup);
+        let expected = match &outcome[0] {
+            Some(Ok(())) => searched,
+            Some(Err(error)) => !searched && error.contains("or changes during the run"),
+            None => false,
+        };
+        assert!(expected, "{volume}: {outcome:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

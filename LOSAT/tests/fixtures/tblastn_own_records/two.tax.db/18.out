@@ -1,0 +1,16 @@
+
+                                          Tax BLAST report                                          
+
+Query= q1 the query
+
+Length=140
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ KCW91004  record one                                                                  280   4e-103  
+ KCW93333  between                                                                     271   4e-99   
+
+                              Last entry sp. (last common) [lastblast]                              
+ KCW91004  record two, same id, other letters                                          222   3e-80   

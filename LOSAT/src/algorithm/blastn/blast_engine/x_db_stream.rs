@@ -6,7 +6,7 @@
 //! and by default one of the threads, at first the one that calls the pass, below). A
 //! thread claims a block only while it is fewer than `X_BNDBSTREAM_BLOCKS_PER_THREAD` x threads
 //! blocks past the last one handed over, so that at most that many blocks' results wait to be
-//! handed over. A thread that waits (for room in the window, or with `=0` the owner for the next
+//! handed over. A thread that waits (for room in the window, or the one that hands over for the next
 //! block) runs the pool's pending jobs first
 //! (`search_in_order`'s `assist`): the chunks of a long sequence that a search hands out (a nested
 //! parallel stage) are searched by the waiting threads too, as the idle workers of the rounds'
@@ -14,8 +14,9 @@
 //! With LOSAT_X_BNHANDANY (`x_bnstream.rs`, on unless it is `0`) no thread is the owner: one of
 //! the threads hands over the results of the block at the start of the window and of the blocks
 //! after it that are there, in the same order (the thread that did so last, at first the one that
-//! calls the pass, or another one where half a window is claimed or it finds no block to claim); a
-//! thread with no block left leaves instead of waiting for the others' results.
+//! calls the pass, or another one where it finds the window full, or half a window is claimed and the
+//! window does not reach the last block); a thread with no block left leaves instead of waiting for the others'
+//! results, but the one that holds the hand-over.
 //!
 //! EXPERIMENT (LOSAT_X_BNDBWIDE, a switch of the strict set: on unless it is `0`): the window is
 //! `X_BNDBWIDE_BLOCKS_PER_THREAD` x threads blocks, and it narrows to
@@ -96,9 +97,10 @@ use crate::seqdb::{BlockRange, SeqDb};
 use crate::utils::threading::SearchPool;
 
 use super::super::x_bnstream::{search_in_order_bounded, WaitingBound};
+use super::super::x_in_order::{Finish, InOrder};
 use super::{
-    keep_end_of_block, search_block, BlastnDatabase, BlastnSubjectRef, BlockCut, KeptResult,
-    ScanEnd, ScratchUse, XWaitingBytes, XWorker, BLOCK_BYTES,
+    search_kept, BlastnDatabase, BlastnSubjectRef, BlockCut, KeptBlock, KeptResult, ScanEnd,
+    ScratchUse, XWaitingBytes, XWorker, BLOCK_BYTES,
 };
 
 /// No NCBI counterpart (scheduling only): whether LOSAT_X_BNDBSTREAM is on (a strict-set switch:
@@ -192,7 +194,7 @@ where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
-    M: FnMut(u32, R) + Send,
+    M: InOrder<u32, R>,
 {
     let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
@@ -233,7 +235,7 @@ where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
-    M: FnMut(u32, R) + Send,
+    M: InOrder<u32, R>,
 {
     stream_blocks(
         database,
@@ -264,30 +266,21 @@ where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
-    M: FnMut(u32, R) + Send,
+    M: InOrder<u32, R>,
 {
     let stop = AtomicBool::new(false);
     let waiting_bytes = AtomicUsize::new(0);
-    let search_claimed = |worker: &mut XWorker<T>, i: usize| -> Result<(Vec<(u32, R)>, ScanEnd)> {
+    let search_claimed = |worker: &mut XWorker<T>, i: usize| -> Result<KeptBlock<R>> {
         if stop.load(Ordering::Relaxed) {
-            return Ok((Vec::new(), ScanEnd::default()));
+            return Ok(KeptBlock {
+                results: Vec::new(),
+                end: ScanEnd::default(),
+                has_finish: false,
+            });
         }
-        let range = blocks[i];
-        let XWorker { scratch, bytes } = worker;
-        let mut kept = Vec::new();
-        let block_end = search_block(
-            database,
-            range,
-            bytes,
-            scratch,
-            search,
-            &mut |ordinal, result| {
-                kept.push((ordinal, result));
-            },
-        )?;
-        keep_end_of_block(&mut kept, scratch, &range);
-        waiting_bytes.fetch_add(kept_bytes(&kept), Ordering::Relaxed);
-        Ok((kept, block_end))
+        let kept = search_kept(database, blocks[i], worker, search)?;
+        waiting_bytes.fetch_add(kept_bytes(&kept.results), Ordering::Relaxed);
+        Ok(kept)
     };
     let threads = pool.threads().max(1);
     let floor = threads.saturating_mul(X_BNDBSTREAM_BLOCKS_PER_THREAD);
@@ -306,33 +299,9 @@ where
         // A list of `floor` blocks or fewer behaves as without the switch.
         crate::utils::xreach::x_reach!("LOSAT_X_BNDBWIDE", blocks.len() > floor);
     }
-    let mut first_error: Option<anyhow::Error> = None;
-    let mut end = ScanEnd::default();
-    let mut hand_over = |_: usize, found: Result<(Vec<(u32, R)>, ScanEnd)>| {
-        if first_error.is_some() || end.stopped_at.is_some() {
-            if let Ok((kept, _)) = found {
-                waiting_bytes.fetch_sub(kept_bytes(&kept), Ordering::SeqCst);
-            }
-            return;
-        }
-        match found {
-            Ok((kept, block_end)) => {
-                let bytes = kept_bytes(&kept);
-                for (ordinal, result) in kept {
-                    merge(ordinal, result);
-                }
-                waiting_bytes.fetch_sub(bytes, Ordering::SeqCst);
-                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-                if end.extend(block_end) {
-                    stop.store(true, Ordering::Relaxed);
-                }
-            }
-            Err(error) => {
-                // The blocks not claimed yet are not searched; those claimed are dropped.
-                stop.store(true, Ordering::Relaxed);
-                first_error = Some(error);
-            }
-        }
+    let mut steps = BlockSteps {
+        window: Some((&stop, &waiting_bytes)),
+        ..BlockSteps::new(merge)
     };
     pool.install(|| {
         search_in_order_bounded(
@@ -344,16 +313,152 @@ where
             pool.x_ext::<super::super::x_bnunits::XUnits>(),
             &|| XWorker::new(new_scratch(ScratchUse::Worker)),
             &search_claimed,
-            &mut hand_over,
+            &mut steps,
         )
     });
-    match first_error {
-        Some(error) => Err(error),
-        None => {
-            // Every block was handed over: a count that does not return to 0 would pin the window
-            // at its floor, or lift the bound, without changing a report.
-            debug_assert_eq!(waiting_bytes.load(Ordering::Relaxed), 0);
-            Ok(end)
+    let end = steps.end()?;
+    // Every block was handed over: a count that does not return to 0 would pin the window at its
+    // floor, or lift the bound, without changing a report.
+    debug_assert_eq!(waiting_bytes.load(Ordering::Relaxed), 0);
+    Ok(end)
+}
+
+/// No NCBI counterpart (scheduling only): the hand-over of the blocks in ordinal order, each one's
+/// sequences through `merge`: the first error in ordinal order, or the end of the scan at a negative
+/// length, drops what comes after it.
+pub(super) struct BlockSteps<'m, M> {
+    merge: &'m mut M,
+    /// Of the window: whether the blocks not claimed yet are not searched, and the bytes that wait.
+    window: Option<(&'m AtomicBool, &'m AtomicUsize)>,
+    /// A block that ends the scan is settled: nothing after it is.
+    ended: bool,
+    first_error: Option<anyhow::Error>,
+    end: ScanEnd,
+}
+
+/// A block that is settled: its sequences, and the bytes it counted when it was searched, which
+/// leave the count when it is saved.
+pub(super) struct SettledBlock<U> {
+    results: Vec<(u32, U)>,
+    end: Result<ScanEnd>,
+    bytes: usize,
+}
+
+impl<'m, M> BlockSteps<'m, M> {
+    pub(super) fn new(merge: &'m mut M) -> Self {
+        Self {
+            merge,
+            window: None,
+            ended: false,
+            first_error: None,
+            end: ScanEnd::default(),
+        }
+    }
+
+    /// What `search_blocks` returns of the blocks handed over.
+    pub(super) fn end(self) -> Result<ScanEnd> {
+        self.first_error.map_or(Ok(self.end), Err)
+    }
+
+    /// The results of the next block and its end, none after the end of the scan; and its bytes.
+    fn next<R: XWaitingBytes>(
+        &mut self,
+        found: Result<KeptBlock<R>>,
+    ) -> (Vec<(u32, R)>, Result<ScanEnd>, usize) {
+        let (results, end, bytes) = match found {
+            Ok(kept) => {
+                let bytes = self.window.map_or(0, |_| kept_bytes(&kept.results));
+                (kept.results, Ok(kept.end), bytes)
+            }
+            Err(error) => (Vec::new(), Err(error), 0),
+        };
+        if self.ended {
+            return (Vec::new(), Ok(ScanEnd::default()), bytes);
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+        self.ended = end.as_ref().map_or(true, |end| end.stopped_at.is_some());
+        if let (true, Some((stop, _))) = (self.ended, self.window) {
+            // The blocks not claimed yet are not searched; those claimed are dropped.
+            stop.store(true, Ordering::Relaxed);
+        }
+        (results, end, bytes)
+    }
+
+    /// The block of `bytes` is saved.
+    fn saved(&mut self, end: Result<ScanEnd>, bytes: usize) {
+        if let Some((_, waiting_bytes)) = self.window {
+            waiting_bytes.fetch_sub(bytes, Ordering::SeqCst);
+        }
+        match end {
+            // (A block after the end of the scan is dropped: the end stays.)
+            Ok(_) if self.end.stopped_at.is_some() => {}
+            Ok(end) => {
+                self.end.extend(end);
+            }
+            Err(error) => self.first_error = Some(error),
+        }
+    }
+}
+
+impl<R, M> InOrder<usize, Result<KeptBlock<R>>> for BlockSteps<'_, M>
+where
+    R: Send + XWaitingBytes,
+    M: InOrder<u32, R>,
+{
+    type Settled = SettledBlock<M::Settled>;
+    type Finish = BlockFinish<M::Finish>;
+
+    fn finisher(&self) -> Self::Finish {
+        BlockFinish(self.merge.finisher())
+    }
+
+    fn hand_over(&mut self, _: usize, found: Result<KeptBlock<R>>) {
+        let (results, end, bytes) = self.next(found);
+        for (ordinal, result) in results {
+            self.merge.hand_over(ordinal, result);
+        }
+        self.saved(end, bytes);
+    }
+
+    fn settle_next(&mut self, _: usize, found: Result<KeptBlock<R>>) -> (Self::Settled, bool) {
+        let (results, end, bytes) = self.next(found);
+        let mut open = false;
+        let results: Vec<_> = (results.into_iter())
+            .map(|(ordinal, result)| {
+                let (settled, has_work) = self.merge.settle_next(ordinal, result);
+                open |= has_work;
+                (ordinal, settled)
+            })
+            .collect();
+        let settled = SettledBlock {
+            results,
+            end,
+            bytes,
+        };
+        (settled, open)
+    }
+
+    fn save(&mut self, _: usize, settled: Self::Settled) {
+        for (ordinal, settled) in settled.results {
+            self.merge.save(ordinal, settled);
+        }
+        self.saved(settled.end, settled.bytes);
+    }
+}
+
+/// The finish of the sequences of a block that have one.
+pub(super) struct BlockFinish<F>(F);
+
+impl<R, U, F: Finish<u32, R, U>> Finish<usize, Result<KeptBlock<R>>, SettledBlock<U>>
+    for BlockFinish<F>
+{
+    fn has_finish(&self, found: &Result<KeptBlock<R>>) -> bool {
+        found.as_ref().is_ok_and(|kept| kept.has_finish)
+    }
+
+    fn finish(&self, _: usize, settled: &mut SettledBlock<U>) {
+        for (ordinal, result) in &mut settled.results {
+            self.0.finish(*ordinal, result);
         }
     }
 }

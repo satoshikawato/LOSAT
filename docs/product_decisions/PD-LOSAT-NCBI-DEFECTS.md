@@ -2239,6 +2239,10 @@ object frames, 97 levels of `mix` and more, which NCBI reads at every start.
 
 ## Approved exception 16 (BLASTP unified P-values, the last query of a query batch, version 1.54)
 
+Since `#2724` (`PD-LOSAT-NCBI-DEFECTS.d/2724.md`) every query takes its own values, not only the last one of a
+batch, and no batch is refused. What this section says of the cause and of the last query stands; where it
+says that a query with a next query has NCBI's bytes, that is over.
+
 Version 1.54, line RG item X5 (line RG `DECISIONS.md` X5-1 to X5-4). The Owner decided on 2026-11-20
 (words 「Q1=A Q2=B Q3=A Q4=A Q5=A Q6=B Q7=A Q8=OK」, whose Q1 was this question) question Q-X5: option A,
 running unified P-values with NCBI's bytes for a query that has a next query in its batch (rule 2
@@ -2292,9 +2296,8 @@ every query (NCBI's bytes for a query with a next query are deterministic, rule 
     `db.x5u.*` of `LOSAT/tests/db_search_manifest/blastp.x5u.tsv`: the rows with `ncbi-copies:`
     hold NCBI's whole output of the search with copies, and the check derives the expected bytes
     from it by dropping the copies' reports (`LOSAT/tests/db_search_fixtures.py`). Unit tests
-    `evalue_adjust_contexts_are_the_next_querys_of_the_batch_or_the_querys_own` and
     `test_adjust_evalues_for_composition_matches_ncbi_sequence_scaling`
-    (`LOSAT/src/algorithm/blastp/kappa.rs`), `a_heap_without_early_end_is_never_filled_to_its_cutoff`
+    (`LOSAT/src/algorithm/blastp/kappa_tests.rs`), `a_heap_without_early_end_is_never_filled_to_its_cutoff`
     (`LOSAT/src/algorithm/blastp/hsp.rs`).
 
 ## Approved exception 21 (BLASTP, BLASTX, TBLASTN and TBLASTX `-db_hard_mask`, a mask that runs to the end, version 1.69)
@@ -2904,21 +2907,9 @@ file would differ, and NCBI's programs still could not open the database).
   endless redo of 1.80 (below). rpsblast's Dense-seg has a location in every segment; the X-drop
   redo's alignments start with a substitution.
 
-- BLASTP unified P-values, `-comp_based_stats 1u`, `2u` and `3u` (version 1.54, 2026-11-20, line RG
-  item X5, DECISIONS X5-1): for a query that has a next query in its query batch, NCBI adjusts the
-  e-values with the next query's length, length adjustment and effective search space
-  (`blast_kappa.c:3543`, `:3590-3592`, `:3675-3683`; exception 16 above describes the index). The
-  result is deterministic: NCBI's `-num_threads 1` writes the same bytes in every run, and they
-  follow the next query (a next query of another length changes the e-values and the rows that
-  pass `-evalue`). LOSAT reproduces them byte for byte from the batch's queries at every thread
-  count (NCBI with more threads may form its batches another way, `-mt_mode 1`)
-  (`kappa::evalue_adjust_contexts`); a next query that is not valid (no residue that can be scored)
-  gives a length adjustment of 0 and the search space of `-searchsp`, as NCBI's
-  `BLAST_CalcEffLengths` leaves them (`blast_setup.c:773-784`, `:846-847`). So the report of a
-  query depends on the query after it and on `BATCH_SIZE`; only the last query of a batch is an
-  exception (16). In PSIBLAST, BLASTX, TBLASTN, RPSBLAST and RPSTBLASTN NCBI reads the mode's
-  first character and ignores the `u` (`blast_args.cpp:880-884`), and LOSAT does the same; the
-  refusal list had named PSIBLAST by mistake.
+- The `u` of `-comp_based_stats` in PSIBLAST, BLASTX, TBLASTN, RPSBLAST and RPSTBLASTN (version 1.54): NCBI reads the
+  mode's first character and ignores the `u` (`blast_args.cpp:880-884`), and LOSAT does the same. (BLASTP's unified
+  P-values, which stood here as a copy of NCBI's bytes, take each query's own values since `#2724`.)
 - TBLASTX `-outfmt 1` to `4` (the query-anchored views; version 1.39, 2026-11-15, line RG item T3c,
   DECISIONS T3-6): NCBI adds TBLASTX's HSPs of each query frame with `CAlnMix::fForceTranslation`
   (`eTranslateNucToNucAlignment`, showalign.cpp:2058-2063), whose `CAlnMixMatches::Add` throws
@@ -4279,7 +4270,7 @@ file would differ, and NCBI's programs still could not open the database).
   LOSAT refuses (exit 1, "... whose outfmt 0 to 4 description line with -show_gis prints a GI that
   NCBI BLAST+ 2.17.0 never sets ...") where a report prints the description line of such a
   subject (within `-num_descriptions`, `common::database::refuse_described_lines`, as the refusal
-  of a description id longer than 65 bytes; row `db.pdbchain.only.blastp.0gs`); with
+  of a description id longer than 65 bytes; `blastp` writes the line since #2709, row `db.pdbchain.only.blastp.0gs`); with
   `-num_descriptions 0`, or where the subject's rank is past it, the output is NCBI's (row
   `db.pdbchain.only.blastp.0g`).
 - A database sequence whose pdb Seq-align id's handle another id of the same sequence holds (rule
@@ -6701,11 +6692,11 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   taxonomy database's name of its source or cannot generate, one with a letter outside NCBIstdaa, one whose Bioseq NCBI's
   scope gets for the id only by a name alone on the line of the Bioseq (such as `gb||AB12` for `pir|AB12|`: NCBI gets it
   or not by the other Seq-ids that the run holds, which LOSAT does not know; refused with the words that #1959 (line RG-KB
-  item 12i-c) gives an unsure find of an id, decision XT-X7-2c-19), and a psiblast library
+  item 12i-c) gives an unsure find of an id, decision XT-X7-2c-19), and a psiblast or deltablast library
   call that writes XML2 or JSON together with BLAST XML (outfmt 5) where NCBI's scope finds a query for a reported
   database sequence: BLAST XML shows that query and the XML2 or JSON report the database sequence, from the one search
-  that the library makes for these formats (it searches again for psiblast's other formats, each written as its call
-  alone; the command line writes one format per call, and deltablast has no library call). Where a query's id (the one
+  that the library makes for these formats (it searches again for the program's other formats, each written as its call
+  alone; the command line writes one format per call). Where a query's id (the one
   that `-parse_deflines` reads, or the generated `lcl|Query_N`) differs from a database sequence's id in letter case
   alone, a run of one query batch writes NCBI's bytes (the query by its own id, and the sequence's Hit with its id and length only, without its accession and title), unless the query's batch loads another sequence that holds the id or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ (refused after the search, above;
   rows `db.x72c.ps.qc_case.f13` to `f16`, `db.x72c.dl.qc_case.f15` and, by the generated id, `db.x72c.ps.gen_case.one.f15`), and a run of several is refused where another sequence of the database holds the id or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ while the loader does not give that sequence for the id: NCBI then
@@ -6790,25 +6781,6 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   because its step runs when the PSSM is read, before the subjects, until it takes the subjects'
   Seq-ids. With `-db`, and for the Seq-ids whose message is the entry's own, LOSAT
   writes NCBI's message (above).
-- BLASTP unified P-values (version 1.54, 2026-11-20, line RG item X5, DECISIONS X5-2,
-  Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; not under the acceptance
-  of 2026-11-02 and without a row in PD-LOSAT-DATABASE-SEARCH): a query batch in which a query
-  with a residue to score is followed by a query without a search space, that is, a query that is
-  not valid (all `X`, empty, or masked whole) when `-searchsp` is not given or is 0. NCBI's next
-  context then holds an effective search space of 0 (`blast_setup.c:773-784`, `:846-847`), the
-  scale of the adjustment is infinite, and NCBI reports every e-value of the query before it as
-  0 (case F of `docs/evidence/unified_p_last_query/`: all 805 rows of the query, `-evalue 1000`);
-  an alignment whose e-value was 0 before the step gets a NaN, which NCBI's sorts and cut-offs
-  then compare. NCBI's bytes are deterministic, but the result has no use, and the order of a list with
-  NaNs follows the C library's sort. LOSAT refuses the batch (exit 1, "unified P-values ... are
-  not supported by LOSAT's BLASTP for query ..., which is followed in its query batch by a query
-  without a search space ...", naming both queries), whether or not the query has a match. It
-  finds the batch once the queries are set up, before the redo, and the error comes after the
-  reports of the query batches before (the form of 1.40) and before any byte of the batch (in
-  BLASTP's blocks of query batches the batches of its block before it are searched again and
-  written first, as the search of all queries writes them, `PD-LOSAT-DATABASE-SEARCH #2201`). With a `-searchsp` above 0 the next context's search space is that value
-  and LOSAT writes NCBI's bytes (rule 2 above).
-
 - `losat makembindex` with an index volume of more than 4 GiB of packed sequences (version 1.60,
   2026-11-21, line RG item D5a, Owner-delegated, standing instruction 2026-09-29, restated
   2026-10-07; not of the database class above): NCBI keeps the sequences' start positions, the

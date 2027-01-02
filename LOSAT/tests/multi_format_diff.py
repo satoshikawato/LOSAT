@@ -9,13 +9,12 @@ formats one call each (`-outfmt A`, standard output). It reads and writes nothin
 Cells. The rows of the families x7, x72, x72c, x73, x76 and hlb of `db_search_manifest` (`db_search_fixtures.
 read_manifest`; `--families`: these by default, `all` or others by name; the completion matrix's `--matrix-prepare`
 takes every family by default, `families_for`), kind `ncbi`, are cells by (program, db, query, extra_args): the cell
-stem is a row's id without its `.f<N>` suffix. A row the library cannot run (rpsblast, rpstblastn, deltablast, a PSSM or
+stem is a row's id without its `.f<N>` suffix. A row the library cannot run (a PSSM or
 alignment query with `-query`, strategy files, standard input, a run directory `cwd=` or other process
-settings, devices, side files) is not run (`not_run`) and counted by reason in the summary; the deltablast cells
-are not run at all (`api::Program` refuses it). Each cell runs the lists of `LISTS` whose formats all apply to
+settings, devices, side files) is not run (`not_run`) and counted by reason in the summary. Each cell runs the lists of `LISTS` whose formats all apply to
 it: 0, 5, 6, 7 and 18 for every program, 17 for blastn only, 11 where a row of the cell has outfmt 11; the cells
-of the family hlb also run `RECORD_SET_LISTS` and `NO_PREFETCH_FIRST_LISTS`. Three
-scope cases are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
+of the family hlb also run `RECORD_SET_LISTS` and `NO_PREFETCH_FIRST_LISTS`, those of rpsblast and
+rpstblastn `RPS_COUNT_LISTS` and those of deltablast `ARCHIVE_APART_LISTS`. Three scope cases are added: the BATCH_SIZE=60 queries of x72c/r32/probe_before_bs60.log
 (both orders, lists with outfmt 5 beside another format), queries that repeat an id across batches, with
 and without a find of that id, for blastp, blastn, tblastx, tblastn and blastx (both of the line's item (a)), and the
 split records of two databases for blastn, tblastx and blastx (`SPLIT_DATABASES`).
@@ -150,8 +149,11 @@ import db_search_fixtures as fixtures  # noqa: E402
 
 ENGINE = fixtures.ENGINE
 FAMILIES = ("x7", "x72", "x72c", "x73", "x76", "hlb")
-# The programs of the library call (deltablast is refused by `api::Program`).
-PROGRAMS = ("blastp", "blastn", "tblastx", "tblastn", "blastx", "psiblast")
+# The programs of the library call: every search program.
+PROGRAMS = ("blastp", "blastn", "tblastx", "tblastn", "blastx", "psiblast", "deltablast", "rpsblast",
+            "rpstblastn")
+# Those of them that LOSAT Web searches (its adapter's `Program`): its calls and the completion matrix take no other.
+WEB_PROGRAMS = tuple(program for program in PROGRAMS if program not in ("deltablast", "rpsblast", "rpstblastn"))
 LISTS = [("0", "6", "7"), ("0", "6", "7", "11"), ("5", "6"), ("0", "5"), ("6", "7", "18"), ("0", "17")]
 # The formats every program of PROGRAMS has a report for.
 COMMON_FORMATS = frozenset({"0", "5", "6", "7", "18"})
@@ -181,6 +183,13 @@ RECORD_SET_LISTS = [
     ("0", TAXIDS_TABLE),
     ("15", "7", TAXIDS_TABLE),
 ]
+# The lists of rpsblast's and rpstblastn's cells that mix the formats with NCBI's two counts of the
+# identities, on the rows and in the Seq-align; rpsblast's search counts one of them
+# (`api::run::call_groups`: two searches), each first.
+RPS_COUNT_LISTS = [("8", "0"), ("0", "6 qseqid sseqid nident mismatch"), ("9", "6", "12", "5")]
+# The lists of deltablast's cells that mix the archive with the organism report, whose hit list is the archive's but
+# whose domain sections are not (`api::run::call_groups`: two searches), each first.
+ARCHIVE_APART_LISTS = [("11", "18"), ("18", "11")]
 # The lists of the cells of the family hlb and of `SPLIT_DATABASES` whose first format prefetches no sequence and reads
 # none (`blastdb::PrefetchFormat`), before one that does both (line DBID hlb-mix5-scope): the later format reads the
 # records of its own run's loads, with the prefetch.
@@ -251,18 +260,18 @@ def lists_of(program: str, row_formats: set[str]) -> list[tuple[str, ...]]:
 
 
 # Why the library cannot run a row (`not_run`), as the summary counts the rows not run.
-NOT_RUN_PROGRAM = "the library refuses the program"
 NOT_RUN_PROCESS = "a run directory (cwd=) or a setting of the formatter's process, which a library call does not read"
 NOT_RUN_INPUT = "a query or side file the library does not take"
 NOT_RUN_IMPORT = "an imported search strategy, which the example does not read as LOSAT Web's adapter does (G2)"
 
 
-def not_run(row: dict[str, str]) -> str | None:
-    """Why the library cannot run `row` (the conditions of `db_search_fixtures.check_row` for `library`), or None. A
+def not_run(row: dict[str, str], known: tuple[str, ...] = PROGRAMS) -> str | None:
+    """Why the library cannot run `row` (the conditions of `db_search_fixtures.check_row` for `library`), or why the
+    run's mode does not (`known`: the programs that the mode searches, `WEB_PROGRAMS` for LOSAT Web's), or None. A
     row with a `cwd=DIR` token is not run (`db_search_fixtures.process_settings`): the library reads no run directory
     and this driver runs every call in LOSAT/, so such a row would fail alone and in the call alike."""
-    if row["program"] not in PROGRAMS:
-        return NOT_RUN_PROGRAM
+    if row["program"] not in known:
+        return NOT_RUN_WEB["program"]
     if fixtures.process_settings(row):
         return NOT_RUN_PROCESS
     xinclude = fixtures.xinclude
@@ -283,15 +292,17 @@ def not_run(row: dict[str, str]) -> str | None:
 
 
 def manifest_cases(env: dict[str, str], programs: set[str],
-                   families: tuple[str, ...] | None = FAMILIES) -> tuple[list[Case], collections.Counter]:
+                   families: tuple[str, ...] | None = FAMILIES,
+                   known: tuple[str, ...] = PROGRAMS) -> tuple[list[Case], collections.Counter]:
     """The cells of the manifest rows of `families` (None: every family) and the count of rows not run, by
-    reason."""
+    reason. A program that the mode does not search (not in `known`) is counted so; one that `--programs` leaves out
+    (in `known`, not in `programs`) is not counted."""
     rows = [row for row in fixtures.read_manifest()[1]
             if (families is None or fixtures.row_family(row["row_id"]) in families) and row["kind"] == "ncbi"]
     cells: dict[tuple[str, str, str, str], dict] = {}
     skipped: collections.Counter = collections.Counter()
     for row in rows:
-        reason = not_run(row)
+        reason = not_run(row, known)
         if reason:
             skipped[f"{row['program']} ({reason})"] += 1
             continue
@@ -310,6 +321,10 @@ def manifest_cases(env: dict[str, str], programs: set[str],
         lists = lists_of(program, cell["formats"])
         if fixtures.row_family(row["row_id"]) == "hlb":
             lists += [one for one in (*RECORD_SET_LISTS, *NO_PREFETCH_FIRST_LISTS) if one not in lists]
+        if program in ("rpsblast", "rpstblastn"):
+            lists += RPS_COUNT_LISTS
+        if program == "deltablast":
+            lists += ARCHIVE_APART_LISTS
         if lists:
             argv = fixtures.search_argv(row)[:-2]
             cases.append(Case(stem, program, argv, fixtures.row_env(row, env), lists,
@@ -601,6 +616,7 @@ WEB_KEY = " | "
 # Why a cell, an own format or a call of LOSAT Web is not run (`--calls`), as the summary counts them; G2 = lead ruling
 # G2 (2026-12-17): what the example does not make as LOSAT Web's adapter does.
 NOT_RUN_WEB = {
+    "program": "LOSAT Web does not search with the program",
     "argv": "LOSAT Web's adapter does not parse the argv (web_calls error)",
     "masker": "window masker counts, which the example does not read as LOSAT Web's adapter does (G2)",
     "pssm": "PSSM files of a call without the argv's own format, which LOSAT Web's adapter keeps for no one (G2)",
@@ -1250,7 +1266,9 @@ def main() -> int:
     parser.add_argument("--table", type=Path, help="the table (TSV) of one row per stem, list and format")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--jobs", type=int, default=4, help="searches at once (each runs on one thread)")
-    parser.add_argument("--programs", default=",".join(PROGRAMS))
+    parser.add_argument("--programs",
+                        help="names joined by commas; without it every program of the library call, or with LOSAT Web's "
+                        "calls (--dump-web-argvs, --calls, the matrix) every one that it searches (WEB_PROGRAMS)")
     parser.add_argument("--only", default="", help="only the cells whose stem contains this text")
     parser.add_argument("--limit", type=int, default=0, help="only the first N cells (a smoke run)")
     parser.add_argument("--dump-web-argvs", type=Path, help="write the argv lines of web_calls and end")
@@ -1272,9 +1290,10 @@ def main() -> int:
     if args.library_example is None and args.dump_web_argvs is None:
         parser.error("--library-example is required (but with --dump-web-argvs)")
     example = args.library_example.resolve() if args.library_example else Path()
-    programs = set(args.programs.split(","))
-    if not programs <= set(PROGRAMS):
-        raise SystemExit(f"--programs: {sorted(programs - set(PROGRAMS))} are not among {PROGRAMS}")
+    known = WEB_PROGRAMS if args.dump_web_argvs or args.calls or args.matrix_prepare or args.matrix else PROGRAMS
+    programs = set(args.programs.split(",") if args.programs else known)
+    if not programs <= set(known):
+        raise SystemExit(f"--programs: {sorted(programs - set(known))} are not among {known}")
     fixtures.refuse_engine_ncbirc()
     base = Path(os.environ.get("TMPDIR", tempfile.gettempdir()))
     work = Path(tempfile.mkdtemp(prefix="multi_format_diff_", dir=base))
@@ -1296,7 +1315,7 @@ def main() -> int:
                 parser.error("--matrix needs --calls (web_calls' answer to DIR/argvs.tsv)")
             return matrix.run(example, args.matrix.resolve(), args.calls, args.table, args.fail, args.summary,
                               args.jobs, env, work, args.only, args.limit)
-        manifest, skipped = manifest_cases(env, programs, families_for(args.families, False))
+        manifest, skipped = manifest_cases(env, programs, families_for(args.families, False), known)
         cases = [*manifest, *scope_cases(env, work, programs)]
         cases = [case for case in cases if args.only in case.stem]
         if args.limit:

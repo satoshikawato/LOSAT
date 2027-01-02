@@ -197,6 +197,34 @@ fn collects_search_and_tool_inputs() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:891
+// NCBI trims the value of `-mask_data` and splits it at the commas: a space beside a comma is part of
+// a file's name.
+#[test]
+fn mask_data_names_keep_the_spaces_beside_a_comma() {
+    let dir = fresh_dir("mask-names");
+    let path = |name: &str| dir.join(name).display().to_string();
+    // Windows drops a space at the end of a file's name.
+    let first = if cfg!(unix) { "m1 " } else { "m1" };
+    for name in [first, "m2"] {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    let refused = |mask_data: String, log: &str| {
+        let words: Vec<OsString> = ["-in", "a.fa", "-dbtype", "nucl", "-mask_data", &mask_data]
+            .map(OsString::from)
+            .to_vec();
+        let start = ApplicationStart::of_process("makeblastdb", &words);
+        let log = dir.join(log);
+        check_disk_logfile("makeblastdb", &words, &start, Some(log.as_os_str())).is_err()
+    };
+    let both = format!("  {},{}  ", path(first), path("m2"));
+    assert!(refused(both.clone(), first), "the first name");
+    assert!(refused(both, "m2"), "the value is trimmed");
+    let spaced = format!("{}, {}", path(first), path("m2"));
+    assert!(!refused(spaced, "m2"), "` ..m2` is another file");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn blastn_start(words: &[OsString]) -> ApplicationStart {
     ApplicationStart::of_process("blastn", words)
 }
@@ -551,6 +579,24 @@ fn lookup_candidates_of_a_resolved_database_are_refused() {
     assert!(refused("blastn", &masked, &dir.join("x.naa")));
     assert!(!refused("blastn", &masked, &dir.join("x.nog")));
     assert!(!refused("blastn", &words, &dir.join("x.log")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The loader finds the database of each name of an old-style index (PD-LOSAT-NCBI-DEFECTS #2679):
+// its alias files are read.
+#[test]
+fn the_alias_files_of_an_old_style_index_are_refused() {
+    let dir = fresh_dir("old-index-alias");
+    write_volume_files(&dir, "db", &["nin", "nhr", "nsq"]);
+    std::fs::write(dir.join("one.nal"), "TITLE one\nDBLIST db\n").unwrap();
+    let one = dir.join("one").display().to_string();
+    let words = db_words(
+        &dir.join("db"),
+        &["-use_index", "true", "-index_name", &one],
+    );
+    assert_blastn_refused(&words, &dir, &["one.nal", "one.00.idx"]);
+    let unused = db_words(&dir.join("db"), &["-index_name", &one]);
+    assert!(!refused("blastn", &unused, &dir.join("one.nal")));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1321,14 +1367,20 @@ fn searches_and_alias_lists_refuse_the_id_indexes() {
     let db = |name: &str| dir.join(name);
     let search = db_words(&db("g4"), &["-query", "q.fa"]);
     for name in ["g4.pni", "g4.pnd", "g4.psi", "g4.psd"] {
-        assert!(refused("blastp", &search, &db(name)), "blastp {name}");
+        assert!(refused("psiblast", &search, &db(name)), "psiblast {name}");
+        // blastp looks no hit up by its id (#2709).
+        assert!(!refused("blastp", &search, &db(name)), "blastp {name}");
     }
     for name in ["g4.pti", "g4.ptd", "g4.ppi", "g4.pdb", "g4.pog", "g4.ptf"] {
-        assert!(!refused("blastp", &search, &db(name)), "blastp {name}");
+        for program in ["psiblast", "blastp"] {
+            assert!(!refused(program, &search, &db(name)), "{program} {name}");
+        }
     }
     let v5 = db_words(&db("g"), &["-query", "q.fa"]);
     for name in ["g.pdb", "g.pni", "g.pnd"] {
-        assert!(refused("blastp", &v5, &db(name)), "blastp v5 {name}");
+        assert!(refused("psiblast", &v5, &db(name)), "psiblast v5 {name}");
+        let read = refused("blastp", &v5, &db(name));
+        assert_eq!(read, name == "g.pdb", "blastp v5 {name}");
     }
     for name in ["g.ptf", "g.pto", "g.pot", "g.pos"] {
         assert!(!refused("blastp", &v5, &db(name)), "blastp v5 {name}");
@@ -1588,6 +1640,55 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// WQA DECISIONS 163: a search that looks the ids of its hits up (PSIBLAST) reads a complete pair of
+// id index files only where the volume's headers hold an id of its kind: `p4` holds GIs,
+// `bx_html_ver` (`gb|ABC00001.1|` ids) has `p4`'s GI pair beside it. BLASTN, TBLASTN and TBLASTX
+// write a hit from its own record and read no pair, also of `n4`, which holds GIs.
+#[test]
+fn a_complete_gi_pair_is_refused_only_where_the_headers_hold_gis() {
+    let dir = fresh_dir("d163-gi-pair");
+    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let ids = "fixtures/logfile_id_isam/db";
+    for (form, source, pair, kind, held) in [
+        ("p4", format!("{ids}/p4/db"), "p4", 'p', true),
+        ("nogi", "db_search/bx_html_ver".into(), "p4", 'p', false),
+        ("n4", format!("{ids}/n4/db"), "n4", 'n', false),
+    ] {
+        let to = dir.join(form);
+        std::fs::create_dir_all(&to).unwrap();
+        for part in ["hr", "in", "sq"] {
+            let from = tests.join(format!("{source}.{kind}{part}"));
+            std::fs::copy(from, to.join(format!("db.{kind}{part}"))).unwrap();
+        }
+        let words = db_words(&to.join("db"), &["-query", "q.fa"]);
+        for name in [format!("db.{kind}ni"), format!("db.{kind}nd")] {
+            std::fs::copy(tests.join(ids).join(pair).join(&name), to.join(&name)).unwrap();
+        }
+        let programs: &[&str] = match kind {
+            'p' => &["psiblast"],
+            _ => &["blastn", "tblastn", "tblastx"],
+        };
+        for name in [format!("db.{kind}ni"), format!("db.{kind}nd")] {
+            for program in programs {
+                assert_eq!(
+                    refused(program, &words, &to.join(&name)),
+                    held,
+                    "{program} {form} {name}"
+                );
+            }
+        }
+        // A half pair of the trace-id index: no search of this form looks an id up.
+        if form == "n4" {
+            std::fs::copy(tests.join(ids).join("ti/h.nnd"), to.join("db.ntd")).unwrap();
+            let index = to.join("db.nti");
+            for program in programs {
+                assert!(!refused(program, &words, &index), "{program} {form} db.nti");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D26 review r2 (M4): the database that a search strategy names, and those of the
 // objects of blast_formatter's archive, are read by the run: the run's own import of the strategy
 // and reading of the archive give their names.
@@ -1612,6 +1713,7 @@ fn strategy_and_archive_databases_are_refused() {
         "-import_search_strategy".into(),
         strategy_path.clone().into_os_string(),
     ];
+    // `s.nni`: the strategy may hold an id list.
     for name in ["s.nin", "s.nsq", "s.nni"] {
         assert!(refused("blastn", &imported, &dir.join(name)), "{name}");
     }

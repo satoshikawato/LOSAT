@@ -10,6 +10,8 @@
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1-1560
 //! The rows whose output depends on the time-seeded random sample (`seed` not `-`) are skipped
 //! here; a crate-internal test covers them.
+//! Every row runs through the library API too (`losat::api::run_blastdbcheck`, by
+//! `examples/library_command_line`), but for those skipped; it refuses `-xmlhelp`.
 
 #![cfg(unix)]
 
@@ -20,8 +22,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::library_examples::example_binary;
+
+use crate::support::dbfiles::{digest_row, table_lines, text, with_run, words};
+use crate::support::temp::empty_home;
+use crate::support::{clean, copy_tree, fixture, scratch, TestDir};
 
 mod thread_freeze_support;
 
@@ -50,12 +55,12 @@ const APPROVED_WIDENED_OVERFLOW: [&str; 5] = ["a_ov1", "a_ov2", "a_dir", "a_dir_
 
 /// `tests/fixtures/blastdbcheck`.
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdbcheck")
+    fixture("blastdbcheck")
 }
 
 /// The base databases, shared with the blastdb_aliastool fixtures.
 fn base_in() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdb_aliastool/in")
+    fixture("blastdb_aliastool/in")
 }
 
 /// One row of `cases.tsv`.
@@ -68,10 +73,8 @@ struct Row {
 }
 
 fn rows() -> Vec<Row> {
-    let table = fs::read_to_string(fixtures().join("cases.tsv")).unwrap();
-    table
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty())
+    table_lines(&fixtures().join("cases.tsv"))
+        .iter()
         .map(|line| {
             let mut part = line.splitn(5, '\t');
             let mut next = || part.next().unwrap_or("").to_string();
@@ -95,50 +98,6 @@ fn rows() -> Vec<Row> {
             }
         })
         .collect()
-}
-
-/// The words of `text` as bash splits them: spaces separate words, single quotes keep their text
-/// (the table's only quoting).
-fn words(text: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word: Option<String> = None;
-    let mut quoted = false;
-    for c in text.chars() {
-        match c {
-            '\'' => {
-                quoted = !quoted;
-                word.get_or_insert_with(String::new);
-            }
-            ' ' if !quoted => {
-                if let Some(word) = word.take() {
-                    words.push(word);
-                }
-            }
-            _ => word.get_or_insert_with(String::new).push(c),
-        }
-    }
-    words.extend(word);
-    words
-}
-
-/// FNV-1a 64 of `bytes`.
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
 }
 
 /// `text` of a `text` operation with `\n`, `\r`, `\t`, `\\` and `<RUN>` replaced.
@@ -211,11 +170,7 @@ fn build(run: &Path, row: &Row) {
     let dir = run.join("cases").join(&row.dir);
     fs::create_dir_all(&dir).unwrap();
     let files = fixtures().join("files");
-    let table = fs::read_to_string(fixtures().join("setup.tsv")).unwrap();
-    for line in table
-        .lines()
-        .filter(|l| !l.starts_with('#') && !l.is_empty())
-    {
+    for line in table_lines(&fixtures().join("setup.tsv")) {
         let part: Vec<&str> = line.split('\t').collect();
         if part[0] != row.dir {
             continue;
@@ -315,33 +270,11 @@ fn listing(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// (`path\tsize\tdigest`).
 type Run = (Vec<u8>, Vec<u8>, i32, String);
 
-/// `bytes` with the run's directory `dir` replaced by `<RUN>`.
-fn with_run(bytes: &[u8], dir: &Path) -> Vec<u8> {
-    let run = dir.as_os_str().as_encoded_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(run) {
-            out.extend_from_slice(b"<RUN>");
-            i += run.len();
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// A command of `binary` with no LOSAT, NCBI or BLAST variable, run in `cwd` in UTC with `home` as
-/// its home directory.
+/// A command of `binary` in a cleaned environment, run in `cwd` in UTC with `home` as its home
+/// directory.
 fn command(binary: &Path, cwd: &Path, home: &Path, row: &Row) -> Command {
     let mut command = Command::new(binary);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
+    clean(&mut command);
     command.env("NCBI_CONFIG_PATH", home);
     empty_home(&mut command, home);
     command
@@ -355,8 +288,9 @@ fn command(binary: &Path, cwd: &Path, home: &Path, row: &Row) -> Command {
     command
 }
 
-/// The run of `losat blastdbcheck` for `row` in the fresh run directory `dir`.
-fn run(dir: &Path, row: &Row) -> Run {
+/// The run of `binary` (`losat`, or the library's example) with `blastdbcheck` for `row` in the
+/// fresh run directory `dir`.
+fn run(binary: &Path, dir: &Path, row: &Row) -> Run {
     let dir = fresh_run_dir(dir);
     build(&dir, row);
     let before = listing(&dir);
@@ -367,19 +301,14 @@ fn run(dir: &Path, row: &Row) -> Run {
         .collect();
     let io = dir.with_extension("io");
     fs::create_dir_all(&io).unwrap();
-    let mut child = command(
-        Path::new(env!("CARGO_BIN_EXE_losat")),
-        &cwd,
-        &dir.join("home"),
-        row,
-    )
-    .arg("blastdbcheck")
-    .args(&arguments)
-    .stdin(Stdio::null())
-    .stdout(fs::File::create(io.join("out")).unwrap())
-    .stderr(fs::File::create(io.join("err")).unwrap())
-    .spawn()
-    .unwrap();
+    let mut child = command(binary, &cwd, &dir.join("home"), row)
+        .arg("blastdbcheck")
+        .args(&arguments)
+        .stdin(Stdio::null())
+        .stdout(fs::File::create(io.join("out")).unwrap())
+        .stderr(fs::File::create(io.join("err")).unwrap())
+        .spawn()
+        .unwrap();
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -409,11 +338,7 @@ fn run(dir: &Path, row: &Row) -> Run {
             continue;
         }
         let bytes = with_run(bytes, &dir);
-        files.push_str(&format!(
-            "{path}\t{}\t{:016x}\n",
-            bytes.len(),
-            fnv1a64(&bytes)
-        ));
+        files.push_str(&digest_row(path, &bytes));
     }
     for path in before.keys().filter(|path| !after.contains_key(*path)) {
         files.push_str(&format!("{path}\tREMOVED\t-\n"));
@@ -441,11 +366,7 @@ fn expected(name: &str) -> Run {
         match fs::read(made.join(path)) {
             Ok(bytes) => {
                 let bytes = losat::wording::losat_output_bytes(&bytes);
-                files.push_str(&format!(
-                    "{path}\t{}\t{:016x}\n",
-                    bytes.len(),
-                    fnv1a64(&bytes)
-                ));
+                files.push_str(&digest_row(path, &bytes));
             }
             Err(_) => {
                 files.push_str(line);
@@ -463,16 +384,6 @@ fn expected(name: &str) -> Run {
             .unwrap(),
         files,
     )
-}
-
-fn scratch(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("blastdbcheck-{name}-{}", std::process::id()))
-}
-
-/// The text of `bytes` for a report, cut to 800 characters.
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).chars().take(800).collect()
 }
 
 /// Every list of rows that LOSAT must refuse.
@@ -561,16 +472,24 @@ fn expected_widened(name: &str) -> Run {
     (out, Vec::new(), rc, String::new())
 }
 
-#[test]
-fn blastdbcheck_gives_ncbis_bytes() {
+/// The library API's refusal of `-xmlhelp`.
+const XMLHELP_REFUSAL: &[u8] = b"Error: the option -xmlhelp runs on the command line of LOSAT's \
+    BLASTDBCHECK only: the library API and the Web engine do not write NCBI's XML description of \
+    the arguments\n";
+
+/// The rows whose run by `binary` differs from NCBI's, but for those that the clock seeds
+/// (`seed`), which no run of a process repeats (`library`: the example, which ends every failure
+/// with exit status 1).
+fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
+    let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
     for row in rows() {
         if row.seed != "-" {
             continue;
         }
         let name = row.id.clone();
-        let dir = scratch(&name);
-        let got = run(&dir, &row);
+        let dir = scratch(&format!("blastdbcheck-{tag}-{name}"));
+        let got = run(binary, &dir, &row);
         if must_refuse(&name) {
             let refused = got.2 == 1
                 && got.1.starts_with(b"Error: ")
@@ -583,16 +502,23 @@ fn blastdbcheck_gives_ncbis_bytes() {
                     got.3
                 );
                 differ.push(name);
-            } else {
-                let _ = fs::remove_dir_all(&dir);
+                // The directory of a row that differs stays to be looked at.
+                std::mem::forget(dir);
             }
             continue;
         }
-        let want = if APPROVED_WIDENED_OVERFLOW.contains(&name.as_str()) {
+        let mut want = if APPROVED_WIDENED_OVERFLOW.contains(&name.as_str()) {
             expected_widened(&name)
         } else {
             expected(&name)
         };
+        if library {
+            want.2 = i32::from(want.2 != 0);
+            if words(&row.args).iter().any(|word| word == "-xmlhelp") {
+                // The library API writes no XML of the arguments: it refuses the option.
+                want = (Vec::new(), XMLHELP_REFUSAL.to_vec(), 1, String::new());
+            }
+        }
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, expected {}\nLOSAT stdout: {:?}\nexpected stdout:  {:?}\n\
@@ -607,13 +533,28 @@ fn blastdbcheck_gives_ncbis_bytes() {
                 want.3,
             );
             differ.push(name);
-        } else {
-            let _ = fs::remove_dir_all(&dir);
+            // The directory of a row that differs stays to be looked at.
+            std::mem::forget(dir);
         }
     }
+    differ
+}
+
+#[test]
+fn blastdbcheck_gives_ncbis_bytes() {
+    let differ = rows_that_differ(Path::new(env!("CARGO_BIN_EXE_losat")), false);
     assert!(
         differ.is_empty(),
         "rows that differ from expected: {differ:?}"
+    );
+}
+
+#[test]
+fn blastdbcheck_through_the_library_gives_the_command_line_s_bytes() {
+    let differ = rows_that_differ(&example_binary("library_command_line"), true);
+    assert!(
+        differ.is_empty(),
+        "rows that differ through the library: {differ:?}"
     );
 }
 
@@ -671,8 +612,7 @@ fn zero_page_cross_program_parity() {
     };
     let cp_db = copy_base_db;
 
-    let root = scratch("zp-xprog");
-    fs::create_dir_all(&root).unwrap();
+    let root = scratch("blastdbcheck-zp-xprog");
     let q_prot = root.join("q.faa");
     fs::write(&q_prot, b">q\nCSNFRHATLYNGCRFTMHYLCSNFRHATLYNGCRFTMHYL\n").unwrap();
     let q_nucl = root.join("q.fna");
@@ -818,8 +758,6 @@ fn zero_page_cross_program_parity() {
         &["-query", q_nucl_s, "-db", "n4", "-outfmt", "6"],
     );
     assert!(out.is_empty(), "{}", text(&out));
-
-    let _ = fs::remove_dir_all(&root);
 }
 
 const N4_DBCMD: &[&str] = &["-db", "n4", "-dbtype", "nucl", "-entry", "all"];
@@ -901,10 +839,7 @@ fn run_losat_sub(root: &Path, dir: &Path, sub: &str, args: &[&str]) -> (Vec<u8>,
 /// against frozen NCBI BLAST+ 2.17.0 outputs in `nonasc_xprog/`.
 #[test]
 fn nonasc_cross_program_parity() {
-    let root = scratch("nonasc-xprog");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-nonasc-xprog");
 
     let cp_db = |dst: &Path, stem: &str, with_tax: bool| {
         copy_base_db(dst, stem);
@@ -1436,15 +1371,21 @@ fn nonasc_cross_program_parity() {
         assert_eq!(got, want, "{name}");
     }
     // OID 3's header range [0, 334) decodes OID 0's gi|101: the lookup of that Seq-align id gives
-    // OID 0 first, whose Bioseq holds it, so NCBI writes OID 0's names (and OID 3's alignment, at
-    // 0.000 % identity in OID 0's letters), as LOSAT does since line DBID hr-2a (the holder that
-    // the subject's own lookup gives).
-    for t in ["1", "4"] {
-        let got = run_losat_sub(
-            &root,
-            &d_hdr,
-            "blastp",
-            &[
+    // OID 0 first, whose Bioseq holds it, so NCBI's blastp and psiblast write OID 3's alignment at
+    // 0.000 % identity in OID 0's letters, and so does LOSAT's psiblast (line DBID hr-2a: the
+    // holder that the subject's own lookup gives). LOSAT's blastp counts each hit in the letters of
+    // the sequence that was hit: NCBI BLAST+ 2.17.0's rows of the undamaged `p4`, where OID 3 has
+    // an id of its own (`XP_000104.1`, written here as the id that the damaged header holds).
+    let hit_rows = "q3\tNP_000101.1\t100.000\t40\t0\t0\t1\t40\t1\t40\t2.85e-28\t82.8\n\
+                    q3\tNP_000101.1\t100.000\t30\t0\t0\t1\t30\t21\t50\t2.81e-20\t62.4\n\
+                    q3\tlocal1\t100.000\t25\t0\t0\t16\t40\t1\t25\t5.63e-17\t53.9\n\
+                    q3\tlocal1\t100.000\t20\t0\t0\t1\t20\t6\t25\t2.71e-13\t44.3\n";
+    for (program, want) in [
+        ("psiblast", load_nonasc_expected("nonasc_hdr_blastp_q3_t1")),
+        ("blastp", (hit_rows.as_bytes().to_vec(), Vec::new(), 0)),
+    ] {
+        for t in ["1", "4"] {
+            let args = [
                 "-query",
                 q3s,
                 "-db",
@@ -1453,10 +1394,10 @@ fn nonasc_cross_program_parity() {
                 "6",
                 "-num_threads",
                 t,
-            ],
-        );
-        let want = load_nonasc_expected("nonasc_hdr_blastp_q3_t1");
-        assert_eq!(got, want, "nonasc_hdr_blastp_q3_t{t}");
+            ];
+            let got = run_losat_sub(&root, &d_hdr, program, &args);
+            assert_eq!(got, want, "nonasc_hdr_{program}_q3_t{t}");
+        }
     }
 
     // 3. n4_amb_eq_start (n4.nin@100 = 00000020 -> amb[1] = seq[1] = 32; length = -4 inside mapping).
@@ -1866,8 +1807,6 @@ fn nonasc_cross_program_parity() {
             Some(first) => assert_eq!(text(&err), text(first), "{name}"),
         }
     }
-
-    let _ = fs::remove_dir_all(&root);
 }
 /// LOSAT's refusal where NCBI crashes (exit status 1, `Error: ...not supported by LOSAT`, no
 /// standard output).
@@ -1985,11 +1924,9 @@ fn assert_rows_ran(test: &str, ran: usize, threads: &[i64]) {
 /// than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_gap_stop_before_crash_parity() {
-    let root = scratch("n6-gapstop");
-    let _ = fs::remove_dir_all(&root);
+    let root = TestDir::new("blastdbcheck-n6-gapstop");
     let db = root.join("db");
     fs::create_dir_all(&db).unwrap();
-    let root = root.canonicalize().unwrap();
     let db = db.canonicalize().unwrap();
     let source = fixtures().join("nonasc_xprog/n6db");
     for entry in fs::read_dir(&source).unwrap() {
@@ -2061,7 +1998,6 @@ fn nonasc_gap_stop_before_crash_parity() {
         assert_eq!(results["n6_t2"], (0, 5));
         assert_eq!(results["n6_neg5_t2"], (0, 5));
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 /// The sequence file of `pv1` in a row of `nonasc_protein_scan_stop_parity`.
@@ -2094,10 +2030,7 @@ enum Pv1Psq {
 #[test]
 fn nonasc_protein_scan_stop_parity() {
     use Pv1Psq::{Empty, Kept, Missing};
-    let root = scratch("p2-stop");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-p2-stop");
     let base = fixtures().join("nonasc_xprog");
     let protein_query = root.join("q.faa");
     fs::write(
@@ -2269,7 +2202,6 @@ fn nonasc_protein_scan_stop_parity() {
         assert_eq!(results["p2_v1firstneg_emptyv1_t2"], (0, 3));
         assert_eq!(results["p2x_v1firstneg_emptyv1_t2"], (0, 3));
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 /// The first read of the database by a search without `CLocalBlast`'s catch (RG-D2 item 5,
@@ -2299,10 +2231,7 @@ fn nonasc_protein_scan_stop_parity() {
 /// search is NCBI's multithreaded one there (`SeqDb::mt_stop_at_negative`, RG-D2 item 1).
 #[test]
 fn nonasc_psi_search_first_read_parity() {
-    let root = scratch("psi-first-read");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-psi-first-read");
     let base = fixtures().join("nonasc_xprog");
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let pssm = manifest.join("tests/fixtures/db_search/db.ps.asn.rnd.6.asn");
@@ -2476,7 +2405,6 @@ fn nonasc_psi_search_first_read_parity() {
         assert_eq!(results["ptn_nempty_whole_t2"], (2, 0));
         assert_eq!(results["ptn_pt3_gil0a_neg_missingv2_t2"].0, 0);
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 /// A later volume whose sequence file has no bytes (RG-D2 tail, item 3). `mv3db/` has three
@@ -2491,10 +2419,7 @@ fn nonasc_psi_search_first_read_parity() {
 /// (`usable_cpus`).
 #[test]
 fn nonasc_empty_later_volume_sequence_file_parity() {
-    let root = scratch("mv3-empty");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-mv3-empty");
     let base = fixtures().join("nonasc_xprog");
     let query = root.join("qn.fna");
     fs::write(
@@ -2631,7 +2556,6 @@ fn nonasc_empty_later_volume_sequence_file_parity() {
     if cpus >= 2 {
         assert_eq!(results["mv3e_zero_n_posv1first2_t2"], (0, 0));
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 /// The queries of the TBLASTN and TBLASTX rows on `mv3db` (`mv3t_rows.tsv`, `mv3z_rows.tsv`),
@@ -2848,10 +2772,7 @@ fn assert_translated_row(
 /// threads than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_translated_scan_stop_parity() {
-    let root = scratch("mv3-translated");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-mv3-translated");
     write_translated_queries(&root);
     let pokes = |shape: &str| -> &'static [(&'static str, usize, &'static str)] {
         match shape {
@@ -2876,7 +2797,6 @@ fn nonasc_translated_scan_stop_parity() {
     if usable_cpus() >= 4 {
         assert_eq!((refused, completed), (28, 260));
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2350-2363
@@ -2899,10 +2819,7 @@ fn nonasc_translated_scan_stop_parity() {
 /// than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_translated_ambiguity_parity() {
-    let root = scratch("mv3-translated-amb");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-mv3-translated-amb");
     write_translated_queries(&root);
     let pokes = |shape: &str| -> &'static [(&'static str, usize, &'static str)] {
         match shape {
@@ -2922,7 +2839,6 @@ fn nonasc_translated_ambiguity_parity() {
     if usable_cpus() >= 4 {
         assert_eq!((refused, completed), (32, 144));
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2350-2363
@@ -2942,10 +2858,7 @@ fn nonasc_translated_ambiguity_parity() {
 /// byte-identical. A row at more threads than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_translated_unaligned_damage_parity() {
-    let root = scratch("nh-translated");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-nh-translated");
     write_translated_queries(&root);
     let make = |shape: &str| {
         let (base, poke) = match shape {
@@ -2992,7 +2905,6 @@ fn nonasc_translated_unaligned_damage_parity() {
     if usable_cpus() >= 4 {
         assert_eq!((refused, completed), (10, 78));
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1838
@@ -3009,10 +2921,7 @@ fn nonasc_translated_unaligned_damage_parity() {
 #[test]
 fn nonasc_translated_empty_volume_parity() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let root = scratch("mv3-translated-empty");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-mv3-translated-empty");
     write_translated_queries(&root);
     let dirs: Vec<(&str, PathBuf)> = ["zero", "empty"]
         .into_iter()
@@ -3081,7 +2990,6 @@ fn nonasc_translated_empty_volume_parity() {
     if cpus >= 4 {
         assert_eq!((refused, completed), (30, 18));
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:374-399
@@ -3099,10 +3007,7 @@ fn nonasc_translated_empty_volume_parity() {
 /// threads than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_filtering_db_repeat_search_runs_one_thread() {
-    let root = scratch("fdb-one-thread");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-fdb-one-thread");
     let base = fixtures().join("nonasc_xprog");
     let query = base.join("fdb_q.fna");
     let query = query.to_str().unwrap().to_string();
@@ -3163,7 +3068,6 @@ fn nonasc_filtering_db_repeat_search_runs_one_thread() {
         assert_eq!(got("neg"), got("clean"));
         assert_eq!(losat_status(got("ambnext")), (3, 0));
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323
@@ -3190,10 +3094,7 @@ fn nonasc_filtering_db_repeat_search_runs_one_thread() {
 /// `_e605_s_r0` writes OID 4's whole sequence. LOSAT is byte-identical and refuses the crashes.
 #[test]
 fn nonasc_blastdbcmd_empty_sequence_file_parity() {
-    let root = scratch("dbcmd-empty-seq-file");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-dbcmd-empty-seq-file");
     let base = fixtures().join("nonasc_xprog");
     let copy_db = |name: &str, db: &str| -> PathBuf {
         let dir = root.join(name);
@@ -3330,7 +3231,6 @@ fn nonasc_blastdbcmd_empty_sequence_file_parity() {
     assert_eq!(results["mv3z_dbcmd_e606_a_r0"], (0, 1));
     assert_eq!(results["mv3z_dbcmd_e605_s_r0"], (0, 1));
     assert_eq!(results["mv3z_dbcmd_e606_r0"], (0, 0));
-    let _ = fs::remove_dir_all(&root);
 }
 
 /// LOSAT's refusal where NCBI crashes after writing whole lines (each flushed by `endl`): those
@@ -3358,14 +3258,6 @@ fn nin_v5_layout(nin: &[u8]) -> (usize, usize, usize, usize) {
     at += 4 + 8 + 4;
     let seq = at + 4 * (count + 1);
     (count, at, seq, seq + 4 * (count + 1))
-}
-
-/// A fresh canonicalized scratch directory under `scratch(name)`.
-fn fresh_scratch(name: &str) -> PathBuf {
-    let root = scratch(name);
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    root.canonicalize().unwrap()
 }
 
 /// Copies the files in `from` whose names satisfy `keep` into a newly created `dir`.
@@ -3397,7 +3289,7 @@ fn copy_dir_files(from: &Path, dir: PathBuf, keep: impl Fn(&str) -> bool) -> Pat
 /// there. LOSAT is byte-identical and refuses the crashes.
 #[test]
 fn nonasc_blastdbcmd_length_read_by_printed_line_parity() {
-    let root = fresh_scratch("dbcmd-length-printed-line");
+    let root = TestDir::new("blastdbcheck-dbcmd-length-printed-line");
     let oidmask = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask");
     let omn = copy_dir_files(&oidmask, root.join("run_omn"), |_| true);
     let mut nin = fs::read(omn.join("omn.00.nin")).unwrap();
@@ -3491,7 +3383,6 @@ fn nonasc_blastdbcmd_length_read_by_printed_line_parity() {
     assert_eq!(results["nullhdr_dbcmd_all_ol"], (1, 2));
     assert_eq!(results["omn_dbcmd_x3_olz"], (1, 0));
     assert_eq!(results["omn_dbcmd_x3_oal"], (1, 0));
-    let _ = fs::remove_dir_all(&root);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:500-505
@@ -3505,7 +3396,7 @@ fn nonasc_blastdbcmd_length_read_by_printed_line_parity() {
 /// metadata test fails too (`Taxid 9606 not found`). LOSAT is byte-identical.
 #[test]
 fn nonasc_blastdbcheck_empty_sequence_file_parity() {
-    let root = fresh_scratch("check-empty-seq-file");
+    let root = TestDir::new("blastdbcheck-check-empty-seq-file");
     let base = fixtures().join("nonasc_xprog/mv3db");
     for (name, every) in [("v1z", true), ("v1z1", false)] {
         let dir = copy_dir_files(&base, root.join(format!("run_{name}")), |file| {
@@ -3537,7 +3428,6 @@ fn nonasc_blastdbcheck_empty_sequence_file_parity() {
             }
         }
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:325-344
@@ -3556,10 +3446,7 @@ fn nonasc_blastdbcheck_empty_sequence_file_parity() {
 /// (`SIGSEGV`, refused by LOSAT), except for `eq`, where LOSAT is byte-identical.
 #[test]
 fn nonasc_approx_length_info_parity() {
-    let root = scratch("approx-length-info");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-approx-length-info");
     let base = fixtures().join("nonasc_xprog");
     let mut results = BTreeMap::new();
     for (name, delta, total, longest) in [
@@ -3634,7 +3521,6 @@ fn nonasc_approx_length_info_parity() {
     assert_eq!(total("ap_eq_info"), "\t5 sequences; 430 total bases");
     assert_eq!(total("ap_eq_info_t"), "\t5 sequences; 433 total bases");
     assert_eq!(results["ap_neg31_info_t"].2, 1);
-    let _ = fs::remove_dir_all(&root);
 }
 
 /// NCBI's frozen blastdbcmd `-info` row `label` (`Database:`, `\tN sequences; T total bases`, an
@@ -3744,10 +3630,7 @@ fn mv3_v0_run(root: &Path, name: &str, pokes: &[(usize, u64)], sparse: bool) -> 
 /// A row at more threads than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_long_nucleotide_lengths_in_64_bits() {
-    let root = scratch("long-nucleotide-64");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-long-nucleotide-64");
     let cpus = usable_cpus();
     // blastn's query is TBLASTX's `qn`.
     write_translated_queries(&root);
@@ -3979,7 +3862,6 @@ fn nonasc_long_nucleotide_lengths_in_64_bits() {
         assert_eq!(results["ev_tbn_t2"], (0, 2));
         assert_eq!(results["ev_tbx_t2"], (0, 1));
     }
-    let _ = fs::remove_dir_all(&root);
 }
 
 /// NCBI BLAST+ 2.17.0 dustmasker and windowmasker of `-infmt blastdb` over an OID whose
@@ -3992,10 +3874,7 @@ fn nonasc_long_nucleotide_lengths_in_64_bits() {
 /// the output of the earlier sequences.
 #[test]
 fn nonasc_masker_entry_without_bioseq_parity() {
-    let root = scratch("masker-no-bioseq");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-masker-no-bioseq");
     let base = fixtures().join("nonasc_xprog/mv3db");
     let copy_db = |name: &str| -> PathBuf {
         let dir = root.join(name);
@@ -4058,10 +3937,7 @@ fn nonasc_masker_entry_without_bioseq_parity() {
 /// host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_alias_range_past_end_exception_parity() {
-    let root = scratch("mv3-pastend");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new("blastdbcheck-mv3-pastend");
     let base = fixtures().join("nonasc_xprog");
     let query = root.join("qn.fna");
     fs::write(
@@ -4128,7 +4004,6 @@ fn nonasc_alias_range_past_end_exception_parity() {
         ran,
         &threads_of_rows,
     );
-    let _ = fs::remove_dir_all(&root);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
@@ -4154,7 +4029,9 @@ fn nonasc_alias_range_past_end_exception_parity() {
 /// Rows `pf_r15_*` to `pf_r18_*` and `pf_r22_*` (rounds 15-18 and 22 of the same item): tblastn
 /// report identities, `blastn -ungapped`, `blast_formatter` on archives, PSI-TBLASTN `-in_pssm`,
 /// holders (duplicate Seq-ids) and alignments on the minus strand on the databases above, each
-/// frozen from NCBI's two equal runs. A row whose label has `_refuse_` has no NCBI results: NCBI
+/// frozen from NCBI's two equal runs. BLASTN, TBLASTN and TBLASTX show a hit's own letters, not a holder's:
+/// their rows on `dm/ab` are NCBI's results where the two sequences' ids do not meet (the README
+/// of the fixtures). A row whose label has `_refuse_` has no NCBI results: NCBI
 /// reads past its ambiguity data there, and the test asks only that LOSAT refuses with the text of
 /// `<label>.refusal`.
 #[test]
@@ -4187,10 +4064,7 @@ fn pf_rows_parity(
     take: fn(&str) -> bool,
 ) -> (Vec<i64>, usize) {
     let base = fixtures().join("nonasc_xprog");
-    let root = scratch(scratch_name);
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = TestDir::new(&format!("blastdbcheck-{scratch_name}"));
     let table = fs::read_to_string(base.join("pf_rows.tsv")).unwrap();
     let cpus = usable_cpus();
     let mut threads = Vec::new();
@@ -4231,6 +4105,5 @@ fn pf_rows_parity(
         }
         ran += 1;
     }
-    let _ = fs::remove_dir_all(&root);
     (threads, ran)
 }

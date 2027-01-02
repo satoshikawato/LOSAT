@@ -70,19 +70,19 @@ Length=142
 Sequences producing significant alignments:                          (Bits)  Value
 
 ENSTTEST0001.1 copy of record 1                                       286     4e-104
-ENST00000251595.11 Unknown                                            286     4e-104
-ENST00000320868.9 Unknown                                             286     4e-104
-ENSDART00000113098.5 Unknown                                          152     5e-51 
+ENST00000251595.11 cdna chromosome:GRCh38:16:172876:173710:1 gene...  286     4e-104
+ENST00000320868.9 cdna chromosome:GRCh38:16:176680:177522:1 gene:...  286     4e-104
+ENSDART00000113098.5 cdna chromosome:GRCz11:3:55100045:55100936:1...  152     5e-51 
 ENSDART00000101709.5 cdna chromosome:GRCz11:3:55093581:55094399:1...  151     6e-51 
 ENSDART00000125092.4 cdna chromosome:GRCz11:3:55120330:55121125:-...  144     1e-47 
-ENST00000335295.4 Unknown                                             115     2e-36 
-ENST00000336906.6 Unknown                                             113     5e-36 
+ENST00000335295.4 cdna chromosome:GRCh38:11:5225464:5227071:-1 ge...  115     2e-36 
+ENST00000336906.6 cdna chromosome:GRCh38:11:5253188:5254781:-1 ge...  113     5e-36 
 ENSDART00000053077.6 cdna chromosome:GRCz11:3:55091230:55092051:-...  102     2e-31 
-ENST00000396895.3 Unknown                                             102     3e-31 
+ENST00000396895.3 cdna chromosome:GRCh38:11:5268345:5269945:-1 ge...  102     3e-31 
 ENSDART00000101713.5 cdna chromosome:GRCz11:3:55103445:55104310:-...  90.1    1e-26 
-ENST00000292901.8 Unknown                                             86.7    2e-25 
+ENST00000292901.8 cdna chromosome:GRCh38:11:5232678:5234658:-1 ge...  86.7    2e-25 
 ENSDART00000066384.5 cdna chromosome:GRCz11:12:20349865:20350629:...  85.9    3e-25 
-ENST00000652335.1 Unknown                                             66.2    8e-18 
+ENST00000652335.1 cdna chromosome:GRCh38:16:142728:153964:1 gene:...  66.2    8e-18 
 
 
 >ENSTTEST0001.1 copy of record 1
@@ -105,9 +105,82 @@ Query  121  AVHASLDKFLASVSTVLTSKYR  142
 Sbjct  398  AVHASLDKFLASVSTVLTSKYR  463
 
 
-Sequence with id ENST00000251595.11 no longer exists in database...alignment skipped
-Sequence with id ENST00000320868.9 no longer exists in database...alignment skipped
-Sequence with id ENSDART00000113098.5 no longer exists in database...alignment skipped
+>ENST00000251595.11 cdna chromosome:GRCh38:16:172876:173710:1 gene:ENSG00000188536.15 
+gene_biotype:protein_coding transcript_biotype:protein_coding 
+gene_symbol:HBA2 description:hemoglobin subunit alpha 
+2 [Source:HGNC Symbol;Acc:HGNC:4824]
+Length=576
+
+ Score = 286 bits (732),  Expect = 4e-104, Method: Compositional matrix adjust.
+ Identities = 142/142 (100%), Positives = 142/142 (100%), Gaps = 0/142 (0%)
+ Frame = +2
+
+Query  1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+            MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct  38   MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  217
+
+Query  61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+            KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP
+Sbjct  218  KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  397
+
+Query  121  AVHASLDKFLASVSTVLTSKYR  142
+            AVHASLDKFLASVSTVLTSKYR
+Sbjct  398  AVHASLDKFLASVSTVLTSKYR  463
+
+
+>ENST00000320868.9 cdna chromosome:GRCh38:16:176680:177522:1 gene:ENSG00000206172.10 
+gene_biotype:protein_coding transcript_biotype:protein_coding 
+gene_symbol:HBA1 description:hemoglobin subunit alpha 
+1 [Source:HGNC Symbol;Acc:HGNC:4823]
+ ENSDART00000101734.5 cdna chromosome:GRCz11:3:55127549:55128258:-1 gene:ENSDARG00000088330.5 
+gene_biotype:protein_coding transcript_biotype:protein_coding 
+gene_symbol:hbae1.2 description:hemoglobin, alpha 
+embryonic 1.2 [Source:ZFIN;Acc:ZDB-GENE-170302-1]
+Length=577
+
+ Score = 286 bits (732),  Expect = 4e-104, Method: Compositional matrix adjust.
+ Identities = 142/142 (100%), Positives = 142/142 (100%), Gaps = 0/142 (0%)
+ Frame = +2
+
+Query  1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+            MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG
+Sbjct  38   MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  217
+
+Query  61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+            KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP
+Sbjct  218  KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  397
+
+Query  121  AVHASLDKFLASVSTVLTSKYR  142
+            AVHASLDKFLASVSTVLTSKYR
+Sbjct  398  AVHASLDKFLASVSTVLTSKYR  463
+
+
+>ENSDART00000113098.5 cdna chromosome:GRCz11:3:55100045:55100936:1 gene:ENSDARG00000097011.3 
+gene_biotype:protein_coding transcript_biotype:protein_coding 
+gene_symbol:hbaa1 description:hemoglobin, alpha 
+adult 1 [Source:ZFIN;Acc:ZDB-GENE-980526-79]
+ FBtr0337025 cdna primary_assembly:BDGP6.54:3R:6607913:6608914:-1 gene:FBgn0250846 
+gene_biotype:protein_coding transcript_biotype:protein_coding 
+gene_symbol:glob2 description:globin 2
+Length=651
+
+ Score = 152 bits (385),  Expect = 5e-51, Method: Compositional matrix adjust.
+ Identities = 76/143 (53%), Positives = 97/143 (68%), Gaps = 1/143 (1%)
+ Frame = +2
+
+Query  1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF-DLSHGSAQVKGH  59
+            M LS  DK  VKA W K+   A E GAEAL RM   +P TKTYF H+ DLS GS  VK H
+Sbjct  116  MSLSDTDKAVVKAIWAKISPKADEIGAEALARMLTVYPQTKTYFSHWADLSPGSGPVKKH  295
+
+Query  60   GKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFT  119
+            GK +  A+  A++ +DD+   L+ALS+LHA KLRVDP NFK+LSH ++V +A   PA+FT
+Sbjct  296  GKTIMGAVGEAISKIDDLVGGLAALSELHAFKLRVDPANFKILSHNVIVVIAMLFPADFT  475
+
+Query  120  PAVHASLDKFLASVSTVLTSKYR  142
+            P VH S+DKF  +++  L+ KYR
+Sbjct  476  PEVHVSVDKFFNNLALALSEKYR  544
+
+
 >ENSDART00000101709.5 cdna chromosome:GRCz11:3:55093581:55094399:1 
 gene:ENSDARG00000069735.5 gene_biotype:protein_coding transcript_biotype:protein_coding 
 gene_symbol:hbaa2 description:hemoglobin, 
@@ -154,8 +227,52 @@ Query  120  PAVHASLDKFLASVSTVLTSKYR  142
 Sbjct  452  PEAHVAMDKFLSALALAMSEKYR  520
 
 
-Sequence with id ENST00000335295.4 no longer exists in database...alignment skipped
-Sequence with id ENST00000336906.6 no longer exists in database...alignment skipped
+>ENST00000335295.4 cdna chromosome:GRCh38:11:5225464:5227071:-1 gene:ENSG00000244734.6 
+gene_biotype:protein_coding transcript_biotype:protein_coding 
+gene_symbol:HBB description:hemoglobin subunit beta 
+[Source:HGNC Symbol;Acc:HGNC:4827]
+Length=628
+
+ Score = 115 bits (287),  Expect = 2e-36, Method: Compositional matrix adjust.
+ Identities = 63/145 (43%), Positives = 88/145 (61%), Gaps = 8/145 (6%)
+ Frame = +3
+
+Query  3    LSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF-DLS-----HGSAQV  56
+            L+P +K+ V A WGKV  +  E G EAL R+ + +P T+ +F  F DLS      G+ +V
+Sbjct  60   LTPEEKSAVTALWGKV--NVDEVGGEALGRLLVVYPWTQRFFESFGDLSTPDAVMGNPKV  233
+
+Query  57   KGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPA  116
+            K HGKKV  A ++ +AH+D++    + LS+LH  KL VDP NF+LL + L+  LA H   
+Sbjct  234  KAHGKKVLGAFSDGLAHLDNLKGTFATLSELHCDKLHVDPENFRLLGNVLVCVLAHHFGK  413
+
+Query  117  EFTPAVHASLDKFLASVSTVLTSKY  141
+            EFTP V A+  K +A V+  L  KY
+Sbjct  414  EFTPPVQAAYQKVVAGVANALAHKY  488
+
+
+>ENST00000336906.6 cdna chromosome:GRCh38:11:5253188:5254781:-1 gene:ENSG00000196565.16 
+gene_biotype:protein_coding transcript_biotype:protein_coding 
+gene_symbol:HBG2 description:hemoglobin subunit gamma 
+2 [Source:HGNC Symbol;Acc:HGNC:4832]
+Length=586
+
+ Score = 113 bits (283),  Expect = 5e-36, Method: Compositional matrix adjust.
+ Identities = 60/145 (41%), Positives = 85/145 (59%), Gaps = 8/145 (6%)
+ Frame = +3
+
+Query  3    LSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF-DLSHGSA-----QV  56
+             +  DK  + + WGKV     + G E L R+ + +P T+ +F  F +LS  SA     +V
+Sbjct  63   FTEEDKATITSLWGKVNVE--DAGGETLGRLLVVYPWTQRFFDSFGNLSSASAIMGNPKV  236
+
+Query  57   KGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPA  116
+            K HGKKV  +L +A+ H+DD+    + LS+LH  KL VDP NFKLL + L+  LA H   
+Sbjct  237  KAHGKKVLTSLGDAIKHLDDLKGTFAQLSELHCDKLHVDPENFKLLGNVLVTVLAIHFGK  416
+
+Query  117  EFTPAVHASLDKFLASVSTVLTSKY  141
+            EFTP V AS  K +  V++ L+S+Y
+Sbjct  417  EFTPEVQASWQKMVTGVASALSSRY  491
+
+
 >ENSDART00000053077.6 cdna chromosome:GRCz11:3:55091230:55092051:-1 
 gene:ENSDARG00000069734.5 gene_biotype:protein_coding 
 transcript_biotype:protein_coding gene_symbol:hbba2 description:hemoglobin, 
@@ -179,7 +296,29 @@ Query  118  FTPAVHASLDKFLASVSTVLTSKY  141
 Sbjct  498  FNPSVQSTWQKLLSVVVAALTSRY  569
 
 
-Sequence with id ENST00000396895.3 no longer exists in database...alignment skipped
+>ENST00000396895.3 cdna chromosome:GRCh38:11:5268345:5269945:-1 gene:ENSG00000213931.7 
+gene_biotype:protein_coding transcript_biotype:protein_coding 
+gene_symbol:HBE1 description:hemoglobin subunit epsilon 
+1 [Source:HGNC Symbol;Acc:HGNC:4830]
+Length=623
+
+ Score = 102 bits (253),  Expect = 3e-31, Method: Compositional matrix adjust.
+ Identities = 55/141 (39%), Positives = 84/141 (60%), Gaps = 8/141 (6%)
+ Frame = +2
+
+Query  7    DKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF-DLSH-----GSAQVKGHG  60
+            +K  V + W K+     E G EAL R+ + +P T+ +F  F +LS      G+ +VK HG
+Sbjct  77   EKAAVTSLWSKMNVE--EAGGEALGRLLVVYPWTQRFFDSFGNLSSPSAILGNPKVKAHG  250
+
+Query  61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+            KKV  +  +A+ ++D++  A + LS+LH  KL VDP NFKLL + +++ LA H   EFTP
+Sbjct  251  KKVLTSFGDAIKNMDNLKPAFAKLSELHCDKLHVDPENFKLLGNVMVIILATHFGKEFTP  430
+
+Query  121  AVHASLDKFLASVSTVLTSKY  141
+             V A+  K +++V+  L  KY
+Sbjct  431  EVQAAWQKLVSAVAIALAHKY  493
+
+
 >ENSDART00000101713.5 cdna chromosome:GRCz11:3:55103445:55104310:-1 
 gene:ENSDARG00000089087.7 gene_biotype:protein_coding 
 transcript_biotype:protein_coding gene_symbol:hbba1 description:hemoglobin, 
@@ -203,7 +342,25 @@ Query  119  TPAVHASLDKFLASVSTVLTSKY  141
 Sbjct  480  NADVQEAWQKFLAVVVSALCRQY  548
 
 
-Sequence with id ENST00000292901.8 no longer exists in database...alignment skipped
+>ENST00000292901.8 cdna chromosome:GRCh38:11:5232678:5234658:-1 gene:ENSG00000223609.12 
+gene_biotype:protein_coding transcript_biotype:protein_coding 
+gene_symbol:HBD description:hemoglobin subunit delta 
+[Source:HGNC Symbol;Acc:HGNC:4829]
+Length=661
+
+ Score = 86.7 bits (213),  Expect = 2e-25, Method: Compositional matrix adjust.
+ Identities = 47/105 (45%), Positives = 65/105 (62%), Gaps = 8/105 (8%)
+ Frame = +1
+
+Query  3    LSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHF-DLSH-----GSAQV  56
+            L+P +KT V A WGKV   A   G EAL R+ + +P T+ +F  F DLS      G+ +V
+Sbjct  235  LTPEEKTAVNALWGKVNVDA--VGGEALGRLLVVYPWTQRFFESFGDLSSPDAVMGNPKV  408
+
+Query  57   KGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKL  101
+            K HGKKV  A ++ +AH+D++    S LS+LH  KL VDP NF++
+Sbjct  409  KAHGKKVLGAFSDGLAHLDNLKGTFSQLSELHCDKLHVDPENFRV  543
+
+
 >ENSDART00000066384.5 cdna chromosome:GRCz11:12:20349865:20350629:-1 
 gene:ENSDARG00000045143.5 gene_biotype:protein_coding 
 transcript_biotype:protein_coding gene_symbol:hbbe2 description:hemoglobin 
@@ -227,7 +384,21 @@ Query  138  TSKY  141
 Sbjct  503  QRQY  514
 
 
-Sequence with id ENST00000652335.1 no longer exists in database...alignment skipped
+>ENST00000652335.1 cdna chromosome:GRCh38:16:142728:153964:1 gene:ENSG00000130656.7 
+gene_biotype:protein_coding transcript_biotype:protein_coding 
+gene_symbol:HBZ description:hemoglobin subunit zeta [Source:HGNC 
+Symbol;Acc:HGNC:4835]
+Length=547
+
+ Score = 66.2 bits (160),  Expect = 8e-18, Method: Compositional matrix adjust.
+ Identities = 29/56 (52%), Positives = 37/56 (66%), Gaps = 0/56 (0%)
+ Frame = +2
+
+Query  1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQV  56
+            M L+  ++T + + W K+   A   G E LER+FLS P TKTYFPHFDL  GSAQ+
+Sbjct  380  MSLTKTERTIIVSMWAKISTQADTIGTETLERLFLSHPQTKTYFPHFDLHPGSAQL  547
+
+
 
 Lambda      K        H        a         alpha
    0.319    0.130    0.385    0.792     4.96 

@@ -639,6 +639,15 @@ impl ReportFormat {
         )
     }
 
+    /// Whether the report is a table of fields (outfmt 6, 7, 10 and 20), a row for each HSP.
+    pub fn is_table(self) -> bool {
+        use ReportFormat::*;
+        matches!(
+            self,
+            Tabular | TabularWithComments | CommaSeparatedValues | CommaSeparatedValuesWithHeader
+        )
+    }
+
     /// Whether NCBI's report writer joins adjacent hits whose Seq-align ids match into one `Hit`
     /// (`Xml`, `Xml2`, `Json`, `Xml2S`, `JsonS`), reading only the first copy's subject Bioseq.
     ///
@@ -1396,6 +1405,22 @@ pub fn query_batch_size(default: u32) -> anyhow::Result<u32> {
     }
 }
 
+/// The batch size of a call whose records are one query batch of a run (`api::run_batches`, the
+/// programs' `one_query_batch`): no batch reaches it, so the call does not end its batch before its
+/// records end.
+pub(crate) const ONE_QUERY_BATCH: u32 = i32::MAX as u32;
+
+/// The query batch size of a call: `size`, the program's (`query_batch_size`), or where its records
+/// are one batch of a run (`one_query_batch`) `ONE_QUERY_BATCH`. The run has cut that batch, and
+/// the call cannot cut it again: it does not hold the earlier batches, by whose records the run
+/// counts a query that repeats an id (`query_batch::BatchCount`).
+pub(crate) fn call_batch_size(size: u32, one_query_batch: bool) -> u32 {
+    match one_query_batch {
+        true => ONE_QUERY_BATCH,
+        false => size,
+    }
+}
+
 /// Whether the environment variable `OLD_FSC` is set (to any value, the empty one too), with
 /// which NCBI's protein programs compute without the Gumbel block (finite-size correction).
 /// NCBI sets it itself for `-searchsp` (c++/src/algo/blast/blastinput/blast_args.cpp:303-307), so BLASTP, PSIBLAST, RPSBLAST, BLASTX
@@ -1405,6 +1430,19 @@ pub fn query_batch_size(default: u32) -> anyhow::Result<u32> {
 pub fn old_fsc_environment() -> bool {
     std::env::var_os("OLD_FSC").is_some()
 }
+
+/// LOSAT's refusal of a window without a diagonal table (`check_diag_table_window`), a type of its
+/// own so that BLASTX tells it from an error of NCBI's engine (`blastx::native::search_error_as_is`).
+#[derive(Debug)]
+pub(crate) struct DiagTableRefusal(String);
+
+impl std::fmt::Display for DiagTableRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for DiagTableRefusal {}
 
 /// The window of the two-hit word finder where NCBI's diagonal table never gets a length.
 ///
@@ -1423,9 +1461,10 @@ pub fn check_diag_table_window(
     program: &str,
 ) -> anyhow::Result<()> {
     if i64::from(query_length) + i64::from(window) > 1 << 30 {
-        anyhow::bail!(
+        return Err(DiagTableRefusal(format!(
             "a -window_size of {window} with a query of {query_length} letters (their sum is over 2^30, where NCBI BLAST+ never ends or wraps a 32-bit integer) is not supported by LOSAT's {program}"
-        );
+        ))
+        .into());
     }
     Ok(())
 }

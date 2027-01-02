@@ -4,6 +4,7 @@ use crate::config::{ProteinScoringSpec, ScoringMatrix};
 #[cfg(unix)]
 use crate::seqdb::SeqDbError;
 use crate::stats::lookup_protein_params;
+use crate::utils::random_tests::Random;
 
 /// Every subject loaded by the run (`ListedTitles::check_reported_titles`; `shared::RunReads`
 /// answers so where no subject may be read by no load).
@@ -39,25 +40,19 @@ fn holds_non_residue_byte_by_byte(bytes: &[u8]) -> bool {
 // (27), the first byte that is none (28) and 255: the flag is that of the byte-by-byte test.
 #[test]
 fn holds_non_residue_byte_gives_the_value_of_the_byte_by_byte_test() {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut next = || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let mut flagged = 0usize;
     for length in [0usize, 1, 2, 223, 224, 225, 447, 448, 449, 1_000, 4_096] {
         for gap_every in [0u64, 1, 2, 7, 300] {
             for wrong in [None, Some(27u8), Some(28), Some(255)] {
                 let bytes: Vec<u8> = (0..length)
                     .map(|_| {
-                        let r = next();
-                        if gap_every != 0 && r % gap_every == 0 {
+                        let r = random.next();
+                        if gap_every != 0 && r.is_multiple_of(gap_every) {
                             NCBISTDAA_GAP
-                        } else if r % 11 == 0 {
+                        } else if r.is_multiple_of(11) {
                             NCBISTDAA_O
-                        } else if r % 97 == 0 {
+                        } else if r.is_multiple_of(97) {
                             wrong.unwrap_or(1)
                         } else {
                             1 + (r % 25) as u8
@@ -699,12 +694,9 @@ fn test_prelim_hsp(s_idx: u32, raw_score: i32) -> XPrelimHsp {
             gapped_query_start: 1,
             gapped_subject_start: 1,
             raw_score,
-            query_context: 0,
-            query_frame: 0,
-            subject_frame: 0,
             query_length: 20,
-            q_idx: 0,
             s_idx,
+            ..BlastpPreliminaryHsp::blank()
         },
         e_value: 1e-5,
     }
@@ -712,32 +704,20 @@ fn test_prelim_hsp(s_idx: u32, raw_score: i32) -> XPrelimHsp {
 
 fn test_hsp(s_idx: u32, raw_score: i32) -> BlastpHsp {
     BlastpHsp {
-        num: 1,
         identity: 100.0,
         length: 10,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 10,
         s_start: 1,
         s_end: 10,
-        gapped_q_start: 0,
-        gapped_s_start: 0,
         e_value: 1e-5,
         bit_score: 30.0,
         num_ident: 10,
-        query_context: 0,
-        query_frame: 0,
-        subject_frame: 0,
         query_length: 20,
-        q_idx: 0,
         s_idx,
         raw_score,
-        gap_info: None,
         num_positives: 10,
-        comp_adjustment_method: 0,
-        seqalign_ends_from_ops: false,
-        engine_uncounted: false,
+        ..BlastpHsp::blank()
     }
 }
 
@@ -1062,17 +1042,12 @@ mod x_db_cut_blocks {
     /// The letters of the generated database: 300 sequences of 1 to 1,500 letters from a fixed
     /// generator, with sequences of 40,000 and 70,000 letters at ordinal ids 100 and 250.
     fn generated_lengths() -> Vec<usize> {
-        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut random = Random::lcg(0x2545_f491_4f6c_dd1d);
         (0..300)
             .map(|ordinal| match ordinal {
                 100 => 40_000,
                 250 => 70_000,
-                _ => {
-                    state = state
-                        .wrapping_mul(6_364_136_223_846_793_005)
-                        .wrapping_add(1_442_695_040_888_963_407);
-                    1 + (state >> 33) as usize % 1_500
-                }
+                _ => 1 + random.next() as usize % 1_500,
             })
             .collect()
     }
@@ -1083,14 +1058,11 @@ mod x_db_cut_blocks {
     fn generated_database(label: &str, max_file_sz: &str) -> (PathBuf, String) {
         const LETTERS: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
         let mut fasta = Vec::new();
-        let mut state = 7u64;
+        let mut random = Random::lcg(7);
         for (ordinal, length) in generated_lengths().into_iter().enumerate() {
             fasta.extend_from_slice(format!(">s{ordinal} generated\n").as_bytes());
             for i in 0..length {
-                state = state
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1_442_695_040_888_963_407);
-                fasta.push(LETTERS[(state >> 33) as usize % LETTERS.len()]);
+                fasta.push(random.pick(LETTERS));
                 if i % 80 == 79 || i + 1 == length {
                     fasta.push(b'\n');
                 }
@@ -1291,6 +1263,220 @@ mod x_db_cut_blocks {
         }
         let _ = std::fs::remove_dir_all(single_dir);
         let _ = std::fs::remove_dir_all(multi_dir);
+    }
+
+    /// The database `name` of `generated_database` behind an alias file whose OID list keeps, of each
+    /// volume, the sequences that `keep` names by their OID in the volume (`seqdb::oid_list`), in
+    /// `dir`.
+    fn listed_database(
+        dir: &Path,
+        name: &str,
+        label: &str,
+        keep: impl Fn(usize) -> bool,
+    ) -> BlastpDatabase {
+        let oids = generated_lengths().len();
+        let mut list = (oids as u32 - 1).to_be_bytes().to_vec();
+        list.resize(4 + oids.div_ceil(8), 0);
+        for oid in (0..oids).filter(|&oid| keep(oid)) {
+            list[4 + oid / 8] |= 0x80 >> (oid % 8);
+        }
+        std::fs::write(dir.join(format!("{label}.msk")), list).unwrap();
+        std::fs::write(
+            dir.join(format!("{label}.pal")),
+            format!("TITLE {label}\nDBLIST {name}\nOIDLIST {label}.msk\n"),
+        )
+        .unwrap();
+        let database = open_path(dir.join(label).to_str().unwrap());
+        let volumes = database.db.volumes();
+        let kept = |oids: u32| (0..oids as usize).filter(|&oid| keep(oid)).count();
+        assert_eq!(
+            database.db.num_seqs() as usize,
+            volumes.iter().map(|v| kept(v.num_oids())).sum::<usize>(),
+            "{label}"
+        );
+        database
+    }
+
+    // No NCBI counterpart (scheduling only): a list that leaves sequences out ends a block at each of
+    // them, and the workers of the window take such blocks in units (`XUnits`). The kernel sees the
+    // same sequences from the same diagonal offsets, and the hit lists receive the same updates, as
+    // with a task per block: every third sequence, runs of 1 to 6 between gaps, both with the long
+    // sequences 100 and 250 on one volume, and the whole database, on one volume and on several.
+    #[test]
+    fn a_list_of_scattered_sequences_gives_the_search_of_its_blocks() {
+        let (single_dir, single_name) = generated_database("list1", "3GB");
+        let (multi_dir, multi_name) = generated_database("listn", "100000");
+        for (dir, name) in [(&single_dir, &single_name), (&multi_dir, &multi_name)] {
+            let databases = [
+                (
+                    "third",
+                    listed_database(dir, name, "third", |oid| oid % 3 == 1),
+                ),
+                (
+                    "runs",
+                    listed_database(dir, name, "runs", |oid| oid % 50 == 0 || oid % 7 > oid % 5),
+                ),
+                ("whole", listed_database(dir, name, "whole", |_| true)),
+            ];
+            for (label, database) in &databases {
+                let reference = search_with(database, 1, 2, Driver::Made(BLOCK_BYTES)).unwrap();
+                assert_eq!(reference.0.len(), database.db.num_seqs() as usize);
+                for threads in thread_counts(&[1, 2, 3, 7]) {
+                    for block_bytes in [1, 4096, BLOCK_BYTES] {
+                        let context = format!("{name} {label}, {threads} threads, {block_bytes}");
+                        let kept = search_to_end(database, threads, 2, Driver::Kept(block_bytes));
+                        let (seen, listed, end) = kept.unwrap();
+                        assert!(seen == reference.0, "{context}");
+                        assert_eq!(listed, reference.1, "{context}");
+                        assert_eq!(
+                            end.counted,
+                            crate::algorithm::common::database::one_batch(u64::from(database.db.num_seqs())),
+                            "{context}"
+                        );
+                    }
+                }
+            }
+        }
+        std::fs::remove_dir_all(single_dir).unwrap();
+        std::fs::remove_dir_all(multi_dir).unwrap();
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    // A block that fails or stops the scan (a negative length) inside a unit of blocks ends the
+    // search as it ends the one-thread loop over the same blocks: the same hit lists, the same scan end
+    // and its count, the same error, whichever comes first.
+    #[test]
+    fn damage_inside_a_unit_ends_the_search_as_in_the_loop_of_its_blocks() {
+        type Keep = fn(usize) -> bool;
+        let keeps: [(&str, Keep); 2] = [
+            ("third", |oid| oid % 3 == 1),
+            ("runs", |oid| oid % 50 == 0 || oid % 7 > oid % 5),
+        ];
+        // The sequences of negative length and of a foreign byte, and the bytes cut off the end of the
+        // sequence file.
+        for (case, negative, foreign, cut) in [
+            ("negative", Some(190), None, 0),
+            ("foreign", None, Some(103), 0),
+            ("foreign, negative", Some(199), Some(190), 0),
+            ("negative, foreign", Some(190), Some(202), 0),
+            ("short file", None, None, 5_000),
+        ] {
+            let (dir, name) = generated_database("unitdmg", "3GB");
+            let (index_path, sequence_path) = (
+                Path::new(&name).with_extension("pin"),
+                Path::new(&name).with_extension("psq"),
+            );
+            let mut sequences = std::fs::read(&sequence_path).unwrap();
+            if let Some(oid) = foreign {
+                let database = open_path(&name);
+                let start = database.db.volumes()[0].index().sequence_start(oid);
+                sequences[start.unwrap() as usize] = BLASTAA_SIZE as u8;
+            }
+            sequences.truncate(sequences.len() - cut);
+            std::fs::write(&sequence_path, &sequences).unwrap();
+            if let Some(oid) = negative {
+                let mut index = std::fs::read(&index_path).unwrap();
+                let at = index.len() - 4 * (generated_lengths().len() + 1) + 4 * oid;
+                index.copy_within(at..at + 4, at + 4);
+                std::fs::write(&index_path, &index).unwrap();
+            }
+            for (label, keep) in keeps {
+                let database =
+                    listed_database(&dir, &name, label, keep).with_mt_stop_at_negative(true);
+                for block_bytes in [1, 4096, 20_000] {
+                    let outcome = |threads, driver| {
+                        search_to_end(&database, threads, 2, driver)
+                            .map(|(_, listed, end)| (listed, end))
+                            .map_err(|error| format!("{error:#}"))
+                    };
+                    let loop_of_blocks = outcome(1, Driver::Made(block_bytes));
+                    let stopped =
+                        matches!(&loop_of_blocks, Ok((_, end)) if end.stopped_at.is_some());
+                    assert!(stopped || loop_of_blocks.is_err(), "{case} {label}");
+                    for threads in thread_counts(&[1, 2, 5]) {
+                        assert!(
+                            outcome(threads, Driver::Kept(block_bytes)) == loop_of_blocks,
+                            "{case} {label}, {block_bytes}, {threads} threads"
+                        );
+                    }
+                }
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    // No NCBI counterpart (scheduling only): `XUnits::take` gives the blocks of `next_block` in their
+    // order, as many in a unit as fit a block and a 4th per worker of the bytes left, each unit from
+    // the one-thread order's diagonal offset: more workers get smaller units.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    #[test]
+    fn a_unit_holds_the_blocks_that_fit_one_block() {
+        let (dir, name) = generated_database("units", "100000");
+        let window = 40;
+        let scattered = listed_database(&dir, &name, "third", |oid| oid % 3 == 1);
+        let whole = open_path(&name);
+        let mut units_of = Vec::new();
+        for (what, database, workers) in [
+            ("scattered", &scattered, 1),
+            ("scattered", &scattered, 8),
+            ("whole", &whole, 1),
+            ("whole", &whole, 8),
+        ] {
+            let db = &database.db;
+            let all_bytes = super::super::x_db_cut::x_sequence_bytes(database);
+            let what = format!("{what}, {workers} workers");
+            let bytes_of = |range: &crate::seqdb::BlockRange| -> u64 {
+                let index = db.volumes()[range.volume].index();
+                let offsets = index.sequence_offsets(range.first, range.end).unwrap();
+                u64::from(offsets[offsets.len() - 1] - offsets[0])
+            };
+            for block_bytes in [0, 1, 4096, 20_000, BLOCK_BYTES] {
+                let mut units = super::super::x_db_window::XUnits::new(window, all_bytes, workers);
+                let mut unit = Vec::new();
+                let (mut next, mut diag_offset) = (0, window);
+                let mut all: Vec<Vec<crate::seqdb::BlockRange>> = Vec::new();
+                loop {
+                    let first_diag_offset = units.take(db, window, block_bytes, &mut unit);
+                    if unit.is_empty() {
+                        break;
+                    }
+                    assert_eq!(first_diag_offset, diag_offset, "{what} {block_bytes}");
+                    for &range in &unit {
+                        assert_eq!(Some(range), db.next_block(next, block_bytes), "{what}");
+                        next = range.end_ordinal();
+                        diag_offset = diag_offset_after(db, range, diag_offset, window);
+                    }
+                    all.push(unit.clone());
+                }
+                assert_eq!(next, db.num_seqs(), "{what} {block_bytes}");
+                let sizes: Vec<u64> = all.iter().map(|u| u.iter().map(bytes_of).sum()).collect();
+                let mut left = all_bytes;
+                for (i, unit) in all.iter().enumerate() {
+                    let context = format!("{what} {block_bytes}, unit {i}");
+                    let room = block_bytes.min(left / (4 * workers as u64));
+                    assert!(sizes[i] <= room || unit.len() == 1, "{context}");
+                    if let Some(after) = all.get(i + 1) {
+                        assert!(sizes[i] + bytes_of(&after[0]) > room, "{context}");
+                    }
+                    left -= sizes[i];
+                }
+                // One before the first sequence (`x_sequence_bytes`).
+                assert_eq!(left, 1, "{what} {block_bytes}");
+                units_of.push((what.clone(), block_bytes, all.len(), db.num_seqs() as usize));
+            }
+        }
+        let units = |what: &str| {
+            let of = |u: &&(String, u64, usize, usize)| u.0 == what && u.1 == 20_000;
+            units_of.iter().find(of).map(|u| (u.2, u.3)).unwrap()
+        };
+        let (few, listed) = units("scattered, 1 workers");
+        assert!(few * 3 < listed, "{few} units of {listed}");
+        let (many, _) = units("scattered, 8 workers");
+        assert!(many > few, "{many} units against {few}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     // blast_aalookup.c:494-508 (cited at `prepare_search_block`): NCBI scans the stored
@@ -2335,7 +2521,7 @@ fn lean_titles_are_the_records_titles_and_letters() {
     }
     assert_eq!(lean.title(1), b"p03 every letter of NCBIstdaa but the gap");
     assert!(lean.title(2).is_empty() && lean.title(3).is_empty());
-    assert!(Arc::ptr_eq(&lean_titles[2], &lean_titles[3]));
+    assert_eq!(lean_titles[2].as_ptr(), lean_titles[3].as_ptr());
     assert_eq!(
         lean.tabular_subject_ids(&hit_lists, true, &[]).unwrap(),
         records.tabular_subject_ids(&hit_lists, true, &[]).unwrap()
@@ -2349,7 +2535,14 @@ fn lean_titles_are_the_records_titles_and_letters() {
         every_loaded,
     )
     .unwrap();
-    assert_eq!(lean.stitles(), records.stitles());
+    let texts = |titles: &ListedTitles<'_>| -> Vec<Vec<u8>> {
+        titles
+            .stitles()
+            .iter()
+            .map(|title| title.to_vec())
+            .collect()
+    };
+    assert_eq!(texts(&lean), texts(&records));
     // Titles, flags and every letter against the stored residues.
     x_assert_same_titles_and_letters(&lean, &records);
 }
@@ -3051,13 +3244,8 @@ fn loader_answers_records_answer_as_every_batch_ask() {
     .into_iter()
     .map(test_id)
     .collect();
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = |n: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % n
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
+    let mut next = |n: u64| random.below(n);
     let (mut joined, mut asked) = (0, 0);
     let last_reports = [LastReport::InBatch, LastReport::NextBatch, LastReport::Both];
     let rules = [false, true]
@@ -4627,6 +4815,64 @@ fn a_domain_section_hit_that_the_scope_finds_as_a_query_is_no_domain_load() {
     assert_eq!(section(&titles), (0, vec![1], vec![]));
     assert!(!titles.seen.note_generated((0, 1), None, false));
     assert_eq!(section(&titles), (0, vec![], vec![]));
+}
+
+/// The lean title of a subject with parsed Seq-ids is its record's, not a copy. A record that leaves
+/// its subject's place, for a holder's (`ListedTitles::show_call_holders`) or for its changed copy
+/// (`ListedTitles::note_domain_loads`: `pdbdual`'s `pdb|1AB1|A`), is not kept by that title, whose
+/// text stays.
+#[test]
+fn a_record_that_leaves_its_place_is_not_kept_by_its_title() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
+    let open = |name: &str| {
+        let path = dir.join(name).to_str().unwrap().to_owned();
+        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
+            .unwrap_or_else(|error| panic!("{name}: {error:#}"))
+    };
+    let main = open("pdbdual");
+    let mut hits = BlastpHitList::new(10);
+    for oid in [0, 1] {
+        hits.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![test_hsp(oid, 60)],
+            best_evalue: 1e-5,
+        });
+    }
+    let mut hit_lists = vec![Some(hits)];
+    let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
+    let read = || listed.x_read_titles_lean(&main, &hit_lists, &[0]).unwrap();
+    let record = |titles: &ListedTitles<'_>, rank: usize| {
+        Arc::downgrade(titles.parsed[rank].as_ref().expect("parsed Seq-ids"))
+    };
+
+    let mut titles = read();
+    for (rank, text) in [&b"first"[..], b"dual"].into_iter().enumerate() {
+        assert_eq!(titles.title(rank), text);
+        let subject = titles.parsed_subject(rank).unwrap();
+        assert!(std::ptr::eq(titles.title(rank), subject.first_title()));
+    }
+    let own = record(&titles, 0);
+    let holder = crate::report::shown_bioseq::ShownBioseq {
+        record: Arc::new(titles.parsed_subject(1).unwrap().clone()),
+        source: crate::seqdb::DbSequence::of_unrestricted(1),
+    };
+    titles.show_call_holders(&[(0, holder)]);
+    assert!(own.upgrade().is_none());
+    assert_eq!(titles.parsed_subject(0).unwrap().first_title(), b"dual");
+    assert_eq!(titles.title(0), b"first");
+
+    let mut titles = read();
+    let thrown = (0..2)
+        .find(|&rank| titles.parsed_subject(rank).unwrap().load_throws_by_id())
+        .expect("a subject whose load throws");
+    let own = record(&titles, thrown);
+    titles.note_domain_loads(&open("pdbdualnorm"));
+    assert!(own.upgrade().is_none());
+    assert_eq!(titles.title(thrown), b"dual");
+    let subject = titles.parsed_subject(thrown).unwrap();
+    assert!(!subject.load_throws_by_id());
+    assert!(std::ptr::eq(titles.title(thrown), subject.first_title()));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256

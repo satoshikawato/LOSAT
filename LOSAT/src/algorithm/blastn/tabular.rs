@@ -19,7 +19,7 @@ use std::io::Write;
 use anyhow::{Context, Result};
 
 use super::hsp::{blastn_hsp_count, BlastnHitList, BlastnHsp, BlastnHspList};
-use super::pairwise::{found_rows_into, xml_rows_into};
+use super::pairwise::xml_rows_into;
 use super::x_subject_store::SubjectLetters;
 use crate::algorithm::common::tabular::TabularSubjects;
 use crate::api::local_blast::{FormatProbe, HspIndex};
@@ -710,12 +710,9 @@ impl<'t, 'a> TabularLines<'t, 'a> {
             // made none of the list's first row's posts and checks.
             let from = if list_index == part.list { part.hsp } else { 0 };
             let s_idx = first.s_idx as usize;
-            // The query Bioseq that the scope finds for the subject (`TabularSubjects::seen_at`),
-            // looked up once for its values and its rows' letters.
-            let seen = tab.subjects.seen_at(q_idx, s_idx);
             let values = tab
                 .subjects
-                .values_seen(seen, q_idx, s_idx, spec, tab.app.name())?;
+                .values_for(q_idx, s_idx, spec, tab.app.name())?;
             // The coverages that the list's rows show, made with the query's (`list_coverages`).
             let shown = coverage
                 .get(list_index)
@@ -792,26 +789,15 @@ impl<'t, 'a> TabularLines<'t, 'a> {
                         return Err(sink.run_end(&exception));
                     }
                 }
-                // A row whose subject's load throws prints none of its letters. The row of a
-                // sequence whose Bioseq the scope finds as a query shows that query's letters
-                // (line RG item X7-2b, `seen`).
+                // A row whose subject's load throws prints none of its letters.
                 if needs.rows && !subject.throws() {
-                    match seen {
-                        Some(found) => found_rows_into(
-                            hsp,
-                            tab.query_records,
-                            found.letters(),
-                            &mut self.query_row,
-                            &mut self.subject_row,
-                        ),
-                        None => xml_rows_into(
-                            hsp,
-                            tab.query_records,
-                            tab.letters,
-                            &mut self.query_row,
-                            &mut self.subject_row,
-                        ),
-                    }
+                    xml_rows_into(
+                        hsp,
+                        tab.query_records,
+                        tab.letters,
+                        &mut self.query_row,
+                        &mut self.subject_row,
+                    )
                     .context("BLASTN tabular rows of a final HSP")?;
                 }
                 let span = hsp.internal_q_end_0 - hsp.internal_q_offset_0;
@@ -874,6 +860,7 @@ fn tabular_hsp<'r>(
         gap_opens: hsp.gapopen,
         gaps,
         num_ident: hsp.num_ident,
+        engine_ident: hsp.num_ident,
         q_frame: 1,
         s_frame: if hsp.s_start > hsp.s_end { -1 } else { 1 },
         rows,

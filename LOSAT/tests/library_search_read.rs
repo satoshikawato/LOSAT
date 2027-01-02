@@ -9,13 +9,13 @@
 //! `library_api.rs`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use losat::api::{
     read_input_records, run, run_batches, run_collect, run_to_file, validate, Error, Inputs,
     Program, Role, Search,
 };
+
+use crate::support::{fasta, fixture, losat, scratch, test_file, LosatCommand};
 
 /// A protein of 66 residues (the N-terminal part of E. coli AsnA, RefSeq NP_418200.1, with Cys51
 /// changed to Ala, as `api/input_tests.rs`'s): every record of the inputs here holds it, or the
@@ -109,59 +109,24 @@ fn input(program: Program, role: Role) -> Vec<u8> {
     text
 }
 
-/// A directory of its own for one test, removed when dropped.
-struct Directory(PathBuf);
-
-impl Directory {
-    fn new(name: &str) -> Self {
-        static CALLS: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "losat_library_search_read_{}_{}_{name}",
-            std::process::id(),
-            CALLS.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Directory(path)
-    }
-
-    /// `bytes` in the file `name` of the directory.
-    fn file(&self, name: &str, bytes: &[u8]) -> PathBuf {
-        let path = self.0.join(name);
-        std::fs::write(&path, bytes).unwrap();
-        path
-    }
-}
-
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+/// `bytes` in the file `name` of the directory `directory`.
+fn file(directory: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = directory.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
 }
 
 /// The command line's report of `program` with `words` and `-outfmt outfmt`, written to a file
-/// (`-out`), as `library_api.rs` runs it: this crate's binary without LOSAT's own variables.
+/// (`-out`), as `library_api.rs` runs it.
 fn cli(program: Program, words: &[&std::ffi::OsStr], outfmt: &str, out: &Path) -> Vec<u8> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(&name);
-        }
-    }
-    let output = command
+    losat()
         .arg(program.name())
         .args(words)
         .arg("-outfmt")
         .arg(outfmt)
         .arg("-out")
         .arg(out)
-        .output()
-        .expect("run the command line");
-    assert!(
-        output.status.success(),
-        "{program} -outfmt {outfmt}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .ok();
     let bytes = std::fs::read(out).expect("the command line's report");
     let _ = std::fs::remove_file(out);
     bytes
@@ -199,8 +164,8 @@ fn rows(report: &[u8]) -> Vec<&[u8]> {
 /// id, or `unnamed` for a protein subject) and a title that is not UTF-8.
 #[test]
 fn a_records_id_is_the_id_that_the_reports_write() {
-    let directory = Directory::new("ids");
-    let out = directory.0.join("cli.out");
+    let directory = scratch("library_search_read_ids");
+    let out = directory.join("cli.out");
     let programs = [
         Program::Blastn,
         Program::Blastp,
@@ -212,8 +177,8 @@ fn a_records_id_is_the_id_that_the_reports_write() {
     for program in programs {
         let (query, subject) = (input(program, Role::Query), input(program, Role::Subject));
         let paths = (
-            directory.file(&format!("{program}.q"), &query),
-            directory.file(&format!("{program}.s"), &subject),
+            file(&directory, &format!("{program}.q"), &query),
+            file(&directory, &format!("{program}.s"), &subject),
         );
         for options in [&[][..], &["-parse_deflines"][..]] {
             let context = format!("{program} {options:?}");
@@ -278,17 +243,16 @@ fn a_records_id_is_the_id_that_the_reports_write() {
 /// An exception of `Search::record_id`: under `-parse_deflines` a `-subject` record whose Seq-id
 /// NCBI's scope finds as a query's (the x76 fixtures' `gb|KCW91004|`, found as the query
 /// `gb|KCW91004.1|`; line RG-XT item X7-6) shows that query's id in its rows (`FoundSubject`), not
-/// the record's own id. Every other HSP's ids are the records'.
+/// the record's own id. Every other HSP's ids are the records'. PSI-BLAST holds it (NCBI's
+/// `psiblast` 2.17.0 on this laptop, 2027-01-01: `gb|KCW91004.1|` in the second column of the row
+/// of the found subject, as LOSAT's); BLASTP (#2709) writes the record's own `gb|KCW91004|`, as
+/// TBLASTX does (#2579).
 #[test]
 fn a_subject_found_as_a_query_shows_the_querys_id() {
-    let fixture = |name: &str| {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/db_search/x76")
-            .join(name)
-    };
-    let query = std::fs::read(fixture("qpp_weak_unver_2.faa")).unwrap();
-    let subject = std::fs::read(fixture("kcp.fa")).unwrap();
-    let search = validate(Program::Blastp, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
+    let x76 = |name: &str| test_file("db_search/x76").join(name);
+    let query = std::fs::read(x76("qpp_weak_unver_2.faa")).unwrap();
+    let subject = std::fs::read(x76("kcp.fa")).unwrap();
+    let search = validate(Program::Psiblast, &["-evalue", "1e-10", "-parse_deflines"]).unwrap();
     let records = read_input_records(&search, &query, &subject).unwrap();
     let outcome = run_collect(&search, records.inputs(), &["6"]).unwrap();
     let query_ids: Vec<_> = records
@@ -317,8 +281,8 @@ fn a_subject_found_as_a_query_shows_the_querys_id() {
 /// shows the earlier query's id in its rows, as the command line's do, not the record's own id.
 #[test]
 fn a_repeated_query_shows_the_earlier_querys_id() {
-    let directory = Directory::new("repeat");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let directory = scratch("library_search_read_repeat");
+    let tests = test_file("db_search");
     let paths = (tests.join("kb7e/shown_p.faa"), tests.join("delta/dbs.faa"));
     let query = std::fs::read(&paths.0).unwrap();
     let subject = std::fs::read(&paths.1).unwrap();
@@ -333,7 +297,7 @@ fn a_repeated_query_shows_the_earlier_querys_id() {
     let ids: Vec<&[u8]> = ids.iter().map(|id| id.as_bytes()).collect();
     assert_eq!(ids, [&b"AB000001.1"[..], b"NP_000001.1"]);
     let outcome = run_collect(&search, records.inputs(), &["6"]).unwrap();
-    let out = directory.0.join("cli.out");
+    let out = directory.join("cli.out");
     let bytes = cli_of_files(Program::Blastp, (&paths.0, &paths.1), &options, "6", &out);
     assert!(outcome.reports[0].bytes == bytes, "the command line's rows");
     let rows = rows(&bytes);
@@ -349,7 +313,7 @@ fn a_repeated_query_shows_the_earlier_querys_id() {
 /// report or makes a file.
 #[test]
 fn every_call_refuses_records_read_with_other_options() {
-    let directory = Directory::new("refusals");
+    let directory = scratch("library_search_read_refusals");
     let (query, subject) = (
         input(Program::Blastn, Role::Query),
         input(Program::Blastn, Role::Subject),
@@ -411,7 +375,7 @@ fn every_call_refuses_records_read_with_other_options() {
             Some(refusal.clone()),
             "run_collect: {words}"
         );
-        let path = directory.0.join("refused.out");
+        let path = directory.join("refused.out");
         let written = run_to_file(search, inputs, "6", &path, &mut Vec::<u8>::new());
         assert_eq!(written, Err(refusal.clone()), "run_to_file: {words}");
         assert!(!path.exists(), "run_to_file makes no file: {words}");
@@ -467,13 +431,13 @@ fn a_search_takes_its_own_options_and_records_that_another_strand_does_not_chang
 /// line searches the two files.
 #[test]
 fn records_of_two_readings_are_the_search_of_one_reading() {
-    let directory = Directory::new("against");
-    let out = directory.0.join("cli.out");
+    let directory = scratch("library_search_read_against");
+    let out = directory.join("cli.out");
     let program = Program::Blastp;
     let (query, subject) = (input(program, Role::Query), input(program, Role::Subject));
     let paths = (
-        directory.file("q.faa", &query),
-        directory.file("s.faa", &subject),
+        file(&directory, "q.faa", &query),
+        file(&directory, "s.faa", &subject),
     );
     let names = (paths.0.to_str().unwrap(), paths.1.to_str().unwrap());
     let options = ["-parse_deflines"];
@@ -511,11 +475,10 @@ fn records_of_two_readings_are_the_search_of_one_reading() {
 /// `Inputs::pssm` and `Inputs::msa` search them.
 #[test]
 fn a_pssm_or_alignment_query_keeps_the_subjects_options() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let read = |search: &Search, subject: &[u8]| read_input_records(search, b"", subject).unwrap();
     // PSI-TBLASTN's `-in_pssm`.
-    let pssm = tests.join("db_search/of1/tnq1.pssm");
-    let nucleotides = std::fs::read(tests.join("db_search/of1/tns.fa")).unwrap();
+    let pssm = test_file("db_search/of1/tnq1.pssm");
+    let nucleotides = std::fs::read(test_file("db_search/of1/tns.fa")).unwrap();
     let tblastn = validate(Program::Tblastn, &[]).unwrap();
     let tblastx = validate(Program::Tblastx, &[]).unwrap();
     let refused = run_collect(&tblastn, read(&tblastx, &nucleotides).pssm(&pssm), &["6"]);
@@ -533,8 +496,8 @@ fn a_pssm_or_alignment_query_keeps_the_subjects_options() {
     assert!(!plain.hsps.is_empty());
     assert!(tagged.reports[0].bytes == plain.reports[0].bytes, "pssm");
     // psiblast's `-in_msa`.
-    let alignment = tests.join("fixtures/msa/ps6_b_db_0.aln");
-    let proteins = std::fs::read(tests.join("fasta/PajaWSV.faa")).unwrap();
+    let alignment = fixture("msa/ps6_b_db_0.aln");
+    let proteins = std::fs::read(fasta("PajaWSV.faa")).unwrap();
     let psiblast = validate(Program::Psiblast, &[]).unwrap();
     let blastp = validate(Program::Blastp, &[]).unwrap();
     let refused = run_collect(&psiblast, read(&blastp, &proteins).msa(&alignment), &["6"]);

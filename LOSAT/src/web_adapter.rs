@@ -193,7 +193,10 @@ pub fn search_database_read_files(
             None,
             crate::api::Program::Blastp
             | crate::api::Program::Blastx
-            | crate::api::Program::Psiblast,
+            | crate::api::Program::Psiblast
+            | crate::api::Program::Deltablast
+            | crate::api::Program::Rpsblast
+            | crate::api::Program::Rpstblastn,
         ) => crate::seqdb::SeqType::Protein,
         (
             None,
@@ -1097,7 +1100,7 @@ pub fn query_error_text(error: &crate::api::QueryError) -> Vec<u8> {
 }
 pub use crate::blastinput::fasta_reader::{
     read_all, BytesReader, FastaInputSource, InputBytes, ParseErrorCode, ReadError, ReaderConfig,
-    RecordSource,
+    RecordSource, ToTheEnd,
 };
 // The reader's own counts for LOSAT Web's index scan (`web/adapter/src/scan/ncbi.rs`), which reads
 // the inputs as the reader does without holding their letters: the letters of a `>?` gap line and

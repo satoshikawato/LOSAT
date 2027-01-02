@@ -14,7 +14,10 @@
 //! A first format that stops inside its report leaves the posts of the queries after it: the
 //! archive has them too (`QueryWarnings::hold_unreached`).
 
-use super::support::{search_called_to, search_owned, TempFasta};
+use super::support::{
+    assert_rows_show_their_records, fixture_letters, search_called_to, search_owned,
+    shows_own_records, OwnRecord, TempFasta,
+};
 use crate::cli::Commands;
 use crate::lib_child_support;
 
@@ -133,7 +136,9 @@ fn an_archive_after_a_refused_format_that_reads_one_by_one_saves_none_of_its_pos
     }
 }
 
-/// The tables stop at the first query's row of `gnl|PIG|x001`, whose lookup throws, and the archive
+/// The tables stop at the first query's row of `gnl|PIG|x001`, whose lookup throws (those of a
+/// program that shows each hit's own record, `shows_own_records`, look nothing up and write both
+/// queries' rows), and the archive
 /// goes on: it has the reader's warning of the last query, whose record holds a character that the
 /// reader skips, and NCBI's posts of the bytes of its title that the stream of the batch's search
 /// strategy request replaces, as outfmt 11 alone. Every program; also a second archive. The query
@@ -212,7 +217,22 @@ fn assert_archives_have_every_query() {
             argv.extend(["-num_iterations", "1"]);
         }
         let table = search_called_to(&argv, &[("6", false)], false, None, None, false);
-        assert!(table.result.is_err(), "{program}: outfmt 6 alone writes");
+        if shows_own_records(program) {
+            assert_eq!(table.result, Ok(()), "{program}: outfmt 6 alone");
+            // The protein records' letters, or the nucleotide records'.
+            let letters = if kind == 'p' { "faa" } else { "fna" };
+            let own = [
+                ("gnl|PIG|x001 throwing record", "hd_q1"),
+                ("gb|DUP00001.1| subject record", "hd_q0"),
+            ]
+            .map(|(defline, name)| {
+                let path = format!("tests/db_search/t5/{name}.{letters}");
+                OwnRecord::new(defline, &fixture_letters(&path))
+            });
+            assert_rows_show_their_records(&argv, &own, &["gnl|PIG|x001", "gb|DUP00001.1|"]);
+        } else {
+            assert!(table.result.is_err(), "{program}: outfmt 6 alone writes");
+        }
         let length = warned(&argv, b"Ignoring invalid residues");
         let lists: [&[&str]; 3] = [&["6", "11"], &["6", "7", "11"], &["6", "11", "11"]];
         unlike.extend(calls_unlike_alone(&argv, &lists));

@@ -25,20 +25,15 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-mod manifest_support;
-mod reach_support;
-mod temp_support;
-use manifest_support::{frozen_stderr, frozen_stdout, manifest_row, row_run};
-use temp_support::TempPath;
-use temp_support::{empty_home, InLosatWords};
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+mod short_btd_support;
+use crate::support::manifest::{frozen_stderr, frozen_stdout, manifest_row, row_run, ManifestRow};
+use crate::support::temp::{empty_home, expected_losat_bytes, InLosatWords};
+use crate::support::{
+    self, crate_dir, losat, makeblastdb, mejo_database, scratch, test_file, unique_dir,
+    LosatCommand, Reach, TempPath,
+};
+use short_btd_support::expected_short_btd;
 
 const THREADS: [u32; 2] = [1, 4];
 /// The batches of `queries`: {BDT62581.1}, {BDT62582.1, BDT62583.1}, {BDT62584.1} (a batch takes
@@ -55,46 +50,23 @@ struct Run {
     /// Standard error without the `[TIMING]` lines.
     stderr: String,
     /// The `[TIMING] blastp_total` lines: one per search of a query set.
-    searches: usize,
+    searches: u64,
     /// The `[TIMING] x_bppfree` lines: one per search of a query set, also of a run that failed
     /// (the `blastp_total` line comes only from a run that ended well).
-    frees: usize,
-    /// The run's empty home and worker log: they live as long as the `Run`, so the test's
-    /// assertions on it are done before they are removed, and the log is kept when one fails.
-    _files: (TempPath, Option<TempPath>),
+    frees: u64,
 }
 
 /// Gives `command` an empty `HOME` (no `~/.ncbirc` names a taxonomy database or a BLASTDB:
-/// outfmt 15 and 16 look for one) and, when the test's environment names no worker log, a worker
-/// log: files of this run alone, removed when the returned guards are dropped (the log is kept
-/// when the test panics).
-fn run_files(command: &mut Command) -> (TempPath, Option<TempPath>) {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let tag = format!(
-        "{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    );
-    let home = TempPath::new(std::env::temp_dir().join(format!("losat-bpqblockfmt-home-{tag}")));
-    std::fs::create_dir_all(&home).expect("empty home");
+/// outfmt 15 and 16 look for one): a directory of this run alone, removed when the returned guard
+/// is dropped.
+fn run_home(command: &mut Command) -> TempPath {
+    let home = unique_dir("losat-bpqblockfmt-home");
     empty_home(command, &home);
-    let log = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-        .is_none()
-        .then(|| {
-            let log = TempPath::keep_on_failure(
-                std::env::temp_dir().join(format!("losat-bpqblockfmt-worker-{tag}.log")),
-            );
-            command.env("LOSAT_BLASTX_WORKER_LOG", &log);
-            log
-        });
-    (home, log)
+    home
 }
 
 /// `blastp -query <query> <subject...> -evalue 0.001 -num_threads <threads> <extra...>` with the
-/// given variables as its only `LOSAT_*` variables that choose a code path (`BATCH_SIZE` of the
-/// test's environment is dropped too). `LOSAT_BLASTX_WORKER_LOG` stays: a
-/// binary built with the `blastx-worker-probe` feature (`cargo test --all-features`, as in CI) needs
-/// that file name as soon as a search has more than one thread, and it selects nothing.
+/// given variables as its only variables that choose a code path.
 fn blastp(
     query: &Path,
     subject: &[&OsStr],
@@ -102,60 +74,45 @@ fn blastp(
     vars: &[(&str, &str)],
     extra: &[&OsStr],
 ) -> Run {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || text == "BATCH_SIZE"
-            || text == "ARCHIVE_FORMAT"
-            || text == "CHUNK_SIZE"
-            || text == "OVERLAP_CHUNK_SIZE"
-            || text.starts_with("NCBI")
-            || text == "BLASTDB"
-        {
-            command.env_remove(name);
-        }
-    }
+    search("blastp", query, subject, threads, vars, extra)
+}
+
+/// [`blastp`] with `program`, which is `blastp` or `psiblast` (whose one round takes the block
+/// search too).
+fn search(
+    program: &str,
+    query: &Path,
+    subject: &[&OsStr],
+    threads: u32,
+    vars: &[(&str, &str)],
+    extra: &[&OsStr],
+) -> Run {
+    let mut command = losat();
     // No `~/.ncbirc` names a taxonomy database or a BLASTDB (outfmt 15 and 16 look for one).
-    let _files = run_files(&mut command);
-    let output = command
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .arg("blastp")
-        .arg("-query")
-        .arg(query)
+    let _home = run_home(&mut command);
+    let run = command
+        .current_dir(crate_dir())
+        .arg(program)
+        .query(query)
         .args(subject)
         .args(if extra.contains(&OsStr::new("-evalue")) {
             [].as_slice()
         } else {
             ["-evalue", "0.001"].as_slice()
         })
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .args(extra)
         .env("LOSAT_TIMING", "1")
-        .envs(vars.iter().copied())
-        .output()
-        .expect("run LOSAT");
-    let all = String::from_utf8_lossy(&output.stderr).into_owned();
-    let searches = all
-        .lines()
-        .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-        .count();
-    let frees = all
-        .lines()
-        .filter(|line| line.starts_with("[TIMING] x_bppfree:"))
-        .count();
-    let stderr = all
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("[TIMING]"))
-        .collect();
+        .vars(vars)
+        .run();
+    let stderr = run.messages();
     Run {
-        success: output.status.success(),
-        code: output.status.code(),
-        stdout: output.stdout,
+        success: run.code == Some(0),
+        code: run.code,
+        searches: run.searches(),
+        frees: run.lines("[TIMING] x_bppfree:"),
+        stdout: run.stdout,
         stderr,
-        searches,
-        frees,
-        _files,
     }
 }
 
@@ -190,12 +147,7 @@ fn subject_first_hit_late(query: &Path, rows: &str) -> (String, usize) {
 
 /// The four records of `queries`, each from its `>`.
 fn query_records() -> Vec<String> {
-    let text = std::fs::read_to_string(fixture("MeenMJNV.faa")).unwrap();
-    let records: Vec<String> = text
-        .split('>')
-        .filter(|record| !record.is_empty())
-        .map(|record| format!(">{record}"))
-        .collect();
+    let records = support::record_texts(&support::fasta("MeenMJNV.faa"));
     let first = records
         .iter()
         .position(|record| record.starts_with(">BDT62581.1 "))
@@ -221,36 +173,6 @@ fn outfmt(spec: &str) -> [OsString; 2] {
 
 fn os(args: &[OsString]) -> Vec<&OsStr> {
     args.iter().map(OsString::as_os_str).collect()
-}
-
-/// A protein database of the subject proteome, made with `losat makeblastdb` in a directory of the
-/// test (`tag` names it); returns the database name.
-fn subject_database(tag: &str) -> PathBuf {
-    subject_database_with(tag, &[])
-}
-
-/// [`subject_database`] made with the further `makeblastdb` options `options`.
-fn subject_database_with(tag: &str, options: &[&str]) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("losat-bpqblockfmt-db-{tag}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let name = dir.join("MejoMJNV");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fixture("MejoMJNV.faa"))
-        .args(["-dbtype", "prot"])
-        .args(options)
-        .arg("-out")
-        .arg(&name)
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    name
 }
 
 /// Asserts that `run` wrote what `reference` wrote, and that it searched in blocks (more searches
@@ -309,9 +231,9 @@ fn assert_blocks(run: &Run, reference: &Run, letters: &str, what: &str) {
 // (`LOSAT_X_PAIRWISEPAR`) in two blocks; outfmt 7 with `-db` in two blocks; the custom fields.
 #[test]
 fn outfmt_0_and_7_blocks_write_the_report_of_the_search_of_all_queries() {
-    let fasta = fixture("MejoMJNV.faa");
-    let db = subject_database("reports");
-    let query = queries(db.parent().unwrap());
+    let fasta = support::fasta("MejoMJNV.faa");
+    let (db_dir, db) = mejo_database("losat-bpqblockfmt-db-reports", &[]);
+    let query = queries(&db_dir);
     let with_fasta = [OsStr::new("-subject"), fasta.as_os_str()];
     let with_db = [OsStr::new("-db"), db.as_os_str()];
     // (subject, outfmt, threads, block letters)
@@ -337,7 +259,6 @@ fn outfmt_0_and_7_blocks_write_the_report_of_the_search_of_all_queries() {
         let run = blastp(&query, subject, threads, &block_vars(letters), &os(&fmt));
         assert_blocks(&run, &reference, letters, &what);
     }
-    std::fs::remove_dir_all(db.parent().unwrap()).unwrap();
 }
 
 // outfmt 5, 8, 9, 11, 12, 15 and 16 with `-subject` and `-db`: the blocks write the bytes of the
@@ -353,9 +274,9 @@ fn outfmt_0_and_7_blocks_write_the_report_of_the_search_of_all_queries() {
 // `a_punctuation_database_title_stops_outfmt_6_blocks_but_not_the_others` (16).
 #[test]
 fn outfmt_5_8_9_12_15_16_blocks_write_the_report_of_the_search_of_all_queries() {
-    let fasta = fixture("MejoMJNV.faa");
-    let db = subject_database("sareports");
-    let query = queries(db.parent().unwrap());
+    let fasta = support::fasta("MejoMJNV.faa");
+    let (db_dir, db) = mejo_database("losat-bpqblockfmt-db-sareports", &[]);
+    let query = queries(&db_dir);
     let with_fasta = [OsStr::new("-subject"), fasta.as_os_str()];
     let with_db = [OsStr::new("-db"), db.as_os_str()];
     // (subject, outfmt, threads, block letters)
@@ -380,7 +301,6 @@ fn outfmt_5_8_9_12_15_16_blocks_write_the_report_of_the_search_of_all_queries() 
         let run = blastp(&query, subject, threads, &block_vars(letters), &os(&fmt));
         assert_blocks(&run, &reference, letters, &what);
     }
-    std::fs::remove_dir_all(db.parent().unwrap()).unwrap();
 }
 
 /// A file of the test's directory `dir` holding `text`.
@@ -398,8 +318,7 @@ fn write_file(dir: &Path, name: &str, text: &str) -> PathBuf {
 // format (8) and the archive (11), which write none to standard error.
 #[test]
 fn query_warnings_keep_their_place_before_each_report() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-warn-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-warn");
     // The four records of `queries`, with a record without letters and a copy of the query before
     // with O letters after the second and the fourth: batches of `BATCH` {BDT62581.1},
     // {BDT62582.1, empty, withO}, {BDT62583.1}, {BDT62584.1}, {empty, withO}, a block each.
@@ -419,7 +338,7 @@ fn query_warnings_keep_their_place_before_each_report() {
     }
     assert_eq!(number, 4);
     let query = write_file(&dir, "queries.faa", &text);
-    let fasta = fixture("MejoMJNV.faa");
+    let fasta = support::fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), fasta.as_os_str()];
     // The search of all queries writes the same bytes at every thread count, so outfmt 0's two
     // writers are compared with one reference, made at four threads.
@@ -474,7 +393,6 @@ fn query_warnings_keep_their_place_before_each_report() {
         );
         assert_same(&run, reference, true, &what);
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // A subject title that LOSAT refuses where the outfmt 0 report shows the subject (a definition line
@@ -485,10 +403,9 @@ fn query_warnings_keep_their_place_before_each_report() {
 // show the subject's id only, and are searched in blocks.
 #[test]
 fn a_refused_outfmt_0_title_leaves_the_search_of_all_queries() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-title-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-title");
     let query = queries(&dir);
-    let fasta = fixture("MejoMJNV.faa");
+    let fasta = support::fasta("MejoMJNV.faa");
     let rows = blastp(
         &query,
         &[OsStr::new("-subject"), fasta.as_os_str()],
@@ -546,7 +463,6 @@ fn a_refused_outfmt_0_title_leaves_the_search_of_all_queries() {
             "outfmt {spec}: not in blocks"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The report written to a `-out` file by the blocks is the report of the search of all queries
@@ -555,11 +471,10 @@ fn a_refused_outfmt_0_title_leaves_the_search_of_all_queries() {
 // `blastp_query_blocks.rs`.
 #[test]
 fn the_out_file_is_written_by_the_blocks() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-out-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-out");
     let query = queries(&dir);
-    let fasta = fixture("MejoMJNV.faa");
-    let db = subject_database("out");
+    let fasta = support::fasta("MejoMJNV.faa");
+    let (_db_dir, db) = mejo_database("losat-bpqblockfmt-db-out", &[]);
     let with_fasta = [OsStr::new("-subject"), fasta.as_os_str()];
     let with_db = [OsStr::new("-db"), db.as_os_str()];
     // (subject, outfmt, threads, also to a `-out` file)
@@ -606,8 +521,6 @@ fn the_out_file_is_written_by_the_blocks() {
             assert_same(&run, &reference, true, &what);
         }
     }
-    std::fs::remove_dir_all(db.parent().unwrap()).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A protein of `length` random letters (a query or a subject that has no hit).
@@ -652,8 +565,7 @@ fn assert_same_outcome(run: &Run, reference: &Run, blocks: bool, what: &str) {
 // `-subject` run across the blocks of no-hit queries, outfmt 16 with `-db`; one and four threads.
 #[test]
 fn queries_without_hits_at_the_edges_of_blocks() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-nohit-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-nohit");
     // The first record of `queries` ends the first batch (with "first"), so the run starts a batch.
     let real = query_records();
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
@@ -673,8 +585,8 @@ fn queries_without_hits_at_the_edges_of_blocks() {
     text.push_str(">allx all X\nXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\n");
     none(&mut text, "last");
     let query = write_file(&dir, "queries.faa", &text);
-    let fasta = fixture("MejoMJNV.faa");
-    let db = subject_database("nohit");
+    let fasta = support::fasta("MejoMJNV.faa");
+    let (_db_dir, db) = mejo_database("losat-bpqblockfmt-db-nohit", &[]);
     let with_fasta = [OsStr::new("-subject"), fasta.as_os_str()];
     let with_db = [OsStr::new("-db"), db.as_os_str()];
     // (subject, outfmt, threads)
@@ -709,8 +621,6 @@ fn queries_without_hits_at_the_edges_of_blocks() {
         );
         assert_same(&run, &reference, true, &what);
     }
-    std::fs::remove_dir_all(db.parent().unwrap()).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Refusals that the block search could meet in a later block, with the one title that NCBI cannot
@@ -730,10 +640,9 @@ fn queries_without_hits_at_the_edges_of_blocks() {
 // outfmt 9 with the query title and 8 with a subject title.
 #[test]
 fn xml_titles_that_ncbi_cannot_make_leave_the_search_of_all_queries() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-names-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-names");
     let query = queries(&dir);
-    let fasta = fixture("MejoMJNV.faa");
+    let fasta = support::fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), fasta.as_os_str()];
     // (a) the last query's title.
     let mut records = query_records();
@@ -861,7 +770,6 @@ fn xml_titles_that_ncbi_cannot_make_leave_the_search_of_all_queries() {
             assert_same(&run, &reference, true, &what);
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // `-db`: one stored title with a Latin-1 byte, on a subject with hits (outfmt 5, 15 and 16 write
@@ -873,10 +781,9 @@ fn xml_titles_that_ncbi_cannot_make_leave_the_search_of_all_queries() {
 // One case per path (CI time): with hits outfmt 5, 8 and 15, without hits 8 and 16.
 #[test]
 fn a_database_title_outside_the_printable_range_is_written_in_blocks_as_in_one_search() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-dbt-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-dbt");
     let query = queries(&dir);
-    let fasta = fixture("MejoMJNV.faa");
+    let fasta = support::fasta("MejoMJNV.faa");
     let rows = blastp(
         &query,
         &[OsStr::new("-subject"), fasta.as_os_str()],
@@ -929,20 +836,7 @@ fn a_database_title_outside_the_printable_range_is_written_in_blocks_as_in_one_s
         let fasta = dir.join(format!("{}.faa", name.replace(' ', "_")));
         std::fs::write(&fasta, text).unwrap();
         let db = dir.join(name.replace(' ', "_"));
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&fasta)
-            .args(["-dbtype", "prot"])
-            .arg("-out")
-            .arg(&db)
-            .output()
-            .expect("run LOSAT makeblastdb");
-        assert!(
-            output.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        makeblastdb(&fasta, "prot", &db, &[]);
         let header = db.with_extension("phr");
         let stored = std::fs::read(&header).unwrap();
         let at = stored
@@ -968,7 +862,6 @@ fn a_database_title_outside_the_printable_range_is_written_in_blocks_as_in_one_s
             assert_same_outcome(&run, &reference, true, &what);
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The NCBI-frozen rows `db.tchar.blastp.{5,15,16}` (`tests/db_search_manifest/blastp.tchar.tsv`,
@@ -978,9 +871,9 @@ fn a_database_title_outside_the_printable_range_is_written_in_blocks_as_in_one_s
 // checked against NCBI's, not against LOSAT's search of all queries).
 #[test]
 fn the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_blocks_on() {
-    let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let engine = crate_dir();
     let manifest =
-        std::fs::read_to_string(engine.join("tests/db_search_manifest/blastp.tchar.tsv")).unwrap();
+        std::fs::read_to_string(test_file("db_search_manifest/blastp.tchar.tsv")).unwrap();
     let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
     let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
@@ -991,7 +884,7 @@ fn the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_b
         column("extra_args"),
         column("outfmt"),
     );
-    let frozen = engine.join("tests/fixtures/db_search");
+    let frozen = test_file("fixtures/db_search");
     let mut rows = 0;
     for line in lines {
         let cells: Vec<&str> = line.split('\t').collect();
@@ -1007,32 +900,19 @@ fn the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_b
             "{row}: no variable or argument of its own"
         );
         // The messages hold the titles' own bytes, which are not UTF-8: compared as bytes.
-        let expected_err = temp_support::expected_losat_bytes(
-            std::fs::read(frozen.join(format!("{row}.err"))).unwrap(),
-        );
+        let expected_err =
+            expected_losat_bytes(std::fs::read(frozen.join(format!("{row}.err"))).unwrap());
         let post = b"Error: (803.7) [blastp] ";
         assert!(
             expected_err.windows(post.len()).any(|at| at == post),
             "{row}"
         );
-        let expected_out = temp_support::expected_losat_bytes(
-            std::fs::read(frozen.join(format!("{row}.out"))).unwrap(),
-        );
+        let expected_out =
+            expected_losat_bytes(std::fs::read(frozen.join(format!("{row}.out"))).unwrap());
         for threads in THREADS {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-            for (name, _) in std::env::vars_os() {
-                let text = name.to_string_lossy();
-                if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-                    || text == "BATCH_SIZE"
-                    || text == "PRE_FETCH_SEQS_LIMIT"
-                    || text.starts_with("NCBI")
-                    || text.starts_with("BLAST")
-                {
-                    command.env_remove(name);
-                }
-            }
+            let mut command = losat();
             // No `~/.ncbirc` names a taxonomy database or a BLASTDB.
-            let _files = run_files(&mut command);
+            let _home = run_home(&mut command);
             let output = command
                 .current_dir(engine)
                 .arg("blastp")
@@ -1066,24 +946,11 @@ fn the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_b
 #[cfg(unix)]
 #[test]
 fn a_database_name_outside_us_ascii_is_written_by_the_blocks_as_by_the_search_of_all_queries() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-dbn-{}", std::process::id()));
+    let dir = scratch("losat-bpqblockfmt-dbn");
     let named = dir.join("d\u{e9}");
     std::fs::create_dir_all(&named).unwrap();
     let db = named.join("MejoMJNV");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fixture("MejoMJNV.faa"))
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&db)
-        .output()
-        .expect("run LOSAT makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    makeblastdb(&support::fasta("MejoMJNV.faa"), "prot", &db, &[]);
     let query = queries(&dir);
     let subject = [OsStr::new("-db"), db.as_os_str()];
     // A database of these queries' subjects under an ASCII name takes the blocks with outfmt 5
@@ -1109,7 +976,6 @@ fn a_database_name_outside_us_ascii_is_written_by_the_blocks_as_by_the_search_of
             assert_same(&run, &reference, true, &what);
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The eight NCBI-frozen rows `db.sa.bpqb.{5,8,9,12,15,16}`, `db.sa.bpqb.taxdb.16` and
@@ -1121,10 +987,7 @@ fn a_database_name_outside_us_ascii_is_written_by_the_blocks_as_by_the_search_of
 // must write the bytes that NCBI froze, standard error included, at one and four threads.
 #[test]
 fn the_frozen_ncbi_rows_of_two_query_batches_are_written_by_two_blocks() {
-    let manifest = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search_manifest/blastp.tsv"),
-    )
-    .unwrap();
+    let manifest = std::fs::read_to_string(test_file("db_search_manifest/blastp.tsv")).unwrap();
     let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
     let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
@@ -1135,7 +998,7 @@ fn the_frozen_ncbi_rows_of_two_query_batches_are_written_by_two_blocks() {
         column("extra_args"),
         column("outfmt"),
     );
-    let frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/db_search");
+    let frozen = test_file("fixtures/db_search");
     let mut rows = 0;
     for line in lines.filter(|line| line.starts_with("db.sa.bpqb.")) {
         let cells: Vec<&str> = line.split('\t').collect();
@@ -1148,23 +1011,12 @@ fn the_frozen_ncbi_rows_of_two_query_batches_are_written_by_two_blocks() {
         if let Ok(text) = std::fs::read_to_string(frozen.join(format!("{row}.err"))) {
             expected_err = text.in_losat_words();
         }
-        let expected_out = temp_support::expected_losat_bytes(
-            std::fs::read(frozen.join(format!("{row}.out"))).unwrap(),
-        );
+        let expected_out =
+            expected_losat_bytes(std::fs::read(frozen.join(format!("{row}.out"))).unwrap());
         for threads in THREADS {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-            for (name, _) in std::env::vars_os() {
-                let text = name.to_string_lossy();
-                if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-                    || text == "BATCH_SIZE"
-                    || text.starts_with("NCBI")
-                    || text.starts_with("BLAST")
-                {
-                    command.env_remove(name);
-                }
-            }
+            let mut command = losat();
             // No `~/.ncbirc` names a taxonomy database or a BLASTDB.
-            let _files = run_files(&mut command);
+            let _home = run_home(&mut command);
             // A `BLASTDB=DIR` token is the environment variable of the run (a `taxdb.bti`'s
             // directory, relative to LOSAT/, where the run starts), not an argument.
             let (variables, arguments): (Vec<&str>, Vec<&str>) = cells[extra]
@@ -1173,34 +1025,30 @@ fn the_frozen_ncbi_rows_of_two_query_batches_are_written_by_two_blocks() {
             for variable in variables {
                 command.env("BLASTDB", variable.trim_start_matches("BLASTDB="));
             }
-            let output = command
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
+            let run = command
+                .current_dir(crate_dir())
                 .arg("blastp")
                 .args(["-db", cells[db], "-query", cells[query]])
                 .args(arguments)
                 .args(["-outfmt", cells[format]])
-                .args(["-num_threads", &threads.to_string()])
+                .threads(threads)
                 .env("LOSAT_TIMING", "1")
                 .env("LOSAT_X_BPQBLOCK", "1")
-                .output()
-                .expect("run LOSAT");
-            let all = String::from_utf8_lossy(&output.stderr).into_owned();
-            let searches = all
-                .lines()
-                .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-                .count();
-            let stderr: String = all
-                .split_inclusive('\n')
-                .filter(|line| !line.starts_with("[TIMING]"))
-                .collect();
+                .run();
+            let (searches, stderr) = (run.searches(), run.messages());
             let what = format!("{row} threads {threads}");
-            assert!(output.status.success(), "{what}: {stderr}");
+            assert!(run.code == Some(0), "{what}: {stderr}");
             assert!(searches >= 2, "{what}: {searches} searches, not in blocks");
             assert!(
-                output.stdout == expected_out,
+                run.stdout == expected_out,
                 "{what}: the bytes of NCBI differ"
             );
-            assert_eq!(stderr, expected_err, "{what}: standard error differs");
+            let expected_err = expected_short_btd(expected_err.as_bytes(), stderr.as_bytes());
+            assert_eq!(
+                stderr,
+                String::from_utf8_lossy(&expected_err),
+                "{what}: standard error differs"
+            );
         }
         rows += 1;
     }
@@ -1223,12 +1071,11 @@ fn the_frozen_ncbi_rows_of_two_query_batches_are_written_by_two_blocks() {
 // `x_query_block_plan`, then the preliminary stage runs in blocks).
 #[test]
 fn the_frozen_rows_of_a_database_length_of_0_are_written_by_blocks() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let frozen = root.join("tests/fixtures/db_search");
+    let root = crate_dir();
+    let frozen = test_file("fixtures/db_search");
     let mut rows = 0;
     for manifest in ["blastp.tsv", "psiblast.tsv"] {
-        let text =
-            std::fs::read_to_string(root.join("tests/db_search_manifest").join(manifest)).unwrap();
+        let text = std::fs::read_to_string(test_file("db_search_manifest").join(manifest)).unwrap();
         let mut lines = text.lines().filter(|line| !line.starts_with('#'));
         let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
         let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
@@ -1243,9 +1090,8 @@ fn the_frozen_rows_of_a_database_length_of_0_are_written_by_blocks() {
         for line in lines.filter(|line| line.starts_with("db.cnt.l0paja.")) {
             let cells: Vec<&str> = line.split('\t').collect();
             let row = cells[id];
-            let expected_out = temp_support::expected_losat_bytes(
-                std::fs::read(frozen.join(format!("{row}.out"))).unwrap(),
-            );
+            let expected_out =
+                expected_losat_bytes(std::fs::read(frozen.join(format!("{row}.out"))).unwrap());
             let expected_err = std::fs::read_to_string(frozen.join(format!("{row}.err")))
                 .unwrap_or_default()
                 .in_losat_words();
@@ -1256,20 +1102,10 @@ fn the_frozen_rows_of_a_database_length_of_0_are_written_by_blocks() {
                 other => panic!("{row}: no sides for outfmt {other:?}"),
             };
             for threads in THREADS {
-                let reach = reach_support::Reach::new("l0paja");
-                let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-                for (name, _) in std::env::vars_os() {
-                    let text = name.to_string_lossy();
-                    if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-                        || text == "BATCH_SIZE"
-                        || text.starts_with("NCBI")
-                        || text.starts_with("BLAST")
-                    {
-                        command.env_remove(name);
-                    }
-                }
+                let reach = Reach::new("l0paja");
+                let mut command = losat();
                 // No `~/.ncbirc` names a taxonomy database or a BLASTDB.
-                let _files = run_files(&mut command);
+                let _home = run_home(&mut command);
                 let (reach_name, reach_dir) = reach.var();
                 let output = command
                     .current_dir(root)
@@ -1308,10 +1144,9 @@ fn the_frozen_rows_of_a_database_length_of_0_are_written_by_blocks() {
 // search of all queries in blocks, as do 15 and 16. One case per path (CI time).
 #[test]
 fn a_punctuation_database_title_refuses_outfmt_6_in_its_block_but_not_the_others() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-punct-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-punct");
     let query = queries(&dir);
-    let fasta = fixture("MejoMJNV.faa");
+    let fasta = support::fasta("MejoMJNV.faa");
     let rows = blastp(
         &query,
         &[OsStr::new("-subject"), fasta.as_os_str()],
@@ -1334,20 +1169,7 @@ fn a_punctuation_database_title_refuses_outfmt_6_in_its_block_but_not_the_others
         &subjects.replacen(&defline, ">, ,", 1),
     );
     let db = dir.join("punct");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&source)
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&db)
-        .output()
-        .expect("run LOSAT makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    makeblastdb(&source, "prot", &db, &[]);
     let subject = [OsStr::new("-db"), db.as_os_str()];
     let threads = 1;
     let fmt = outfmt("6");
@@ -1382,16 +1204,7 @@ fn a_punctuation_database_title_refuses_outfmt_6_in_its_block_but_not_the_others
         &subjects.replacen(&defline, &format!(">{hit} ok"), 1),
     );
     let plain_db = dir.join("plain");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&plain)
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&plain_db)
-        .output()
-        .expect("run LOSAT makeblastdb");
-    assert!(output.status.success());
+    makeblastdb(&plain, "prot", &plain_db, &[]);
     let plain_rows = blastp(
         &query,
         &[OsStr::new("-db"), plain_db.as_os_str()],
@@ -1439,7 +1252,6 @@ fn a_punctuation_database_title_refuses_outfmt_6_in_its_block_but_not_the_others
         );
         assert_same(&run, &reference, true, &what);
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Outfmt 15 and 16 with `-db` taxids (`tests/db_search/paja_taxid`: taxid 10090 in every definition
@@ -1456,16 +1268,14 @@ fn a_punctuation_database_title_refuses_outfmt_6_in_its_block_but_not_the_others
 // pool.
 #[test]
 fn taxonomy_names_for_outfmt_15_and_16_keep_the_bytes_and_the_refusals() {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let query = manifest_dir.join("tests/db_search/bpqb_q.faa");
-    let db = manifest_dir.join("tests/db_search/paja_taxid");
+    let query = test_file("db_search/bpqb_q.faa");
+    let db = test_file("db_search/paja_taxid");
     let subject = [OsStr::new("-db"), db.as_os_str()];
     let extra = ["-max_target_seqs", "2", "-max_hsps", "1", "-evalue", "0.1"];
-    let taxdb = |variant: &str| manifest_dir.join("tests/seqdb").join(variant);
+    let taxdb = |variant: &str| test_file("seqdb").join(variant);
     // The same queries without BDT62609.1, the one query that hits BDT63547.1 (taxid 9606), so that
     // no subject with hits carries 9606.
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockxml2-tax-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockxml2-tax");
     let text = std::fs::read_to_string(&query).unwrap();
     let mut kept = String::new();
     let mut skipping = false;
@@ -1552,7 +1362,6 @@ fn taxonomy_names_for_outfmt_15_and_16_keep_the_bytes_and_the_refusals() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Queries of a batch that NCBI did not search (every query in it is invalid): outfmt 15 and 16
@@ -1563,8 +1372,7 @@ fn taxonomy_names_for_outfmt_15_and_16_keep_the_bytes_and_the_refusals() {
 // first query; `-seg yes` gives the real queries a mask to list.
 #[test]
 fn queries_of_an_unsearched_batch_are_written_by_the_block_that_holds_them() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-unsrch-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-unsrch");
     let real = query_records();
     let mut text = real[0].clone();
     for index in 0..2 {
@@ -1572,8 +1380,8 @@ fn queries_of_an_unsearched_batch_are_written_by_the_block_that_holds_them() {
     }
     text.push_str(&real[1..].concat());
     let query = write_file(&dir, "queries.faa", &text);
-    let fasta = fixture("MejoMJNV.faa");
-    let db = subject_database("unsearched");
+    let fasta = support::fasta("MejoMJNV.faa");
+    let (_db_dir, db) = mejo_database("losat-bpqblockfmt-db-unsearched", &[]);
     for subject in [
         [OsStr::new("-subject"), fasta.as_os_str()],
         [OsStr::new("-db"), db.as_os_str()],
@@ -1613,8 +1421,6 @@ fn queries_of_an_unsearched_batch_are_written_by_the_block_that_holds_them() {
             }
         }
     }
-    std::fs::remove_dir_all(db.parent().unwrap()).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The BLAST archive (outfmt 11) in blocks, on the fixture pair of the frozen `db.sa.bpqb.*` rows
@@ -1626,8 +1432,7 @@ fn queries_of_an_unsearched_batch_are_written_by_the_block_that_holds_them() {
 // as ASN.1 binary in blocks and out of them.
 #[test]
 fn the_archive_of_two_or_more_batches_is_written_by_blocks_as_by_the_search_of_all_queries() {
-    let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let frozen = engine.join("tests/fixtures/db_search");
+    let frozen = test_file("fixtures/db_search");
     // Relative to LOSAT/ (the helper runs there): the archive writes the `-db` name as typed.
     let query = PathBuf::from("tests/db_search/bpqb_q.faa");
     let database = PathBuf::from("tests/db_search/paja");
@@ -1643,9 +1448,7 @@ fn the_archive_of_two_or_more_batches_is_written_by_blocks_as_by_the_search_of_a
         ("db.sa.arch.bp.pajab.11", Some(("BATCH_SIZE", "3000"))),
     ];
     for (row, batch) in rows {
-        let want = temp_support::expected_losat_bytes(
-            std::fs::read(frozen.join(format!("{row}.out"))).unwrap(),
-        );
+        let want = expected_losat_bytes(std::fs::read(frozen.join(format!("{row}.out"))).unwrap());
         let want_err = std::fs::read_to_string(frozen.join(format!("{row}.err")))
             .unwrap()
             .in_losat_words();
@@ -1783,16 +1586,12 @@ const NO_PREPARE: &dyn Fn(&Path) = &|_| {};
 /// The options of the frozen `db.sa.bpqb.*` rows.
 const PAJA_OPTIONS: [&str; 6] = ["-evalue", "0.1", "-max_target_seqs", "2", "-max_hsps", "1"];
 
-fn test_dir(tag: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("losat-bpqblockfiles-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn test_dir(tag: &str) -> TempPath {
+    scratch(&format!("losat-bpqblockfiles-{tag}"))
 }
 
 fn paja() -> (PathBuf, PathBuf) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let root = test_file("db_search");
     (root.join("bpqb_q.faa"), root.join("paja"))
 }
 
@@ -1835,7 +1634,6 @@ fn outfmt_13_and_14_blocks_write_the_side_files_and_master_of_the_search_of_all_
             assert_eq!(blocks.0.searches, 2, "{what}: blocks");
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Outfmt 14 with `-subject` (a FASTA subject file): the last report of a block is held until the
@@ -1845,7 +1643,7 @@ fn outfmt_13_and_14_blocks_write_the_side_files_and_master_of_the_search_of_all_
 // below run both), and the search runs at one thread (the reports are written serially).
 #[test]
 fn outfmt_13_and_14_with_subject_hold_a_report_across_blocks() {
-    let fasta = fixture("MejoMJNV.faa");
+    let fasta = support::fasta("MejoMJNV.faa");
     let subject = [OsStr::new("-subject"), fasta.as_os_str()];
     let dir = test_dir("subject");
     let query = queries(&dir);
@@ -1873,7 +1671,6 @@ fn outfmt_13_and_14_with_subject_hold_a_report_across_blocks() {
             assert_eq!(blocks.0.searches, 3, "{what}: blocks");
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Outfmt 13 and 14 with taxids and a taxonomy database: the names in the side files and the
@@ -1884,9 +1681,8 @@ fn outfmt_13_and_14_with_subject_hold_a_report_across_blocks() {
 // files.
 #[test]
 fn outfmt_13_and_14_with_taxids_and_a_taxonomy_database_keep_the_files_and_messages() {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let query = manifest_dir.join("tests/db_search/bpqb_q.faa");
-    let db = manifest_dir.join("tests/db_search/paja_taxid");
+    let query = test_file("db_search/bpqb_q.faa");
+    let db = test_file("db_search/paja_taxid");
     let subject = [OsStr::new("-db"), db.as_os_str()];
     let dir = test_dir("taxdb");
     // (taxonomy database variant, whether the search of all queries completes, whether it writes
@@ -1906,7 +1702,7 @@ fn outfmt_13_and_14_with_taxids_and_a_taxonomy_database_keep_the_files_and_messa
                 let completes = completes && !cut;
                 let what = format!("outfmt {spec}, taxdb {variant:?}, threads {threads}");
                 let blastdb = variant
-                    .map(|variant| manifest_dir.join("tests/seqdb").join(variant))
+                    .map(|variant| test_file("seqdb").join(variant))
                     .map(|path| path.to_str().unwrap().to_string());
                 let mut vars: Vec<(&str, &str)> = vec![BLOCK_80];
                 if let Some(path) = &blastdb {
@@ -1953,7 +1749,6 @@ fn outfmt_13_and_14_with_taxids_and_a_taxonomy_database_keep_the_files_and_messa
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `bpqb_q.faa` with an O letter in queries `with_o` (numbers from 1), whose "O characters
@@ -2038,7 +1833,6 @@ fn an_unopenable_side_file_stops_the_blocks_where_it_stops_the_search_of_all_que
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // A side file that is a link to `/dev/full`, in the second block: the write fails
@@ -2116,7 +1910,6 @@ fn a_side_file_that_cannot_be_written_stops_the_blocks_where_it_stops_the_search
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Queries without a hit and an empty query file: the blocks write what the search of all queries
@@ -2125,7 +1918,7 @@ fn a_side_file_that_cannot_be_written_stops_the_blocks_where_it_stops_the_search
 // run writes the files, which are compared with the reference's, in one search.
 #[test]
 fn outfmt_13_and_14_without_hits_and_without_queries_are_unchanged() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let root = test_file("db_search");
     let (_, db) = paja();
     let subject = [OsStr::new("-db"), db.as_os_str()];
     let dir = test_dir("nohit");
@@ -2154,7 +1947,6 @@ fn outfmt_13_and_14_without_hits_and_without_queries_are_unchanged() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The frozen NCBI rows `db.sa.bpqb.{13,14,taxdb.13,taxdb.14}` (`tests/db_search_manifest/blastp.tsv`; the
@@ -2164,10 +1956,7 @@ fn outfmt_13_and_14_without_hits_and_without_queries_are_unchanged() {
 // are written serially, so the thread count does not reach the files).
 #[test]
 fn the_frozen_ncbi_rows_of_outfmt_13_and_14_are_written_by_two_blocks() {
-    let manifest = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search_manifest/blastp.tsv"),
-    )
-    .unwrap();
+    let manifest = std::fs::read_to_string(test_file("db_search_manifest/blastp.tsv")).unwrap();
     let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
     let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
@@ -2178,7 +1967,7 @@ fn the_frozen_ncbi_rows_of_outfmt_13_and_14_are_written_by_two_blocks() {
         column("extra_args"),
         column("outfmt"),
     );
-    let frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/db_search");
+    let frozen = test_file("fixtures/db_search");
     let dir = test_dir("frozen");
     let mut rows = 0;
     for line in lines.filter(|line| line.starts_with("db.sa.bpqb.")) {
@@ -2197,14 +1986,12 @@ fn the_frozen_ncbi_rows_of_outfmt_13_and_14_are_written_by_two_blocks() {
         // The side files are `<row>.out_<n>.<ext>` next to the master `<row>.out`.
         let mut expected: Vec<(String, Vec<u8>)> = vec![(
             format!("{row}.out"),
-            temp_support::expected_losat_bytes(
-                std::fs::read(frozen.join(format!("{row}.out"))).unwrap(),
-            ),
+            expected_losat_bytes(std::fs::read(frozen.join(format!("{row}.out"))).unwrap()),
         )];
         for n in 1.. {
             let name = format!("{row}.out_{n}.{extension}");
             match std::fs::read(frozen.join(&name)) {
-                Ok(bytes) => expected.push((name, temp_support::expected_losat_bytes(bytes))),
+                Ok(bytes) => expected.push((name, expected_losat_bytes(bytes))),
                 Err(_) => break,
             }
         }
@@ -2214,46 +2001,27 @@ fn the_frozen_ncbi_rows_of_outfmt_13_and_14_are_written_by_two_blocks() {
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let out = dir.join(format!("{row}.out"));
-            let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-            for (name, _) in std::env::vars_os() {
-                let text = name.to_string_lossy();
-                if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-                    || text == "BATCH_SIZE"
-                    || text.starts_with("NCBI")
-                    || text.starts_with("BLAST")
-                {
-                    command.env_remove(name);
-                }
-            }
+            let mut command = losat();
             // No `~/.ncbirc` names a taxonomy database or a BLASTDB.
-            let _files = run_files(&mut command);
+            let _home = run_home(&mut command);
             for variable in &variables {
                 command.env("BLASTDB", variable.trim_start_matches("BLASTDB="));
             }
-            let output = command
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
+            let run = command
+                .current_dir(crate_dir())
                 .arg("blastp")
                 .args(["-db", cells[db], "-query", cells[query]])
                 .args(&arguments)
                 .args(["-outfmt", spec, "-out"])
                 .arg(&out)
-                .args(["-num_threads", &threads.to_string()])
+                .threads(threads)
                 .env("LOSAT_TIMING", "1")
                 .env("LOSAT_X_BPQBLOCK", "1")
-                .output()
-                .expect("run LOSAT");
-            let all = String::from_utf8_lossy(&output.stderr).into_owned();
-            let searches = all
-                .lines()
-                .filter(|line| line.starts_with("[TIMING] blastp_total:"))
-                .count();
-            let stderr: String = all
-                .split_inclusive('\n')
-                .filter(|line| !line.starts_with("[TIMING]"))
-                .collect();
-            assert!(output.status.success(), "{what}: {stderr}");
+                .run();
+            let (searches, stderr) = (run.searches(), run.messages());
+            assert!(run.code == Some(0), "{what}: {stderr}");
             assert!(searches >= 2, "{what}: {searches} searches, not in blocks");
-            assert!(output.stdout.is_empty(), "{what}: standard output");
+            assert!(run.stdout.is_empty(), "{what}: standard output");
             assert_eq!(stderr, expected_err, "{what}: standard error differs");
             for (name, bytes) in &expected {
                 // `<row>.out_<n>.<ext>` is written as `<row>.out_<n>.<ext>` next to `-out`.
@@ -2264,7 +2032,6 @@ fn the_frozen_ncbi_rows_of_outfmt_13_and_14_are_written_by_two_blocks() {
         rows += 1;
     }
     assert_eq!(rows, 4);
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The queries are read before the first block, so a side file that has the name of the query file
@@ -2295,7 +2062,6 @@ fn a_side_file_named_like_the_query_file_changes_nothing() {
     assert!(reference.0.success, "{}", reference.0.stderr);
     let blocks = run(&[BLOCK_80], "blocks");
     assert_same_files(&blocks, &reference, Some(true), "side file 1 is the query");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Decision X-98-1, NCBI's failure of a later batch (`ErrorAfterBatchReports`): a `-dbsize` that
@@ -2308,8 +2074,7 @@ fn a_side_file_named_like_the_query_file_changes_nothing() {
 // lines count the queries) at one thread, outfmt 7 at four.
 #[test]
 fn a_later_batch_failure_writes_the_bytes_of_the_search_of_all_queries() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-late-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-late");
     let records = query_records();
     let letters: String = records
         .iter()
@@ -2319,16 +2084,7 @@ fn a_later_batch_failure_writes_the_bytes_of_the_search_of_all_queries() {
     let query = write_file(&dir, "late.faa", &(records.concat() + &long));
     let dbsize = (i64::MAX as f64 / (1.5 * letters.len() as f64)) as i64;
     let db = dir.join("mejo");
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(fixture("MejoMJNV.faa"))
-        .args(["-dbtype", "prot"])
-        .arg("-out")
-        .arg(&db)
-        .output()
-        .expect("run LOSAT makeblastdb");
-    assert!(output.status.success());
+    makeblastdb(&support::fasta("MejoMJNV.faa"), "prot", &db, &[]);
     let dbsize = OsString::from(dbsize.to_string());
     let subject = [
         OsStr::new("-db"),
@@ -2370,7 +2126,6 @@ fn a_later_batch_failure_writes_the_bytes_of_the_search_of_all_queries() {
         assert_same_outcome(&run, &reference, true, &what);
         assert_eq!(run.searches, searches, "{what}: the searched query sets");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Line RG-X item BP-MANYQ-MEM: a database with parsed Seq-ids (`makeblastdb -parse_seqids`, whose
@@ -2384,8 +2139,7 @@ fn a_later_batch_failure_writes_the_bytes_of_the_search_of_all_queries() {
 // at eight threads writes what it writes at one.
 #[test]
 fn a_database_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
-    let db = subject_database_with("parsed", &["-parse_seqids"]);
-    let dir = db.parent().unwrap().to_path_buf();
+    let (dir, db) = mejo_database("losat-bpqblockfmt-db-parsed", &["-parse_seqids"]);
     let mut records = query_records();
     records.push(records[0].clone());
     let query = write_file(&dir, "again.faa", &records.concat());
@@ -2440,7 +2194,6 @@ fn a_database_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
         let what = format!("parsed -db outfmt {spec}");
         assert_same_files(&blocks, &reference, Some(true), &what);
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // A `-parse_deflines` self-search of a database with parsed Seq-ids: the queries are the first six
@@ -2450,9 +2203,8 @@ fn a_database_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
 // subject's ids, at one and four threads.
 #[test]
 fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in_one_search() {
-    let db = subject_database_with("self", &["-parse_seqids"]);
-    let dir = db.parent().unwrap().to_path_buf();
-    let text = std::fs::read_to_string(fixture("MejoMJNV.faa")).unwrap();
+    let (dir, db) = mejo_database("losat-bpqblockfmt-db-self", &["-parse_seqids"]);
+    let text = std::fs::read_to_string(support::fasta("MejoMJNV.faa")).unwrap();
     let records: String = text
         .split('>')
         .filter(|record| !record.is_empty())
@@ -2478,7 +2230,6 @@ fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in
         let run = blastp(&query, &with_db, threads, &block_vars("1"), &os(&args));
         assert_same(&run, &reference, true, &what);
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Line RG-X item BP-MANYQ-MEM (audit of PR #2201, 2026-12-23, "blastp-fast with parsed Seq-ids"):
@@ -2489,9 +2240,8 @@ fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in
 // outfmt 6, and outfmt 0 (its descriptions of the parsed Seq-ids) at word size 6.
 #[test]
 fn blastp_fast_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
-    let db = subject_database_with("fast", &["-parse_seqids"]);
-    let dir = db.parent().unwrap().to_path_buf();
-    let text = std::fs::read_to_string(fixture("MejoMJNV.faa")).unwrap();
+    let (dir, db) = mejo_database("losat-bpqblockfmt-db-fast", &["-parse_seqids"]);
+    let text = std::fs::read_to_string(support::fasta("MejoMJNV.faa")).unwrap();
     let records: String = text
         .split('>')
         .filter(|record| !record.is_empty())
@@ -2539,7 +2289,6 @@ fn blastp_fast_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
         assert_same(&run, &reference, true, &what);
         assert_eq!(run.searches, blocks, "{what}: blocks");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A query of `tests/db_search/tchar/tc_big_p` (the audit of PR #2201, `in/a_small.faa`) whose
@@ -2560,8 +2309,7 @@ const QS4: &str =
 // batches of 10,000), 625 copies of qs4 (five batches, the first block) then qsu2, outfmt 6.
 #[test]
 fn a_subject_released_before_the_first_title_that_posts_is_known_to_the_blocks() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-aud-a-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-aud-a");
     let qsu2 = format!(
         ">qsu2 cee dee\nKMPYVDCETQYISITQHYDTPYSEPFPTTLVSTKAFCDGNFEQGKQHHWLCLEKRPPTFQLHCLYEPDLMVIGEFEVVVH\
          {QS4}\n"
@@ -2616,20 +2364,21 @@ fn a_subject_released_before_the_first_title_that_posts_is_known_to_the_blocks()
         assert_same(&run, &reference, true, &what);
         assert_eq!(run.searches, 2, "{what}: blocks");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Audit B of PR #2201 (2026-12-23; a warning from a query never reached): with three databases
-// (`multidb/pa`, `ids/noacc_v5`, `t5/pdo5_same`) the prefetch of a batch fails (exit 2), and a
-// batch after it in the same block reads a UTF8String title. The failure names its batch and the
+// (`multidb/pa`, `ids/noacc_v5`, `t5/pdo5_same`) psiblast's prefetch of a batch fails (exit 2), and
+// a batch after it in the same block reads a UTF8String title. The failure names its batch and the
 // batch of a UTF8String read in the run's numbering (`ErrorAfterBatchReports::in_run_from`), so
 // the blocks write NCBI's messages of the queries before the failure only, as the search of all
 // queries: the status, stdout and stderr of `=0`. Queries `in/b_small.faa` of the audit, a batch
-// each, in blocks of 200 letters (two queries each), outfmt 6 and 5.
+// each, in blocks of 200 letters (two queries each), outfmt 6 and 5. blastp, whose case this was,
+// writes each hit as its own record (#2709) and looks no id up, so nothing fails: its blocks go on
+// to the last query and write its title's message, as NCBI BLAST+ 2.17.0 does where `noacc_v5` has
+// an accession table (2027-01-01: the same rows and message, exit 0).
 #[test]
 fn a_failed_block_batch_writes_no_message_of_a_later_query() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-aud-b-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-aud-b");
     const G: &str =
         "MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLH\
                      MSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG";
@@ -2651,36 +2400,59 @@ fn a_failed_block_batch_writes_no_message_of_a_later_query() {
         ),
     ];
     const ONE_EACH: (&str, &str) = ("BATCH_SIZE", "1");
-    for spec in ["6", "5"] {
-        let mut args = outfmt(spec).to_vec();
-        args.extend(["-evalue", "1e-10"].map(OsString::from));
-        let what = format!("audit B outfmt {spec}");
-        let reference = blastp(&query, &db, 1, &[ONE_EACH, SWITCH_OFF], &os(&args));
-        assert_eq!(
-            reference.code,
-            Some(2),
-            "{what}: the prefetch fails: {}",
-            reference.stderr
-        );
-        let run = blastp(
-            &query,
-            &db,
-            1,
-            &[ONE_EACH, ("LOSAT_X_BPQBLOCK", "200")],
-            &os(&args),
-        );
-        assert_eq!(
-            run.code, reference.code,
-            "{what}: the status differs: {}",
-            run.stderr
-        );
-        assert!(run.stdout == reference.stdout, "{what}: the output differs");
-        assert_eq!(
-            run.stderr, reference.stderr,
-            "{what}: standard error differs"
-        );
+    for (program, code) in [("psiblast", 2), ("blastp", 0)] {
+        for spec in ["6", "5"] {
+            let mut args = outfmt(spec).to_vec();
+            args.extend(["-evalue", "1e-10"].map(OsString::from));
+            let what = format!("audit B {program} outfmt {spec}");
+            let run = |letters| {
+                let vars = [ONE_EACH, ("LOSAT_X_BPQBLOCK", letters)];
+                search(program, &query, &db, 1, &vars, &os(&args))
+            };
+            let reference = run("0");
+            assert_eq!(
+                reference.code,
+                Some(code),
+                "{what}: psiblast's prefetch fails, blastp has none that can: {}",
+                reference.stderr
+            );
+            let (posts, last) = if code == 2 { (0, false) } else { (1, true) };
+            assert_eq!(
+                reference.stderr.matches("UTF8String data").count(),
+                posts,
+                "{what}: {}",
+                reference.stderr
+            );
+            if spec == "6" {
+                let rows = String::from_utf8_lossy(&reference.stdout);
+                assert_eq!(
+                    rows.ends_with(
+                        "u4\tDUP00005.1\t100.000\t120\t0\t0\t1\t120\t1\t120\t6.91e-95\t258\n"
+                    ),
+                    last,
+                    "{what}: {rows}"
+                );
+            }
+            let blocks = run("200");
+            if code == 0 {
+                assert_same(&blocks, &reference, true, &what);
+                continue;
+            }
+            assert_eq!(
+                blocks.code, reference.code,
+                "{what}: the status differs: {}",
+                blocks.stderr
+            );
+            assert!(
+                blocks.stdout == reference.stdout,
+                "{what}: the output differs"
+            );
+            assert_eq!(
+                blocks.stderr, reference.stderr,
+                "{what}: standard error differs"
+            );
+        }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // Review 4 of PR #2201, H5: LOSAT refuses a batch of a later block (the search space of 3,000
@@ -2690,8 +2462,7 @@ fn a_failed_block_batch_writes_no_message_of_a_later_query() {
 // queries (queries N have no hits; A is the first to open it). One to three queries a block.
 #[test]
 fn a_block_searched_again_writes_the_text_of_opening_the_taxonomy_database_once() {
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-magic-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-magic");
     // Letters without a hit in `tm_psi` (a linear congruential generator).
     let letters = |seed: u32, len: usize| -> String {
         let mut state = seed;
@@ -2741,7 +2512,6 @@ fn a_block_searched_again_writes_the_text_of_opening_the_taxonomy_database_once(
             assert_eq!(opened, 1, "{what}");
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The multi-batch blastp rows (`BATCH_SIZE`) where blocks of one batch (`LOSAT_X_BPQBLOCK=1`)
@@ -2754,7 +2524,7 @@ fn a_block_searched_again_writes_the_text_of_opening_the_taxonomy_database_once(
 /// them; it runs on ws through `db_search_fixtures.check_row`, its debug runs being too long for CI.
 /// The last row is not of that probe: its second batch loads, after the title that posts, a subject
 /// that NCBI's data source may still hold from the first batch (`seqdb::BlobCache`).
-const PROBE_ROWS: [(&str, &str); 10] = [
+const PROBE_ROWS: [(&str, &str); 29] = [
     ("blastp.hlb.tsv", "db.hlb.bp.o3.b1.0"),
     ("blastp.hr2.tsv", "db.hr2.bp.f1.0"),
     ("blastp.ldo.tsv", "db.ldo.bp.query2.5"),
@@ -2765,6 +2535,30 @@ const PROBE_ROWS: [(&str, &str); 10] = [
     ("blastp.x7.tsv", "db.x7.bp.tax.b1.f5.reject"),
     ("blastp.x7.tsv", "db.x7.bp.tax.n2.f5"),
     ("blastp.tchar.tsv", "db.tchar.blastp.slot.6t"),
+    // Rows that LOSAT refused in a later block until line RG-ID item S1 (`X_98_1_ROWS`), for the
+    // posts of a short `taxdb.btd` alone.
+    ("blastp.bptg.tsv", "db.bptg.pc.q1A.b1"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1A.b1"),
+    ("blastp.bptg.tsv", "db.bptg.pc.q1B.b1"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1B.b1"),
+    ("blastp.bptg.tsv", "db.bptg.pc.q1C.b1"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1C.b1"),
+    ("blastp.bptg.tsv", "db.bptg.pbc.q1B.b1"),
+    ("blastp.pfb.tsv", "db.pfb.bp.h2.6"),
+    ("blastp.pfb.tsv", "db.pfb.bp.h2ctl.6"),
+    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.6"),
+    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.lim0.6"),
+    ("blastp.tsv", "db.tm.bp.gi21.q2b1.6"),
+    ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pslotscope.b1.5"),
+    ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t"),
+    // Rows that LOSAT refused in a later block until blastp wrote each hit as its own record
+    // (#2709: it looks no id up, so these runs reach the batch whose read was refused, and NCBI's
+    // frozen bytes are those of its run with ids apart), `X_98_1_ROWS` before.
+    ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject"),
+    ("blastp.ldo.tsv", "db.ldo.bp.loaded.6"),
+    ("blastp.ldo.tsv", "db.ldo.bp.offread.6"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5"),
 ];
 
 /// The rejection rows of the same probe whose blocks of one batch write, by decision X-98-1, the
@@ -2777,32 +2571,8 @@ const PROBE_ROWS: [(&str, &str); 10] = [
 /// `seqdb::BlobCache`), with the number of the row's query records before the refusing batch: the
 /// search of all queries of those records alone writes the blocks' reports and messages (the
 /// probe of review 2 of PR #2201, `x981.py`).
-const X_98_1_ROWS: [(&str, &str, usize); 22] = [
-    ("blastp.bptg.tsv", "db.bptg.pc.q1A.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.cp.q1A.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.pc.q1B.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.cp.q1B.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.pc.q1C.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.cp.q1C.b1.reject", 1),
-    ("blastp.bptg.tsv", "db.bptg.pbc.q1B.b1.reject", 1),
-    ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject", 2),
-    ("blastp.ldo.tsv", "db.ldo.bp.loaded.6", 1),
-    ("blastp.ldo.tsv", "db.ldo.bp.offread.6", 1),
-    ("blastp.pfb.tsv", "db.pfb.bp.h2.6.reject", 2),
-    ("blastp.pfb.tsv", "db.pfb.bp.h2ctl.6.reject", 2),
-    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.6.reject", 1),
-    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.lim0.6.reject", 1),
-    ("blastp.tsv", "db.tm.bp.gi21.q2b1.6.reject", 1),
-    (
-        "blastp.o4b2_10.tsv",
-        "db.o4b2_10.bp.pslotscope.b1.5.reject",
-        1,
-    ),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.scope.21.5", 1),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5", 1),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5", 1),
+const X_98_1_ROWS: [(&str, &str, usize); 2] = [
     ("blastp.tchar.tsv", "db.tchar.blastp.fam.aba.r6t", 2),
-    ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t", 1),
     ("blastp.tchar.tsv", "db.tchar.blastp.slot.r6t", 2),
 ];
 
@@ -2822,8 +2592,7 @@ fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries()
     let x_98_1 = X_98_1_ROWS
         .iter()
         .map(|&(manifest, row_id, before)| (manifest, row_id, Some(before)));
-    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-x981-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-bpqblockfmt-x981");
     for (manifest, row_id, x_98_1) in probe.chain(x_98_1) {
         let row = manifest_row(manifest, row_id);
         let all = row_run(&row, 1, &[SWITCH_OFF]);
@@ -2835,8 +2604,7 @@ fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries()
         if let Some(before) = x_98_1 {
             // `=0` of the query records before the refusing batch (the row's other words and
             // variables unchanged), which ends well.
-            let records =
-                std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(&row.query)).unwrap();
+            let records = std::fs::read(crate_dir().join(&row.query)).unwrap();
             let starts: Vec<usize> = (0..records.len())
                 .filter(|&at| records[at] == b'>' && (at == 0 || records[at - 1] == b'\n'))
                 .collect();
@@ -2846,7 +2614,7 @@ fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries()
             );
             let query = dir.join(format!("{row_id}.faa"));
             std::fs::write(&query, &records[..starts[before]]).unwrap();
-            let prefix_row = manifest_support::ManifestRow {
+            let prefix_row = ManifestRow {
                 query: query.display().to_string(),
                 ..row.clone()
             };
@@ -2900,18 +2668,20 @@ fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries()
             );
             assert_eq!(
                 stderr(&blocks),
-                String::from_utf8_lossy(&frozen_stderr(&row)),
+                String::from_utf8_lossy(&expected_short_btd(&frozen_stderr(&row), &blocks.2)),
                 "{row_id}: the frozen NCBI stderr"
             );
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which following hits have ids that
 /// NCBI BLAST+ takes for one sequence, and another query's batch loads the sequence that decides
-/// whether LOSAT writes the report: the call of a block of one batch cannot tell, and the run is
-/// handed to the search of all queries (decision X-166-1).
+/// what NCBI writes for them. blastp writes each hit as its own record (#2709), whatever another
+/// batch loaded: a block of one batch and the search of all queries write the same, and the rows'
+/// frozen bytes are NCBI's run with ids that do not match, the ids put back. (Before #2709 a block
+/// could not tell what the other batch loaded, and the run was handed to the search of all
+/// queries, decision X-166-1.)
 const HANDED_OVER_ROWS: [&str; 9] = [
     "db.sortjoin.blastp.found.b1.sp2.0",
     "db.sortjoin.blastp.found.first.b1.0",
@@ -2928,14 +2698,15 @@ const HANDED_OVER_ROWS: [&str; 9] = [
 // one batch and in the default blocks, at one and four threads: each run writes the frozen stdout
 // and stderr of NCBI BLAST+ 2.17.0 and exits with its status.
 #[test]
-fn a_hit_that_another_batch_of_the_run_decides_is_written_by_the_blocks() {
+fn the_blocks_write_a_hit_as_its_own_record_whatever_another_batch_loaded() {
     assert_sortjoin_rows_in_blocks(&HANDED_OVER_ROWS);
 }
 
 /// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which a batch's loads change what
-/// the lookup of a subject's id gives in the next batch (review 14b of PR #2201, H1): a query four
-/// times, whose first block loads no blob by the first subject's id though it reports the subject,
-/// alone and with a query without hits between.
+/// NCBI's lookup of a subject's id gives in the next batch (review 14b of PR #2201, H1): a query
+/// four times, whose first block loads no blob by the first subject's id though it reports the
+/// subject, alone and with a query without hits between. blastp writes the record that was hit in
+/// each (#2709).
 const LOADS_BEFORE_ROWS: [&str; 4] = [
     "db.sortjoin.blastp.w.b1.5",
     "db.sortjoin.blastp.w.b1.6",
@@ -2943,18 +2714,19 @@ const LOADS_BEFORE_ROWS: [&str; 4] = [
     "db.sortjoin.blastp.w.gap.b1.6",
 ];
 
-// The rows of `LOADS_BEFORE_ROWS` as those of `HANDED_OVER_ROWS`: a block of one batch starts from
-// the state that the walk of the block before ended with, not from the subjects that it reported.
+// The rows of `LOADS_BEFORE_ROWS` as those of `HANDED_OVER_ROWS`: a block of one batch writes the
+// record that was hit, whatever the block before loaded.
 #[test]
-fn a_block_starts_from_the_loads_that_the_block_before_made() {
+fn a_block_writes_the_records_that_were_hit_whatever_the_block_before_loaded() {
     assert_sortjoin_rows_in_blocks(&LOADS_BEFORE_ROWS);
 }
 
-/// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which the lookup of a subject's id
-/// gives another record of the databases: one that has a line of the id is shown by its first line
-/// that matches it (`v`, `y`), one whose first line that matches it is another id gives an empty
-/// handle, which NCBI writes as `Unknown` and whose hit has no row in the query-anchored formats
-/// (`z`, `e`, `c`).
+/// Rows of `blastp.sortjoin.tsv` (`tests/db_search/README.md`) in which NCBI's lookup of a subject's
+/// id gives another record of the databases: one that has a line of the id is shown by its first
+/// line that matches it (`v`, `y`), one whose first line that matches it is another id gives an
+/// empty handle, which NCBI writes as `Unknown` and whose hit has no row in the query-anchored
+/// formats (`z`, `e`, `c`). blastp shows the record that was hit in each (#2709): the frozen bytes
+/// are NCBI's run with ids that do not match, the ids put back.
 const OTHER_RECORD_ROWS: [&str; 11] = [
     "db.sortjoin.blastp.v.b1.6",
     "db.sortjoin.blastp.y.b300.6",
@@ -2971,33 +2743,35 @@ const OTHER_RECORD_ROWS: [&str; 11] = [
 
 // The rows of `OTHER_RECORD_ROWS` as those of `HANDED_OVER_ROWS`.
 #[test]
-fn a_hit_whose_id_finds_another_record_has_its_line_or_no_row() {
+fn a_hit_whose_id_finds_another_record_is_written_as_itself() {
     assert_sortjoin_rows_in_blocks(&OTHER_RECORD_ROWS);
 }
 
 // The databases of `db.sortjoin.blastp.e.b1.15` with `psort_qk.faa`: the first query reports
-// gb|JHT00001.2| with its own record, the third, after the second loaded the other database's
-// record, with an empty handle. The search of all queries refuses that (outfmt 15 reads one place
-// of a sequence for all its batches), so no manifest row holds it; blocks of one batch write the
-// bytes of NCBI BLAST+ 2.17.0 (run 2026-12-29 with the row's arguments and `-num_threads 1`).
+// gb|JHT00001.2| with its own record, the third after the second loaded the other database's record
+// (NCBI BLAST+ 2.17.0 then writes the id alone). Blocks of one batch and the search of all queries
+// write its own record there too: the bytes of NCBI's run with ids that do not match in the two
+// databases, the ids put back (2027-01-01, the row's arguments and `-num_threads 1`).
 #[test]
-fn a_block_writes_an_empty_handle_of_a_sequence_that_another_block_wrote_with_its_record() {
+fn a_block_writes_the_record_of_a_sequence_that_another_block_wrote() {
     let mut row = manifest_row("blastp.sortjoin.tsv", "db.sortjoin.blastp.e.b1.15");
     row.query = "tests/db_search/ids/psort_qk.faa".to_owned();
-    let ncbi = std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/blastp_query_blocks/psort_e.qk.b1.15.out"),
-    )
+    let ncbi = std::fs::read(test_file(
+        "fixtures/blastp_query_blocks/psort_e.qk.b1.15.out",
+    ))
     .expect("read NCBI's stdout");
     for threads in THREADS {
-        let (rc, stdout, stderr) = row_run(&row, threads as usize, &[("LOSAT_X_BPQBLOCK", "1")]);
-        assert_eq!(rc, Some(0), "threads {threads}");
-        assert_eq!(String::from_utf8_lossy(&stderr), "", "threads {threads}");
-        assert!(
-            stdout == losat::wording::losat_output_bytes(&ncbi).as_ref(),
-            "threads {threads}: {} bytes of stdout are not NCBI's",
-            stdout.len()
-        );
+        for switch in [("LOSAT_X_BPQBLOCK", "1"), SWITCH_OFF] {
+            let (rc, stdout, stderr) = row_run(&row, threads as usize, &[switch]);
+            let what = format!("threads {threads} {switch:?}");
+            assert_eq!(rc, Some(0), "{what}");
+            assert_eq!(String::from_utf8_lossy(&stderr), "", "{what}");
+            assert!(
+                stdout == losat::wording::losat_output_bytes(&ncbi).as_ref(),
+                "{what}: {} bytes of stdout are not NCBI's",
+                stdout.len()
+            );
+        }
     }
 }
 
@@ -3040,10 +2814,12 @@ fn assert_sortjoin_rows_in_blocks(row_ids: &[&str]) {
 // default `BATCH_SIZE` and query block size, which search `qbig.faa` (63,160 letters) in two blocks
 // of 50,000 letters: qX's batch in the second block reports X, whose Seq-align id NCBI's places
 // give to H through the data loader's `m_Ids`, where qH's batch in the first block registered it.
-// At one and four threads each run searches two query sets (`[TIMING] blastp_total` lines) and
-// writes NCBI's frozen stdout and stderr (without the `[TIMING]` lines).
+// blastp writes X as its own record (#2709), so the frozen bytes are NCBI's run with ids that do
+// not match, the ids put back, and the second block needs nothing that the first loaded. At one and
+// four threads each run searches two query sets (`[TIMING] blastp_total` lines) and writes the
+// frozen stdout and stderr (without the `[TIMING]` lines).
 #[test]
-fn the_second_default_block_holds_the_loaders_ids_of_the_first() {
+fn the_second_default_block_writes_the_records_that_were_hit() {
     for format in ["0", "5", "6"] {
         let row = manifest_row("blastp.hr2.tsv", &format!("db.hr2.bp.f1.big.{format}"));
         let row_id = &row.row_id;
@@ -3074,12 +2850,11 @@ fn the_second_default_block_holds_the_loaders_ids_of_the_first() {
     }
 }
 
-// Review 3 of PR #2201, G3 (exit 0 -> 1 at the defaults): a sequence whose Seq-align id gives
-// another sequence of an earlier volume (`Q1` in both), reported under `-parse_deflines` by the
-// query Q1x, whose scope finds no query for the id, so that the other sequence is loaded, and by
-// the query Q1, whose scope finds Q1 itself, so that nothing is loaded. In two blocks, in either
-// order, each block asks its own queries' scopes (`BlastpDatabase::finds_after_calls`) and writes
-// the rows of NCBI BLAST+ 2.17.0 (run 2026-12-27), as the search of all queries does.
+// Review 3 of PR #2201, G3: a sequence whose Seq-align id gives another sequence of an earlier
+// volume (`Q1` in both), reported under `-parse_deflines` by the query Q1x and by the query Q1,
+// whose id it has. In two blocks, in either order, and in the search of all queries both rows show
+// the sequence that was hit: the rows of NCBI BLAST+ 2.17.0 where the sequence has another id,
+// `Q1` put back (2027-01-01).
 #[test]
 fn a_subject_that_a_later_block_finds_as_its_own_query_is_written() {
     let dir = test_dir("g3");
@@ -3091,21 +2866,15 @@ fn a_subject_that_a_later_block_finds_as_its_own_query_is_written() {
         ("v1", ">y0 f\nGG\n>Q1 cleanD\nHCDWNNHCWKDE\n"),
     ] {
         let input = write_file(&dir, &format!("{volume}.faa"), records);
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        let _files = run_files(&mut command);
-        let made = command
+        let mut command = losat();
+        let _home = run_home(&mut command);
+        command
             .args(["makeblastdb", "-dbtype", "prot", "-parse_seqids"])
             .args(["-blastdb_version", "4", "-in"])
             .arg(&input)
             .arg("-out")
             .arg(dir.join(volume))
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
+            .ok();
     }
     let db = format!("{} {}", dir.join("v0").display(), dir.join("v1").display());
     let db = [OsStr::new("-db"), OsStr::new(&db)];
@@ -3118,12 +2887,12 @@ fn a_subject_that_a_later_block_finds_as_its_own_query_is_written() {
     let rows = [
         (
             titles,
-            "Q1x\tQ1\t6.33e-09\tcleanC\n",
-            "Q1\tQ1\t6.33e-09\tN/A\n",
+            "Q1x\tQ1\t6.33e-09\tcleanD\n",
+            "Q1\tQ1\t6.33e-09\tcleanD\n",
         ),
         (
             "6",
-            "Q1x\tQ1\t0.000\t12\t12\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
+            "Q1x\tQ1\t100.000\t12\t0\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
             "Q1\tQ1\t100.000\t12\t0\t0\t1\t12\t1\t12\t6.33e-09\t29.3\n",
         ),
     ];
@@ -3163,5 +2932,4 @@ fn a_subject_that_a_later_block_finds_as_its_own_query_is_written() {
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -38,15 +38,15 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-NM_912002.1 q own_ref holder                                          253     5e-92
+NM_912002.1 kc12c own_ref subject                                     253     5e-92
 
 
 
 kcz1         1    RGQAMKRYEVGVDMFLHKMIWMHKDIEWDRWTAKMMTMHYTGCERWCENTMGKTACYTVN  60
-NM_912002.1  1    HTRSKTGGDHCDWTGSRYVWATHGCRCTGANKTHKHCSHKHRKRGWGGNCCYCKKNHCSC  60
+NM_912002.1  1    RGQAMKRYEVGVDMFLHKMIWMHKDIEWDRWTAKMMTMHYTGCERWCENTMGKTACYTVN  180
 
 kcz1         61   AMKQLEVMNNWLLSDYIQNSDRCVCFMGNDFSMEMTKIKWDWHIIYLPRREYFRLRIYTG  120
-NM_912002.1  61   GTHSMNSYCGCSATTDYDDVVSDDKKRSCH------------------------------  120
+NM_912002.1  181  AMKQLEVMNNWLLSDYIQNSDRCVCFMGNDFSMEMTKIKWDWHIIYLPRREYFRLRIYTG  360
 
 
 Lambda      K        H        a         alpha

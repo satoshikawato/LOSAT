@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 #[test]
 fn capacity_is_mapped_from_the_bound_on_glibc_only() {
@@ -13,6 +14,72 @@ fn capacity_is_mapped_from_the_bound_on_glibc_only() {
         assert_eq!(rows, X_MAPPED_FROM / 12 + 1);
     }
     assert_eq!(x_mapped_capacity(40 << 20, 1), 40 << 20);
+}
+
+#[test]
+fn zeros_have_their_length_and_the_mapped_capacity() {
+    for length in [
+        0,
+        1,
+        X_MAPPED_FROM - 1,
+        X_MAPPED_FROM,
+        X_MAPPED_FROM + 5000,
+        40 << 20,
+    ] {
+        let zeros = x_mapped_zeros(length);
+        assert_eq!(zeros.len(), length);
+        assert!(zeros.iter().all(|&b| b == 0));
+        assert_eq!(zeros.capacity(), x_mapped_capacity(length, 1));
+    }
+}
+
+#[test]
+fn a_lent_buffer_keeps_its_bytes_with_zeros_past_them() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    let mut first = pool.x_zeros_or_lent(X_MAPPED_FROM + 10);
+    assert_eq!(first, x_mapped_zeros(X_MAPPED_FROM + 10));
+    first.fill(7);
+    let at = first.as_ptr();
+    pool.give(&mut first);
+    // A buffer below the bound is never the pool's.
+    let small = pool.x_zeros_or_lent(X_MAPPED_FROM - 1);
+    assert_eq!(small, vec![0; X_MAPPED_FROM - 1]);
+    let longer = pool.x_zeros_or_lent(X_MAPPED_FROM + 30);
+    assert_eq!(longer.len(), X_MAPPED_FROM + 30);
+    let kept = if X_MAPPED_ALLOCATOR { 7 } else { 0 };
+    assert!(longer[..X_MAPPED_FROM + 10].iter().all(|&b| b == kept));
+    assert!(longer[X_MAPPED_FROM + 10..].iter().all(|&b| b == 0));
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(longer.as_ptr(), at);
+    }
+}
+
+// A buffer lent at a shorter length gives back the pages past it, reads as zeros there when it is
+// lent longer again, and the pool counts it by the shorter length; the advice against huge pages
+// covers what `x_mapped_zeros` leaves untouched.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn a_buffer_lent_shorter_returns_the_pages_past_its_length() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    let (long, short) = (3 * X_MAPPED_FROM, X_MAPPED_FROM + 10);
+    let mut lent = pool.x_zeros_or_lent(long);
+    let at = lent.as_ptr() as usize;
+    let page = rustix::param::page_size();
+    assert!(x_vm_flags_at(at + long + page).iter().any(|f| f == "nh"));
+    lent.fill(7);
+    assert!(x_page_held(at + long - page));
+    pool.give(&mut lent);
+    let mut lent = pool.x_zeros_or_lent(short);
+    assert_eq!(lent.as_ptr() as usize, at);
+    assert!(lent.iter().all(|&b| b == 7));
+    assert!(x_page_held(at + short - 1));
+    for past in (short + page..long).step_by(page) {
+        assert!(!x_page_held(at + past), "{past}");
+    }
+    pool.give(&mut lent);
+    assert_eq!(pool.x_idle(), [(at, x_mapped_capacity(long, 1), short)]);
+    let lent = pool.x_zeros_or_lent(long);
+    assert!(lent[..short].iter().all(|&b| b == 7) && lent[short..].iter().all(|&b| b == 0));
 }
 
 #[test]
@@ -32,16 +99,9 @@ fn reserve_doubles_as_vec_below_the_bound() {
 #[test]
 fn sort_by_mapped_is_stable_and_equals_sort_by() {
     // (key, position): sorted by key only, so equal keys must keep their order.
-    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     for &n in &[0usize, 1, 5, 7, 9, 70_000, 200_003] {
-        let v: Vec<(u32, u32)> = (0..n as u32)
-            .map(|i| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                ((state % 1000) as u32, i)
-            })
-            .collect();
+        let v: Vec<(u32, u32)> = (0..n as u32).map(|i| (random.below(1000_u32), i)).collect();
         let mut a = v.clone();
         a.sort_by(|x, y| y.0.cmp(&x.0));
         let mut b = v.clone();
@@ -122,6 +182,97 @@ fn pool_frees_beyond_its_bound() {
         assert!(one.take(1).is_none());
     } else {
         assert!(one.take(1).is_none());
+    }
+}
+
+// `x_with_room` and `x_give_touched` (TBLASTX's linking blocks, index arrays and lists of
+// final HSPs): a buffer whose elements were moved out goes back with the bytes it touched, is lent
+// again empty, and one below `X_MAPPED_FROM` never enters the pool; elements need not be `Copy`.
+#[test]
+fn a_buffer_moved_out_of_is_lent_again() {
+    let pool: XPool<Box<u64>> = XPool::new(|| 64 << 20);
+    let n = X_MAPPED_FROM / std::mem::size_of::<Box<u64>>();
+    let mut v = pool.x_with_room(n);
+    assert_eq!(v.capacity() > n, X_MAPPED_ALLOCATOR);
+    v.push(Box::new(7));
+    let addr = v.as_ptr() as usize;
+    let moved = v.pop().expect("the element");
+    assert_eq!(pool.x_give_touched(&mut v, n), X_MAPPED_ALLOCATOR);
+    drop(v);
+    assert_eq!(*moved, 7);
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(pool.x_idle()[0].2, X_MAPPED_FROM);
+        let again = pool.x_with_room(n);
+        assert!(again.is_empty());
+        assert_eq!(again.as_ptr() as usize, addr);
+        assert_eq!((pool.x_idle_count(), pool.x_lent_count()), (0, 1));
+        let mut again = again;
+        pool.x_give_touched(&mut again, 1);
+        // The pages touched before are still counted.
+        assert_eq!(pool.x_idle()[0].2, X_MAPPED_FROM);
+        pool.x_clear_idle();
+    }
+    assert_eq!(pool.x_idle_count(), 0);
+    let mut small = pool.x_with_room(3);
+    small.extend([0, 1, 2].map(Box::new));
+    assert_eq!(small, [Box::new(0), Box::new(1), Box::new(2)]);
+    assert!(!pool.give(&mut small));
+    assert_eq!((small.len(), pool.x_idle_count()), (3, 0));
+}
+
+// `x_exact_room` and `x_free_exact`: the room asked for and no more, on either side of `X_MAPPED_FROM`;
+// a vector freed with elements in it drops them, and one of another origin is freed as well.
+#[test]
+fn an_exact_buffer_has_its_size_and_is_freed_with_its_elements() {
+    for n in [0, 3, X_MAPPED_FROM / 8, 5 * X_MAPPED_FROM / 8 + 1] {
+        let mut v: Vec<std::rc::Rc<u8>> = x_exact_room(n);
+        assert_eq!(v.capacity(), n);
+        let one = std::rc::Rc::new(1);
+        v.extend(std::iter::repeat_n(&one, n.min(3)).cloned());
+        assert_eq!(std::rc::Rc::strong_count(&one), 1 + n.min(3));
+        x_free_exact(&mut v);
+        assert_eq!((v.capacity(), std::rc::Rc::strong_count(&one)), (0, 1));
+    }
+    let mut other = vec![7u8; 2 * X_MAPPED_FROM];
+    x_free_exact(&mut other);
+    assert_eq!(other.capacity(), 0);
+}
+
+// `x_past_ceiling`: a vector of `X_MAPPED_FROM` bytes or more that glibc mapped ends empty above its
+// ceiling; a smaller one, and one on the heap, keeps its room.
+#[test]
+fn a_grown_vector_goes_past_the_ceiling_before_it_is_freed() {
+    for n in [100, X_MAPPED_FROM, 3 * X_MAPPED_FROM + 1] {
+        let mut v: Vec<u8> = Vec::with_capacity(n);
+        v.push(1);
+        let mapped = x_is_mapped(n) && x_at_mapping_start(&v);
+        x_past_ceiling(&mut v);
+        assert!(v.is_empty());
+        if mapped {
+            assert!(v.capacity() >= X_MAPPED_BYTES);
+        } else {
+            assert_eq!(v.capacity(), n);
+        }
+    }
+}
+
+// `x_with_room` for more elements than any idle buffer holds: the largest one grows in place, so that
+// none stays idle beside the buffer lent, and it is still counted with the bytes it touched.
+#[test]
+fn an_idle_buffer_too_small_grows_for_the_next_one() {
+    let pool: XPool<u8> = XPool::new(|| 64 << 20);
+    let mut v = pool.x_with_room(2 * X_MAPPED_FROM);
+    let small = v.capacity();
+    v.resize(2 * X_MAPPED_FROM, 7);
+    assert_eq!(pool.give(&mut v), X_MAPPED_ALLOCATOR);
+    let mut larger = pool.x_with_room(small + 1);
+    assert!(larger.is_empty() && larger.capacity() > small);
+    assert_eq!(pool.x_idle_count(), 0);
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(pool.x_lent_count(), 1);
+        larger.push(1);
+        pool.give(&mut larger);
+        assert_eq!(pool.x_idle()[0].2, 2 * X_MAPPED_FROM);
     }
 }
 
@@ -375,13 +526,8 @@ fn idle_buffers_are_kept_and_lent_by_the_bytes_they_are_told() {
 // idle buffer that the gives free left in the pool, one that they keep taken out.
 #[test]
 fn make_room_and_the_kept_gives_end_as_every_give() {
-    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-    let mut rand = |below: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed % below) as usize
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
+    let mut rand = |below: usize| random.below(below);
     let cap = 100;
     let mut seen = [0usize; 2];
     let mut taken_out = 0;

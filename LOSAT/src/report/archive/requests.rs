@@ -15,13 +15,13 @@ use anyhow::Result;
 use super::bioseq::{BioseqInput, BioseqLetters};
 use super::masks::{Frame, MaskEntry};
 use super::strategy::StrategyExport;
-use super::writer::{RequestInputs, RequestQueries};
+use super::writer::{RequestInputs, RequestQueries, SubjectBioseqs};
 use crate::blastinput::seq_range::RecordPlacement;
 use crate::report::serial::pssm::PssmWithParameters;
 
 /// What a request reads of a query or subject record. No NCBI counterpart: LOSAT has two record
 /// types (`blastinput::fasta_reader::FastaRecord`, BLASTX's `blastx::input::FastaRecord`).
-pub(crate) trait RequestRecord {
+pub(crate) trait RequestRecord: Sync {
     /// The record as the Bioseq of a request, of molecule `protein`, with its defline line (the
     /// line as read, else `>` and the title); a query of `-parse_deflines` with an id that is not
     /// local also as the Seq-loc of its searched interval (`seq_loc`).
@@ -129,66 +129,31 @@ pub(crate) struct RequestPolicy {
 /// `SubjectFinds::archived` (the record's subject index, the query's number in the scope, which is
 /// its input record's) and the input records `R` that hold those queries (the readers' records,
 /// BLASTX's own: `RequestRecord`). The default holds none (an ordinary run, `-db`).
-pub(crate) struct FoundQueries<'a, R = crate::blastinput::fasta_reader::FastaRecord> {
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoundQueries<'a> {
     pub archived: &'a [(u32, usize)],
-    pub records: FoundRecords<'a, R>,
+    pub records: FoundRecords<'a>,
 }
 
-impl<R> Clone for FoundQueries<'_, R> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
+/// The input records that hold the queries of `FoundQueries::archived`, by their numbers: the
+/// input records from the number `.1` on (a run's, a call's or a batch's).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FoundRecords<'a>(
+    pub &'a [crate::blastinput::fasta_reader::FastaRecord],
+    pub usize,
+);
 
-impl<R> Copy for FoundQueries<'_, R> {}
-
-impl<R> Default for FoundQueries<'_, R> {
-    fn default() -> Self {
-        FoundQueries {
-            archived: &[],
-            records: FoundRecords::default(),
-        }
-    }
-}
-
-/// The input records that hold the queries of `FoundQueries::archived`, by their numbers.
-pub(crate) enum FoundRecords<'a, R = crate::blastinput::fasta_reader::FastaRecord> {
-    /// The input records from the number `.1` on (a run's, a call's or a batch's).
-    From(&'a [R], usize),
-    /// Input records kept apart, by number ascending (BLASTN's records of the batches taken out of
-    /// a store that a later batch's finds read, `TakenFindRecords::related`; BLASTX's of the run's
-    /// first batch, `SubjectRecords::archived_queries`).
-    Kept(&'a [(usize, R)]),
-}
-
-impl<R> Clone for FoundRecords<'_, R> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<R> Copy for FoundRecords<'_, R> {}
-
-impl<R> Default for FoundRecords<'_, R> {
-    fn default() -> Self {
-        FoundRecords::From(&[], 0)
-    }
-}
-
-impl<'a, R> FoundRecords<'a, R> {
+impl<'a> FoundRecords<'a> {
     /// The input record numbered `item`, `None` where these records do not hold it.
-    pub(crate) fn get(self, item: usize) -> Option<&'a R> {
-        match self {
-            FoundRecords::From(records, first) => records.get(item.checked_sub(first)?),
-            FoundRecords::Kept(kept) => kept
-                .binary_search_by_key(&item, |&(at, _)| at)
-                .ok()
-                .map(|at| &kept[at].1),
-        }
+    pub(crate) fn get(
+        self,
+        item: usize,
+    ) -> Option<&'a crate::blastinput::fasta_reader::FastaRecord> {
+        self.0.get(item.checked_sub(self.1)?)
     }
 }
 
-impl<'a, R: RequestRecord + 'a> FoundQueries<'a, R> {
+impl<'a> FoundQueries<'a> {
     /// `requests` with the found queries' Bioseqs in their records' places.
     pub(crate) fn requests(self, requests: RunRequests<'a>) -> RunRequests<'a> {
         requests.with_found(self.archived, |item| self.records.get(item))
@@ -196,13 +161,13 @@ impl<'a, R: RequestRecord + 'a> FoundQueries<'a, R> {
 }
 
 /// The requests of a run's query batches (or of the batches of one call that writes their
-/// archives): the policy, the `-subject` records as the Bioseqs that every request holds (made
-/// once; `None` for `-db`), the record that the archive lists in each one's place (`with_listing`),
-/// the found queries' Bioseqs in the places of the records the scope finds as queries (`with_found`)
-/// and the PSSM of a PSSM query (`with_pssm_query`).
+/// archives): the policy, the `-subject` records, whose Bioseqs every request holds (each made where
+/// it is written; `None` for `-db`), the record that the archive lists in each one's place
+/// (`with_listing`), the found queries' Bioseqs in the places of the records the scope finds as
+/// queries (`with_found`) and the PSSM of a PSSM query (`with_pssm_query`).
 pub(crate) struct RunRequests<'a> {
     policy: RequestPolicy,
-    subjects: Vec<BioseqInput<'a>>,
+    subjects: Option<Box<dyn SubjectBioseqs + 'a>>,
     /// The run's `db_subject::archive_listed` of the `-subject` records, which the archive writes
     /// (`with_listing`); each record its own for the search strategy and for `-db`.
     listed: &'a crate::report::db_subject::ArchiveListing,
@@ -214,23 +179,41 @@ pub(crate) struct RunRequests<'a> {
     pssm: Option<Arc<PssmWithParameters>>,
 }
 
-impl<'a> RunRequests<'a> {
-    /// The requests of a run of `policy`, with the `-subject` records `subjects` (`None` for `-db`),
-    /// whose Bioseqs are made here once for every request.
-    pub(crate) fn new<R: RequestRecord>(policy: RequestPolicy, subjects: Option<&'a [R]>) -> Self {
-        let subjects = subjects
-            .unwrap_or_default()
-            .iter()
-            .map(|record| BioseqInput {
-                seq_loc: None,
-                ..record.bioseq(policy.subject_protein)
-            })
-            .collect();
-        Self::of_bioseqs(policy, subjects)
+/// `-subject` records of molecule `protein`.
+struct Records<'a, R> {
+    records: &'a [R],
+    protein: bool,
+}
+
+impl<R: RequestRecord> SubjectBioseqs for Records<'_, R> {
+    fn count(&self) -> usize {
+        self.records.len()
     }
 
-    /// `new` of the Bioseqs `subjects` of the `-subject` records (none for `-db`).
-    pub(crate) fn of_bioseqs(policy: RequestPolicy, subjects: Vec<BioseqInput<'a>>) -> Self {
+    fn bioseq(&self, index: usize) -> BioseqInput<'_> {
+        BioseqInput {
+            seq_loc: None,
+            ..self.records[index].bioseq(self.protein)
+        }
+    }
+}
+
+impl<'a> RunRequests<'a> {
+    /// The requests of a run of `policy`, with the `-subject` records `subjects` (`None` for `-db`).
+    pub(crate) fn new<R: RequestRecord>(policy: RequestPolicy, subjects: Option<&'a [R]>) -> Self {
+        let protein = policy.subject_protein;
+        let subjects = subjects.map(|records| Records { records, protein });
+        Self::of_subjects(
+            policy,
+            subjects.map(|records| Box::new(records) as Box<dyn SubjectBioseqs + 'a>),
+        )
+    }
+
+    /// `new` of `-subject` records that make their Bioseqs themselves (`None` for `-db`).
+    pub(crate) fn of_subjects(
+        policy: RequestPolicy,
+        subjects: Option<Box<dyn SubjectBioseqs + 'a>>,
+    ) -> Self {
         RunRequests {
             policy,
             listed: crate::report::db_subject::ArchiveListing::own(),
@@ -306,7 +289,7 @@ impl<'a> RunRequests<'a> {
         if let Some(pssm) = self.pssm.as_deref() {
             return each(&RequestInputs {
                 queries: RequestQueries::Pssm(pssm),
-                subjects: &self.subjects,
+                subjects: self.subjects.as_deref(),
                 listed_subjects: self.listed,
                 found_subjects: &self.found,
                 required: None,
@@ -339,7 +322,7 @@ impl<'a> RunRequests<'a> {
             .map_or_else(Vec::new, |frames| frames.masks(queries));
         each(&RequestInputs {
             queries: RequestQueries::Bioseqs(&query_inputs),
-            subjects: &self.subjects,
+            subjects: self.subjects.as_deref(),
             listed_subjects: self.listed,
             found_subjects: &self.found,
             required,

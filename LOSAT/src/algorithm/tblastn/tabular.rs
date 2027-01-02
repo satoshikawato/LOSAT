@@ -25,10 +25,10 @@ use anyhow::{ensure, Context, Result};
 use super::search_gapped::TargetTranslation;
 use super::stage_d_results::KappaResultHitList;
 use super::stage_e_report::{
-    aligned_sequences_into, held_letters, record_coordinates, ReportRanges, ShownSubjects,
+    aligned_sequences_into, record_coordinates, ReportRanges, ShownSubjects,
 };
 use super::x_subject_store::SubjectLetters;
-use crate::algorithm::common::tabular::{TabularSubjects, COUNTS_BLOCK};
+use crate::algorithm::common::tabular::TabularSubjects;
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::cli::NativeError;
@@ -65,17 +65,10 @@ pub(super) fn program_version(pssm: bool) -> &'static str {
     }
 }
 
-/// Whether `nident` is the only field of the counts' block of `spec`, which reads the rows of some
-/// HSPs (`write_tblastn_tabular`).
-fn nident_alone(spec: &TabularSpec) -> bool {
-    spec.has(TabularField::NumIdentical)
-        && !spec.fields.iter().any(|field| COUNTS_BLOCK.contains(field))
-}
-
-/// Whether a report of `spec` can read the rows of an HSP (`write_tblastn_tabular`: the letters of
-/// its subject): its fields read them, or `nident_alone`.
+/// Whether a report of `spec` reads the rows of an HSP (`write_tblastn_tabular`: the letters of
+/// its subject). `nident` is a count of the traceback's (`KappaHspPayload::report_num_ident`).
 pub(super) fn reads_rows(spec: &TabularSpec) -> bool {
-    spec.needs().rows || nident_alone(spec)
+    spec.needs().rows
 }
 
 /// What the custom tabular reports of a run need beyond `render`'s other inputs, made by the
@@ -143,54 +136,6 @@ pub(super) struct TblastnTabular<'a> {
     pub query_other_coding: Option<i32>,
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-/// `TabularSubjects::values_for` of subject `s_idx` in the report of the call's query `q_idx`, with
-/// the record of the holder that the reports of that query's batch only write for it in its place
-/// (`ShownSubjects::scoped_at`, line DBID hlb step 2e): NCBI's formatter empties its scope after
-/// each query batch, so those rows show the holder's ids, titles and length, as the rows of every
-/// batch show those of a holder that every batch loads (`ReportedSubjects::parsed`). Its taxonomy
-/// is not read: LOSAT refuses a table that reads it there (`database::refuse_scoped_records`).
-fn values_at<'a>(
-    subjects: &TabularSubjects<'a>,
-    shown: &ShownSubjects<'a>,
-    (q_idx, s_idx): (usize, usize),
-    spec: &TabularSpec,
-) -> Result<crate::algorithm::common::tabular::SubjectValues<'a>> {
-    // The OID is looked up only where the subject has such a record (one test per subject else).
-    let scoped = shown
-        .scoped_at(q_idx, s_idx)
-        .and_then(|(_, held)| Some((held, shown.oid(s_idx)?)));
-    if let Some((held, oid)) = scoped {
-        // A scoped record is one that a scope wrote (`HitLoads::writes_shown_records_in`): its
-        // load threw in no batch, so `values_for`'s thrown values never take its place.
-        if subjects.seen_at(q_idx, s_idx).is_none() {
-            // The record's length where `slen` reads it, as a rank's (`record_length`).
-            let length = if spec.has(TabularField::SubjectLength) {
-                held.length
-            } else {
-                0
-            };
-            return crate::algorithm::common::tabular::SubjectValues::of_parsed(
-                &held.bioseq.record,
-                spec,
-                length,
-                std::borrow::Cow::Owned(crate::report::tabular::TabularTaxonomy::default()),
-                false,
-                true,
-                s_idx,
-                |problem| {
-                    crate::algorithm::common::database::parsed_refusal(
-                        oid,
-                        &format!("has {problem}"),
-                        PROGRAM,
-                    )
-                },
-            );
-        }
-    }
-    subjects.values_for(q_idx, s_idx, spec, PROGRAM)
-}
-
 /// The custom tabular report of a checked `-outfmt` value (`TabularSpec::of_app`, tblastn's
 /// formatter, PSI-TBLASTN's too, gets the delimiter): a field list or a delimiter of outfmt 6 and
 /// 7, and every outfmt 10 and 20; `None` for the default 6 and 7 (the `std` fields with a tab,
@@ -256,7 +201,6 @@ pub(super) fn write_tblastn_tabular(
     // Which rows read their subject (`TabularSpec::subject_fetch`).
     let fetch = spec.subject_fetch(crate::blastinput::app::Program::Tblastn);
     let needs = spec.needs();
-    let nident_alone = nident_alone(spec);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // `slen` is the length of the subject's Bioseq: the whole record with `-subject_loc` (the
     // XML's `Hit_len`), a database sequence's stored length.
@@ -267,20 +211,17 @@ pub(super) fn write_tblastn_tabular(
         }
         _ => Vec::new(),
     };
+    // Every subject is loaded as itself.
+    let loads = crate::report::db_subject::HitLoads::default();
     let subjects = match tab.shown {
-        ShownSubjects::Fasta { parsed, seen, .. } => TabularSubjects::Records {
+        ShownSubjects::Fasta { parsed, .. } => TabularSubjects::Records {
             ids: tab.subject_ids,
             length: &record_length,
             parsed,
             records: tab.subject_records,
-            seen: *seen,
+            seen: Default::default(),
         },
-        ShownSubjects::Database {
-            reported,
-            oids,
-            seen,
-            ..
-        } => TabularSubjects::Database {
+        ShownSubjects::Database { reported, oids, .. } => TabularSubjects::Database {
             ids: tab.subject_ids,
             ordinals: &reported.ordinals,
             oids: *oids,
@@ -289,8 +230,8 @@ pub(super) fn write_tblastn_tabular(
             sources: &reported.sources,
             lengths: &lengths,
             taxonomy: &tab.inputs.taxonomy,
-            loads: &reported.loads,
-            seen: *seen,
+            loads: &loads,
+            seen: Default::default(),
         },
     };
     let names = tab.inputs.names.as_ref();
@@ -298,7 +239,7 @@ pub(super) fn write_tblastn_tabular(
     // with `-query_loc` (as outfmt 0's).
     if spec.kind == TabularKind::TaxReport {
         let titles: Vec<_> = tab.queries.iter().map(FastaRecord::query_line).collect();
-        let queries: Vec<crate::report::tax_report::TaxQuery<'_>> = tab
+        let mut queries: Vec<crate::report::tax_report::TaxQuery<'_>> = tab
             .queries
             .iter()
             .zip(hitlists)
@@ -334,6 +275,11 @@ pub(super) fn write_tblastn_tabular(
                 },
             )
             .collect();
+        // The copies of a record that follow each other are one hit, with the names of the one
+        // that NCBI's lookup gives first.
+        if let ShownSubjects::Database { reported, .. } = tab.shown {
+            crate::report::tax_report::name_joined_hits(&mut queries, &reported.parsed);
+        }
         return crate::algorithm::common::tabular::write_tax_report(
             &subjects,
             tab.subject_records,
@@ -352,7 +298,7 @@ pub(super) fn write_tblastn_tabular(
     if needs.all_deflines {
         for (q_idx, hitlist) in hitlists.iter().enumerate() {
             for rank in reported_ranks(std::slice::from_ref(hitlist)) {
-                values_at(&subjects, tab.shown, (q_idx, rank), spec)?;
+                subjects.values_for(q_idx, rank, spec, PROGRAM)?;
             }
         }
     }
@@ -472,7 +418,7 @@ pub(super) fn write_tblastn_tabular(
                 list.payloads.len() == list.hsps.hsps.len(),
                 "TBLASTN report payload count mismatch"
             );
-            let values = values_at(&subjects, tab.shown, (q_idx, oid), spec)?;
+            let values = subjects.values_for(q_idx, oid, spec, PROGRAM)?;
             let qcovs = match coverage.get(list_index) {
                 Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
                     query_ranges.clear();
@@ -492,19 +438,12 @@ pub(super) fn write_tblastn_tabular(
                 Some(crate::report::tabular::SubjectCoverage::Unset) | None => -1,
             };
             // `qcovus` is inserted for BLASTN alone (`eQueryCovPerUniqSubj`): `N/A`.
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:917,1061-1067
-            // When NCBI's scope resolves the subject to a protein query Bioseq, `subject_is_na` is
-            // false, so `sstrand` prints `N/A`.
-            let seen_bioseq = subjects.seen_at(q_idx, oid);
-            let mut subject = values.nucleotide_subject(names, qcovs, -1);
-            if seen_bioseq.is_some() {
-                subject.nucleotide = false;
-            }
+            let subject = values.nucleotide_subject(names, qcovs, -1);
             // A subject whose lookups fail shows what the last found subject set
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match rows.last_found() {
                 Some(kept) if table.fails(&subject) => {
-                    Some(values_at(&subjects, tab.shown, (q_idx, kept), spec)?)
+                    Some(subjects.values_for(q_idx, kept, spec, PROGRAM)?)
                 }
                 _ => None,
             };
@@ -512,12 +451,7 @@ pub(super) fn write_tblastn_tabular(
                 .as_ref()
                 .map(|values| values.nucleotide_subject(names, -1, -1));
             let subject_len = SubjectPos::try_from(tab.letters.length(oid))?;
-            // The record's length that the query's batch writes for the subject: a holder's where
-            // it writes one of some batches only (`ShownSubjects::scoped_at`).
-            let held = tab.shown.scoped_at(q_idx, oid);
-            let whole_length = SubjectPos::try_from(
-                held.map_or_else(|| record_length(oid), |(_, held)| held.length),
-            )?;
+            let whole_length = SubjectPos::try_from(record_length(oid))?;
             // The subject's `qcovhsp` rule: its rows only divide.
             let qcovhsp = QueryCoveragePerHsp::of_subject(
                 tab.inputs.ungapped,
@@ -526,9 +460,8 @@ pub(super) fn write_tblastn_tabular(
                 i32::try_from(query_length)?,
             );
             let mut translation = None;
-            // The letters of the record that the query's batch writes for the subject (`held`),
-            // taken once per list and only where some row is read (a report that reads no rows
-            // holds only the lengths, `SubjectLetters::Lengths`).
+            // The subject's letters, taken once per list and only where some row is read (a report
+            // that reads no rows holds only the lengths, `SubjectLetters::Lengths`).
             let mut subject_letters = None;
             for (linked, payload) in list.hsps.hsps.iter().zip(&list.payloads) {
                 if let Some(coding) = tab.query_other_coding.filter(|_| spec.reads_sequences()) {
@@ -595,12 +528,10 @@ pub(super) fn write_tblastn_tabular(
                 )?;
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
                 // `num_ident` there is the Seq-align's `num_ident` score (the engine's identities,
-                // `payload.num_ident`), which can differ from the report's identities. With
-                // `nident` and no other field of the block, NCBI counts the identities only
-                // when the engine's are positive and prints 0 otherwise. The shared writer
-                // decides with `TabularHsp::num_ident` and counts again from the rows when
-                // they are given: where the engine's identities are positive and the report's
-                // are 0, the rows are read and `num_ident` is the engine's.
+                // `payload.num_ident`), which can differ from the report's identities: with
+                // `nident` and no other field of the block NCBI reads the rows only where the
+                // engine's are positive. The row prints the report's count either way
+                // (`TabularSpec::shows_counts`): the run holds no other record's letters.
                 // A row whose subject's load throws prints none of its letters.
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-986,1045-1068
                 // NULLB-start alignments throw inside `CreateDensegFromStdseg`
@@ -647,17 +578,14 @@ pub(super) fn write_tblastn_tabular(
                         }
                     }
                 }
-                let rows_read = !subject.throws()
-                    && !payload.nullb.is_some_and(|n| {
-                        n.subject_row_empty
-                            || n.std_seg_lengths_inaccurate
-                            || n.translate_na_failure
-                    })
-                    && (needs.rows
-                        || (nident_alone && engine_ident > 0 && payload.report_num_ident == 0));
+                // An alignment whose rows NCBI cannot make ends the run above where NCBI reads them;
+                // for `nident` alone with an engine's count of 0 it does not, and the row keeps the 0.
+                let no_rows = payload.nullb.is_some_and(|n| {
+                    n.subject_row_empty || n.std_seg_lengths_inaccurate || n.translate_na_failure
+                });
+                let rows_read = !subject.throws() && !no_rows && needs.rows;
                 if rows_read {
-                    let subject_nt = *subject_letters
-                        .get_or_insert_with(|| held_letters(held, tab.letters, oid));
+                    let subject_nt = *subject_letters.get_or_insert_with(|| tab.letters.nt(oid));
                     let translation =
                         translation.get_or_insert_with(|| TargetTranslation::of(subject_nt, &code));
                     // The rows without the lower case of the masks (`CAlnVec` of the query's
@@ -682,17 +610,12 @@ pub(super) fn write_tblastn_tabular(
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1244
                 // The protein query has no strand (frame 0); the subject's frame is read in its
                 // whole record, as the XML's `Hit_frame` (`translation_frame`).
-                let s_frame = match seen_bioseq {
-                    Some(bioseq) => {
-                        crate::report::query_bioseq::ncbi_frame(frame > 0, s_start, bioseq.length())
-                    }
-                    None => translation_frame(
-                        frame > 0,
-                        s_start.min(s_end),
-                        s_start.max(s_end),
-                        whole_length,
-                    ),
-                };
+                let s_frame = translation_frame(
+                    frame > 0,
+                    s_start.min(s_end),
+                    s_start.max(s_end),
+                    whole_length,
+                );
                 let row = TabularHsp {
                     q_start: i64::from(q_start),
                     q_end: i64::from(q_end),
@@ -705,11 +628,12 @@ pub(super) fn write_tblastn_tabular(
                     length: payload.align_length,
                     gap_opens: payload.gap_opens,
                     gaps: payload.gap_letters,
-                    num_ident: if rows_read || (nident_alone && engine_ident == 0) {
+                    num_ident: if no_rows {
                         engine_ident
                     } else {
                         payload.report_num_ident
                     },
+                    engine_ident,
                     q_frame: 0,
                     s_frame,
                     rows: rows_read.then_some((qrow.as_bytes(), srow.as_bytes())),

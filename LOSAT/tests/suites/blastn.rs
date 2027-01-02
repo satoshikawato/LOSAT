@@ -56,8 +56,6 @@ mod blastn_ext_first;
 mod blastn_greedy_row_fuse;
 #[path = "../blastn_hit_group.rs"]
 mod blastn_hit_group;
-#[path = "../blastn_hl_grow.rs"]
-mod blastn_hl_grow;
 #[path = "../blastn_lut_drop.rs"]
 mod blastn_lut_drop;
 #[path = "../blastn_mb_csr.rs"]
@@ -106,6 +104,8 @@ mod blastn_sort_in_place;
 mod blastn_strand;
 #[path = "../blastn_subject_pack_par.rs"]
 mod blastn_subject_pack_par;
+#[path = "../blastn_subject_ranges.rs"]
+mod blastn_subject_ranges;
 #[path = "../blastn_subject_store.rs"]
 mod blastn_subject_store;
 #[path = "../blastn_subject_stream.rs"]
@@ -116,7 +116,11 @@ mod blastn_tab_par;
 mod blastn_ungapped_db;
 #[path = "../blastn_window_masker.rs"]
 mod blastn_window_masker;
+#[path = "../blastn_window_positions.rs"]
+mod blastn_window_positions;
 #[path = "../blastn_xml_stream.rs"]
 mod blastn_xml_stream;
 #[path = "../run_local_blastn.rs"]
 mod run_local_blastn;
+#[path = "../support/mod.rs"]
+mod support;

@@ -23,10 +23,11 @@ use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::Result;
 
 use super::profile::ProfileRead;
+use super::shares::{ProfileShares, RpsProfileScratch};
 use super::traceback::{sort_by_score, swap_roles, RpsTraceScratch, RpsTraceback, RpsTraced};
 use super::RPS_K_MULT;
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
-use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHitList, BlastpHspList};
+use crate::algorithm::blastp::hsp::{BlastCompoHeap, BlastpHspList};
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::redo1::smith_waterman::SwEndless;
@@ -45,7 +46,7 @@ const PSI_INCLUSION_ETHRESH: f64 = 0.002;
 
 /// The score block of the redo's matrix information (`RpsRedoParams::sbp`) of RPS-BLAST and
 /// RPS-TBLASTN: the matrix's frequency ratios with the search's gapped block `gapped`
-/// (`in_pssm::score_block`, psiblast's), made once per run before any batch.
+/// (`in_pssm::score_block`, psiblast's), made once per scoring of the volumes (`UnitScoring::of`).
 pub(crate) fn redo_score_block(
     matrix: crate::config::ScoringMatrix,
     gapped: crate::core::psi::KarlinBlk,
@@ -99,7 +100,8 @@ impl RpsTraceback<'_> {
     /// (`Blast_HSPResultsReverseSort` reads from the end, `s_EvalueCompareHSPLists`), a
     /// translated query's by ordinal id. Each list writes the profile's K (`RPS_K_MULT` times
     /// the `.aux` K) before its redo, so the last list read leaves the K that the query's batch
-    /// may print (`k_mark`).
+    /// may print (`k_mark`). A list's redo reads nothing that another one writes: the threads of
+    /// `shares` take lists, and their results are put together in that order.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1202-1208
     /// (`_PSIAllocateMatrix` zeroes the matrix.) The Karlin block of the redo is
@@ -107,198 +109,207 @@ impl RpsTraceback<'_> {
     /// its Lambda over the scaling factor (`s_RescaleSearch`); the first valid query of the
     /// batch gives the ungapped block that stays where the profile has no score frequencies
     /// (`kbp_psi[0]`).
-    pub(super) fn trace_query_redo<'q, S: RedoSubject<'q>>(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn trace_query_redo<'q, S: RedoSubject<'q> + Sync>(
         &self,
         redo: &RpsRedoParams<'_>,
-        lists: Vec<BlastpHspList<XPrelimHsp>>,
+        lists: &[BlastpHspList<XPrelimHsp>],
         query: &'q [u8],
         kind: S,
         q_idx: u32,
         statistics: RpsQueryStats<'_>,
+        shares: ProfileShares<'_>,
         scratch: &mut RpsTraceScratch,
     ) -> Result<RpsTraced> {
+        let traced = shares.each(lists.len(), |scratch, index| {
+            self.redo_list(redo, &lists[index], query, kind, q_idx, statistics, scratch)
+        })?;
+        Ok(RpsTraced {
+            hit_list: scratch.hit_list(self.hitlist_size, traced.into_iter().flatten()),
+            k_mark: lists.last().map(|list| list.oid),
+        })
+    }
+
+    /// The redo of one preliminary list (`trace_query_redo`), or `None` where it leaves no HSP.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1238-1275
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    fn redo_list<'q, S: RedoSubject<'q>>(
+        &self,
+        redo: &RpsRedoParams<'_>,
+        list: &BlastpHspList<XPrelimHsp>,
+        query: &'q [u8],
+        kind: S,
+        q_idx: u32,
+        statistics: RpsQueryStats<'_>,
+        scratch: &mut RpsProfileScratch,
+    ) -> Result<Option<BlastpHspList>> {
+        if list.hsps.is_empty() {
+            return Ok(None);
+        }
         let RpsQueryStats {
             batch_kbp,
             stats,
             context_0_valid,
         } = statistics;
         let program = redo.program;
-        let x_drop_final = self.x_drop_final_of(q_idx);
-        let mut hit_list: Option<BlastpHitList> = None;
-        let mut k_mark: Option<u32> = None;
-        // The heap of redone matches that the Smith-Waterman redo's first alignment asks
-        // (`BlastCompo_HeapWouldInsert`). NCBI's redo of each profile makes its own
-        // (`BlastCompo_HeapInitialize` with the hit list size and the inclusion threshold) and
-        // never inserts into it: RPS-BLAST's redo has no sequence source and leaves the match
-        // before the insertion, so the heap stays empty and asks only whether `n` is below
-        // `heapThreshold`.
-        //
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3288-3292
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3702-3709
-        let mut sw_heap: Option<BlastCompoHeap> = None;
+        let oid = list.oid as usize;
         let kbp_psi = crate::core::psi::KarlinBlk {
             lambda: batch_kbp.lambda,
             k: batch_kbp.k,
             h: batch_kbp.h,
         };
-        for list in lists {
-            let oid = list.oid as usize;
-            k_mark = Some(list.oid);
-            if list.hsps.is_empty() {
-                continue;
-            }
-            // The profile as NCBI's traceback reads it (`TracebackProfile`): `L_pin` (its `.pin`
-            // length) the redo's query length, its `.psq` letters the redo's query, `L_pin`
-            // frequency-ratio rows from its offset (read A), then its composition (read B).
-            let profile = self.letters.profile(list.oid, self.offsets, program)?;
-            let length = profile.length();
-            let consensus = profile.letters();
-            let freq_rows = profile.freq_rows(redo.files, &mut scratch.freq_bytes)?;
-            profile.composition()?;
-            let Some(info) =
-                PosMatrixInfo::new(consensus, freq_rows, redo.sbp, SCALING_FACTOR, kbp_psi)
-            else {
-                anyhow::bail!(
-                    "a profile whose position-based scaling for the composition-based statistics gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {program}"
-                );
-            };
-            // The best scores of the scaled start matrix's rows sum to the most an alignment can
-            // score; above `INT4_MAX` NCBI's 32-bit scores overflow (undefined behavior).
-            let bound: i64 = info
-                .start_matrix
-                .iter()
-                .map(|row| i64::from(row.iter().copied().max().unwrap_or(0).max(0)))
-                .sum();
-            if bound > i64::from(i32::MAX) {
-                anyhow::bail!(
-                    "a profile whose scaled scores can add up to {bound} (above 2147483647, where NCBI BLAST+'s 32-bit scores overflow) is not supported by LOSAT's {program}"
-                );
-            }
-            // The zero PSSM of the redo's copy.
-            let mut matrix = QueryPssm::new(std::mem::take(&mut scratch.pssm.rows));
-            matrix.rows.clear();
-            matrix.rows.resize(length, [0; 28]);
-            let k = RPS_K_MULT * self.karlin_k[oid];
-            // The redo's reads of the profile (reads C and D, `RedoRun::with_profile_reads`).
-            let reads = profile.trace_reads(ProfileRead::Start);
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2380-2383
-            // `options->gap_x_dropoff_final` is the search's final X-drop in bits
-            // (`-xdrop_gap_final`; `RpsRun::gapped_x_drops` has checked the conversion).
-            let mut run = RedoRun::new(
-                consensus,
-                consensus,
-                KarlinParams {
-                    lambda: self.start_lambda / SCALING_FACTOR,
-                    k,
-                    ..self.gapped
-                },
-                k.glibc_ln(),
-                (redo.gap_open, redo.gap_extend),
-                (redo.x_drop_final_bits, x_drop_final),
-                matrix,
-                std::mem::take(&mut scratch.gap),
+        // The profile as NCBI's traceback reads it (`TracebackProfile`): `L_pin` (its `.pin`
+        // length) the redo's query length, its `.psq` letters the redo's query, `L_pin`
+        // frequency-ratio rows from its offset (read A), then its composition (read B).
+        let profile = self.letters.profile(list.oid, self.offsets, program)?;
+        let length = profile.length();
+        let consensus = profile.letters();
+        let freq_rows = profile.freq_rows(redo.files, &mut scratch.freq_bytes)?;
+        profile.composition()?;
+        let Some(info) =
+            PosMatrixInfo::new(consensus, freq_rows, redo.sbp, SCALING_FACTOR, kbp_psi)
+        else {
+            anyhow::bail!(
+                "a profile whose position-based scaling for the composition-based statistics gives no Karlin-Altschul parameters (NCBI BLAST+ 2.17.0 goes on with a Lambda of -1) is not supported by LOSAT's {program}"
+            );
+        };
+        // The best scores of the scaled start matrix's rows sum to the most an alignment can
+        // score; above `INT4_MAX` NCBI's 32-bit scores overflow (undefined behavior).
+        let bound: i64 = info
+            .start_matrix
+            .iter()
+            .map(|row| i64::from(row.iter().copied().max().unwrap_or(0).max(0)))
+            .sum();
+        if bound > i64::from(i32::MAX) {
+            anyhow::bail!(
+                "a profile whose scaled scores can add up to {bound} (above 2147483647, where NCBI BLAST+'s 32-bit scores overflow) is not supported by LOSAT's {program}"
+            );
+        }
+        // The zero PSSM of the redo's copy.
+        let mut matrix = QueryPssm::new(std::mem::take(&mut scratch.pssm.rows));
+        matrix.rows.clear();
+        matrix.rows.resize(length, [0; 28]);
+        let k = RPS_K_MULT * self.karlin_k[oid];
+        // The redo's reads of the profile (reads C and D, `RedoRun::with_profile_reads`).
+        let reads = profile.trace_reads(ProfileRead::Start);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2380-2383
+        // `options->gap_x_dropoff_final` is the search's final X-drop in bits
+        // (`-xdrop_gap_final`; `RpsRun::gapped_x_drops` has checked the conversion).
+        let mut run = RedoRun::new(
+            consensus,
+            consensus,
+            KarlinParams {
+                lambda: self.start_lambda / SCALING_FACTOR,
+                k,
+                ..self.gapped
+            },
+            k.glibc_ln(),
+            (redo.gap_open, redo.gap_extend),
+            (redo.x_drop_final_bits, self.x_drop_final_of(q_idx)),
+            matrix,
+            std::mem::take(&mut scratch.gap),
+        )
+        .with_bound_check()
+        .with_profile_reads(&reads);
+        if !context_0_valid {
+            run = run.without_valid_context();
+        }
+        let hsps: Vec<BlastpPreliminaryHsp> = list.hsps.iter().map(|hsp| hsp.hsp).collect();
+        let redo_match = RedoMatch {
+            info: &info,
+            // The query's statistics in this volume: the Gumbel block, or without it
+            // (`-searchsp`, `OLD_FSC`) the search space the redo copy of the score block
+            // keeps (the user query's, blast_traceback.c:1238-1255). The Smith-Waterman
+            // redo's significance reads that search space also with the Gumbel block
+            // (`eff_search_space`, redo_alignment.c:1406).
+            stats,
+            expect_value: self.expect_value,
+            query_length: length as i32,
+            rps_roles: true,
+            matrix: redo.matrix,
+            // rpsblast and rpstblastn refuse `-sum_stats true`.
+            link: None,
+        };
+        // The Smith-Waterman redo of a protein query (rpsblast) or of a translated query's
+        // frames (rpstblastn, series PR, item PS12c).
+        let redone = if redo.smith_waterman {
+            // The heap of redone matches that the first alignment asks
+            // (`BlastCompo_HeapWouldInsert`). NCBI's redo of each profile makes its own
+            // (`BlastCompo_HeapInitialize` with the hit list size and the inclusion threshold)
+            // and never inserts into it: RPS-BLAST's redo has no sequence source and leaves the
+            // match before the insertion, so the heap stays empty and asks only whether `n` is
+            // below `heapThreshold`.
+            //
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3288-3292
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3702-3709
+            let mut heap = BlastCompoHeap::new(self.hitlist_size, PSI_INCLUSION_ETHRESH);
+            kind.redo_smith_waterman(
+                &redo_match,
+                &mut run,
+                &mut scratch.sw,
+                &mut heap,
+                list.oid,
+                &hsps,
+                query,
             )
-            .with_bound_check()
-            .with_profile_reads(&reads);
-            if !context_0_valid {
-                run = run.without_valid_context();
-            }
-            let hsps: Vec<BlastpPreliminaryHsp> = list.hsps.iter().map(|hsp| hsp.hsp).collect();
-            let redo_match = RedoMatch {
-                info: &info,
-                // The query's statistics in this volume: the Gumbel block, or without it
-                // (`-searchsp`, `OLD_FSC`) the search space the redo copy of the score block
-                // keeps (the user query's, blast_traceback.c:1238-1255). The Smith-Waterman
-                // redo's significance reads that search space also with the Gumbel block
-                // (`eff_search_space`, redo_alignment.c:1406).
-                stats,
-                expect_value: self.expect_value,
-                query_length: length as i32,
-                rps_roles: true,
-                matrix: redo.matrix,
-                // rpsblast and rpstblastn refuse `-sum_stats true`.
-                link: None,
-            };
-            // The Smith-Waterman redo of a protein query (rpsblast) or of a translated query's
-            // frames (rpstblastn, series PR, item PS12c).
-            let redone = if redo.smith_waterman {
-                let heap = sw_heap.get_or_insert_with(|| {
-                    BlastCompoHeap::new(self.hitlist_size, PSI_INCLUSION_ETHRESH)
-                });
-                kind.redo_smith_waterman(
-                    &redo_match,
-                    &mut run,
-                    &mut scratch.sw,
-                    heap,
-                    list.oid,
-                    &hsps,
-                    query,
+        } else {
+            Ok(kind.redo(&redo_match, &mut run, list.oid, &hsps, query))
+        };
+        let exceeded = run.bound_exceeded();
+        let (matrix, gap) = run.into_buffers();
+        // The first read of the redo that left NCBI's data (reads C and D).
+        profile.check()?;
+        // The bound of every matrix the adjustments built (`RedoRun::with_bound_check`).
+        if let Some(bound) = exceeded {
+            anyhow::bail!(
+                "a profile whose composition-adjusted scores can add up to {bound} (above 2147483647, where NCBI BLAST+'s 32-bit scores overflow) is not supported by LOSAT's {program}"
+            );
+        }
+        let redone = redone.map_err(|SwEndless| {
+            if S::Instance::SUBJECT_IS_TRANSLATED {
+                anyhow::anyhow!(
+                    "a profile whose Smith-Waterman redo (-use_sw_tback) does not end in NCBI BLAST+ 2.17.0 (the e-value of a score of 0 passes the threshold, the profile has several preliminary HSPs in a window of a query frame and its first position scores the window's first letter above 0) is not supported by LOSAT's {program}"
                 )
             } else {
-                Ok(kind.redo(&redo_match, &mut run, list.oid, &hsps, query))
-            };
-            let exceeded = run.bound_exceeded();
-            let (matrix, gap) = run.into_buffers();
-            // The first read of the redo that left NCBI's data (reads C and D).
-            profile.check()?;
-            // The bound of every matrix the adjustments built (`RedoRun::with_bound_check`).
-            if let Some(bound) = exceeded {
-                anyhow::bail!(
-                    "a profile whose composition-adjusted scores can add up to {bound} (above 2147483647, where NCBI BLAST+'s 32-bit scores overflow) is not supported by LOSAT's {program}"
-                );
+                anyhow::anyhow!(
+                    "a profile whose Smith-Waterman redo (-use_sw_tback) does not end in NCBI BLAST+ 2.17.0 (the e-value of a score of 0 passes the threshold, the profile has several preliminary HSPs and its first position scores the query's first letter above 0) is not supported by LOSAT's {program}"
+                )
             }
-            let redone = redone.map_err(|SwEndless| {
-                if S::Instance::SUBJECT_IS_TRANSLATED {
-                    anyhow::anyhow!(
-                        "a profile whose Smith-Waterman redo (-use_sw_tback) does not end in NCBI BLAST+ 2.17.0 (the e-value of a score of 0 passes the threshold, the profile has several preliminary HSPs in a window of a query frame and its first position scores the window's first letter above 0) is not supported by LOSAT's {program}"
-                    )
-                } else {
-                    anyhow::anyhow!(
-                        "a profile whose Smith-Waterman redo (-use_sw_tback) does not end in NCBI BLAST+ 2.17.0 (the e-value of a score of 0 passes the threshold, the profile has several preliminary HSPs and its first position scores the query's first letter above 0) is not supported by LOSAT's {program}"
-                    )
-                }
-            })?;
-            scratch.pssm.rows = matrix.rows;
-            scratch.gap = gap;
-            // The list's HSPs are switched back and sorted even if none is left, and a list
-            // without HSPs is dropped (blast_traceback.c:1272-1275).
-            let Some((mut hsp_list, _, _)) = redone else {
-                continue;
-            };
-            hsp_list.query_index = q_idx;
-            // A frame's HSPs take the frame's length (a protein query's: its length).
-            swap_roles(&mut hsp_list, |frame| {
-                kind.frame_letters(query, frame).len()
-            });
-            sort_by_score(&mut hsp_list.hsps);
-            if hsp_list.hsps.is_empty() {
-                continue;
-            }
-            // An alignment of the Smith-Waterman redo of a translated query that starts with a
-            // gap in the query's row (series PR, item PS12d): no search was found that gives one
-            // (`PR/ps12d/scripts/qgap_grid.sh`: every such start was in the profile's row, whose
-            // reports LOSAT writes as NCBI's, `serial::seqalign::std_seg_row_range`), so nothing
-            // shows what NCBI's reports write for it, and LOSAT refuses the profile.
-            if S::Instance::SUBJECT_IS_TRANSLATED
-                && redo.smith_waterman
-                && hsp_list.hsps.iter().any(|hsp| {
-                    starts_with_row_gap(hsp, crate::report::serial::seqalign::AlignRow::Query)
-                })
-            {
-                anyhow::bail!(
-                    "a profile whose Smith-Waterman redo (-use_sw_tback) gives an alignment that starts with a gap in the query's row, for which no NCBI BLAST+ 2.17.0 report was found to follow, is not supported by LOSAT's {program}"
-                );
-            }
-            hit_list
-                .get_or_insert_with(|| {
-                    BlastpHitList::on_array(self.hitlist_size, std::mem::take(&mut scratch.lists))
-                })
-                .update(hsp_list);
+        })?;
+        scratch.pssm.rows = matrix.rows;
+        scratch.gap = gap;
+        // The list's HSPs are switched back and sorted even if none is left, and a list
+        // without HSPs is dropped (blast_traceback.c:1272-1275).
+        let Some((mut hsp_list, _, _)) = redone else {
+            return Ok(None);
+        };
+        hsp_list.query_index = q_idx;
+        // A frame's HSPs take the frame's length (a protein query's: its length).
+        swap_roles(&mut hsp_list, |frame| {
+            kind.frame_letters(query, frame).len()
+        });
+        sort_by_score(&mut hsp_list.hsps);
+        if hsp_list.hsps.is_empty() {
+            return Ok(None);
         }
-        if let Some(hit_list) = hit_list.as_mut() {
-            hit_list.sort_by_evalue();
+        // An alignment of the Smith-Waterman redo of a translated query that starts with a
+        // gap in the query's row (series PR, item PS12d): no search was found that gives one
+        // (`PR/ps12d/scripts/qgap_grid.sh`: every such start was in the profile's row, whose
+        // reports LOSAT writes as NCBI's, `serial::seqalign::std_seg_row_range`), so nothing
+        // shows what NCBI's reports write for it, and LOSAT refuses the profile.
+        if S::Instance::SUBJECT_IS_TRANSLATED
+            && redo.smith_waterman
+            && hsp_list.hsps.iter().any(|hsp| {
+                starts_with_row_gap(hsp, crate::report::serial::seqalign::AlignRow::Query)
+            })
+        {
+            anyhow::bail!(
+                "a profile whose Smith-Waterman redo (-use_sw_tback) gives an alignment that starts with a gap in the query's row, for which no NCBI BLAST+ 2.17.0 report was found to follow, is not supported by LOSAT's {program}"
+            );
         }
-        Ok(RpsTraced { hit_list, k_mark })
+        Ok(Some(hsp_list))
     }
 }
 

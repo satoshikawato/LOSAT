@@ -1,0 +1,317 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "tblastn",
+      "version": "TBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/of1/tnqid"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "db_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "tnq protein query",
+          "query_len": 150,
+          "query_masking": [
+            {
+              "from": 70,
+              "to": 87
+            }
+          ],
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "Query_1",
+                  "accession": "Query_1",
+                  "title": "nucleotide named as the query"
+                }
+              ],
+              "len": 541,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 138.272,
+                  "score": 347,
+                  "evalue": 9.52369e-47,
+                  "identity": 71,
+                  "positive": 73,
+                  "query_from": 61,
+                  "query_to": 150,
+                  "hit_from": 272,
+                  "hit_to": 541,
+                  "hit_frame": -1,
+                  "align_len": 90,
+                  "gaps": 0,
+                  "qseq": "SKSHCVTCTSqqqqqqqqqqqqqqqqeqFSANDWFCRWRFCFKGWLINPDVPCPTKVRVDTYLNCGCCEVWDKEITESDAQNYIHEANAE",
+                  "hseq": "SKSRCVTCTSSKTLPGDHHHLQRIAVEQFSANDWFCRWRGCFKGWLINPDVPCRTKVRVDTYLNCGCCEVWDKEITEVDAQNYIHEANAE",
+                  "midline": "SKS CVTCTS +         Q+   EQFSANDWFCRWR CFKGWLINPDVPC TKVRVDTYLNCGCCEVWDKEITE DAQNYIHEANAE"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 136.346,
+                  "score": 342,
+                  "evalue": 5.99205e-46,
+                  "identity": 65,
+                  "positive": 66,
+                  "query_from": 1,
+                  "query_to": 70,
+                  "hit_from": 1,
+                  "hit_to": 210,
+                  "hit_frame": 1,
+                  "align_len": 70,
+                  "gaps": 0,
+                  "qseq": "AYTHGMRFCPKVKQQCTFYCMEQDNVTQVMVCSFKTEDFSTHGTIWKHCMWKCWDTSFPTSKSHCVTCTS",
+                  "hseq": "AYTHGMRFCPKVKQQCTFYCMEQDNVTEVMVRPFKTEDFSTHGTFWKHCMWKCWDTSFKTSKSHCVTCTS",
+                  "midline": "AYTHGMRFCPKVKQQCTFYCMEQDNVT+VMV  FKTEDFSTHGT WKHCMWKCWDTSF TSKSHCVTCTS"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "other_t",
+                  "accession": "other_t",
+                  "title": "other"
+                }
+              ],
+              "len": 421,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 133.265,
+                  "score": 334,
+                  "evalue": 2.86475e-45,
+                  "identity": 67,
+                  "positive": 70,
+                  "query_from": 46,
+                  "query_to": 130,
+                  "hit_from": 167,
+                  "hit_to": 421,
+                  "hit_frame": 2,
+                  "align_len": 85,
+                  "gaps": 0,
+                  "qseq": "WKHCMWKCWDTSFPTSKSHCVTCTSqqqqqqqqqqqqqqqqeqFSANDWFCRWRFCFKGWLINPDVPCPTKVRVDTYLNCGCCEV",
+                  "hseq": "WKHCMWKCWDTSFPYSKSHCVTCTSSKTLPGDHIHLQRIAVEQFSANDWFCRWDFCFKGWLINPDVPCPTKVRVNTYLNCGCCEV",
+                  "midline": "WKHCMWKCWDTSFP SKSHCVTCTS +         Q+   EQFSANDWFCRW FCFKGWLINPDVPCPTKVRV+TYLNCGCCEV"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 107.842,
+                  "score": 268,
+                  "evalue": 2.41868e-35,
+                  "identity": 51,
+                  "positive": 51,
+                  "query_from": 1,
+                  "query_to": 55,
+                  "hit_from": 1,
+                  "hit_to": 165,
+                  "hit_frame": 1,
+                  "align_len": 55,
+                  "gaps": 0,
+                  "qseq": "AYTHGMRFCPKVKQQCTFYCMEQDNVTQVMVCSFKTEDFSTHGTIWKHCMWKCWD",
+                  "hseq": "AYTHGMRFCFKVKQQCTFMCMEQMNVTQVMVCSDKTEDFSTHGTIWKHCMWKCWD",
+                  "midline": "AYTHGMRFC KVKQQCTF CMEQ NVTQVMVCS KTEDFSTHGTIWKHCMWKCWD"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 19.631,
+                  "score": 39,
+                  "evalue": 0.0311911,
+                  "identity": 6,
+                  "positive": 11,
+                  "query_from": 35,
+                  "query_to": 59,
+                  "hit_from": 167,
+                  "hit_to": 241,
+                  "hit_frame": -1,
+                  "align_len": 25,
+                  "gaps": 0,
+                  "qseq": "KTEDFSTHGTIWKHCMWKCWDTSFP",
+                  "hseq": "RRARYTVRLAVWKRCVPALPHTVFP",
+                  "midline": "+   ++    +WK C+     T FP"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 962,
+            "hsp_len": 21,
+            "eff_space": 35862,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "tblastn",
+      "version": "TBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/of1/tnqid"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "L;",
+        "cbs": 2,
+        "db_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_2",
+          "query_title": "tnq2 second",
+          "query_len": 110,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "other_t",
+                  "accession": "other_t",
+                  "title": "other"
+                }
+              ],
+              "len": 421,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 150.214,
+                  "score": 378,
+                  "evalue": 1.16408e-52,
+                  "identity": 72,
+                  "positive": 73,
+                  "query_from": 16,
+                  "query_to": 100,
+                  "hit_from": 167,
+                  "hit_to": 421,
+                  "hit_frame": 2,
+                  "align_len": 85,
+                  "gaps": 0,
+                  "qseq": "WKHCMWKCWDTSFDTSKSHCATCTSEKTLYGDHIILQRIAVSVFSANDWRCRWRFCFKSWLINPYVPCPTKVRVDTYLNCGCCEV",
+                  "hseq": "WKHCMWKCWDTSFPYSKSHCVTCTSSKTLPGDHIHLQRIAVEQFSANDWFCRWDFCFKGWLINPDVPCPTKVRVNTYLNCGCCEV",
+                  "midline": "WKHCMWKCWDTSF  SKSHC TCTS KTL GDHI LQRIAV  FSANDW CRW FCFK WLINP VPCPTKVRV+TYLNCGCCEV"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 53.1434,
+                  "score": 126,
+                  "evalue": 1.40527e-14,
+                  "identity": 23,
+                  "positive": 23,
+                  "query_from": 1,
+                  "query_to": 25,
+                  "hit_from": 91,
+                  "hit_to": 165,
+                  "hit_frame": 1,
+                  "align_len": 25,
+                  "gaps": 0,
+                  "qseq": "VCSFKTEDFSTFGTIWKHCMWKCWD",
+                  "hseq": "VCSDKTEDFSTHGTIWKHCMWKCWD",
+                  "midline": "VCS KTEDFST GTIWKHCMWKCWD"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 13.853,
+                  "score": 24,
+                  "evalue": 2.1188,
+                  "identity": 3,
+                  "positive": 8,
+                  "query_from": 5,
+                  "query_to": 20,
+                  "hit_from": 194,
+                  "hit_to": 241,
+                  "hit_frame": -1,
+                  "align_len": 16,
+                  "gaps": 0,
+                  "qseq": "KTEDFSTFGTIWKHCM",
+                  "hseq": "RRARYTVRLAVWKRCV",
+                  "midline": "+   ++    +WK C+"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "Query_1",
+                  "accession": "Query_1",
+                  "title": "nucleotide named as the query"
+                }
+              ],
+              "len": 541,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 120.553,
+                  "score": 301,
+                  "evalue": 1.99999e-40,
+                  "identity": 62,
+                  "positive": 62,
+                  "query_from": 31,
+                  "query_to": 110,
+                  "hit_from": 302,
+                  "hit_to": 541,
+                  "hit_frame": -1,
+                  "align_len": 80,
+                  "gaps": 0,
+                  "qseq": "SKSHCATCTSEKTLYGDHIILQRIAVSVFSANDWRCRWRFCFKSWLINPYVPCPTKVRVDTYLNCGCCEVTGKVITESKA",
+                  "hseq": "SKSRCVTCTSSKTLPGDHHHLQRIAVEQFSANDWFCRWRGCFKGWLINPDVPCRTKVRVDTYLNCGCCEVWDKEITEVDA",
+                  "midline": "SKS C TCTS KTL GDH  LQRIAV  FSANDW CRWR CFK WLINP VPC TKVRVDTYLNCGCCEV  K ITE  A"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 84.3445,
+                  "score": 207,
+                  "evalue": 2.26411e-26,
+                  "identity": 41,
+                  "positive": 41,
+                  "query_from": 1,
+                  "query_to": 49,
+                  "hit_from": 91,
+                  "hit_to": 237,
+                  "hit_frame": 1,
+                  "align_len": 49,
+                  "gaps": 0,
+                  "qseq": "VCSFKTEDFSTFGTIWKHCMWKCWDTSFDTSKSHCATCTSEKTLYGDHI",
+                  "hseq": "VRPFKTEDFSTHGTFWKHCMWKCWDTSFKTSKSHCVTCTSSKTLPGDHI",
+                  "midline": "V  FKTEDFST GT WKHCMWKCWDTSF TSKSHC TCTS KTL GDHI"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 962,
+            "hsp_len": 19,
+            "eff_space": 25662,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

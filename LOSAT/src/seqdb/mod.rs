@@ -106,24 +106,20 @@ pub(crate) use mask::MaskChoice;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
 pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
 pub(crate) use volume::{
-    ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock,
+    ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock, XStoredLetters,
 };
 pub use volume::{
-    AmbiguityReach, AmbiguityRun, CheckedBlock, NucleotideAmbiguity, RebuildDna, SequenceBlock,
-    Volume, VolumeHeader, XDeferred, XListedLetters, XStageBlock,
+    AmbiguityReach, AmbiguityRun, BasePieces, CheckedBlock, NucleotideAmbiguity, RebuildDna,
+    SequenceBlock, Volume, VolumeHeader, XDeferred, XListedLetters, XStageBlock,
 };
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
 
-/// EXPERIMENT (LOSAT_X_BNDBSMALL): offsets per read of `SeqDb::x_next_blocks` (64 KiB).
-#[cfg(any(
-    test,
-    all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )
-))]
+/// The most offsets per read of `BlockLister` (64 KiB).
 const X_LIST_ENTRIES: usize = 1 << 14;
+
+/// The offsets of the first read of `BlockLister` in a volume (4 KiB, as `next_block` reads).
+const X_LIST_FIRST_ENTRIES: usize = 1 << 10;
 
 /// EXPERIMENT (LOSAT_X_DBIDXREAD): how the volumes read their index files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1331,6 +1327,106 @@ struct Utf8Post {
     answers: std::sync::Mutex<Vec<usize>>,
 }
 
+// No NCBI counterpart (scheduling only): NCBI reads the offsets in its mapping of the index
+// (`CSeqDBIdxFile::GetSeqStartEnd`); which blocks are cut does not depend on how they are read.
+/// Cuts the blocks of [`SeqDb::next_block`] one after another with the index entries of the last
+/// read kept for the next blocks, where `next_block` reads the index three times for each block.
+/// With a list of scattered sequences a block is often one sequence.
+#[derive(Debug)]
+pub(crate) struct BlockLister {
+    /// The sequence offsets last read, of `volume`.
+    window: volume::XOffsetWindow,
+    volume: usize,
+    /// The end of the last block, in `volume`.
+    end: u32,
+    /// The entries of the next read, and the most of them: doubled while the blocks follow each
+    /// other within one read, and back to `X_LIST_FIRST_ENTRIES` at a longer jump, so that far
+    /// apart sequences do not read what no block needs.
+    entries: usize,
+    most: usize,
+}
+
+impl BlockLister {
+    /// Reads of up to `X_LIST_ENTRIES` entries.
+    pub(crate) fn new() -> Self {
+        Self::with_most(X_LIST_ENTRIES)
+    }
+
+    /// Reads of up to `most` entries.
+    fn with_most(most: usize) -> Self {
+        Self {
+            window: volume::XOffsetWindow::default(),
+            volume: usize::MAX,
+            end: 0,
+            entries: X_LIST_FIRST_ENTRIES.min(most),
+            most,
+        }
+    }
+
+    /// The block `db.next_block(first_ordinal, max_bytes)`. The offsets kept are those of `db`:
+    /// one lister serves one database. Where the index file ends before the entries of a read, the
+    /// two can cut elsewhere; the search meets the index's error at the same sequence.
+    pub(crate) fn next(
+        &mut self,
+        db: &SeqDb,
+        first_ordinal: u32,
+        max_bytes: u64,
+    ) -> Option<BlockRange> {
+        let SeqLocation {
+            volume,
+            vol_oid: first,
+            ..
+        } = db.find_block_start(first_ordinal)?;
+        if volume != self.volume {
+            self.window = volume::XOffsetWindow::default();
+            self.volume = volume;
+            self.entries = X_LIST_FIRST_ENTRIES.min(self.most);
+        } else if !self.window.holds(first) {
+            self.entries = if first.abs_diff(self.end) as usize <= self.entries {
+                self.entries.saturating_mul(2).min(self.most)
+            } else {
+                X_LIST_FIRST_ENTRIES.min(self.most)
+            };
+        }
+        let end = db.volumes[volume]
+            .x_listed_block_end(first, max_bytes, &mut self.window, self.entries)
+            .unwrap_or(first + 1)
+            .min(db.volume_ranges[volume].locals().end);
+        self.end = db.included_end(volume, first, end);
+        Some(BlockRange {
+            volume,
+            first,
+            end: self.end,
+            first_ordinal,
+        })
+    }
+
+    /// The sequence offsets of `range` (`IndexFile::sequence_offsets`), from the kept entries when
+    /// they hold them.
+    #[cfg(any(
+        test,
+        all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )
+    ))]
+    pub(crate) fn offsets(
+        &self,
+        db: &SeqDb,
+        range: BlockRange,
+    ) -> Result<std::borrow::Cow<'_, [u32]>, SeqDbError> {
+        if range.volume == self.volume {
+            if let Some(held) = self.window.held(range.first, range.end) {
+                return Ok(held.into());
+            }
+        }
+        db.volumes[range.volume]
+            .index()
+            .sequence_offsets(range.first, range.end)
+            .map(Into::into)
+    }
+}
+
 /// A contiguous range of sequences inside one volume, as planned by
 /// [`SeqDb::next_block`] and read by [`SeqDb::read_block`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2311,7 +2407,7 @@ fn check_lmdb_names(volumes: &[(PathBuf, Option<&[u8]>)]) -> Result<(), SeqDbErr
         let lmdb_name = name.unwrap_or_default();
         let base = crate::utils::os_bytes::path_bytes(base);
         let lmdb_path = path_from_bytes(alias::lmdb_path(&base, lmdb_name));
-        if !std::fs::metadata(&lmdb_path).is_ok_and(|meta| meta.is_file()) {
+        if !alias::exists(&lmdb_path) {
             return Err(missing_lmdb_file(&lmdb_path));
         }
     }
@@ -2499,6 +2595,17 @@ fn strip_ascii_suffix<'a>(bytes: &'a [u8], suffix: &[u8]) -> Option<&'a [u8]> {
     tail.eq_ignore_ascii_case(suffix).then_some(head)
 }
 
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/seqdb.hpp:1129-1154
+/// The names of a database's volumes and alias files (`FindVolumePaths`, recursive: each once, in
+/// NCBI's order, `SeqDb::compare_volume_paths`).
+#[derive(Debug, Default)]
+pub(crate) struct VolumePaths {
+    /// The volumes' paths, without extension.
+    pub(crate) volumes: Vec<Vec<u8>>,
+    /// The alias files' paths, those that an alias file names too.
+    pub(crate) alias_files: Vec<Vec<u8>>,
+}
+
 impl SeqDb {
     /// Opens the database `name`: a path without extension, absolute or
     /// relative to the current directory. `name.{p|n}al` is read when it
@@ -2539,7 +2646,7 @@ impl SeqDb {
         path: &SearchPath,
         uses: Option<index::HeaderField>,
     ) -> Result<Self, SeqDbError> {
-        let db = Self::open_search_using(name, seqtype, path, uses)?;
+        let db = Self::open_search_using(name, seqtype, path, uses, None)?;
         db.check_alias_values()?;
         Ok(db)
     }
@@ -2571,17 +2678,33 @@ impl SeqDb {
         seqtype: SeqType,
         path: &SearchPath,
     ) -> Result<Self, SeqDbError> {
-        Self::open_search_using(name, seqtype, path, OPEN_USES)
+        Self::open_search_using(name, seqtype, path, OPEN_USES, None)
     }
 
-    /// [`SeqDb::open_search_in`] with the fields `uses` of [`SeqDb::open_in_using`].
+    /// [`SeqDb::open_search_in`], which gives `paths` the volumes and the alias files that it
+    /// found, before it opens the volumes.
+    pub(crate) fn open_search_naming(
+        name: &[u8],
+        seqtype: SeqType,
+        path: &SearchPath,
+        paths: &mut VolumePaths,
+    ) -> Result<Self, SeqDbError> {
+        Self::open_search_using(name, seqtype, path, OPEN_USES, Some(paths))
+    }
+
+    /// [`SeqDb::open_search_in`] with the fields `uses` of [`SeqDb::open_in_using`] and the
+    /// `paths` of [`SeqDb::open_search_naming`].
     fn open_search_using(
         name: &[u8],
         seqtype: SeqType,
         path: &SearchPath,
         uses: Option<index::HeaderField>,
+        paths: Option<&mut VolumePaths>,
     ) -> Result<Self, SeqDbError> {
         let mut tree = alias::resolve_in(name, seqtype, path)?;
+        if let Some(paths) = paths {
+            *paths = Self::tree_paths(&tree);
+        }
         let trees = std::mem::take(&mut tree.names);
         // The volumes that the LMDB files list are kept only where the reports open names of
         // the list alone (`read_name_records`); a database of one name reads its files as NCBI.
@@ -2982,6 +3105,15 @@ impl SeqDb {
         }
     }
 
+    /// The end of a search of a held database that took another database's state
+    /// ([`SeqDb::share_utf8_post_of`], [`SeqDb::share_taxdb_of`]): this database has its own again,
+    /// as its opening made it, so that starting its next search (`SeqDb::begin_search`) leaves the
+    /// other's, whose search may have begun, as it is.
+    pub(crate) fn end_sharing(&mut self) {
+        self.utf8_post = Default::default();
+        self.taxdb.take();
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:566-572
     /// What `blastdbcmd -info` lists under "Volumes:" for the database that
     /// [`SeqDb::open_in`] opens with the same arguments: the volumes of the first two levels
@@ -3028,14 +3160,20 @@ impl SeqDb {
         seqtype: SeqType,
         path: &SearchPath,
     ) -> Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), SeqDbError> {
-        let tree = alias::resolve_in(name, seqtype, path)?;
-        let volumes: std::collections::BTreeSet<Vec<u8>> = tree.volumes.into_iter().collect();
+        let paths = Self::tree_paths(&alias::resolve_in(name, seqtype, path)?);
+        Ok((paths.volumes, paths.alias_files))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:929-982
+    /// The names of the alias tree `tree`: the one owner of `volume_and_alias_paths` and of the
+    /// names that an opening gives ([`SeqDb::open_search_naming`]).
+    fn tree_paths(tree: &alias::AliasTree) -> VolumePaths {
         let mut alias_files = std::collections::BTreeSet::new();
         alias::collect_alias_files(&tree.root, &mut alias_files);
-        Ok((
-            Self::sort_volume_set(volumes),
-            Self::sort_volume_set(alias_files),
-        ))
+        VolumePaths {
+            volumes: Self::sort_volume_set(tree.volumes.iter().cloned().collect()),
+            alias_files: Self::sort_volume_set(alias_files),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:929-966
@@ -3137,7 +3275,8 @@ impl SeqDb {
     /// use and takes the same lists). A run that opens no database ([`DbUse::opens_database`])
     /// reads none of them. The id lists of the alias files (`GILIST`, `TILIST`, `SEQIDLIST`,
     /// `TAXIDLIST`) add the files that look their ids up
-    /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
+    /// ([`DbUse::note_list`]), for every volume of the tree, and a filter of theirs the lookups of
+    /// the profiles that it leaves out ([`DbUse::note_alias_filters`], of a search alone). The LMDB file of a version 5 volume is
     /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
     /// a version 4 volume has none; where the index does not read, the run stops at it and the
     /// names beside the volume are counted. With them, whether `volumes` are some and none of
@@ -3161,6 +3300,9 @@ impl SeqDb {
                 use_v4.note_list(kind);
             }
         });
+        if alias::has_filters(&tree.root) {
+            db_use.note_alias_filters();
+        }
         let (columns, gi_mask_files, gi_of_oids) = db_use.masks().files(tree.gi_masks.is_some());
         let mut alias_files = std::collections::BTreeSet::new();
         alias::collect_alias_files(&tree.root, &mut alias_files);
@@ -3336,7 +3478,7 @@ impl SeqDb {
         // `std::sort` of the set's (distinct) members: no two compare equal, so the order is
         // that of the comparison alone.
         let mut paths: Vec<Vec<u8>> = set.into_iter().collect();
-        paths.sort_by(|a, b| Self::compare_volume_names(a, b));
+        paths.sort_by(|a, b| alias::volume_order(a, b));
         paths
     }
 
@@ -3350,42 +3492,15 @@ impl SeqDb {
     /// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbgeneral.hpp:975-979
     /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:76-108
     pub fn compare_volume_paths(a: &Path, b: &Path) -> std::cmp::Ordering {
-        Self::compare_volume_names(
+        alias::volume_order(
             a.as_os_str().as_encoded_bytes(),
             b.as_os_str().as_encoded_bytes(),
         )
     }
 
-    /// [`SeqDb::compare_volume_paths`] of two paths given as their bytes.
-    pub(crate) fn compare_volume_names(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
-        fn base_name(path: &[u8]) -> &[u8] {
-            let separator = |byte: &u8| *byte == b'/' || (cfg!(windows) && *byte == b'\\');
-            let name = match path.iter().rposition(separator) {
-                Some(at) => &path[at + 1..],
-                None => path,
-            };
-            if name.len() > 4 {
-                let (stem, extension) = name.split_at(name.len() - 4);
-                if extension[0] == b'.'
-                    && matches!(extension[1], b'n' | b'p')
-                    && matches!(&extension[2..], b"al" | b"in" | b"db")
-                {
-                    return stem;
-                }
-            }
-            name
-        }
-        base_name(a).cmp(base_name(b)).then_with(|| a.cmp(b))
-    }
-
     /// The number of the volume that holds `ordinal` (`CSeqDBVolSet::FindVol`).
     pub fn volume_index(&self, ordinal: u32) -> Result<usize, SeqDbError> {
         self.find_volume(ordinal).map(|at| at.volume)
-    }
-
-    /// The number of the volume that holds NCBI's OID `oid` ([`SeqDb::locate_oid`]).
-    pub fn oid_volume(&self, oid: u32) -> Result<usize, SeqDbError> {
-        self.locate_oid(oid).map(|at| at.volume)
     }
 
     /// Opens the one database at the path `name` (without extension), taken
@@ -4388,6 +4503,11 @@ impl SeqDb {
         &self.volumes
     }
 
+    /// The OIDs of each of [`Self::volumes`].
+    pub(crate) fn volume_ranges(&self) -> &[VolumeRange] {
+        &self.volume_ranges
+    }
+
     // No NCBI counterpart: the process's room for the files that a search opens whatever its hits,
     // at their first use while its threads run (`SeqDb::on_demand_files`), made before the threads
     // start (`file::reserve_descriptors`); no file is opened.
@@ -4798,8 +4918,8 @@ impl SeqDb {
     }
 
     /// EXPERIMENT (LOSAT_X_BNDBSMALL): the blocks that `next_block` gives from `first_ordinal`
-    /// on, one after the other, up to `max` of them. The sequence offsets of a volume are read
-    /// `X_LIST_ENTRIES` at a time (64 KiB) and kept for the next blocks, where `next_block` reads
+    /// on, one after the other, up to `max` of them. The sequence offsets of a volume are read up to
+    /// `X_LIST_ENTRIES` at a time (64 KiB; `BlockLister`) and kept for the next blocks, where `next_block` reads
     /// two entries and 1,024 more from the file for each block (`LOSAT_X_DBIDXREAD`; with the
     /// arrays held, both cut in memory): listing the 81,218 blocks of 256 KiB of
     /// ref_prok_rep_genomes took 183 ms, on one thread while the others waited, at every query
@@ -4816,7 +4936,7 @@ impl SeqDb {
         self.x_next_blocks_in(first_ordinal, max_bytes, max, X_LIST_ENTRIES)
     }
 
-    /// `x_next_blocks` with windows of `entries` offsets.
+    /// `x_next_blocks` with windows of at most `entries` offsets.
     #[cfg(any(
         test,
         all(
@@ -4832,32 +4952,11 @@ impl SeqDb {
         entries: usize,
     ) -> Vec<BlockRange> {
         let mut blocks = Vec::new();
-        let mut window = volume::XOffsetWindow::default();
-        let mut window_volume = usize::MAX;
+        let mut lister = BlockLister::with_most(entries);
         let mut next_ordinal = first_ordinal;
         while blocks.len() < max {
-            let Some(SeqLocation {
-                volume,
-                vol_oid: first,
-                ..
-            }) = self.find_block_start(next_ordinal)
-            else {
+            let Some(range) = lister.next(self, next_ordinal, max_bytes) else {
                 break;
-            };
-            if volume != window_volume {
-                window = volume::XOffsetWindow::default();
-                window_volume = volume;
-            }
-            let end = self.volumes[volume]
-                .x_listed_block_end(first, max_bytes, &mut window, entries)
-                .unwrap_or(first + 1)
-                .min(self.volume_ranges[volume].locals().end);
-            let end = self.included_end(volume, first, end);
-            let range = BlockRange {
-                volume,
-                first,
-                end,
-                first_ordinal: next_ordinal,
             };
             blocks.push(range);
             next_ordinal = range.end_ordinal();
@@ -4969,7 +5068,7 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     /// Sets whether NCBI's formatter keeps its scope across the query batches (`keeps`: BLAST XML,
     /// outfmt 5, which does not call `ResetScopeHistory`; `report::db_subject::FormatThrow::
-    /// scope_flags`), for the model of the blobs that a batch's prefetch meets (`batch_blobs`).
+    /// first_keeps_scope`), for the model of the blobs that a batch's prefetch meets (`batch_blobs`).
     pub fn set_formatter_keeps_scope(&mut self, keeps: bool) {
         self.formatter_keeps_scope = keeps;
     }
@@ -6809,8 +6908,8 @@ impl SeqDb {
     /// `visit(ordinal, self.defline_taxids(ordinal))` for the sequences of `range` in order until
     /// `visit` returns false; returns whether every call returned true. The headers of the range
     /// are read as [`SeqDb::visit_deflines`] reads them (one read of the index file and one read of
-    /// the header file per MiB), decoded as `defline_taxids` decodes them: the taxdb pre-pass of
-    /// BLASTX 15/16 (`algorithm::common::database::taxdb_may_refuse`) walks the database with it.
+    /// the header file per MiB), decoded as `defline_taxids` decodes them: the taxdb pre-pass
+    /// (`algorithm::common::database::taxdb_may_refuse`) walks the database with it.
     pub fn visit_defline_taxids(
         &self,
         range: BlockRange,
@@ -6827,35 +6926,6 @@ impl SeqDb {
             return true;
         }
         vol.visit_defline_taxids(
-            range.first,
-            range.end,
-            header_piece_bytes(),
-            &mut |oid, taxids| match self.range_ordinal(range, oid) {
-                Some(ordinal) => visit(ordinal, taxids),
-                None => true,
-            },
-        )
-    }
-
-    /// [`SeqDb::visit_defline_taxids`] for a database of any Seq-ids: the taxid of every
-    /// definition line of each sequence of `range` (0 for none), decoded as [`SeqDb::defline_set`]
-    /// decodes the definition lines (parsed Seq-ids too), read as `visit_deflines` reads them.
-    pub fn visit_defline_set_taxids(
-        &self,
-        range: BlockRange,
-        mut visit: impl FnMut(u32, Result<Vec<i32>, SeqDbError>) -> bool,
-    ) -> bool {
-        let Some(vol) = self.volumes.get(range.volume) else {
-            return if range.is_empty() {
-                true
-            } else {
-                visit(range.first_ordinal, Err(volume_range_error(range, self)))
-            };
-        };
-        if self.excludes_all(range) {
-            return true;
-        }
-        vol.visit_defline_set_taxids(
             range.first,
             range.end,
             header_piece_bytes(),

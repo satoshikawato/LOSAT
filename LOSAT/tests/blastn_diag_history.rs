@@ -97,19 +97,21 @@ fn queries(count: usize) -> Vec<u8> {
 /// The task of the searches that name no other options.
 const MEGABLAST: &[&str] = &["-task", "megablast"];
 
-/// The archive with its version identifier masked (`ident "..."`), and the counts of each query
-/// batch (`[TIMING] <stage>: ...s (calls=N)`: scans, ungapped extensions, gapped extensions), of
-/// the queries in `dir` against `subjects` (`-db` or `-subject` with its file) with the options
-/// `options` and the variables `switches`; and the chunks whose seed stage ran in strips on several
-/// threads (`[TIMING] x_pairpar_seed: chunks=N`).
-fn search(
+/// The archive's file of a search at `threads` threads (`run`).
+fn archive(dir: &Path, threads: usize) -> PathBuf {
+    dir.join(format!("t{threads}.asn"))
+}
+
+/// Runs `blastn` on the queries in `dir` against `subjects` (`-db` or `-subject` with its file) with
+/// the options `options` and the variables `variables`, which writes the `-outfmt 11` archive
+/// `archive`: its exit status and its standard error.
+fn run(
     dir: &Path,
     options: &[&str],
     subjects: [&OsStr; 2],
     threads: usize,
-    switches: &[(&str, &str)],
-) -> (Vec<u8>, [Vec<u64>; 3], u64) {
-    let out = dir.join(format!("t{threads}.asn"));
+    variables: &[(&str, &str)],
+) -> (std::process::ExitStatus, String) {
     let mut command = losat();
     command
         .arg("blastn")
@@ -124,16 +126,36 @@ fn search(
             &threads.to_string(),
             "-out",
         ])
-        .arg(&out)
-        .env("LOSAT_TIMING", "1")
-        .envs(switches.iter().copied());
+        .arg(archive(dir, threads))
+        .envs(variables.iter().copied());
     let _log = worker_log_if_unset(&mut command, "diag-history");
     let output = command.output().expect("run losat blastn");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "blastn at {threads} threads: {stderr}"
+    (
+        output.status,
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// The archive with its version identifier masked (`ident "..."`), and the counts of each query
+/// batch (`[TIMING] <stage>: ...s (calls=N)`: scans, ungapped extensions, gapped extensions), of
+/// the queries in `dir` against `subjects` (`-db` or `-subject` with its file) with the options
+/// `options` and the variables `switches`; and the chunks whose seed stage ran in strips on several
+/// threads (`[TIMING] x_pairpar_seed: chunks=N`).
+fn search(
+    dir: &Path,
+    options: &[&str],
+    subjects: [&OsStr; 2],
+    threads: usize,
+    switches: &[(&str, &str)],
+) -> (Vec<u8>, [Vec<u64>; 3], u64) {
+    let (status, stderr) = run(
+        dir,
+        options,
+        subjects,
+        threads,
+        &[switches, &[("LOSAT_TIMING", "1")]].concat(),
     );
+    assert!(status.success(), "blastn at {threads} threads: {stderr}");
     let calls = ["scan_lookup", "ungapped_extend", "gapped_extend"].map(|stage| {
         let calls: Vec<u64> = stderr
             .lines()
@@ -154,7 +176,7 @@ fn search(
         .filter_map(|line| line.strip_prefix("[TIMING] x_pairpar_seed: chunks="))
         .map(|rest| rest.split(' ').next().unwrap().parse::<u64>().unwrap())
         .sum();
-    let text = String::from_utf8(std::fs::read(&out).unwrap()).unwrap();
+    let text = String::from_utf8(std::fs::read(archive(dir, threads)).unwrap()).unwrap();
     let mut masked = String::with_capacity(text.len());
     let mut rest = text.as_str();
     while let Some(at) = rest.find("ident \"") {
@@ -355,12 +377,11 @@ fn megablast_long_subject_every_thread_count_matches_one_thread() {
 }
 
 /// A tiny first sequence and one of three chunks (`long_sequence`), as a database and as subjects:
-/// the first is handed over long before the chunks of the second, which are tasks of the pool, are
-/// merged, so the merge takes the one-thread history over and checks each chunk
-/// (`diag_spec.rs`, `take_over`).
+/// the chunks of the second are tasks of the pool, and are checked at its hand-over and merged after it
+/// (`diag_spec.rs`).
 #[test]
 fn megablast_long_sequence_after_a_tiny_one_matches_one_thread() {
-    let dir = unique_dir("losat-diag-history-take-over");
+    let dir = unique_dir("losat-diag-history-tiny-long");
     std::fs::write(dir.join("query.fa"), queries(7_250)).unwrap();
     let mut prng = Prng(0xd1b5_4a32_d192_ed03);
     let letters = long_sequence(&mut prng, 10_400_000, &dense_sequences());
@@ -377,6 +398,244 @@ fn megablast_long_sequence_after_a_tiny_one_matches_one_thread() {
             &[&[]],
         );
     }
+}
+
+/// The counts of `[X_STATS] DIAGSPEC second_scans=N again=N letters=N`: the sequences and chunks
+/// searched again on the one-thread table, and their letters.
+fn searched_again(stderr: &str) -> (u64, u64) {
+    let counts = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("[X_STATS] DIAGSPEC second_scans="))
+        .unwrap_or_else(|| panic!("no second scan: {stderr}"));
+    let (_, counts) = counts.split_once(" again=").expect("again=");
+    let (again, letters) = counts.split_once(" letters=").expect("letters=");
+    (again.parse().unwrap(), letters.parse().unwrap())
+}
+
+/// Puts parts of two new random queries, `b1` and `b2`, of 520 letters into the second and the
+/// third chunk of `letters` (`long_sequence`), and returns the queries. The filter of
+/// `-subject_besthit` removes a hit whose query range lies within three letters of a better one's.
+/// Of the parts X (1-498), A (11-500) and C (14-502), A removes C, and X removes A but not C. `b1`
+/// has A and C in the earlier chunk, so X alone is left; `b2` has X there, so X and C are left. One
+/// filter after the last chunk, or the chunks in another order, leaves X and C of `b1`; the
+/// filter's margin inside one chunk before the merge, X alone of `b2`.
+fn best_hit_parts(prng: &mut Prng, letters: &mut [u8]) -> Vec<u8> {
+    const X: std::ops::Range<usize> = 0..498;
+    const A: std::ops::Range<usize> = 10..500;
+    const C: std::ops::Range<usize> = 13..502;
+    let (earlier, later) = (7_000_000, 10_200_000);
+    let mut fasta = Vec::new();
+    for (name, parts) in [
+        ("b1", [(earlier, A), (earlier + 2_000, C), (later, X)]),
+        (
+            "b2",
+            [(earlier + 4_000, X), (later + 2_000, A), (later + 4_000, C)],
+        ),
+    ] {
+        let query: Vec<u8> = (0..520).map(|_| prng.letter()).collect();
+        for (at, part) in parts {
+            letters[at + part.start..at + part.end].copy_from_slice(&query[part.clone()]);
+            // (No alignment goes on past a part far enough to change what is removed.)
+            let around = (part.start.saturating_sub(8)..part.start).chain(part.end..part.end + 8);
+            for index in around {
+                letters[at + index] = if query[index] == b'A' { b'C' } else { b'A' };
+            }
+        }
+        fasta.extend_from_slice(format!(">{name}\n").as_bytes());
+        fasta.extend_from_slice(&query);
+        fasta.push(b'\n');
+    }
+    fasta
+}
+
+/// Short and long sequences in turn, as a database and as subjects: a tiny one, one of three chunks
+/// with the first dense sequence in the second, a short one, and one of two chunks with the second
+/// dense sequence in the second. The chunks with a dense sequence decide otherwise than on the
+/// one-thread table, and they alone are searched again: at least their letters, and fewer than
+/// those of the first long sequence. Sixteen threads can have both long sequences in work at once.
+/// Any thread merges and finishes a long sequence after its hand-over: with `-subject_besthit` the
+/// filter after each chunk, with `-ungapped` the re-evaluation on the sequence's letters. Two
+/// queries (`best_hit_parts`) have parts in two chunks of the first long sequence, whose best hits
+/// show the order of the chunks and the filter between them. `LOSAT_X_BNUNITS=0` searches by
+/// batches of chunks, `LOSAT_X_BNREAD=0` gives the hand-over the whole sequence,
+/// `LOSAT_X_BNHANDANY=0` has one thread hand every sequence over, and without the two streams the
+/// results are handed over when they are all there. On a database cut short in its first long
+/// sequence, whose last byte is read with its block, the search ends with one thread's error.
+#[test]
+fn megablast_short_and_long_sequences_in_turn_match_one_thread() {
+    let dir = unique_dir("losat-diag-history-turns");
+    let mut prng = Prng(0x5851_f42d_4c95_7f2d);
+    let dense = dense_sequences();
+    let mut first = long_sequence(
+        &mut prng,
+        10_400_000,
+        &[String::new(), dense[0].clone(), String::new()],
+    );
+    let best_hit_queries = best_hit_parts(&mut prng, &mut first);
+    std::fs::write(
+        dir.join("query.fa"),
+        [queries(0), best_hit_queries].concat(),
+    )
+    .unwrap();
+    let second = long_sequence(&mut prng, 5_400_000, &[String::new(), dense[1].clone()]);
+    let subjects = dir.join("subjects.fa");
+    write_fasta(
+        &subjects,
+        &[
+            TINY.as_bytes(),
+            &first,
+            &dense[0].as_bytes()[..2000],
+            &second,
+        ],
+    );
+    let db = dir.join("db");
+    make_database(&subjects, &db, None);
+    let output = losat()
+        .args("blastn -task megablast -subject_besthit -num_threads 1 -outfmt".split(' '))
+        .args(["6 qseqid sseqid qstart qend", "-query"])
+        .arg(dir.join("query.fa"))
+        .arg("-db")
+        .arg(&db)
+        .output()
+        .expect("run losat blastn");
+    let table = String::from_utf8(output.stdout).unwrap();
+    let best: Vec<&str> = table.lines().filter(|row| row.starts_with('b')).collect();
+    assert_eq!(best, ["b1\t2\t1\t498", "b2\t2\t1\t498", "b2\t2\t14\t502"]);
+    let switches: &[&[(&str, &str)]] = &[
+        &[],
+        &[("LOSAT_X_BNUNITS", "0")],
+        &[("LOSAT_X_BNREAD", "0")],
+        &[("LOSAT_X_BNHANDANY", "0")],
+        &[("LOSAT_X_BNDBSTREAM", "0"), ("LOSAT_X_BNSTREAM", "0")],
+    ];
+    for (option, file) in [("-db", &db), ("-subject", &subjects)] {
+        let target = [OsStr::new(option), file.as_os_str()];
+        for options in [
+            MEGABLAST,
+            &["-task", "megablast", "-ungapped"],
+            &["-task", "megablast", "-subject_besthit"],
+            &["-task", "megablast", "-subject_besthit", "-ungapped"],
+        ] {
+            matches_one_thread(&dir, options, target, &[2, 4, 16], switches);
+        }
+        for switches in switches {
+            let stderr = run(
+                &dir,
+                MEGABLAST,
+                target,
+                4,
+                &[*switches, &[("LOSAT_X_STATS", "1")]].concat(),
+            )
+            .1;
+            let (again, letters) = searched_again(&stderr);
+            assert!(again >= 2, "{option} {switches:?}: {again} searched again");
+            // (The chunk of 5,000,000 letters of the first long sequence, the last one of the second.)
+            assert!(
+                (5_400_000..first.len() as u64).contains(&letters),
+                "{option} {switches:?}: {letters} letters searched again, {again} times"
+            );
+        }
+    }
+
+    // (Four letters a byte: inside the first long sequence.)
+    let nsq = db.with_extension("nsq");
+    let bytes = std::fs::read(&nsq).unwrap();
+    std::fs::write(&nsq, &bytes[..2_000_000]).unwrap();
+    let target = [OsStr::new("-db"), db.as_os_str()];
+    let failed = |threads| {
+        let (status, stderr) = run(&dir, MEGABLAST, target, threads, &[]);
+        assert!(!status.success(), "a damaged database at {threads} threads");
+        (status.code(), stderr)
+    };
+    let one_thread = failed(1);
+    assert!(!one_thread.1.is_empty());
+    for threads in [2, 4, 16] {
+        assert_eq!(failed(threads), one_thread, "{threads} threads");
+    }
+}
+
+/// Three long sequences of two chunks each between short ones, of which the later two end with an
+/// error after their chunks are searched: every thread count ends with one thread's exit status and
+/// message.
+/// - The merge of their two lists is refused (PD-LOSAT-NCBI-DEFECTS 1.21): a match of 120,000
+///   letters over the chunks' border, at a reward of 30,000, has a score over `Int4`. The message
+///   names the first of them.
+/// - The re-evaluation of `-ungapped`, which needs the ambiguity data, which the search of the chunks
+///   does not read, finds a count past their end.
+#[test]
+fn an_error_after_the_search_of_a_long_sequence_matches_one_thread() {
+    let dir = unique_dir("losat-diag-history-errors");
+    let mut prng = Prng(0x3c6e_f372_fe94_f82b);
+    let query: Vec<u8> = (0..120_000).map(|_| prng.letter()).collect();
+    std::fs::write(dir.join("query.fa"), [b">q\n", &query[..], b"\n"].concat()).unwrap();
+    let mut long = |length: usize, at: usize, part: &[u8]| {
+        let mut letters: Vec<u8> = (0..length).map(|_| prng.letter()).collect();
+        letters[at..at + part.len()].copy_from_slice(part);
+        letters[2_000_000..2_000_100].fill(b'N');
+        letters
+    };
+    let border = 5_000_000 - query.len() / 2;
+    let sequences = [
+        TINY.as_bytes().to_vec(),
+        long(5_300_000, 1_000_000, &query[..500]),
+        query[..1_000].to_vec(),
+        long(5_400_000, border, &query),
+        long(5_200_000, border, &query),
+        query[..1_000].to_vec(),
+    ];
+    let subjects = dir.join("subjects.fa");
+    write_fasta(&subjects, &sequences);
+    let db = dir.join("db");
+    make_database(&subjects, &db, None);
+    let switches: &[&[(&str, &str)]] = &[
+        &[],
+        &[("LOSAT_X_BNUNITS", "0")],
+        &[("LOSAT_X_BNHANDANY", "0")],
+        &[("LOSAT_X_BNDBSTREAM", "0"), ("LOSAT_X_BNSTREAM", "0")],
+    ];
+    let fails = |options: &[&str], target: [&OsStr; 2]| {
+        let failed = |threads, switches| {
+            let (status, stderr) = run(&dir, options, target, threads, switches);
+            assert!(!status.success(), "{options:?} at {threads} threads");
+            (status.code(), stderr)
+        };
+        let one_thread = failed(1, &[]);
+        for threads in [2, 4, 16] {
+            for switches in switches {
+                let got = failed(threads, switches);
+                assert_eq!(got, one_thread, "{threads} threads, {switches:?}");
+            }
+        }
+        one_thread.1
+    };
+
+    let options = "-task megablast -ungapped -dust no -reward 30000 -penalty -30000";
+    let options: Vec<&str> = options.split(' ').collect();
+    for (option, file) in [("-db", &db), ("-subject", &subjects)] {
+        let message = fails(&options, [OsStr::new(option), file.as_os_str()]);
+        assert!(message.contains("sequence of OID 3"), "{option}: {message}");
+    }
+
+    // The counts of the ambiguity data of the two sequences: their places are the last of the three
+    // lists of offsets in the version 5 index, after its three texts, the number of sequences, their
+    // total length and the longest one's.
+    let index = std::fs::read(db.with_extension("nin")).unwrap();
+    let number = |at: usize| u32::from_be_bytes(index[at..at + 4].try_into().unwrap()) as usize;
+    let texts = (0..3).fold(12, |at, _| at + 4 + number(at));
+    assert_eq!(number(texts), sequences.len());
+    let ambiguities = texts + 16 + 2 * 4 * (sequences.len() + 1);
+    let nsq = db.with_extension("nsq");
+    let mut bytes = std::fs::read(&nsq).unwrap();
+    for ordinal in [3, 4] {
+        let at = number(ambiguities + 4 * ordinal);
+        // (The top bit is the format of the entries, which stays.)
+        assert_eq!(bytes[at], 0x80, "entries of eight bytes");
+        bytes[at..at + 4].fill(0xff);
+    }
+    std::fs::write(&nsq, bytes).unwrap();
+    let options = ["-task", "megablast", "-ungapped", "-dust", "no"];
+    let message = fails(&options, [OsStr::new("-db"), db.as_os_str()]);
+    assert!(!message.is_empty());
 }
 
 /// Two sequences of two chunks each after a tiny one, with one dense sequence each, late in the long
@@ -470,13 +729,16 @@ fn megablast_long_db_every_thread_count_matches_one_thread() {
 fn megablast_long_db_hard_mask_every_thread_count_matches_one_thread() {
     let dir = unique_dir("losat-diag-history-long-hard");
     let db = long_database(&dir);
-    matches_one_thread(
-        &dir,
-        &["-task", "megablast", "-db_hard_mask", "11"],
-        [OsStr::new("-db"), db.as_os_str()],
-        &[2, 4],
-        &[&[]],
-    );
+    for options in ["", " -subject_besthit", " -subject_besthit -ungapped"] {
+        let options = format!("-task megablast -db_hard_mask 11{options}");
+        matches_one_thread(
+            &dir,
+            &options.split(' ').collect::<Vec<_>>(),
+            [OsStr::new("-db"), db.as_os_str()],
+            &[2, 4],
+            &[&[]],
+        );
+    }
 }
 
 #[test]
@@ -490,6 +752,77 @@ fn megablast_long_db_soft_mask_every_thread_count_matches_one_thread() {
         &[2, 4],
         &[&[]],
     );
+}
+
+/// The re-evaluation of an `-ungapped` search's HSPs by units of a long sequence (each the HSPs that
+/// start in one stretch of 5,000,000 letters): a sequence of three stretches with ambiguity letters,
+/// whose queries are cuts of it with letters drawn again, two of them over the ends of stretches,
+/// as are a run of N and a mask, one at each end of the sequence, as a database, with and without
+/// `-db_hard_mask`, and as a subject. (That the one-thread list is the whole sequence's:
+/// `units_of_a_sequence_give_the_list_of_the_whole_sequence`; NCBI's rows: `blastn_ungapped_db.rs`.)
+#[test]
+fn megablast_ungapped_long_sequence_every_thread_count_matches_one_thread() {
+    const LENGTH: usize = 10_400_000;
+    const CUT: usize = 600;
+    let dir = unique_dir("losat-diag-history-long-ungapped");
+    let mut prng = Prng(0x6c62_272e_07bb_0142);
+    let mut sequence: Vec<u8> = (0..LENGTH).map(|_| prng.letter()).collect();
+    let mut cuts = vec![0, 4_999_700, 9_999_650, LENGTH - CUT];
+    cuts.extend((0..60).map(|i| 20_000 + i * 171_000));
+    let mut text = Vec::new();
+    for (index, &cut) in cuts.iter().enumerate() {
+        text.extend_from_slice(format!(">c{index}\n").as_bytes());
+        for &letter in &sequence[cut..cut + CUT] {
+            let drawn = prng.next().is_multiple_of(40);
+            text.push(if drawn { prng.letter() } else { letter });
+        }
+        text.push(b'\n');
+        // One ambiguity letter in each cut, and a run of N in every third.
+        sequence[cut + 200] = b"RYKMSWBDHVN"[index % 11];
+        if index % 3 == 0 {
+            sequence[cut + 420..cut + 431].fill(b'N');
+        }
+    }
+    sequence[4_999_994..5_000_007].fill(b'N');
+    std::fs::write(dir.join("query.fa"), text).unwrap();
+    let fasta = dir.join("long.fa");
+    write_fasta(&fasta, &[&sequence]);
+    let locations: Vec<String> = [
+        (20_100, 20_140),
+        (4_999_900, 5_000_030),
+        (9_999_990, 10_000_020),
+    ]
+    .iter()
+    .map(|(from, to)| format!("packed-int {{ {{ from {from}, to {to}, id local id 1 }} }}"))
+    .collect();
+    let masks = dir.join("masks.asnt");
+    std::fs::write(
+        &masks,
+        format!(
+            "Blast-db-mask-info ::= {{ algo-id 2, algo-program dust, algo-options \"long\", \
+             masks {{ masks {{ {} }}, more FALSE }} }}\n",
+            locations.join(", ")
+        ),
+    )
+    .unwrap();
+    let db = dir.join("long");
+    make_database(&fasta, &db, Some(&masks));
+    let ungapped = ["-task", "megablast", "-ungapped"];
+    let hard = [&ungapped[..], &["-db_hard_mask", "11"]].concat();
+    let mut archives = Vec::new();
+    for (options, subjects) in [
+        (&ungapped[..], [OsStr::new("-db"), db.as_os_str()]),
+        (&hard, [OsStr::new("-db"), db.as_os_str()]),
+        (&ungapped, [OsStr::new("-subject"), fasta.as_os_str()]),
+    ] {
+        matches_one_thread(&dir, options, subjects, &[2, 4, 16], &[&[]]);
+        archives.push(std::fs::read_to_string(archive(&dir, 1)).unwrap());
+    }
+    // At least as many HSPs as cuts; the masks change the list.
+    for archive in &archives {
+        assert!(archive.matches("dendiag").count() >= cuts.len());
+    }
+    assert!(archives[0] != archives[1], "the hard masks change the HSPs");
 }
 
 /// A word that the lookup table holds whole (no mini-extension, `na_scan.rs`), with more than 8,000

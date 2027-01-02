@@ -8,17 +8,19 @@ words, and results are what the engine returned.
 from __future__ import annotations
 
 import builtins
+import codecs
 import functools
+import io
 import numbers
 import operator
 import os
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, overload
+from typing import TYPE_CHECKING, Generic, Literal, Protocol, TypeVar, overload
 
 from . import _pylosat
-from ._pylosat import HspTable, TableRow
+from ._pylosat import HspTable, Records, SearchError, TableRow
 
 if TYPE_CHECKING:
     from typing_extensions import Self, Unpack
@@ -27,12 +29,18 @@ if TYPE_CHECKING:
         BlastnOptions,
         BlastpOptions,
         BlastxOptions,
+        DeltablastOptions,
         PsiblastOptions,
+        RpsblastOptions,
+        RpstblastnOptions,
         TblastnOptions,
         TblastxOptions,
     )
 
-PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast")
+PROGRAMS = (
+    "blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast", "deltablast", "rpsblast",
+    "rpstblastn",
+)
 """The search programs, by their command-line names."""
 
 
@@ -194,15 +202,17 @@ class Alignment:
         object.__setattr__(self, "path", os.fspath(self.path))
 
 
-def _query(query: Sequences | Pssm | Alignment) -> tuple[bytes | str, str] | str | dict[str, str]:
+def _query(query: Sequences | Records | Pssm | Alignment) -> _pylosat._Query:
+    if isinstance(query, Records):
+        return _records(query, "query")
     if isinstance(query, Pssm):
         return query.path
     if isinstance(query, Alignment):
         return {"alignment": query.path}
     if not isinstance(query, Sequences):
         raise TypeError(
-            "the query is a Sequences (from_fasta, from_text or from_pairs), "
-            f"a Pssm (from_file) or an Alignment (from_file), not {query!r}"
+            "the query is a Sequences (from_fasta, from_text or from_pairs), the query of a "
+            f"Search.read, a Pssm (from_file) or an Alignment (from_file), not {query!r}"
         )
     return _input(query, "query")
 
@@ -224,10 +234,48 @@ def _input(sequences: Sequences, role: str) -> tuple[bytes | str, str]:
     return sequences._named(role)
 
 
-def _subject(subject: Sequences | Database) -> tuple[bytes | str | None, str]:
+def _records(records: Records, role: str) -> Records:
+    if records.role != role:
+        raise ValueError(f"these are the {records.role} records of a Search.read, not its {role}")
+    return records
+
+
+def _subject(subject: Sequences | Records | Database) -> _pylosat._Subject:
+    if isinstance(subject, Records):
+        return _records(subject, "subject")
     if isinstance(subject, Database):
         return None, subject.name
+    if not isinstance(subject, Sequences):
+        raise TypeError(
+            "the subject is a Sequences (from_fasta, from_text or from_pairs), the subject of a "
+            f"Search.read or a Database, not {subject!r}"
+        )
     return _input(subject, "subject")
+
+
+class ByteSink(Protocol):
+    """What `Search.run_into` writes to: a file object opened in binary mode, or any object whose
+    `write` takes bytes and returns how many it took, or `None`."""
+
+    def write(self, data: bytes, /) -> int | None: ...
+
+
+def _check_output(output: object) -> None:
+    """Refuses, before the search, an object that cannot take the bytes of a report."""
+    if not callable(getattr(output, "write", None)):
+        raise TypeError(
+            "run_into writes to a file-like object opened in binary mode, "
+            f"not to {output!r}; run_to_file writes to a path"
+        )
+    # Text that is no `TextIOBase`: the writers of `codecs`, and wrappers (`tempfile`'s) by their
+    # `encoding`, which a binary object can have too (Werkzeug's `ResponseStream`, "wb+").
+    if isinstance(output, (io.TextIOBase, codecs.StreamWriter, codecs.StreamReaderWriter)) or (
+        hasattr(output, "encoding") and "b" not in str(getattr(output, "mode", ""))
+    ):
+        raise TypeError("run_into writes bytes: open the output in binary mode")
+    writable = getattr(output, "writable", None)
+    if callable(writable) and not writable():
+        raise io.UnsupportedOperation("the output of run_into is not writable")
 
 
 @dataclass(frozen=True)
@@ -252,8 +300,8 @@ def _stats(rows: Iterable[tuple[int, int, float, float, float] | None]) -> list[
 
 @dataclass(frozen=True)
 class QueryRounds:
-    """The rounds of one query: psiblast's rounds (`num_iterations` other than 1), one round for the
-    other searches."""
+    """The rounds of one query: the rounds of psiblast and deltablast (`num_iterations` other than 1),
+    one round for the other searches."""
 
     stats: list[QueryStats | None]
     """The statistics of each round, round 1 first: what fixed the E-values of the HSPs of that round
@@ -282,8 +330,8 @@ class QueryMessage:
     q_idx: int
     """0-based index of the query record in the inputs, as `Hsp.q_idx`."""
     round: int
-    """psiblast's round whose result has the message, as `Hsp.round`: a query has its messages again
-    in each round. 1 in a search without rounds."""
+    """The round whose result has the message, as `Hsp.round`: psiblast gives a query's messages
+    again in each round, deltablast in round 1 only. 1 in a search without rounds."""
     severity: Literal["Warning", "Error"]
     """`"Warning"` in every result of LOSAT, as NCBI ends the search at an error, or LOSAT refuses
     it."""
@@ -328,10 +376,15 @@ class SubjectHits:
     whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads
     them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
     takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
-    `gb|X00001.1|`). A subject whose HSPs are in more than one row has the first of them. psiblast's
-    table has no such columns, and its report sorts nothing (`sorthits` and `sorthsps` change no
-    order): a subject of each round has the values of that round's HSPs, and of two HSPs of one bit score
-    the row shows the first in the hit list's order. The PHI-BLAST round of a
+    `gb|X00001.1|`). In blastn, blastp, blastx, rpsblast, rpstblastn, tblastn and tblastx, only copies of
+    one database record that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and
+    two subject records, each have a row of their own. A subject whose HSPs are in more than one
+    row has the first of them. The tables of psiblast, deltablast, rpsblast and rpstblastn have no
+    such columns, and their reports sort nothing (`sorthits` and `sorthsps` change no order): of two
+    HSPs of one bit score the row shows the first in the hit list's order, and a subject of each
+    round of psiblast or deltablast has the values of that round's HSPs.
+    `percent_identity` is of the Seq-align's identities, which in rpsblast and rpstblastn leave out
+    the masked letters of the query that `Hsp.num_ident` counts. The PHI-BLAST round of a
     `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of
     its occurrence's table (`Hsp.occurrence`), also where `outfmt` 0 writes `No hits found` and no
     table because the query's first occurrence has no hits. In that round `percent_identity` is 0:
@@ -345,9 +398,10 @@ class SubjectHits:
     which the PHI-BLAST round names where such records come before the query it searched. The
     `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
     there. Where the table shows in one row subjects whose Seq-ids match but which are not one
-    FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`), each of
-    them has that row's values, with the cover of the HSPs of all of them, where `qcovs` gives that
-    cover on the rows of the first and `N/A` on those of the later ones.
+    FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`, outside
+    blastn, blastp, blastx, tblastn and tblastx), each of them has that row's values, with the cover of the
+    HSPs of all of them, where `qcovs` gives that cover on the rows of the first and `N/A` on those
+    of the later ones.
 
     `None`: where the search was not asked for them, and where NCBI's table has no row for the
     subject, as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is
@@ -361,8 +415,8 @@ class QueryHits:
 
     q_idx: int
     stats: QueryStats | None
-    """The query's statistics (with psiblast's rounds round 1's); in the view of one round, that
-    round's."""
+    """The query's statistics (with the rounds of psiblast or deltablast round 1's); in the view of
+    one round, that round's."""
     hsps: HspTable
     round: int | None = None
     """`None` for the HSPs of all the query's rounds, the round in the view of one round."""
@@ -373,10 +427,13 @@ class QueryHits:
         """Consecutive HSPs of this query grouped by subject and round (and pattern occurrence),
         in hit-list order.
 
-        In multi-round `psiblast`, a subject found again in a later round comes back as another
-        entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's hits in turn
-        (`Hsp.occurrence`), so a subject found for several occurrences comes back as one entry
-        for each.
+        With the rounds of `psiblast` or `deltablast`, a subject found again in a later round comes
+        back as another entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's
+        hits in turn (`Hsp.occurrence`), so a subject found for several occurrences comes back as
+        one entry for each.
+
+        In `deltablast` with subject sequences (not a `Database`), round 1 has the subjects in the
+        order of the input, as its reports do, not the best first.
         """
         return [
             SubjectHits(self.q_idx, s_idx, hsps, round, row)
@@ -386,9 +443,9 @@ class QueryHits:
     def subject(self, s_idx: int) -> SubjectHits | None:
         """The first entry from `subjects()` for subject `s_idx`, or `None` if it has no HSPs.
 
-        In multi-round `psiblast`, its round is the first round in this view with hits for
-        `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when its round
-        is 1, this one holds the HSPs of the first pattern occurrence that found it.
+        With the rounds of `psiblast` or `deltablast`, its round is the first round in this view
+        with hits for `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when
+        its round is 1, this one holds the HSPs of the first pattern occurrence that found it.
         """
         return next((hits for hits in self.subjects() if hits.s_idx == s_idx), None)
 
@@ -436,10 +493,10 @@ class Outcome:
     reports: list[Report]
     """One report per requested format, in the requested order."""
     hsps: HspTable
-    """The final hit list, one row per HSP."""
+    """The final hit list, one row per HSP; its columns are those of `columns=`."""
     query_stats: list[QueryStats | None] = field(repr=False)
-    """By query record; `None` for a query that has no statistics. With psiblast's rounds, round
-    1's (`rounds`)."""
+    """By query record; `None` for a query that has no statistics. With the rounds of psiblast or
+    deltablast, round 1's (`rounds`)."""
     rounds: list[QueryRounds] = field(repr=False)
     """By query record: the statistics of each of its rounds and whether they converged."""
     query_messages: list[QueryMessage] = field(repr=False)
@@ -457,7 +514,9 @@ class Outcome:
     that the search replaced by `X`). Two cases of a completed search have neither statistics nor a
     message: a translated query without a valid frame (all `N`, shorter than 3 letters, or masked
     whole) in a query batch that has a query to search, and a query that ends two letters or more
-    before its `query_loc` interval starts."""
+    before its `query_loc` interval starts. rpsblast and rpstblastn against a profile
+    database of several volumes (such as CDD) have no message of any query, as NCBI's write none
+    there."""
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this search: its bytes."""
 
@@ -486,9 +545,61 @@ class Outcome:
         return _messages_of(self.query_messages, query)
 
 
+_QueryRecords = TypeVar("_QueryRecords", bound="Records | None", covariant=True)
+_SubjectRecords = TypeVar("_SubjectRecords", bound="Records | None", covariant=True)
+
+
+@dataclass(frozen=True)
+class InputRecords(Generic[_QueryRecords, _SubjectRecords]):
+    """The records of a search's FASTA inputs, read once (`Search.read`)."""
+
+    query: _QueryRecords
+    """The query records, to give to a search as its query; `None` if no query was given."""
+    subject: _SubjectRecords
+    """The subject records, to give to a search as its subject; `None` if no subject was given."""
+    query_error: SearchError | None
+    """The reader's error on the query record after the last one of `query`, if it met one: what a
+    search of the records raises too, in the query batch that reaches that record."""
+    query_error_warnings_bytes: bytes
+    """The reader's messages about the record of `query_error`: their bytes."""
+
+    @property
+    def query_error_warnings(self) -> str:
+        """`query_error_warnings_bytes` as text, with one U+FFFD per maximal ill-formed subpart."""
+        return self.query_error_warnings_bytes.decode("utf-8", "replace")
+
+
+def _formats(outfmt: str | Sequence[str]) -> list[str]:
+    return [outfmt] if isinstance(outfmt, str) else list(outfmt)
+
+
+def _columns(
+    columns: Sequence[str] | None, formats: list[str]
+) -> _pylosat.TableColumns | None:
+    """The columns asked for, checked before any input is read."""
+    if columns is None:
+        return None
+    if isinstance(columns, (str, bytes)):
+        raise TypeError(f"columns takes a list of names, such as ['evalue'], not {columns!r}")
+    return _pylosat.TableColumns(list(columns), formats)
+
+
+def _outcome(row: _pylosat._OutcomeRow) -> Outcome:
+    reports, hsps, stats, rounds, messages, diagnostics = row
+    return Outcome(
+        [Report(*report) for report in reports],
+        hsps,
+        _stats(stats),
+        _rounds(rounds),
+        messages,
+        diagnostics,
+    )
+
+
 @dataclass(frozen=True)
 class FileOutcome:
-    """What `Search.run_to_file` returned; the report is in its file."""
+    """What `run_to_file` or `run_into` of `Search` or `Session` returned; the report is in its file,
+    or in the caller's object."""
 
     diagnostics_bytes: bytes
     """What the command line writes to its standard error for this search: its bytes."""
@@ -547,7 +658,8 @@ class Batches(Iterator[Batch]):
     error.diagnostics_bytes`. The GIL is released while a batch runs.
 
     Between two steps the search keeps its database open, until the last batch, a failure or the end
-    of this object.
+    of this object. The `Batches` of a `Session` has the session until then: `Session` tells what a
+    call of the session meets meanwhile.
     """
 
     def __init__(self, running: _pylosat.Batches) -> None:
@@ -568,6 +680,44 @@ class Batches(Iterator[Batch]):
         )
 
 
+@dataclass(frozen=True)
+class ResolvedDatabase:
+    """The database that a search will use (`Search.resolve`).
+
+    Names and paths are `str` as `os.fsdecode` gives them where the file system encoding is UTF-8:
+    bytes that are not UTF-8 are surrogates. So the paths open again, those that are relative
+    (`BLASTDB` can name a relative directory) in the same working directory.
+    """
+
+    search_path: str
+    """The directories in which the search looks for its database, in one string, in the form that
+    `blastdbcmd -show_blastdb_search_path` prints: the working directory, those of `BLASTDB` and
+    that of `[BLAST] BLASTDB` in the search's configuration files (`.ncbirc`, `<program>.ini`,
+    `-conffile`)."""
+    name: str
+    """The name as the search keeps it: the value of `-db` without the white space at its ends,
+    one or several names, with their directories."""
+    molecule: Literal["Nucleotide", "Protein"]
+    """What its sequences are."""
+    volumes: tuple[str, ...]
+    """The paths of its volumes without extension, each once, also those that an alias file
+    names. The symbolic links in their directories are followed on Unix; a file that is a link
+    keeps its name."""
+    alias_files: tuple[str, ...]
+    """The paths of its alias files (`.nal`, `.pal`), also those that another alias file names."""
+    files: tuple[str, ...]
+    """The names of its files, sorted and without their directories: the `files` of
+    `blastdbcmd -metadata`. It lists the files that are there; it is no check of the files that are
+    missing."""
+    diagnostics_bytes: bytes
+    """What the search writes to its standard error for its start and its database: its bytes."""
+
+    @property
+    def diagnostics(self) -> str:
+        """`diagnostics_bytes` as text, with one U+FFFD per maximal ill-formed subpart."""
+        return self.diagnostics_bytes.decode("utf-8", "replace")
+
+
 class Search:
     """A program and its options, checked by the command line's argument reader (NCBI's).
 
@@ -576,11 +726,15 @@ class Search:
     `-out` and `-outfmt` are not options here: the inputs are `Sequences`, `Database`, `Pssm` (the PSSM query of
     psiblast and tblastn) and `Alignment` (the alignment query of psiblast, whose master
     `msa_master_idx` and `ignore_msa_master` choose), and psiblast's `-phi_pattern` is the `phi_pattern`
-    argument of a search; psiblast's PSSM files (`out_pssm`, `out_ascii_pssm`) are written where the
-    command line writes them. The search itself
-    is `run`, `batches` or `run_to_file`. `-logfile`, `-conffile` and
-    `-dryrun` work as on the command line (`from_argv`): each search opens the file of `-logfile`
-    and loads the file of `-conffile`, and `dry_run` tells a search that searches nothing.
+    argument of a search; the PSSM files of psiblast and deltablast (`out_pssm`, `out_ascii_pssm`) are
+    written where the command line writes them. deltablast's database of conserved domains is its
+    option `rpsdb` (`cdd_delta` without it), and the domain hits of its `show_domain_hits` are in the
+    reports only, not in the `Hsp`s or the statistics. The search itself
+    is `run`, `batches`, `run_to_file` or `run_into`; `read` reads the `Sequences` once and
+    `open_session` opens a database once for many of them, and `resolve` tells which database they
+    will use. `-logfile`, `-conffile` and `-dryrun` work as on the command line (`from_argv`): each
+    search opens the file of `-logfile` and loads the file of `-conffile`, and `dry_run` tells a
+    search that searches nothing.
     """
 
     __slots__ = ("_argv", "_program")
@@ -605,6 +759,18 @@ class Search:
     @overload
     def __init__(
         self, program: Literal["psiblast"], /, **options: Unpack[PsiblastOptions]
+    ) -> None: ...
+    @overload
+    def __init__(
+        self, program: Literal["deltablast"], /, **options: Unpack[DeltablastOptions]
+    ) -> None: ...
+    @overload
+    def __init__(
+        self, program: Literal["rpsblast"], /, **options: Unpack[RpsblastOptions]
+    ) -> None: ...
+    @overload
+    def __init__(
+        self, program: Literal["rpstblastn"], /, **options: Unpack[RpstblastnOptions]
     ) -> None: ...
 
     def __init__(self, program: str, /, **options: object) -> None:
@@ -641,8 +807,9 @@ class Search:
     def dry_run(self) -> bool:
         """Whether the words have `-dryrun`: a search then runs NCBI's application start (the file
         of `-logfile`, the file of `-conffile`) and checks the settings, and searches nothing.
-        `run` gives an empty report per format, `run_to_file` makes no file and `batches` one
-        batch of no query; the query and subject are not read."""
+        `run` gives an empty report per format, `run_to_file` makes no file, `run_into` writes
+        nothing and `batches` gives one batch of no query; the query and subject are not read, and
+        `read` gives no records."""
         return _pylosat.dry_run(self._program, list(self._argv))
 
     def __eq__(self, other: object) -> bool:
@@ -659,14 +826,65 @@ class Search:
     def __reduce__(self) -> tuple[object, tuple[str, tuple[str, ...]]]:
         return (Search.from_argv, (self._program, self._argv))
 
+    @overload
+    def read(self, query: Sequences, subject: None = None) -> InputRecords[Records, None]: ...
+    @overload
+    def read(self, query: Sequences, subject: Sequences) -> InputRecords[Records, Records]: ...
+    @overload
+    def read(self, query: None = None, *, subject: Sequences) -> InputRecords[None, Records]: ...
+    @overload
+    def read(
+        self, query: Sequences | None, subject: Sequences | None
+    ) -> InputRecords[Records | None, Records | None]: ...
+
+    def read(
+        self, query: Sequences | None = None, subject: Sequences | None = None
+    ) -> InputRecords[Records | None, Records | None]:
+        """Reads the FASTA inputs of a search: their records, to look at or for many searches.
+
+        `query` and `subject` of the result take the place of the `Sequences` in `run`,
+        `run_to_file`, `run_into` and `batches` and in the calls of a `Session`, in any number of
+        them and beside any other kind of input. The search then gives what it gives for the
+        `Sequences`. They fit every `Search` of the same program and the same `parse_deflines` (and,
+        for a query read with `parse_deflines`, the same `strand`); another raises `ArgumentError`,
+        which names the option. Query records given as the subject, or the reverse, raise
+        `ValueError`.
+
+        With `parse_deflines`, read the query and the subject in one call: where a query has the id
+        of a subject with other contents, a search of records of two calls, or of records beside
+        `Sequences`, raises `SearchError` (not with `blastn`, `blastp`, `blastx`, `tblastn` and
+        `tblastx`, which search such a query).
+
+        `Records` holds a `Record` for each record, with the id that the reports write for it and
+        the reader's messages about it. A subject that the reader refuses, or a file that does not
+        open, raises here what the search raises. The reader's error on a query record is in
+        `InputRecords.query_error`: a search raises it when it reaches that record, after the
+        reports of the query batches before. An input without a record gives empty `Records` and no
+        error here: a search of them ends as that of the input. The GIL is released.
+
+        A search with `-dryrun` reads nothing: its records are none, also for another search, and it
+        takes any records unchecked.
+        """
+        if query is None and subject is None:
+            raise TypeError("read takes a query, a subject or both")
+        return InputRecords(
+            *_pylosat.read(
+                self._program,
+                list(self._argv),
+                None if query is None else _input(query, "query"),
+                None if subject is None else _input(subject, "subject"),
+            )
+        )
+
     def run(
         self,
-        query: Sequences | Pssm | Alignment,
-        subject: Sequences | Database,
+        query: Sequences | Records | Pssm | Alignment,
+        subject: Sequences | Records | Database,
         *,
         outfmt: str | Sequence[str] = (),
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
         subject_rows: bool = False,
+        columns: Sequence[str] | None = None,
     ) -> Outcome:
         """Runs the search; `outfmt` names the reports, as the values of `-outfmt`.
 
@@ -680,30 +898,51 @@ class Search:
         reports `reports`, the bytes of each requested report up to
         the failure (a search that fails in a later query batch has written the reports of the
         batches before, as the command line has; a format whose search did not start has `b""`).
+
+        `columns` names the columns of `Outcome.hsps`; without it the table has its usual 32. A name
+        is a field of `-outfmt 6`, `std` (its twelve default fields), or `query_strand`, `sum_n` or
+        `comp_adjust_method`. The table has each once, in the order asked, and always ends with
+        `index`, `q_idx`, `s_idx`, `rank`, `round` and `occurrence`, which may be named too and
+        keep their place. Any other name raises `ArgumentError` before an input is read.
+
+        27 fields come only where they are asked for: `ppos` (not rounded, as `pident`), and 26 of
+        the titles, the taxonomy, the coverages, `btop`, `frames` and the other forms of the ids.
+        These 26 need a call without `outfmt`, else `ArgumentError`. They hold what the command
+        line's `-outfmt "6 std <columns>"` writes: `qgi`, `sgi`, `staxid`, `qcovs`, `qcovhsp` and
+        `qcovus` as whole numbers, null for `N/A`, the others as text, with lists joined as there.
+        Bytes that are not UTF-8 are replaced as in the ids (`HspTable`).
+        `sscinames` and `scomnames` have an `N/A` for each taxid without a name, as beside `staxids`.
+
+        They change no HSP, but the search also gives the messages of that report (`diagnostics`: of
+        a missing taxonomy database, for example) and fails where it fails (`sallacc`, where a
+        definition line of a subject has no id). Of a subject that the report cannot look up, the
+        values are those of the row that NCBI BLAST+ writes for it (`frames` `0/0`, an empty `btop`,
+        the title of the subject before it). The command line searches all queries in one run, this
+        call one query batch at a time: after the first batch a value can differ where a database
+        sequence has the id of another or the generated id of a query (`Query_2`; not with `blastn`,
+        `blastp`, `blastx`, `rpsblast`, `rpstblastn`, `tblastn` and `tblastx`, which show every record as
+        itself), and outside these seven programs `qcovs` and `qcovus` can be refused where only a
+        later batch shows that two sequences with matching ids are copies of one record.
         """
-        formats = [outfmt] if isinstance(outfmt, str) else list(outfmt)
-        reports, hsps, stats, rounds, messages, diagnostics = _pylosat.run(
-            self._program,
-            list(self._argv),
-            _query(query),
-            _subject(subject),
-            formats,
-            _pattern(phi_pattern),
-            subject_rows,
-        )
-        return Outcome(
-            [Report(*report) for report in reports],
-            hsps,
-            _stats(stats),
-            _rounds(rounds),
-            messages,
-            diagnostics,
+        formats = _formats(outfmt)
+        chosen = _columns(columns, formats)
+        return _outcome(
+            _pylosat.run(
+                self._program,
+                list(self._argv),
+                _query(query),
+                _subject(subject),
+                formats,
+                _pattern(phi_pattern),
+                subject_rows,
+                chosen,
+            )
         )
 
     def run_to_file(
         self,
-        query: Sequences | Pssm | Alignment,
-        subject: Sequences | Database,
+        query: Sequences | Records | Pssm | Alignment,
+        subject: Sequences | Records | Database,
         *,
         outfmt: str,
         path: str | os.PathLike[str],
@@ -730,20 +969,77 @@ class Search:
             )
         )
 
+    def run_into(
+        self,
+        query: Sequences | Records | Pssm | Alignment,
+        subject: Sequences | Records | Database,
+        *,
+        outfmt: str,
+        output: ByteSink,
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+    ) -> FileOutcome:
+        """Runs the search and writes the report of `outfmt` to `output`, a file-like object opened
+        in binary mode, as the search makes it: the bytes of `-out`, in chunks of up to 1 MiB, so
+        pylosat never holds a large report whole; the engine holds what it holds for `run_to_file`
+        (blastx the whole report of outfmt 5, 15 or 16 against a database made with `-parse_seqids`).
+        A gzip file, a socket's file, a pipe or an object of your own with a `write` method serves as
+        well as a file; `io.BytesIO()` keeps the report in memory. The first bytes can come late: the
+        engine may search every query before it writes its report.
+
+        `output.write(data)` gets a `bytes` object and returns how many bytes it took, from 1 to
+        `len(data)`; the rest is written again. `None` means that it took them all, except from an
+        `io.RawIOBase`, where it means none, which raises `BlockingIOError`. A search that ends, well
+        or not, flushes `output` where it has a `flush`; it is never closed. A FASTA input that cannot
+        be read raises before the search, and `output` is not used. Every call of `output`
+        comes from the calling thread, while the search runs on a thread of its own and waits for a
+        slow `output`; `output` may call pylosat itself.
+
+        Returns what the command line writes to its standard error (`FileOutcome`). `phi_pattern` as
+        `run`'s. Outfmt 13 and 14 write side files and need `run_to_file`.
+
+        An exception of `output` stops the search at its next write of the report (the queries that
+        it is searching come to their end first) and comes back as it is, with the attribute
+        `bytes_written`: how many bytes `output` had taken by the calls that returned (a class that
+        refuses the attribute goes without). Nothing is written or flushed after it. Where the search
+        had already failed by itself, that `LosatError` is its `__context__`. A failure of the search
+        raises `LosatError` as `run_to_file` does, with `bytes_written` too: `output` then has the
+        report up to the failure, and `error.reports` is `[]`. An `output` that is a text file, is
+        not writable or has no `write` is refused before any input is read.
+
+        The GIL is released but for the calls of `output`. Ctrl-C does not stop the search: its
+        `KeyboardInterrupt` comes in a call of `output` that lets Python's signal handlers run (one
+        written in Python, or that of a buffered file), and is then an exception of `output`, or else
+        when the search has ended.
+        """
+        _check_output(output)
+        return FileOutcome(
+            _pylosat.run_into(
+                self._program,
+                list(self._argv),
+                _query(query),
+                _subject(subject),
+                outfmt,
+                output,
+                _pattern(phi_pattern),
+            )
+        )
+
     def batches(
         self,
-        query: Sequences | Pssm | Alignment,
-        subject: Sequences | Database,
+        query: Sequences | Records | Pssm | Alignment,
+        subject: Sequences | Records | Database,
         *,
         phi_pattern: bytes | str | os.PathLike[str] | None = None,
         subject_rows: bool = False,
+        columns: Sequence[str] | None = None,
     ) -> Batches:
         """The search as an iterator of `Batch`, one of NCBI's query batches at a time;
-        `phi_pattern` and `subject_rows` as `run`'s. A failure of the inputs or of the search's
-        start raises `LosatError` here (a start's with the messages it wrote in
+        `phi_pattern`, `subject_rows` and `columns` as `run`'s. A failure of the inputs or of the
+        search's start raises `LosatError` here (a start's with the messages it wrote in
         `diagnostics_bytes`), one of a batch from the step that meets it (`Batches`).
         An `out_ascii_pssm` file that cannot be written does not stop the search: the step after
         the last batch raises its error."""
+        chosen = _columns(columns, [])
         return Batches(
             _pylosat.Batches(
                 self._program,
@@ -752,8 +1048,182 @@ class Search:
                 _subject(subject),
                 _pattern(phi_pattern),
                 subject_rows,
+                chosen,
             )
         )
+
+    def resolve(self, db: Database) -> ResolvedDatabase:
+        """The database that this search will use for `db`, without a search: it opens the database
+        as `run` opens it, with the same options, search path, errors and warnings, and closes it
+        again. So you learn before a long search whether the database is there and which files it
+        is made of.
+
+        A failure raises what `run` raises for the same failure of the start or of the database (no
+        such database, an id list that the database cannot serve, the id of a masking that it does
+        not have), with the diagnostics written before it in `diagnostics_bytes`. The GIL is
+        released.
+
+        What it does not check or report:
+
+        - Only `-db` is resolved: not the database of `-filtering_db`, a MegaBLAST index
+          (`-use_index`), a window masker file or the taxonomy name files.
+        - A file that a search opens first when it reads a sequence, a header or an id (`.nsq`,
+          `.nhr`, the indexes of the ids, and their protein forms) is not checked. A search that
+          comes to read one that is missing fails there; `files` does not have its name.
+        - Errors and warnings of the other options (`-matrix`, `-word_size`), and LOSAT's refusals
+          after the opening (of a report's format, the word size, the data of the database's masks,
+          a count of 0 sequences), are the search's alone.
+        - An alias file that gives its counts (`NSEQ` and `LENGTH`) and names an id list or an OID
+          list file: a search without a list of its own (`-taxids`, `-seqidlist`, `-gilist` and the
+          like) writes the lines about that list, and meets the error of one that cannot be read,
+          at its first request of sequences, so neither is reported here.
+        - Nothing stays open or locked: a search sees files that changed after this call.
+        - `-dryrun` changes nothing here: the database is resolved. The file of `-logfile` gets what
+          the search writes there for its start and its database.
+        - psiblast's `msa_master_idx` and `ignore_msa_master`, which a search takes with an
+          `Alignment` only, are no error here.
+        """
+        if not isinstance(db, Database):
+            raise TypeError(f"resolve takes a Database, not {db!r}")
+        path, name, molecule, volumes, alias_files, files, diagnostics = _pylosat.resolve(
+            self._program, list(self._argv), db.name
+        )
+        return ResolvedDatabase(
+            path, name, molecule, tuple(volumes), tuple(alias_files), tuple(files), diagnostics
+        )
+
+    def open_session(self, database: Database) -> Session:
+        """Opens `database` once for many calls of this search (`Session`).
+
+        The opening runs what comes before the first query: the application's start (`.ncbirc`,
+        `-conffile`, `-logfile`), the checks of the options and the opening of the database. A
+        failure there raises what `run` raises for it, with the diagnostics written before it in
+        `diagnostics_bytes`. With `-dryrun` no database is opened, and each call is a dry run. The
+        GIL is released.
+        """
+        if not isinstance(database, Database):
+            raise TypeError(f"a session opens a Database, not {database!r}")
+        return Session(_pylosat.Session(self._program, list(self._argv), database.name))
+
+
+class Session:
+    """A BLAST database that is open for the calls of one `Search` (`Search.open_session`).
+
+    `run`, `run_to_file`, `run_into` and `batches` take the arguments of the `Search` methods of their names
+    without the subject, and return and raise the same. The calls read the open database; a call
+    that finds a file of it changed on disk opens it again, and gives what a search made at that
+    moment gives. The messages of the start about the configuration files come once, with the
+    opening (`diagnostics_bytes`), and not in the diagnostics of the calls.
+
+    The configuration files, `BLASTDB` and the working directory in which the name is looked up are
+    those of the opening: a later change of them does not lead the session to another database.
+    A relative directory in `BLASTDB` follows the working directory of the process, so after
+    `os.chdir` a call may not find its files.
+
+        with search.open_session(pylosat.Database("swissprot")) as session:
+            for query in queries:
+                outcome = session.run(query, outfmt="6")
+
+    `close`, the end of a `with` block or the end of the object closes the database; a call after
+    `close` raises `ValueError`. A call that fails, or that Ctrl-C stops, leaves the session open for
+    the next one.
+
+    The calls of one session run one at a time: a call from a second thread waits for the call that
+    runs. Several sessions search at the same time. The `Batches` of a session has the session until
+    it ends (its last step raises `StopIteration`), fails or is deleted, as when a `for` loop over
+    `session.batches(query)` is left; another call before that raises `RuntimeError`. It keeps the
+    database open when the `Session` object is gone. `close` closes it too: its next step raises
+    `ValueError`. A call or `close` from inside a call, by a signal handler or by the `output` of
+    `run_into`, raises `RuntimeError`.
+    """
+
+    def __init__(self, session: _pylosat.Session) -> None:
+        self._session = session
+
+    @property
+    def diagnostics_bytes(self) -> bytes:
+        """What the command line writes to its standard error about the configuration files at its
+        start: its bytes. What it writes about the options and the database comes with each call."""
+        return self._session.diagnostics
+
+    @property
+    def diagnostics(self) -> str:
+        """`diagnostics_bytes` as text, with one U+FFFD per maximal ill-formed subpart."""
+        return self.diagnostics_bytes.decode("utf-8", "replace")
+
+    def run(
+        self,
+        query: Sequences | Records | Pssm | Alignment,
+        *,
+        outfmt: str | Sequence[str] = (),
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+        subject_rows: bool = False,
+        columns: Sequence[str] | None = None,
+    ) -> Outcome:
+        """`Search.run` against the session's database."""
+        formats = _formats(outfmt)
+        chosen = _columns(columns, formats)
+        return _outcome(
+            self._session.run(
+                _query(query), formats, _pattern(phi_pattern), subject_rows, chosen
+            )
+        )
+
+    def run_to_file(
+        self,
+        query: Sequences | Records | Pssm | Alignment,
+        *,
+        outfmt: str,
+        path: str | os.PathLike[str],
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+    ) -> FileOutcome:
+        """`Search.run_to_file` against the session's database."""
+        return FileOutcome(
+            self._session.run_to_file(
+                _query(query), outfmt, os.fspath(path), _pattern(phi_pattern)
+            )
+        )
+
+    def run_into(
+        self,
+        query: Sequences | Records | Pssm | Alignment,
+        *,
+        outfmt: str,
+        output: ByteSink,
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+    ) -> FileOutcome:
+        """`Search.run_into` against the session's database. `output` may use pylosat, but not this
+        session: such a call raises `RuntimeError`. Nor may it wait for another thread that calls the
+        session: that thread waits until this call ends."""
+        _check_output(output)
+        return FileOutcome(
+            self._session.run_into(_query(query), outfmt, output, _pattern(phi_pattern))
+        )
+
+    def batches(
+        self,
+        query: Sequences | Records | Pssm | Alignment,
+        *,
+        phi_pattern: bytes | str | os.PathLike[str] | None = None,
+        subject_rows: bool = False,
+        columns: Sequence[str] | None = None,
+    ) -> Batches:
+        """`Search.batches` against the session's database."""
+        chosen = _columns(columns, [])
+        return Batches(
+            self._session.batches(_query(query), _pattern(phi_pattern), subject_rows, chosen)
+        )
+
+    def close(self) -> None:
+        """Closes the database, after the call that another thread runs. A `Batches` that has not
+        ended is closed with it. Closing a closed session does nothing."""
+        self._session.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
 
 @dataclass(frozen=True)
@@ -868,6 +1338,49 @@ def makembindex(*words: str, input: bytes | str = b"") -> ToolOutput:
     return ToolOutput(*_pylosat.makembindex(list(words), data))
 
 
+def makeprofiledb(*words: str, input: bytes | str = b"") -> ToolOutput:
+    """Runs `makeprofiledb` with the command line's words, which builds a database of profiles
+    (for `rpsblast`, `rpstblastn` and DELTA-BLAST) from the PSSM files that the list of `-in`
+    names.
+
+    `input` is what the command line reads as standard input (`-in -`, the list, or
+    `-taxid_map -`). The database's files are written where the command line writes them. A failure
+    raises `SearchError` with what the command line writes to its standard error. The GIL is
+    released.
+    """
+    data = input.encode() if isinstance(input, str) else bytes(input)
+    return ToolOutput(*_pylosat.makeprofiledb(list(words), data))
+
+
+def blastdb_aliastool(*words: str, input: bytes | str = b"") -> ToolOutput:
+    """Runs `blastdb_aliastool` with the command line's words, which writes an alias file of BLAST
+    databases (several as one, or one limited to a list of sequences) or converts a list of ids to
+    its binary form.
+
+    `input` is what the command line reads as standard input (`-` for `-gi_file_in`,
+    `-seqid_file_in`, `-dblist_file` or `-vdblist_file`). The files are written where the command
+    line writes them. A failure raises `SearchError` with what the command line writes to its
+    standard error. The GIL is released.
+    """
+    data = input.encode() if isinstance(input, str) else bytes(input)
+    return ToolOutput(*_pylosat.blastdb_aliastool(list(words), data))
+
+
+def blastdbcheck(*words: str, input: bytes | str = b"") -> ToolOutput:
+    """Runs `blastdbcheck` with the command line's words, which checks BLAST databases for damage.
+
+    With `-random N`, and without `-full`, `-stride`, `-random` and `-ends` (then 200), it checks a
+    random sample of each volume's sequences, drawn anew in each call, as the command line does. A
+    database that fails the check raises `SearchError`: its `output_bytes` holds the report (with
+    the reasons from `-verbosity 3` on; with `-logfile` the report is in that file), and its message
+    may be empty. As on the command line, no
+    database passes where no taxonomy database (`taxdb.bti` and `taxdb.btd`, in the working
+    directory or along `BLASTDB`) is found. The tool reads no `input`. The GIL is released.
+    """
+    data = input.encode() if isinstance(input, str) else bytes(input)
+    return ToolOutput(*_pylosat.blastdbcheck(list(words), data))
+
+
 def blast_formatter(*words: str, input: bytes | str = b"") -> ToolOutput:
     """Runs `blast_formatter` with the command line's words, which writes the reports of a
     search again from its BLAST archive (`-outfmt 11`) without searching again.
@@ -878,3 +1391,16 @@ def blast_formatter(*words: str, input: bytes | str = b"") -> ToolOutput:
     """
     data = input.encode() if isinstance(input, str) else bytes(input)
     return ToolOutput(*_pylosat.blast_formatter(list(words), data))
+
+
+def rpsbproc(*words: str, input: bytes | str = b"") -> ToolOutput:
+    """Runs `rpsbproc` with the command line's words, which turns the BLAST archive
+    (`-outfmt 11`) of an `rpsblast` or `rpstblastn` search of the Conserved Domain Database into
+    a table of domains, superfamilies and sites.
+
+    `input` is what the command line reads as standard input (the archive, without `-i`). The
+    domain data files are read from `data` in the folder of `-d`, or that folder. A failure raises
+    `SearchError` with what the command line writes to its standard error. The GIL is released.
+    """
+    data = input.encode() if isinstance(input, str) else bytes(input)
+    return ToolOutput(*_pylosat.rpsbproc(list(words), data))

@@ -3,7 +3,7 @@
 
 use super::args::BlastnArgs;
 use super::coordination::determine_scoring_params;
-use super::pairwise::query_ungapped_karlin_blastna;
+use super::query_karlin::query_ungapped_karlin_blastna;
 use crate::blastinput::report_counts::{run_report_counts_with, HandlerLines, ReportCounts};
 use crate::cli::NativeError;
 use crate::config::NuclScoringSpec;
@@ -417,7 +417,7 @@ pub(crate) fn gap_x_dropoffs(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:496-498
 ///
 /// Under matrix-only scoring (`matrix_only`) the X-drops are the options' values as raw scores
-/// (`subject_env`, from blast_parameters.c:208-217 and 472-482; the final one is not raised to
+/// (`batch_shape`, from blast_parameters.c:208-217 and 472-482; the final one is not raised to
 /// the preliminary one), and the search extends by dynamic programming
 /// (`check_greedy_matrix_only` refuses the greedy extension before). Only the final X-drop is
 /// checked, as in the other DP searches: the preliminary DP caps its X-drop at the HSP's ungapped

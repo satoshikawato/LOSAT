@@ -1,5 +1,6 @@
 use super::*;
 use crate::algorithm::blastp::gapalign::GapAlignScratch;
+use crate::utils::random_tests::Random;
 
 // No NCBI counterpart: the CPU checks of the tests' rows.
 /// Whether the CPU runs `rows` (the checks `x_rows` makes).
@@ -35,7 +36,6 @@ fn restricted_fast(
     sc: &mut XRestrictedScratch,
     rows: XRows,
     narrow: bool,
-    band: bool,
 ) -> Option<(usize, usize, i32)> {
     assert!(runs_here(rows), "{rows:?} on this CPU");
     // SAFETY: the CPU runs `rows` (asserted above).
@@ -55,22 +55,7 @@ fn restricted_fast(
             sc,
             rows,
             narrow,
-            band,
         )
-    }
-}
-
-/// xorshift64*: a fixed generator, so every failure can be replayed.
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
     }
 }
 
@@ -203,21 +188,20 @@ fn check(
 ) -> (usize, usize, i32) {
     let want = reference(q, qb, s, sb, len1, len2, m, go, ge, x, rev, scratch);
     for (rows, narrow) in kernels() {
-        // LOSAT_X_BPGAPBAND on a scratch of its own, so that its arrays start at the first
-        // rows' cells and double where the rows stop (the shared scratch holds the largest
-        // `len2` so far).
-        for band in [false, true] {
+        // On the scratch the calls share, whose arrays earlier calls grew, and on one of its own,
+        // whose arrays start at the first rows' cells and double where the rows stop.
+        for fresh in [false, true] {
             let mut own = XRestrictedScratch::new();
-            let sc = if band {
+            let sc = if fresh {
                 &mut own
             } else {
                 &mut scratch.x_restricted
             };
             let got = restricted_fast(
-                q, qb, s, sb, len1, len2, m, go, ge, x, rev, sc, rows, narrow, band,
+                q, qb, s, sb, len1, len2, m, go, ge, x, rev, sc, rows, narrow,
             );
             let case = format!(
-                "rows={rows:?} narrow={narrow} band={band} len1={len1} len2={len2} qb={qb} sb={sb} go={go} ge={ge} x={x} rev={rev}"
+                "rows={rows:?} narrow={narrow} fresh={fresh} len1={len1} len2={len2} qb={qb} sb={sb} go={go} ge={ge} x={x} rev={rev}"
             );
             assert_rows_result(rows, got, want, m, (go, ge, x), &case);
         }
@@ -227,7 +211,7 @@ fn check(
 
 /// A random protein over `alphabet` letters (codes 1..=alphabet), with a few gap letters (0)
 /// and stop letters (25) when `odd` is set.
-fn random_seq(rng: &mut Rng, len: usize, alphabet: u64, odd: bool) -> Vec<u8> {
+fn random_seq(rng: &mut Random, len: usize, alphabet: u64, odd: bool) -> Vec<u8> {
     (0..len)
         .map(|_| {
             if odd && rng.below(50) == 0 {
@@ -241,7 +225,7 @@ fn random_seq(rng: &mut Rng, len: usize, alphabet: u64, odd: bool) -> Vec<u8> {
 
 /// `src` with substitutions and insertions / deletions, so that the alignment runs long and
 /// uses gaps.
-fn mutate(rng: &mut Rng, src: &[u8], rate: u64) -> Vec<u8> {
+fn mutate(rng: &mut Random, src: &[u8], rate: u64) -> Vec<u8> {
     let mut out = Vec::with_capacity(src.len() + 16);
     for &c in src {
         match rng.below(100) {
@@ -321,7 +305,7 @@ fn narrow_kernels() -> Vec<XRows> {
 }
 
 /// LOSAT_X_BPGAP16: the sixteen-bit rows of `rows` (`XRows::Avx2`: `restricted_rows16_avx2`,
-/// `XRows::W128`: `restricted_rows16_w128`) alone, set up as `restricted_fast` sets them up.
+/// `XRows::W128`: `restricted_rows16_w128`) alone, on arrays of `len2` cells.
 /// None: `fits16` does not hold (or the problem is not taken at all); Some(None): the rows
 /// stopped at the 16-bit bound. Only for the rows of `narrow_kernels`.
 #[cfg(any(
@@ -345,25 +329,7 @@ fn narrow16(
     scratch: &mut GapAlignScratch,
 ) -> Option<Option<(usize, usize, i32)>> {
     assert!(narrow_kernels().contains(&rows) && len1 > 0 && len2 > 0);
-    // The 32-bit rows alone size `h`, `e10` and `col`.
     let sc = &mut scratch.x_restricted;
-    restricted_fast(
-        q,
-        qb,
-        s,
-        sb,
-        len1,
-        len2,
-        m,
-        go,
-        ge,
-        x,
-        rev,
-        sc,
-        XRows::Scalar,
-        false,
-        false,
-    )?;
     let tables = x_score_tables(m)?;
     let p = XParams {
         x_dropoff: x.max(go + ge),
@@ -382,6 +348,7 @@ fn narrow16(
     if sc.e16.len() < cells {
         sc.e16.resize(cells, i16::MIN);
     }
+    band_col(&mut sc.col, false, len2, 0, len2);
     Some(
         match rows {
             // SAFETY: AVX2, BMI1 and LZCNT (`narrow_kernels`); the arrays are sized for `len2`;
@@ -531,7 +498,7 @@ fn x_bpgap16_falls_back_past_the_16_bit_bound() {
     )
 )]
 fn x_bpgap16_matches_at_the_edges_of_its_costs() {
-    let mut rng = Rng(0x0BAD_5EED_1616_0001);
+    let mut rng = Random::xorshift_star(0x0BAD_5EED_1616_0001);
     let mut scratch = GapAlignScratch::new();
     let (mut taken, mut declined) = (0, 0);
     for round in 0..240 {
@@ -594,7 +561,7 @@ fn x_bpgap128_rows_match_the_reference_and_the_avx2_rows() {
     if !cpu_has_w128() {
         return;
     }
-    let mut rng = Rng(0x1281_2812_8128_1281);
+    let mut rng = Random::xorshift_star(0x1281_2812_8128_1281);
     let mut scratch = GapAlignScratch::new();
     let gaps = [
         (11, 1),
@@ -686,31 +653,28 @@ fn x_bpgap128_rows_match_the_reference_and_the_avx2_rows() {
                 );
                 assert_eq!(*first.get_or_insert(got), got, "{rows:?} {case}");
             }
-            for band in [false, true] {
-                let mut own = XRestrictedScratch::new();
-                let got = restricted_fast(
-                    &q,
-                    qb,
-                    &s,
-                    sb,
-                    len1,
-                    len2,
-                    m,
-                    go,
-                    ge,
-                    x,
-                    rev,
-                    &mut own,
-                    XRows::W128,
-                    true,
-                    band,
-                );
-                assert_rows_result(XRows::W128, got, want, m, (go, ge, x), &case);
-                taken += usize::from(got.is_some());
-            }
+            let mut own = XRestrictedScratch::new();
+            let got = restricted_fast(
+                &q,
+                qb,
+                &s,
+                sb,
+                len1,
+                len2,
+                m,
+                go,
+                ge,
+                x,
+                rev,
+                &mut own,
+                XRows::W128,
+                true,
+            );
+            assert_rows_result(XRows::W128, got, want, m, (go, ge, x), &case);
+            taken += usize::from(got.is_some());
         }
     }
-    assert!(taken > 10_000, "{taken}");
+    assert!(taken > 5_000, "{taken}");
 }
 
 /// The `arch` operations of LOSAT_X_BPGAP128 (`utils/xdrop_simd.rs`: `blend8`, `subs16`,
@@ -727,8 +691,8 @@ fn x_bpgap128_layer_operations_match_their_definitions() {
     if !cpu_has_w128() {
         return;
     }
-    let mut rng = Rng(0x5EED_0128_0128_5EED);
-    let lane = |rng: &mut Rng| -> i16 {
+    let mut rng = Random::xorshift_star(0x5EED_0128_0128_5EED);
+    let lane = |rng: &mut Random| -> i16 {
         match rng.below(4) {
             0 => [i16::MIN, i16::MIN + 1, -1, 0, 1, i16::MAX - 1, i16::MAX][rng.below(7) as usize],
             _ => rng.next() as i16,
@@ -781,7 +745,7 @@ fn x_bpgap128_layer_operations_match_their_definitions() {
 
 #[test]
 fn x_bpgap_matches_reference_on_random_problems() {
-    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut rng = Random::xorshift_star(0x9E37_79B9_7F4A_7C15);
     let mut scratch = GapAlignScratch::new();
     let gaps = [
         (11, 1),
@@ -811,7 +775,7 @@ fn x_bpgap_matches_reference_on_random_problems() {
 #[test]
 fn x_bpgap_matches_reference_on_related_sequences() {
     // Long alignments: wide bands, many rows where a gap opens, scores past 255.
-    let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+    let mut rng = Random::xorshift_star(0xD1B5_4A32_D192_ED03);
     let mut scratch = GapAlignScratch::new();
     for round in 0..400 {
         let len = 20 + rng.below(if round % 10 == 0 { 3000 } else { 400 }) as usize;
@@ -833,7 +797,7 @@ fn x_bpgap_matches_reference_on_related_sequences() {
 fn x_bpgap_matches_reference_on_ties_and_drop_boundaries() {
     // Two letters with scores that tie often; every X-drop from 0 to 40 meets cells exactly
     // at `best_score - x_dropoff` and best scores reached again later in a row.
-    let mut rng = Rng(0x1234_5678_9ABC_DEF1);
+    let mut rng = Random::xorshift_star(0x1234_5678_9ABC_DEF1);
     let mut scratch = GapAlignScratch::new();
     for x in 0..=40 {
         for _ in 0..40 {
@@ -863,7 +827,7 @@ fn x_bpgap_matches_reference_on_ties_and_drop_boundaries() {
 fn x_bpgap_matches_reference_at_the_ends() {
     // Lengths 1-3, seeds at both ends (sentinels read past the window), subject windows that
     // start inside the subject (the reverse call's `subject_base`), and the gap letter.
-    let mut rng = Rng(0x0F0F_1E1E_2D2D_3C3C);
+    let mut rng = Random::xorshift_star(0x0F0F_1E1E_2D2D_3C3C);
     let mut scratch = GapAlignScratch::new();
     for ql in 1..=4usize {
         for sl in 1..=4usize {
@@ -949,7 +913,7 @@ fn x_bpgap_matches_reference_at_the_ends() {
 fn x_bpgap_reused_scratch_matches_fresh_scratch() {
     // One scratch over problems of very different sizes (stale cells from a longer problem
     // must not leak into a shorter one) against a fresh scratch per problem.
-    let mut rng = Rng(0xAAAA_5555_3333_CCCC);
+    let mut rng = Random::xorshift_star(0xAAAA_5555_3333_CCCC);
     let mut shared = GapAlignScratch::new();
     for round in 0..300 {
         let len = [5usize, 2000, 30, 700, 1][round % 5] + rng.below(20) as usize;
@@ -968,10 +932,10 @@ fn x_bpgap_reused_scratch_matches_fresh_scratch() {
 }
 
 #[test]
-fn x_bpgapband_reused_scratch_matches_reference() {
-    // LOSAT_X_BPGAPBAND: one scratch whose arrays long bands grow, then reused by short bands,
+fn x_bpgap_reused_scratch_of_the_band_matches_reference() {
+    // One scratch whose arrays long bands grow, then reused by short bands,
     // by long subjects that an unrelated query leaves after a few cells, and by other costs.
-    let mut rng = Rng(0x0BAD_5EED_1234_4321);
+    let mut rng = Random::xorshift_star(0x0BAD_5EED_1234_4321);
     let mut scratch = GapAlignScratch::new();
     let mut shared = XRestrictedScratch::new();
     let kernels = kernels();
@@ -1015,7 +979,6 @@ fn x_bpgapband_reused_scratch_matches_reference() {
                     &mut shared,
                     rows,
                     narrow,
-                    true,
                 );
                 let case = format!(
                     "round={round} rows={rows:?} narrow={narrow} len1={len1} len2={len2} rev={rev}"
@@ -1027,18 +990,19 @@ fn x_bpgapband_reused_scratch_matches_reference() {
 }
 
 #[test]
-fn x_bpgapband_arrays_hold_the_band_not_the_subject() {
-    // LOSAT_X_BPGAPBAND: an unrelated query against a subject of 50,000 letters leaves the
-    // band after a few cells, so the arrays keep the first rows' cells (without the switch
-    // they hold the subject's letters); a related pair of 3,000 letters grows them to its
-    // band. Both give the reference's result, with every kernel of this machine (the 128-bit
-    // rows of LOSAT_X_BPGAP128 use the sixteen-bit arrays only).
-    let mut rng = Rng(0x5E_ED0F_BA4D_0001);
+fn x_bpgap_arrays_hold_the_band_not_the_subject() {
+    // An unrelated query against a subject of 50,000 letters leaves the band after a few
+    // cells, so the arrays keep the first rows' cells; a related pair of 3,000 letters grows
+    // them to its band; without a gap extension cost the band can reach every letter, and they
+    // hold the subject's. All give the reference's result, with every kernel of this machine
+    // (the 128-bit rows of LOSAT_X_BPGAP128 use the sixteen-bit arrays only).
+    let mut rng = Random::xorshift_star(0x5E_ED0F_BA4D_0001);
     let mut scratch = GapAlignScratch::new();
     let m = MATRICES[0];
-    let q = random_seq(&mut rng, 300, 20, false);
+    let q = random_seq(&mut rng, 301, 20, false);
     let s = random_seq(&mut rng, 50_000, 20, false);
     let want = reference(&q, 0, &s, 0, 300, 50_000, m, 11, 1, 38, false, &mut scratch);
+    let want0 = reference(&q, 0, &s, 0, 300, 5_000, m, 11, 0, 38, false, &mut scratch);
     let q2 = random_seq(&mut rng, 3_000, 20, false);
     let s2 = mutate(&mut rng, &q2, 5);
     let len2 = s2.len() - 1;
@@ -1068,25 +1032,25 @@ fn x_bpgapband_arrays_hold_the_band_not_the_subject() {
             }
             sc.h[0].len()
         };
-        for band in [false, true] {
-            let mut sc = XRestrictedScratch::new();
-            let got = restricted_fast(
-                &q, 0, &s, 0, 300, 50_000, m, 11, 1, 38, false, &mut sc, rows, narrow, band,
-            );
-            assert_eq!(got, Some(want), "{rows:?} band={band}");
-            let cells = held(&sc);
-            if band {
-                assert!(
-                    cells < 1_000,
-                    "{rows:?}: {cells} cells for a band of a few cells"
-                );
-            } else {
-                assert_eq!(cells, PAD + 50_000 + 2 + TAIL, "{rows:?}");
-            }
-        }
         let mut sc = XRestrictedScratch::new();
         let got = restricted_fast(
-            &q2, 0, &s2, 0, 2_999, len2, m, 11, 1, 38, false, &mut sc, rows, narrow, true,
+            &q, 0, &s, 0, 300, 50_000, m, 11, 1, 38, false, &mut sc, rows, narrow,
+        );
+        assert_eq!(got, Some(want), "{rows:?}");
+        let cells = held(&sc);
+        assert!(
+            cells < 1_000,
+            "{rows:?}: {cells} cells for a band of a few cells"
+        );
+        let mut sc = XRestrictedScratch::new();
+        let got = restricted_fast(
+            &q, 0, &s, 0, 300, 5_000, m, 11, 0, 38, false, &mut sc, rows, narrow,
+        );
+        assert_eq!(got, Some(want0), "{rows:?}");
+        assert_eq!(held(&sc), PAD + 5_000 + 2 + TAIL, "{rows:?}");
+        let mut sc = XRestrictedScratch::new();
+        let got = restricted_fast(
+            &q2, 0, &s2, 0, 2_999, len2, m, 11, 1, 38, false, &mut sc, rows, narrow,
         );
         assert_eq!(got, Some(want2), "{rows:?}");
         assert!(held(&sc) > 2_000 || sc.h16[0].len() > 2_000, "{rows:?}");
@@ -1096,7 +1060,7 @@ fn x_bpgapband_arrays_hold_the_band_not_the_subject() {
 #[test]
 fn x_bpgap_column_letters_are_the_reference_reads() {
     // Every window position, including bases and lengths that reach past the subject.
-    let mut rng = Rng(0x7777_1111_2222_9999);
+    let mut rng = Random::xorshift_star(0x7777_1111_2222_9999);
     // Room for `2 + TAIL` past the letters (`band_col`).
     let mut col = vec![0u8; 200 + 2 + TAIL];
     for _ in 0..4000 {
@@ -1151,7 +1115,6 @@ fn x_bpgap_leaves_unusual_problems_to_the_reference() {
                 &mut scratch.x_restricted,
                 rows,
                 narrow,
-                x_bpgapband()
             )
             .is_none());
         }
@@ -1179,7 +1142,6 @@ fn x_bpgap_leaves_unusual_problems_to_the_reference() {
                 &mut scratch.x_restricted,
                 rows,
                 narrow,
-                x_bpgapband()
             )
             .is_none());
         }
@@ -1194,7 +1156,7 @@ fn x_bpgap_leaves_unusual_problems_to_the_reference() {
 #[test]
 #[ignore]
 fn x_bpgap_time_kernels() {
-    let mut rng = Rng(0x5151_7272_9393_B4B4);
+    let mut rng = Random::xorshift_star(0x5151_7272_9393_B4B4);
     let mut problems = Vec::new();
     for _ in 0..4000 {
         let (ql, sl) = (100 + rng.below(500) as usize, 100 + rng.below(500) as usize);
@@ -1232,7 +1194,6 @@ fn x_bpgap_time_kernels() {
                         &mut scratch.x_restricted,
                         rows,
                         narrow,
-                        x_bpgapband(),
                     )
                     .unwrap(),
                 };

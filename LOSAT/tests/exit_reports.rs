@@ -48,11 +48,11 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::{Command, Output};
 
 use super::function_size_limit::{
     closers, fn_item, ident, literal_end, mask, read_rust_files, word_before,
 };
+use crate::support::{crate_dir, fasta, losat, scratch, LosatCommand, Run};
 
 /// A file below `src` (not a `_tests.rs` file): its path, its text with comments blanked
 /// (literals kept), the text with comments and literals blanked (`mask`), its functions (name,
@@ -67,7 +67,7 @@ struct Source {
 }
 
 fn src_dir() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+    crate_dir().join("src")
 }
 
 fn sources() -> Vec<Source> {
@@ -731,42 +731,18 @@ fn every_report_of_the_runs_end_tests_a_listed_variable() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-fn fasta(name: &str) -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
 /// A blastx search (30,000 bases of AP027131 against the first proteins of AP027133, one thread,
-/// `-outfmt 6`), with `set` as its only `LOSAT_*` variable besides `LOSAT_BLASTX_WORKER_LOG`
-/// (which a `--all-features` binary reads and which selects nothing).
-fn search(dir: &Path, set: Option<(&str, &str)>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command.envs(set);
-    command
+/// `-outfmt 6`), with `set` as its only `LOSAT_*` variable.
+fn search(dir: &Path, set: Option<(&str, &str)>) -> Run {
+    losat()
+        .envs(set)
         .current_dir(dir)
         .arg("blastx")
-        .arg("-query")
-        .arg(dir.join("query.fa"))
-        .arg("-subject")
-        .arg(dir.join("subject.faa"))
-        .args([
-            "-query_gencode",
-            "4",
-            "-outfmt",
-            "6",
-            "-evalue",
-            "10",
-            "-num_threads",
-            "1",
-        ])
-        .output()
-        .expect("run LOSAT")
+        .query(dir.join("query.fa"))
+        .subject(dir.join("subject.faa"))
+        .args(["-query_gencode", "4", "-outfmt", "6", "-evalue", "10"])
+        .threads(1)
+        .run()
 }
 
 /// Without a variable of `NAMES` no report line is written; with each alone the search reports the
@@ -774,9 +750,7 @@ fn search(dir: &Path, set: Option<(&str, &str)>) -> Output {
 /// so, `utils/xreach.rs`).
 #[test]
 fn each_listed_variable_alone_still_writes_its_report() {
-    let dir = std::env::temp_dir().join(format!("losat-exit-reports-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("directory");
+    let dir = scratch("exit-reports");
     let query = std::fs::read_to_string(fasta("AP027131.fasta")).expect("AP027131.fasta");
     let mut lines = query.lines();
     let header = lines.next().expect("a header");
@@ -790,8 +764,8 @@ fn each_listed_variable_alone_still_writes_its_report() {
         .collect();
     std::fs::write(dir.join("subject.faa"), subject).expect("subject");
     let plain = search(&dir, None);
-    let plain_err = String::from_utf8_lossy(&plain.stderr).into_owned();
-    assert!(plain.status.success(), "{plain_err}");
+    let plain_err = &plain.stderr;
+    assert!(plain.code == Some(0), "{plain_err}");
     assert!(!plain.stdout.is_empty(), "no hits");
     assert!(
         !plain_err
@@ -807,19 +781,9 @@ fn each_listed_variable_alone_still_writes_its_report() {
             "[X_BNTBRANGE] sequences in ranges ",
         ),
         (
-            "LOSAT_X_BXDIAGSHADOW",
-            "1",
-            "[X_SHADOW] BXDIAG subjects_compared=",
-        ),
-        (
             "LOSAT_X_BXSUBJFLOWSHADOW",
             "1",
             "[X_SHADOW] BXSUBJFLOW tasks_compared=",
-        ),
-        (
-            "LOSAT_X_BXUNGAPSENTSHADOW",
-            "1",
-            "[X_SHADOW] BXUNGAPSENT subjects=",
         ),
         (
             "LOSAT_X_REACH",
@@ -829,13 +793,12 @@ fn each_listed_variable_alone_still_writes_its_report() {
         ("LOSAT_X_STATS", "1", "[X_STATS] DP_SO_CALLS="),
     ] {
         let run = search(&dir, Some((name, value)));
-        let stderr = String::from_utf8_lossy(&run.stderr);
-        assert!(run.status.success(), "{name}: {stderr}");
+        let stderr = &run.stderr;
+        assert!(run.code == Some(0), "{name}: {stderr}");
         assert!(run.stdout == plain.stdout, "{name}: the report differs");
         assert!(
             stderr.lines().any(|l| l.starts_with(line)),
             "{name}: no `{line}` line: {stderr}"
         );
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }

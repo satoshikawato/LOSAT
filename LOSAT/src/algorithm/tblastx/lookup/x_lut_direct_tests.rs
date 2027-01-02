@@ -269,6 +269,18 @@ fn tblastx_and_tblastn_tables_of_other_matrices_and_word_lengths_equal_the_chain
                     x_tbx_build_lookup(&queries, threshold, &params, true, matrix, word_length);
                 x_assert_same_table_as(&format!("TBLASTX {label}:"), &got, &reference);
                 x_assert_same_contexts(&contexts, &ref_contexts);
+                // The builders without chains decline none of TBLASTN's tables.
+                assert!(
+                    x_table_without_chains(
+                        x_bp_prepared_query(&queries, TableWords::All, false, matrix, word_length),
+                        threshold,
+                        matrix,
+                        word_length,
+                        None
+                    )
+                    .is_ok(),
+                    "TBLASTN {label}: declined"
+                );
                 let reference = build_ncbi_lookup_for_profile(
                     &queries,
                     threshold,
@@ -1200,14 +1212,80 @@ fn same_table_finds_one_cell_entry_bit_or_field() {
     }
 }
 
+/// Asserts that a table of `u16` hits holds what the table of `Int4` hits of the same query holds:
+/// for every cell the same `num_used` and the same hit list (in order), the same pv and
+/// `longest_chain` and scalars, and the padding (`XCell::PAD_CELLS` zero cells, `XCell::PAD_HITS`
+/// zero hits) after the cells and the overflow. The first difference panics with a message that
+/// starts with `prefix` and names the cell.
+fn x_assert_narrow_same_as_wide(
+    prefix: &str,
+    narrow: &BlastAaLookupTable<BackboneCell16>,
+    wide: &BlastAaLookupTable,
+) {
+    assert_eq!(
+        narrow.backbone.len(),
+        wide.backbone.len() + BackboneCell16::PAD_CELLS,
+        "{prefix} backbone size differs"
+    );
+    assert_eq!(
+        narrow.overflow.len(),
+        wide.overflow.len() + BackboneCell16::PAD_HITS,
+        "{prefix} overflow size differs"
+    );
+    for (idx, (a, b)) in narrow.backbone.iter().zip(&wide.backbone).enumerate() {
+        let (a_hits, b_hits) = (a.hits(&narrow.overflow), b.hits(&wide.overflow));
+        assert!(
+            a.count() == b.count()
+                && a_hits.len() == b_hits.len()
+                && a_hits.iter().zip(b_hits).all(|(a, b)| a.q() == b.q()),
+            "{prefix} backbone cell {idx} differs ({} {:?} vs {} {:?})",
+            a.count(),
+            a_hits,
+            b.count(),
+            b_hits
+        );
+    }
+    for (idx, cell) in narrow.backbone[wide.backbone.len()..].iter().enumerate() {
+        assert!(
+            cell.num_used == 0 && cell.entries == [0; AA_HITS_PER_CELL],
+            "{prefix} padding cell {idx} is not zero"
+        );
+    }
+    for (idx, (a, b)) in narrow.overflow.iter().zip(&wide.overflow).enumerate() {
+        assert!(
+            a.q() == b.q(),
+            "{prefix} overflow entry {idx} differs ({a} vs {b})"
+        );
+    }
+    assert!(
+        narrow.overflow[wide.overflow.len()..]
+            .iter()
+            .all(|&h| h == 0),
+        "{prefix} overflow padding is not zero"
+    );
+    assert!(narrow.pv == wide.pv, "{prefix} pv differs");
+    assert!(
+        narrow.frame_bases == wide.frame_bases
+            && narrow.num_contexts == wide.num_contexts
+            && narrow.query_length == wide.query_length
+            && narrow.word_length == wide.word_length
+            && narrow.alphabet_size == wide.alphabet_size
+            && narrow.charsize == wide.charsize
+            && narrow.mask == wide.mask
+            && narrow.longest_chain == wide.longest_chain
+            && narrow.threshold == wide.threshold
+            && narrow.row_max == wide.row_max,
+        "{prefix} table fields differ"
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:283-358 (cited at
 // `x_build_direct`)
 // LOSAT_X_BPLK16: the table of 16-bit hits holds, cell by cell, the hits of the table of
-// 32-bit hits of the same block in the same order (the comparison of LOSAT_X_BPLK16SHADOW,
-// against the reference builder), for short queries, a low-complexity query whose cells are far
-// above AA_HITS_PER_CELL (the overflow array, with its cursor split over two entries), several
-// thresholds, and the block that is just at the 65,535 letters of the choice (16-bit) and one
-// letter above it (32-bit).
+// 32-bit hits of the same block in the same order, for short queries, a low-complexity query whose
+// cells are far above AA_HITS_PER_CELL (the overflow array, with its cursor split over two
+// entries), several thresholds, and the block that is just at the 65,535 letters of the choice
+// (16-bit) and one letter above it (32-bit).
 #[test]
 fn table_of_u16_hits_equals_the_table_of_i32_hits() {
     let mut seed = 16u64;

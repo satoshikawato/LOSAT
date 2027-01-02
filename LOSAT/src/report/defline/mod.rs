@@ -926,6 +926,30 @@ pub fn replaced_local_text<'a>(local_id: &'a [u8], title: &'a [u8], keep: bool) 
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
+/// The ids `ids` of a Bioseq titled `title` after `s_ReplaceLocalId` with the flag `keep`: each
+/// local id a local `Str` id of [`replaced_local_text`] of its text.
+pub(crate) fn replace_local_ids(
+    ids: &[crate::seqid::model::ParsedSeqId],
+    title: &[u8],
+    keep: bool,
+) -> Vec<crate::seqid::model::ParsedSeqId> {
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    ids.iter()
+        .map(|id| match id {
+            ParsedSeqId::Local(local) => {
+                let text = match local {
+                    ObjectId::Str(text) => std::borrow::Cow::Borrowed(text.as_slice()),
+                    ObjectId::Id(n) => std::borrow::Cow::Owned(n.to_string().into_bytes()),
+                };
+                let replaced = replaced_local_text(&text, title, keep);
+                ParsedSeqId::Local(ObjectId::Str(replaced.to_vec()))
+            }
+            other => other.clone(),
+        })
+        .collect()
+}
+
 /// The subject ID of the tabular formats of a subject whose local ID `s_ReplaceLocalId` made
 /// `replaced` (`tabular_subject_id`; blast_formatter's `-parse_deflines` keeps the local ID's
 /// text): `GetSeqIdList`'s first word of the title that `GenerateDefline` makes of the subject

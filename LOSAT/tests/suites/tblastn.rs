@@ -8,6 +8,8 @@
 
 #[path = "../run_local_tblastn.rs"]
 mod run_local_tblastn;
+#[path = "../support/mod.rs"]
+mod support;
 #[path = "../t_db_hard_overlap.rs"]
 mod t_db_hard_overlap;
 #[path = "../tblastn_batch_refusal.rs"]
@@ -30,14 +32,14 @@ mod tblastn_in_pssm;
 mod tblastn_link_ctx;
 #[path = "../tblastn_link_window.rs"]
 mod tblastn_link_window;
-#[path = "../tblastn_lut_lean.rs"]
-mod tblastn_lut_lean;
 #[path = "../tblastn_matrix.rs"]
 mod tblastn_matrix;
 #[path = "../tblastn_newton_drop.rs"]
 mod tblastn_newton_drop;
 #[path = "../tblastn_oid_chunk.rs"]
 mod tblastn_oid_chunk;
+#[path = "../tblastn_own_records.rs"]
+mod tblastn_own_records;
 #[path = "../tblastn_reap_idx.rs"]
 mod tblastn_reap_idx;
 #[path = "../tblastn_redo_lpt.rs"]

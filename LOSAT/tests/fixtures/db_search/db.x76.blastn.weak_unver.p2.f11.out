@@ -182,8 +182,7 @@ EAF15239E052F5EDCE'H
         {
           id {
             genbank {
-              accession "KCW91004",
-              version 1
+              accession "KCW91004"
             }
           },
           descr {
@@ -192,23 +191,19 @@ EAF15239E052F5EDCE'H
               data {
                 {
                   label str "DefLine",
-                  data str ">gb|KCW91004.1| q weak_unver pos2"
+                  data str ">gb|KCW91004| kc12c weak_unver subject"
                 }
               }
             },
-            title "q weak_unver pos2"
+            title "kc12c weak_unver subject"
           },
           inst {
             repr raw,
             mol na,
-            length 960,
-            seq-data ncbi2na 'EBD792585C413B7056361BD29C07B1DDB6CD1414BD1519FD
-E9E46138D37DAE1077377879F5645E060816DD69F74913B179B6F7040F4E9EF82BBE75ABEA0039
-4B9BEB9C15A7580E45356481E6B6F9367DF7DD2F6F377485867C79140F4079134E580DC07B1805
-E805ABC4EC52DE10673A16FA800492AFDAE7361000E5E061E517A07A7031DE0C60C5B4803A14AF
-9EFF527B7837C77E91F4101105E3805A759184101EAF7E5B001DFA07D4716E045681207706F179
-5856F9C569C504E14186B9E1BE101BC4DF5259180E496780E6016BEBA0564A19DE15B04DC7701B
-9C0DE0C4D84EBFA4AF00E49E16006780E4B1ACD6E7'H
+            length 360,
+            seq-data ncbi2na 'F4101105E3805A759184101EAF7E5B001DFA07D4716E0456
+81207706F1795856F9C569C504E14186B9E1BE101BC4DF5259180E496780E6016BEBA0564A19DE
+15B04DC7701B9C0DE0C4D84EBFA4AF00E49E16006780E4B1ACD6E7'H
           }
         },
         {

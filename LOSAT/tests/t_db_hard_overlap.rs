@@ -14,53 +14,28 @@
 //! c++/src/algo/blast/core/aa_ungapped.c:495-614
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
+
+use crate::support::{fixture, scratch, LosatCommand, Run};
 
 const OUTFMT: &str = "6 std sframe";
 const DBS: &[&str] = &["s2", "nest", "g3", "uns", "lk", "fb"];
 
 fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/t_db_hard_overlap")
+    fixture("t_db_hard_overlap")
 }
 
-/// Runs `losat` with `LOSAT_*` and NCBI search-changing env vars stripped, preserving
-/// `LOSAT_BLASTX_WORKER_LOG` for `blastx-worker-probe` builds.
+/// The `losat` binary in the cleaned environment, run from `dir`.
 fn losat(dir: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || text.starts_with("NCBI")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE"
-                    | "CHUNK_SIZE"
-                    | "OVERLAP_CHUNK_SIZE"
-                    | "RAYON_NUM_THREADS"
-                    | "BLASTDB"
-                    | "ARCHIVE_FORMAT"
-                    | "WINDOW_MASKER_PATH"
-                    | "BLAST_USAGE_REPORT"
-                    | "BL2SEQ_LEGACY"
-                    | "CTOOLKIT_COMPATIBLE"
-                    | "OLD_FSC"
-                    | "ADAPTIVE_CBS"
-                    | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
-        .current_dir(dir)
-        .env("LOSAT_BLASTX_WORKER_LOG", dir.join("worker.log"));
+    let mut command = crate::support::losat();
+    command.current_dir(dir);
     command
 }
 
 fn build_db(dir: &Path, name: &str) {
     let fasta_name = format!("{name}.fna");
     let asnt_name = format!("{name}.asnt");
-    let output = losat(dir)
+    losat(dir)
         .args([
             "makeblastdb",
             "-in",
@@ -72,16 +47,10 @@ fn build_db(dir: &Path, name: &str) {
             "-mask_data",
             &asnt_name,
         ])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb {name}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .ok();
 }
 
-fn run_search(dir: &Path, program: &str, db: &str, extra: &[&str], threads: u32) -> Output {
+fn run_search(dir: &Path, program: &str, db: &str, extra: &[&str], threads: u32) -> Run {
     let query = if program == "tblastn" {
         "q.faa"
     } else {
@@ -100,9 +69,9 @@ fn run_search(dir: &Path, program: &str, db: &str, extra: &[&str], threads: u32)
             "no",
         ])
         .args(extra)
-        .args(["-outfmt", OUTFMT, "-num_threads", &threads.to_string()])
-        .output()
-        .expect("run losat search")
+        .args(["-outfmt", OUTFMT])
+        .threads(threads)
+        .run()
 }
 
 fn check_ncbi_case(
@@ -118,12 +87,12 @@ fn check_ncbi_case(
         .unwrap_or_else(|err| panic!("{}: {err}", expected_path.display()));
     for threads in [1, 4] {
         let output = run_search(dir, program, db, extra, threads);
-        if !output.status.success() || !output.stderr.is_empty() || output.stdout != want {
+        if output.code != Some(0) || !output.stderr.is_empty() || output.stdout != want {
             failed.push(format!(
-                "{expected_file} at {threads} threads: status={} stderr={} stdout={}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr),
-                String::from_utf8_lossy(&output.stdout),
+                "{expected_file} at {threads} threads: status={:?} stderr={} stdout={}",
+                output.code,
+                output.stderr,
+                output.text(),
             ));
         }
     }
@@ -139,15 +108,11 @@ fn check_refusal_case(
 ) {
     for threads in [1, 4] {
         let result = run_search(dir, program, db, extra, threads);
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        let stdout = String::from_utf8_lossy(&result.stdout);
-        if result.status.code() != Some(1)
-            || !result.stdout.is_empty()
-            || !stderr.contains(want_fragment)
-        {
+        let (stdout, stderr) = (result.text(), &result.stderr);
+        if result.code != Some(1) || !result.stdout.is_empty() || !stderr.contains(want_fragment) {
             failed.push(format!(
-                "refusal {program} {db} at {threads} threads: status={} stdout={stdout} stderr={stderr}",
-                result.status,
+                "refusal {program} {db} at {threads} threads: status={:?} stdout={stdout} stderr={stderr}",
+                result.code,
             ));
         }
     }
@@ -181,11 +146,10 @@ fn check_lk_b_case(
     let mut first_stdout: Option<Vec<u8>> = None;
     for threads in [1, 4] {
         let out = run_search(dir, program, "lk", extra, threads);
-        if !out.status.success() || !out.stderr.is_empty() {
+        if out.code != Some(0) || !out.stderr.is_empty() {
             failed.push(format!(
-                "lk {program} at {threads} threads: status={} stderr={}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr),
+                "lk {program} at {threads} threads: status={:?} stderr={}",
+                out.code, out.stderr,
             ));
             continue;
         }
@@ -215,9 +179,7 @@ fn check_lk_b_case(
 /// `g3` (interval tree) and `uns` (out of start order), at 1 and 4 threads.
 #[test]
 fn overlapping_hard_masks_match_ncbi_and_refuse_defects() {
-    let dir = std::env::temp_dir().join(format!("losat-t-db-hard-overlap-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-t-db-hard-overlap");
 
     let src = fixture_dir();
     for file in ["q.faa", "qx.fna"] {
@@ -279,6 +241,5 @@ fn overlapping_hard_masks_match_ncbi_and_refuse_defects() {
         check_refusal_case(&dir, program, db, extra, fragment, &mut failed);
     }
 
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(failed.is_empty(), "{failed:#?}");
 }

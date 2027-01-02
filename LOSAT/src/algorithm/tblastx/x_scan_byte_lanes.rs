@@ -1,7 +1,7 @@
 //! No NCBI counterpart: the lane operations of the vector forms (`x_scan_byte_vector.rs`), once per
-//! target under the same names. x86_64: AVX2 and POPCNT. aarch64: NEON. An operation on 32 bytes is
-//! one AVX2 register or two NEON ones. The pairs, indexes and list entries written are the same
-//! values on both; `put_cell`'s fourth pair, which is not part of the result, is not.
+//! target under the same names. x86_64: AVX2 and POPCNT. aarch64: NEON. wasm32: simd128. An
+//! operation on 32 bytes is one AVX2 register or two of the others' 16 bytes. The pairs, indexes and
+//! list entries written are the same values on all.
 //!
 //! Every function: the CPU has the vector forms (`vector_detected`), and its pointers have what it
 //! reads or writes there.
@@ -119,12 +119,12 @@ mod imp {
         );
         s
     }
-    /// Writes four pairs at `d` in one store, `[e0, s, e1, s, e2, s, e2, s]` from the cell
+    /// Writes four pairs at `d` in one store, `[e0, s, e1, s, e2, s, num_used, s]` from the cell
     /// `[num_used, e0, e1, e2]` and the subject offset `s`.
     #[target_feature(enable = "avx2")]
     #[inline]
     pub unsafe fn put_cell(d: *mut BlastOffsetPair, cell: *const BackboneCell, s: Offsets) {
-        let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 3, 0);
+        let order = _mm256_setr_epi32(1, 0, 2, 0, 3, 0, 0, 0);
         let c = _mm256_broadcastsi128_si256(_mm_loadu_si128(cell as *const __m128i));
         let v = _mm256_blend_epi32::<0xAA>(_mm256_permutevar8x32_epi32(c, order), s);
         _mm256_storeu_si256(d as *mut __m256i, v);
@@ -258,5 +258,132 @@ mod imp {
     #[inline(always)]
     pub unsafe fn put_four(d: *mut BlastOffsetPair, src: *const i32, high: ChainOffsets) {
         vst2q_u32(d.cast(), uint32x4x2_t(vld1q_u32(src.cast()), high));
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+mod imp {
+    use super::*;
+    use std::arch::wasm32::*;
+
+    /// `X_MASK` in every lane.
+    pub type IndexMask = v128;
+    /// Eight lanes of 16 bits.
+    pub type Lanes16 = v128;
+    /// Eight lanes of 32 bits that hold one value: four of them.
+    pub type Lanes32 = v128;
+    /// The subject offset of a cell's pairs (`put_cell`).
+    pub type Offsets = v128;
+    /// The subject offset of a chain's pairs (`put_four`).
+    pub type ChainOffsets = v128;
+
+    /// `X_MASK` in every lane.
+    #[inline(always)]
+    pub unsafe fn index_mask() -> IndexMask {
+        u16x8_splat(super::super::X_MASK as u16)
+    }
+    /// Writes at `out` the table indexes of the 16 words that start at the letters `l[0..16]`
+    /// (it reads `l[0..18]`): three shifted loads of 16 letters each.
+    #[inline(always)]
+    pub unsafe fn put_indexes(out: *mut u16, l: *const u8, mask: IndexMask) {
+        let a = v128_load(l.cast());
+        let b = v128_load(l.add(1).cast());
+        let c = v128_load(l.add(2).cast());
+        let low = v128_or(
+            v128_or(
+                u16x8_shl(u16x8_extend_low_u8x16(a), 10),
+                u16x8_shl(u16x8_extend_low_u8x16(b), 5),
+            ),
+            u16x8_extend_low_u8x16(c),
+        );
+        let high = v128_or(
+            v128_or(
+                u16x8_shl(u16x8_extend_high_u8x16(a), 10),
+                u16x8_shl(u16x8_extend_high_u8x16(b), 5),
+            ),
+            u16x8_extend_high_u8x16(c),
+        );
+        v128_store(out.cast(), v128_and(low, mask));
+        v128_store(out.add(8).cast(), v128_and(high, mask));
+    }
+
+    /// The bits set in `mask`, a step's mask.
+    #[inline(always)]
+    pub unsafe fn bits_set(mask: usize) -> usize {
+        mask.count_ones() as usize
+    }
+    /// 0 in every lane.
+    #[inline(always)]
+    pub unsafe fn lanes16() -> Lanes16 {
+        u16x8_splat(0)
+    }
+    /// `X_LIST_STEP` more in every lane.
+    #[inline(always)]
+    pub unsafe fn lanes16_on(lanes: Lanes16) -> Lanes16 {
+        u16x8_add(lanes, u16x8_splat(X_LIST_STEP as u16))
+    }
+    /// Writes the eight entries `lanes + at[j]` at `out`.
+    #[inline(always)]
+    pub unsafe fn put_lanes16(out: *mut u16, lanes: Lanes16, at: *const [u8; X_LIST_STEP]) {
+        v128_store(
+            out.cast(),
+            u16x8_add(lanes, u16x8_load_extend_u8x8(at.cast())),
+        );
+    }
+    /// `first` in every lane.
+    #[inline(always)]
+    pub unsafe fn lanes32(first: u32) -> Lanes32 {
+        u32x4_splat(first)
+    }
+    /// `X_LIST_STEP` more in every lane.
+    #[inline(always)]
+    pub unsafe fn lanes32_on(lanes: Lanes32) -> Lanes32 {
+        u32x4_add(lanes, u32x4_splat(X_LIST_STEP as u32))
+    }
+    /// Writes the eight entries `lanes + at[j]` at `out`.
+    #[inline(always)]
+    pub unsafe fn put_lanes32(out: *mut u32, lanes: Lanes32, at: *const [u8; X_LIST_STEP]) {
+        let positions = u16x8_load_extend_u8x8(at.cast());
+        v128_store(
+            out.cast(),
+            u32x4_add(lanes, u32x4_extend_low_u16x8(positions)),
+        );
+        v128_store(
+            out.add(4).cast(),
+            u32x4_add(lanes, u32x4_extend_high_u16x8(positions)),
+        );
+    }
+
+    /// `s_off` for `put_cell`.
+    #[inline(always)]
+    pub unsafe fn offsets(s_off: u32) -> Offsets {
+        u32x4_splat(s_off)
+    }
+    /// The subject offset at `at` for `put_cell`.
+    #[inline(always)]
+    pub unsafe fn offsets_at(at: *const u32) -> Offsets {
+        v128_load32_splat(at)
+    }
+    /// Writes four pairs at `d`, `[e0, s, e1, s, e2, s, num_used, s]` from the cell
+    /// `[num_used, e0, e1, e2]` and the subject offset `s`.
+    #[inline(always)]
+    pub unsafe fn put_cell(d: *mut BlastOffsetPair, cell: *const BackboneCell, s: Offsets) {
+        let c = v128_load(cell.cast());
+        let d = d.cast::<v128>();
+        v128_store(d, u32x4_shuffle::<1, 4, 2, 5>(c, s));
+        v128_store(d.add(1), u32x4_shuffle::<3, 6, 0, 7>(c, s));
+    }
+    /// `s_off` for `put_four`.
+    #[inline(always)]
+    pub unsafe fn chain_offsets(s_off: u32) -> ChainOffsets {
+        u32x4_splat(s_off)
+    }
+    /// Writes at `d` the pairs of the four query offsets at `src`.
+    #[inline(always)]
+    pub unsafe fn put_four(d: *mut BlastOffsetPair, src: *const i32, high: ChainOffsets) {
+        let q = v128_load(src.cast());
+        let d = d.cast::<v128>();
+        v128_store(d, u32x4_shuffle::<0, 4, 1, 5>(q, high));
+        v128_store(d.add(1), u32x4_shuffle::<2, 6, 3, 7>(q, high));
     }
 }

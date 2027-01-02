@@ -8,6 +8,8 @@ pub mod dust;
 pub mod entry_names;
 // NCBI reference (598d8ae6): c++/src/util/format_guess.cpp (`CFormatGuess`, cited in the module).
 pub(crate) mod format_guess;
+// No NCBI counterpart: the files that a library session's open database was made from.
+pub(crate) mod files_read;
 pub mod genetic_code;
 pub mod glibc_fma_libm;
 // NCBI reference (598d8ae6): c++/include/util/range_coll.hpp:331-334 (and the other calls of
@@ -47,6 +49,14 @@ pub(crate) mod std_shuffle;
 // it on the platform (`test_dir::ncbi_platform_path`, cited there).
 #[cfg(any(test, losat_fuzz))]
 pub(crate) mod test_dir;
+// No NCBI counterpart: test plumbing; the generators of the pseudorandom numbers that the tests
+// make their inputs with (`random_tests::Random`).
+#[cfg(test)]
+pub(crate) mod random_tests;
+// No NCBI counterpart: test plumbing; the reader of the recorded cases that the tests keep in
+// `LOSAT/tests/unit/*_cases/*.tsv` (`case_file_tests::CaseFile`).
+#[cfg(test)]
+pub(crate) mod case_file_tests;
 // No NCBI counterpart: test plumbing; a test thread's wait for a step of another thread, which
 // gives up only after a minute and then fails the test (`thread_wait_tests::Signal`), for the
 // thread-loop tests.
@@ -56,8 +66,10 @@ pub(crate) mod thread_wait_tests;
 pub mod threading;
 pub mod winmask;
 pub(crate) mod x87;
+pub(crate) mod x_block;
 pub(crate) mod x_frame;
 pub(crate) mod x_hint;
+pub(crate) mod x_kept;
 pub mod x_logclone;
 pub(crate) mod x_mapped;
 pub(crate) mod x_order;

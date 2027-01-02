@@ -530,13 +530,6 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps, H: ScanHook>(
                 *dbg_total_s_positions += words_without_hits;
             }
         }
-        // LOSAT_X_DIAGLV2 (no NCBI counterpart): this chunk's inserts do not keep the memo, so the
-        // next strips stage with this table makes it again (`x_diag_lv::x_lv2_begin`); so for the hash
-        // of each NCBI batch.
-        pair_state.diag_hash.x_memo_left = true;
-        for diag_hash in &mut *pair_state.more_hashes {
-            diag_hash.x_memo_left = true;
-        }
     } else if let Some(csr) = two_stage.x_mb_csr() {
         // EXPERIMENT (LOSAT_X_BNCSR): a contiguous table laid out as CSR has no
         // chains; its words with hits (the presence test of `for_each_hit` first)

@@ -8,12 +8,16 @@
 
 #[path = "../run_local_tblastx.rs"]
 mod run_local_tblastx;
+#[path = "../support/mod.rs"]
+mod support;
 #[path = "../tblastx_avg0_one_subject.rs"]
 mod tblastx_avg0_one_subject;
 #[path = "../tblastx_band.rs"]
 mod tblastx_band;
 #[path = "../tblastx_batch_pipe.rs"]
 mod tblastx_batch_pipe;
+#[path = "../tblastx_cell_copy.rs"]
+mod tblastx_cell_copy;
 #[path = "../tblastx_chunk_merge.rs"]
 mod tblastx_chunk_merge;
 #[path = "../tblastx_ctx_table.rs"]

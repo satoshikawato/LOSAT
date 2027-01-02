@@ -41,7 +41,7 @@ use crate::algorithm::rpsblast::exercise_tests::SmallSearch;
 use crate::read_trace_tests::Trace;
 use crate::seqdb::exercise_tests::{
     exercise, file_gis, header_records, read_isams, read_lists, read_lmdb_files, read_pigs,
-    read_sqlite, read_taxdb, read_tx, sqlite_taxids, string_keys, IsamQueries, Tally,
+    read_sqlite, read_taxdb, read_tx, string_keys, IsamQueries, Tally, TREE_TAXIDS,
 };
 use crate::seqdb::gi_mask::exercise_tests::read_gi_masks;
 use crate::seqdb::rps::exercise_tests::{read_rps, Opened};
@@ -356,14 +356,11 @@ fn traced(read: impl Fn(&Path, &mut Trace) + Send + 'static) -> Reader {
     })
 }
 
-fn sqlite(name: &'static str) -> impl FnOnce(&Path) -> Reader {
-    move |_| {
-        let taxids = sqlite_taxids(name);
-        Box::new(move |dir| {
-            let bytes = std::fs::read(dir.join("taxsqlite").join(name)).unwrap();
-            usize::from(read_sqlite(&bytes, &taxids))
-        })
-    }
+fn sqlite(_: &Path) -> Reader {
+    Box::new(move |dir| {
+        let bytes = std::fs::read(dir.join("taxsqlite/tree.sqlite3")).unwrap();
+        usize::from(read_sqlite(&bytes, &TREE_TAXIDS))
+    })
 }
 
 /// The databases of `seqdb_volume`: volumes of both versions and types, mask columns, alias files
@@ -465,17 +462,10 @@ fn tax_fixtures(work: &Path) -> Vec<Fixture> {
         }),
         Fixture::new(
             work,
-            "sqlite_p512",
+            "sqlite_tree",
             "seqdb",
-            &["taxsqlite/p512.sqlite3"],
-            sqlite("p512.sqlite3"),
-        ),
-        Fixture::new(
-            work,
-            "sqlite_utf16",
-            "seqdb",
-            &["taxsqlite/utf16.sqlite3"],
-            sqlite("utf16.sqlite3"),
+            &["taxsqlite/tree.sqlite3"],
+            sqlite,
         ),
     ]
 }
@@ -485,8 +475,9 @@ fn tax_fixtures(work: &Path) -> Vec<Fixture> {
 /// the bytes, is left out for its size.
 ///
 /// The search, slower than the reading, runs only where the damage can change it, and not where a
-/// profile can score more than half of `INT4_MAX` ([`Opened::HighScores`]): there the overflow checks
-/// of this build would report 32-bit scores that wrap around in the product as in NCBI BLAST+.
+/// profile can score more than half of `INT4_MAX` and no more than `INT4_MAX`
+/// ([`Opened::HighScores`]): there the overflow checks of this build would report 32-bit scores that
+/// wrap around in the product as in NCBI BLAST+.
 fn rps_fixtures(work: &Path) -> Vec<Fixture> {
     let count = std::env::var_os("LOSAT_FUZZ_COUNT").map(PathBuf::from);
     let profiles = |name, root: &str, path: &'static str, freq| {

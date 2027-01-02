@@ -75,22 +75,22 @@
 //! EXPERIMENT (LOSAT_X_BXSCANBYTE): the direct loop scans the standard table with tblastn's scan on
 //! presence bytes (`tblastx/x_scan_byte.rs` `x_scan_one_range_byte`, LOSAT_X_TBNSCANBYTE's code,
 //! whose header gives the exactness argument): the indexes of a block of 256 words made from the
-//! letters at once, the candidates listed from one byte per index, the hits of a block copied with
-//! one capacity test. It returns the pairs and `scan_range` values of
+//! letters at once, the candidates listed from one byte per index, the hits of a block copied
+//! after them. It returns the pairs and `scan_range` values of
 //! `s_blast_aa_scan_subject_one_range` on every call, so the loop above reads the same pairs; it
 //! writes up to `X_SCAN_BYTE_SLACK` pairs past `array_size` (more than the branch-free scan, for
-//! the chain runs of LOSAT_X_CHAINRUN), which the per-thread buffer holds and nothing reads. The
-//! presence bytes (32 KB) are built the first time the direct loop scans with the table and kept
-//! with it (`XKeptPresence` in `Lookup::Standard`), so they go with the table and no other table
-//! can see them. The switch takes the CPU policy of LOSAT_X_TBNSCANBYTE (`x_mode`): on unless it
-//! is `0`, the vector forms where the CPU has them (AVX2 and POPCNT, or NEON), the plain loops for
-//! sparse tables (at most three tenths of the backbone cells with hits) on every other CPU; `=2`
-//! the plain loops for every table, `=3` for sparse tables, on any CPU. Where it does not act the
-//! branch-free scan of BXSCANBF (graduated, always on) runs. The fused loop of LOSAT_X_BXDIAG
-//! keeps its candidate loop. Where LOSAT_X_BXDIAG's fused loop runs by default (x86-64 with AVX2
-//! and POPCNT, LOSAT_X_BXCROSS; the WebAssembly build and x86-64 with SSSE3, SSE4.1 and POPCNT,
-//! LOSAT_X_BXCROSS128) the direct loop scans the subjects of batches with few hits per used cell
-//! (BXDIAGMIN: short queries); elsewhere every batch.
+//! the chain runs of `write_chain_vector`), which the per-thread buffer holds and nothing reads.
+//! The presence bytes (32 KB) are built the first time the direct loop scans with the table and
+//! kept with it (`XKeptPresence` in `Lookup::Standard`), so they go with the table and no other
+//! table can see them. The switch takes the CPU policy of LOSAT_X_TBNSCANBYTE (`x_mode`): on unless
+//! it is `0`, the vector forms where the CPU has them (AVX2 and POPCNT, NEON, simd128), the plain
+//! loops for sparse tables (at most three tenths of the backbone cells with hits) on every other
+//! CPU; `=2` the plain loops for every table, `=3` for sparse tables, on any CPU. Where it does not
+//! act the branch-free scan of BXSCANBF (graduated, always on) runs. The fused loop of
+//! LOSAT_X_BXDIAG keeps its candidate loop. Where LOSAT_X_BXDIAG's fused loop runs by default
+//! (x86-64 with AVX2 and POPCNT, LOSAT_X_BXCROSS; the WebAssembly build and x86-64 with SSSE3,
+//! SSE4.1 and POPCNT, LOSAT_X_BXCROSS128) the direct loop scans the subjects of batches with few
+//! hits per used cell (BXDIAGMIN: short queries); elsewhere every batch.
 
 use super::x_ungap_sent::{by_word_size, XSent};
 use super::*;
@@ -188,12 +188,10 @@ impl Lookup {
     }
 }
 
-/// The `[X_SHADOW]` summaries of the BXDIAG, BXUNGAPSENT and BXSUBJFLOW switches (printed by `main`
-/// at exit, one line per switch that ran in shadow mode).
+/// The `[X_SHADOW]` summary of the BXSUBJFLOW switch (printed by `main` at exit where it ran in
+/// shadow mode).
 // No NCBI counterpart: prints the shadow-mode counters; it does not change any value NCBI computes.
 pub fn print_shadow_stats() {
-    super::x_seed_diag::x_print_shadow_summary();
-    super::x_ungap_sent::print_shadow_stats();
     #[cfg(feature = "parallel")]
     super::super::search::x_subject_flow::x_print_shadow_summary();
 }
@@ -284,7 +282,7 @@ fn x_word_finder_scan_with<S: BxScoring>(
     };
     // EXPERIMENT (LOSAT_X_BXDIAG): the fused loop where it acts (x_seed_diag.rs); where it does
     // not, the direct loop.
-    if super::x_seed_diag::x_bxdiag_mode() != 0 {
+    if super::x_seed_diag::x_bxdiag_on() {
         if let Some(hits) = super::x_seed_diag::x_word_finder_diag(
             scoring, batch, parameters, options, subject, lookup, diagonals, sent,
         )? {
@@ -467,7 +465,7 @@ fn x_word_finder_direct_sent<S: BxScoring, const W: usize>(
         crate::utils::xreach::x_reach!("LOSAT_X_BXHITBF", acts);
     }
     macro_rules! direct {
-        ($hit_bf:literal, $shadow:literal) => {
+        ($hit_bf:literal) => {
             x_word_finder_direct_with::<$hit_bf, _, _>(
                 batch,
                 parameters,
@@ -477,17 +475,16 @@ fn x_word_finder_direct_sent<S: BxScoring, const W: usize>(
                 diagonals,
                 scan_byte,
                 move |_: &[u8], _: &[u8], s_left_off, s_right_off, q_right_off, dropoff, _| {
-                    sent.two_hit::<$shadow, W>(s_left_off, s_right_off, q_right_off, dropoff)
+                    sent.two_hit::<W>(s_left_off, s_right_off, q_right_off, dropoff)
                 },
                 extend_one_hit_blosum62,
             )
         };
     }
-    match (acts, sent.shadow()) {
-        (true, false) => direct!(true, false),
-        (true, true) => direct!(true, true),
-        (false, false) => direct!(false, false),
-        (false, true) => direct!(false, true),
+    if acts {
+        direct!(true)
+    } else {
+        direct!(false)
     }
 }
 

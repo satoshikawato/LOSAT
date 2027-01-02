@@ -3,29 +3,20 @@ use super::*;
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
 fn make_hsp(e_value: f64, raw_score: i32, s_idx: u32) -> BlastnHsp {
     BlastnHsp {
-        identity: 0.0,
-        length: 0,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 1,
         s_start: 1,
         s_end: 1,
         e_value,
-        bit_score: 0.0,
-        num_ident: 0,
         query_frame: 1,
         query_length: 1,
-        q_idx: 0,
         s_idx,
         raw_score,
         internal_q_offset_0: 0,
         internal_q_end_0: 1,
         internal_s_offset_0: 0,
         internal_s_end_0: 1,
-        internal_query_context_offset: 0,
-        gap_info: None,
-        num_positives: 0,
+        ..BlastnHsp::blank()
     }
 }
 
@@ -204,33 +195,25 @@ fn traceback_order_inserts_by_oid_then_keeps_the_heap() {
     assert_eq!(hit_list.hsplist_array[0].oid, 3);
 }
 
-// LOSAT_X_BNHLGROW (on unless `0`): the array doubles from 4 as lists come and never holds
-// more room than NCBI's array (`hsplist_current`: 100, 200, then `hsplist_max`); without the
-// switch it is reserved to that size when a list comes.
+// The array doubles from 4 as lists come and never holds more room than NCBI's array
+// (`hsplist_current`: 100, 200, then `hsplist_max`).
 #[test]
 fn hit_list_array_grows_as_lists_come_within_ncbi_array_size() {
-    let grows = x_bnhlgrow();
     let mut hit_list = BlastnHitList::new(250);
     let mut rooms = Vec::new();
     for oid in 0..600 {
         hit_list.update(make_list(oid, &[(1e-10, 100 + (oid % 13) as i32)]));
         let room = hit_list.hsplist_array.capacity();
         assert!(room >= hit_list.hsplist_count, "list {oid}");
-        if grows {
-            assert!(room <= hit_list.hsplist_current, "list {oid}: {room}");
-        }
+        assert!(room <= hit_list.hsplist_current, "list {oid}: {room}");
         rooms.push(room);
     }
     assert!(hit_list.heapified);
     assert_eq!(hit_list.hsplist_count, 250);
-    if grows {
-        assert_eq!(
-            [rooms[0], rooms[3], rooms[4], rooms[64], rooms[99], rooms[100], rooms[200]],
-            [4, 4, 8, 100, 100, 200, 250]
-        );
-    } else {
-        assert_eq!([rooms[0], rooms[100]], [100, 200]);
-    }
+    assert_eq!(
+        [rooms[0], rooms[3], rooms[4], rooms[64], rooms[99], rooms[100], rooms[200]],
+        [4, 4, 8, 100, 100, 200, 250]
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1392-1395
@@ -329,7 +312,6 @@ fn test_blastn_outfmt7_header_matches_ncbi_shape() {
         &mut output,
         &query_ids,
         &subject_ids,
-        &crate::report::db_subject::HitLoads::default(),
         BlastnOutputFormat::TabularWithComments,
         &query_titles,
         b"User specified sequence set (Input: subject.fasta)",
@@ -356,7 +338,6 @@ fn test_blastn_outfmt7_header_matches_ncbi_shape() {
         &mut output,
         &query_ids,
         &subject_ids,
-        &crate::report::db_subject::HitLoads::default(),
         BlastnOutputFormat::TabularWithComments,
         &query_titles,
         b"User specified sequence set (Input: subject.fasta)",
@@ -373,22 +354,18 @@ fn test_blastn_outfmt7_header_matches_ncbi_shape() {
     assert!(!text.contains("BLAST processed"));
 }
 
-// X7-2b P4-2: the one rule of the letters a run keeps for its reports, read by the query records'
-// drop (`x_query_drop::Rule::acts`) and by the found queries' Bioseqs (`FoundBioseq::letters`).
+// The one rule of the query letters a run keeps for its reports, read by the query records' drop
+// (`x_query_drop::Rule::acts`): SAM reads them only where the query is the target (`SQ SR`); its SEQ
+// is else the subject's.
 #[test]
-fn reads_letters_keeps_found_letters_only_for_sam_sequence_of_the_target() {
+fn reads_query_letters_holds_for_sam_only_with_the_query_as_the_target() {
     use crate::report::sam::SamSpec;
     let sam = |spec: &str| BlastnOutputFormat::Sam(SamSpec::parse(spec));
-    for found_queries in [false, true] {
-        assert!(!BlastnOutputFormat::Tabular.reads_letters(found_queries));
-        assert!(!BlastnOutputFormat::TabularWithComments.reads_letters(found_queries));
-        assert!(!sam("").reads_letters(found_queries));
-        assert!(!sam("SR").reads_letters(found_queries));
-        assert!(sam("SQ SR").reads_letters(found_queries));
-        assert!(BlastnOutputFormat::Xml.reads_letters(found_queries));
+    assert!(!BlastnOutputFormat::Tabular.reads_query_letters());
+    assert!(!BlastnOutputFormat::TabularWithComments.reads_query_letters());
+    for spec in ["", "SR", "SQ"] {
+        assert!(!sam(spec).reads_query_letters(), "{spec}");
     }
-    // SAM's SEQ of the target is a found query's letters only where the database or the
-    // `-subject` records read under `-parse_deflines` can hold one.
-    assert!(!sam("SQ").reads_letters(false));
-    assert!(sam("SQ").reads_letters(true));
+    assert!(sam("SQ SR").reads_query_letters());
+    assert!(BlastnOutputFormat::Xml.reads_query_letters());
 }

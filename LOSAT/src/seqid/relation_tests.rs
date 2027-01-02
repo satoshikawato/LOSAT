@@ -210,17 +210,6 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
     assert_eq!(generated_number(&id("lcl|Query_012")), None);
     assert_eq!(generated_number(&id("lcl|Query_")), None);
     assert_eq!(generated_number(&id("gi|12")), None);
-    // A scope that takes another's queries numbers them after its own.
-    let mut both = QueryIndex::of_shown([(0, &id("lcl|qq"))]);
-    both.extend(&index);
-    assert_eq!(
-        both.found(&reported("lcl|Query_2", None)),
-        Some(Found::Query {
-            item: 2,
-            weak: false
-        })
-    );
-    assert!(both.spells(&reported("lcl|Query_1", None)));
 }
 
 /// The lookup of the one rule of Bioseqs added one by one ([`ScopeIndex::finds_added`]) in a
@@ -240,7 +229,6 @@ fn first_added_id(added: &[ParsedSeqId], sought: &ParsedSeqId) -> Option<Finds> 
         (&OwnKeys::of(sought), sought),
         NameBlockers::Unknown,
         &std::cell::OnceCell::new(),
-        || None,
         || added.iter().enumerate(),
         |item: usize| [&added[item]],
     )
@@ -263,7 +251,6 @@ fn first_added_records(bioseqs: &[&[&str]], sought: &str) -> Option<Finds> {
         (&OwnKeys::of(&sought), &sought),
         NameBlockers::Unknown,
         &std::cell::OnceCell::new(),
-        || None,
         || {
             ids.iter()
                 .enumerate()
@@ -298,7 +285,6 @@ fn finds_added_takes_the_first_record_of_a_repeated_id_and_keeps_its_handles() {
             (&OwnKeys::of(&sought), &sought),
             NameBlockers::Unknown,
             &handles,
-            || None,
             || {
                 made.set(made.get() + 1);
                 added.iter().enumerate()
@@ -493,7 +479,7 @@ fn a_weak_match_that_may_be_held_leaves_the_choice_open() {
     let ids = |texts: &[&str]| texts.iter().map(|text| id(text)).collect::<Vec<_>>();
     let choice = |ids: &[ParsedSeqId], holders: &[usize], sure: &[bool]| {
         let held: Vec<(&ParsedSeqId, usize)> = ids.iter().zip(holders.iter().copied()).collect();
-        weak_match_choice_of(&held, |at| sure[at], |_| None)
+        weak_match_choice_of(&held, |at| sure[at])
     };
     let versions = ids(&["gb|LOCUSV.1|", "gb|LOCUSV.3|"]);
     assert_eq!(choice(&versions, &[0, 1], &[true, true]), Some(1));
@@ -566,6 +552,96 @@ fn a_handle_that_a_sure_one_is_better_than_never_ends_the_walk() {
         "emb|KCW91004.2|KCNB",
     ]);
     assert_eq!(choice(&packed_before, &[0, 1, 0, 0]), Some(0));
+}
+
+/// Ids that share an accession, name, number or molecule, of every kind that a FASTA definition line
+/// makes, and the two forms of a local number.
+pub(crate) fn handle_ids() -> Vec<ParsedSeqId> {
+    [
+        "gb|KCW99999.1|",
+        "emb|KCW99999.1|",
+        "dbj|kcw99999.1|",
+        "gb|KCW99999|",
+        "gb|KCW99999.2|",
+        "ref|KCW99999.1|",
+        "gb|KCW99999.1|KCNA",
+        "gb|KCW99999.1|kcna",
+        "gb|KCW99999.1|KCNB",
+        "emb|KCW99999.1|KCNA",
+        "sp|KCW99999.1|KCNA",
+        "tr|KCW99999.1|KCNA",
+        "gb|JAAAAA010000001.1|",
+        "emb|JAAAAA010000001.1|",
+        "ref|NP_000001.1|",
+        "gb|NP_000001.1|",
+        "ref|NP_000001.1|NAME",
+        "tpg|KCW99999.1|",
+        "tpe|KCW99999.1|",
+        "gb||KCNA",
+        "gb||kcna",
+        "emb||KCNA",
+        "ref||KCNA",
+        "sp||KCNA",
+        "tr||KCNA",
+        "pir||KCNA",
+        "lcl|5",
+        "lcl|05",
+        "lcl|abc",
+        "lcl|ABC",
+        "gnl|db|5",
+        "gnl|DB|5",
+        "gnl|db|05",
+        "gnl|db|x",
+        "gnl|db|X",
+        "gi|5",
+        "pat|US|RE33188|1",
+        "pat|us|re33188|1",
+        "pgp|US|RE33188|1",
+        "pdb|1ABC|A",
+        "pdb|1abc|A",
+        "pdb|1ABC|a",
+        "pdb|1ABC|B",
+        "pdb|1ABC|",
+        "pdb|1abc|",
+        "pdb|1ABC|AA",
+        "bbs|7",
+        "bbm|7",
+        "gim|7",
+    ]
+    .iter()
+    .map(|text| id(text))
+    .chain([
+        ParsedSeqId::Local(ObjectId::Id(5)),
+        ParsedSeqId::Local(ObjectId::Str(b"5".to_vec())),
+    ])
+    .collect()
+}
+
+/// Two ids are one `CSeq_id_Handle` exactly where their own keys and their marks are equal.
+#[test]
+fn an_own_key_with_its_mark_is_the_handle() {
+    let ids = handle_ids();
+    for a in &ids {
+        for b in &ids {
+            let same =
+                OwnKeys::of(a).keys() == OwnKeys::of(b).keys() && handle_mark(a) == handle_mark(b);
+            assert_eq!(same, one_handle(a, b), "{a:?} {b:?}");
+        }
+    }
+}
+
+/// One handle means a `CSeq_id::Match` in every kind but the PDB ids.
+#[test]
+fn one_handle_means_a_match_but_for_pdb_ids() {
+    let ids = handle_ids();
+    for a in &ids {
+        for b in ids.iter().filter(|b| one_handle(a, b)) {
+            assert_eq!(handle_implies_match(a), handle_implies_match(b));
+            assert!(matches(a, b) || !handle_implies_match(a), "{a:?} {b:?}");
+        }
+    }
+    let (upper, lower) = (id("pdb|1ABC|A"), id("pdb|1abc|A"));
+    assert!(one_handle(&upper, &lower) && !matches(&upper, &lower));
 }
 
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and
@@ -900,22 +976,19 @@ fn added_handles_confirm_a_key_by_the_handle() {
     // hold Bioseq 1 (`beta`'s) finds none for `alpha`, whose other ids it does not match either.
     let mut wrong = AddedHandles::default();
     wrong.keys.add(key, (key, 1), |(key, _)| key);
-    assert_eq!(
-        wrong.finds(&added[0], NameBlockers::Unknown, None, ids_of),
-        None
-    );
+    assert_eq!(wrong.finds(&added[0], NameBlockers::Unknown, ids_of), None);
     let built = AddedHandles::new(added.iter().enumerate(), ids_of);
     assert_eq!(built.keys.len, 2);
     assert_eq!(
-        built.finds(&added[0], NameBlockers::Unknown, None, ids_of),
+        built.finds(&added[0], NameBlockers::Unknown, ids_of),
         Some(Finds::One(0))
     );
     assert_eq!(
-        built.finds(&added[1], NameBlockers::Unknown, None, ids_of),
+        built.finds(&added[1], NameBlockers::Unknown, ids_of),
         Some(Finds::One(1))
     );
     assert_eq!(
-        built.finds(&id("lcl|gamma"), NameBlockers::Unknown, None, ids_of),
+        built.finds(&id("lcl|gamma"), NameBlockers::Unknown, ids_of),
         None
     );
 }
@@ -1225,15 +1298,6 @@ fn a_key_holds_one_bioseq_or_a_mark_of_several() {
     index.add(3, &id("gb||NAMEY"));
     index.add(4, &id("gb|AAQ00002.1|"));
     assert_eq!(index.finds(&id("gb|AAQ00002|NAMEY")), Some(Finds::Several));
-    // Another index's Bioseqs, numbered after these: a mark of several stays one.
-    let mut both = ScopeIndex::default();
-    both.add(0, &id("lcl|first"));
-    both.extend(&index, 1);
-    assert_eq!(both.finds(&id("lcl|first")), Some(Finds::One(0)));
-    assert_eq!(both.finds(&id("lcl|qq")), Some(Finds::Several));
-    assert_eq!(both.finds(&id("gb|AAQ00002.1|")), Some(Finds::One(5)));
-    both.add(5, &id("lcl|first"));
-    assert_eq!(both.finds(&id("lcl|first")), Some(Finds::Several));
 }
 
 // Review 1 of line XT item X7-2a-1, N3: the weak rules of DESIGN section 9 that the first test
@@ -1333,7 +1397,9 @@ fn settled_keys_keep_every_answer() {
     // Every key with what it holds, sorted (review 3 of line XT item X7-2a-1, N2: a settle that
     // drops the sorted keys after the last open one changes them, whatever the probes ask).
     let entries = |index: &ScopeIndex| {
-        let mut entries: Vec<_> = index.entries().collect();
+        let sorted = (0..index.sorted.len()).map(|at| (index.sorted[at], index.held_at(at)));
+        let open = index.open.iter().map(|(&key, &held)| (key, held));
+        let mut entries: Vec<_> = sorted.chain(open).collect();
         entries.sort_unstable();
         entries
     };
@@ -1388,26 +1454,6 @@ fn settled_keys_keep_every_answer() {
     assert_eq!(index.finds(&id("lcl|q300")), Some(Finds::One(300)));
     assert_eq!(index.finds(&id("lcl|q0")), Some(Finds::Several));
     assert_eq!(index.first_holder(own_key("lcl|q0")), Some(0));
-    // Another index's Bioseqs from both its parts, numbered after these.
-    let mut both = ScopeIndex::default();
-    both.add(0, &id("lcl|first"));
-    both.extend(&index, 1);
-    let found = |index: &ScopeIndex| {
-        ["lcl|first", "lcl|q299", "lcl|q300", "lcl|q0", "lcl|dup"]
-            .map(|text| index.finds(&id(text)))
-    };
-    let expected = [
-        Some(Finds::One(0)),
-        Some(Finds::One(300)),
-        Some(Finds::One(301)),
-        Some(Finds::Several),
-        Some(Finds::Several),
-    ];
-    assert_eq!(found(&both), expected);
-    let before = entries(&both);
-    both.settle();
-    assert_eq!(found(&both), expected);
-    assert_eq!(entries(&both), before);
 }
 
 // Review 4 of line XT item X7-2a-1, N3: a finished scope (`QueryIndex::finish`) keeps every key of
@@ -2043,185 +2089,6 @@ fn only_packed_pir_or_prf_accessions_alone_ask_the_blockers_of_the_name_only_tre
     assert_eq!(
         names.finds_with(&id("pir|AB12|"), NameBlockers::Known(&held, held.now())),
         Some(Finds::One(0))
-    );
-}
-
-/// The text Seq-ids `texts` of query Bioseqs of one id each, added in that order, as
-/// [`RecordPlaces::of_request`] and [`ScopeIndex::finds_added`] take them, asked for `sought`.
-fn first_object_finds(texts: &[&str], sought: &str) -> Option<Finds> {
-    let added: Vec<ParsedSeqId> = texts.iter().map(|text| id(text)).collect();
-    let mut index = ScopeIndex::default();
-    for (item, each) in added.iter().enumerate() {
-        index.add(item, each);
-    }
-    let places =
-        RecordPlaces::of_request(added.iter().map(|each| [each]), std::iter::empty(), false);
-    let sought = id(sought);
-    index.finds_added(
-        (&OwnKeys::of(&sought), &sought),
-        NameBlockers::Unknown,
-        &std::cell::OnceCell::new(),
-        || Some(&places),
-        || added.iter().enumerate(),
-        |item: usize| [&added[item]],
-    )
-}
-
-// Item WKF-L3 of line RG-F3 (2026-12-09; NCBI BLAST+ 2.17.0 blast_formatter of the edge archives
-// `P_pg`, `P_gp`, `P_pge` and `P_epg`, rc 0, `pir|AB12|` as the subject id): NCBI walks its set
-// of the handles that the id matches weakly, the one that packs (`gb|AB12.1|`) first, the others
-// after it in the order their records were made, and takes each one unless the one it took before
-// is better; a handle of another tree is never worse, so the last made of `prf||AB12` and
-// `emb||AB12` wins, and `emb||AB12` is kept out where `gb|AB12.1|` comes right before it.
-#[test]
-fn the_first_object_s_records_order_the_ids_that_match_alike() {
-    let finds = |texts: &[&str]| first_object_finds(texts, "gb|AB000021|");
-    // Two names of one accession without a version: the one made last.
-    let names = ["gb|AB000021|NAMEX", "gb|AB000021|NAMEY"];
-    assert_eq!(finds(&names), Some(Finds::One(1)));
-    assert_eq!(finds(&[names[1], names[0]]), Some(Finds::One(1)));
-    // The higher version wins in any order; of one version the one made last.
-    let versions = ["gb|AB000021.2|NAMEX", "gb|AB000021.1|NAMEY"];
-    assert_eq!(finds(&versions), Some(Finds::One(0)));
-    assert_eq!(finds(&[versions[1], versions[0]]), Some(Finds::One(1)));
-    // The one that packs is walked first, wherever it was made.
-    let packed = ["gb|AB000021.1|NAMEX", "gb|AB000021.1|"];
-    assert_eq!(finds(&packed), Some(Finds::One(0)));
-}
-
-// The walk of [`weak_match_ends_of`] where the records' places are known, against the walks of
-// every order that those places allow: a record lies after each one made before its first place
-// (`RecordPlace::from`). The ends given hold those of all these walks, and no other where each
-// record has one place.
-#[test]
-fn known_places_leave_the_ends_of_the_orders_they_allow() {
-    let kinds = [0, 1]
-        .into_iter()
-        .flat_map(|tree| [None, Some(1), Some(2)].map(|version| (tree, version)));
-    let kinds: Vec<HandleRank> = kinds
-        .map(|(tree, version)| HandleRank {
-            tree,
-            version,
-            order: 7,
-        })
-        .collect();
-    let orders: Vec<[usize; 3]> = vec![
-        [0, 1, 2],
-        [0, 2, 1],
-        [1, 0, 2],
-        [1, 2, 0],
-        [2, 0, 1],
-        [2, 1, 0],
-    ];
-    for code in 0..kinds.len().pow(3) * 6 {
-        let (code, from) = (code / 6, [0, code % 2, code / 2 % 3]);
-        let held = [code, code / 6, code / 36].map(|at| kinds[at % 6]);
-        let mut walked: Vec<Option<usize>> = orders
-            .iter()
-            .filter(|order| {
-                let at = |handle: usize| order.iter().position(|&each| each == handle);
-                (0..3).all(|later| (0..from[later]).all(|made| at(made) < at(later)))
-            })
-            .map(|order| {
-                let mut taken: Option<usize> = None;
-                for &at in order {
-                    if !taken.is_some_and(|taken| better_handle(held[taken], held[at])) {
-                        taken = Some(at);
-                    }
-                }
-                taken
-            })
-            .collect();
-        walked.sort_unstable();
-        walked.dedup();
-        let place = |nth: usize| {
-            Some(RecordPlace {
-                nth,
-                from: from[nth],
-            })
-        };
-        let ends = weak_match_ends_of(&held, |_| true, place);
-        assert!(
-            walked.iter().all(|end| ends.contains(end)),
-            "{held:?} {from:?}"
-        );
-        if from == [0, 1, 2] {
-            assert_eq!(ends, walked, "{held:?}");
-        }
-    }
-}
-
-// Decision D135-1 of line RG-F3: the query Bioseqs whose records may lie in the memory of a list
-// of 8-byte entries that NCBI outgrew: the 10th (64 bytes, made after the 5th), then a few after
-// 256 entries. Of 32-byte entries, a `-subject` Bioseq's, the first is the 4th (made after the 2nd).
-#[test]
-fn records_after_an_outgrown_list_can_lie_in_its_memory() {
-    let after: Vec<(usize, usize)> = (1..600)
-        .filter_map(|nth| Some((nth, outgrown_list(nth, 8)?)))
-        .collect();
-    assert_eq!(after, [(10, 5), (258, 0), (514, 0), (515, 0)]);
-    let first = (1..60).find_map(|nth| Some((nth, outgrown_list(nth, 32)?)));
-    assert_eq!(first, Some((4, 2)));
-    let ids: Vec<ParsedSeqId> = (1..=5)
-        .map(|n| id(&format!("gb|AB00000{n}|NAME{n}")))
-        .collect();
-    let places = RecordPlaces::of_request(std::iter::empty(), ids.iter().map(|id| [id]), false);
-    let of = |at: usize| places.of(&ids[at]).map(|place| (place.from, place.nth));
-    assert_eq!(
-        [2, 3, 4].map(of),
-        [Some((2, 2)), Some((2, 3)), Some((4, 4))]
-    );
-    // A packed accession's record has no place.
-    let ids = ["gb|AB000001.1|", "gb|AB000001.1|NAME"].map(id);
-    let places = RecordPlaces::of_request(std::iter::empty(), ids.iter().map(|id| [id]), false);
-    assert_eq!(places.of(&ids[0]), None);
-    assert_eq!(places.of(&ids[1]).map(|place| place.nth), Some(1));
-}
-
-// Item WKF-L3 of line RG-F3 (2026-12-30; NCBI BLAST+ 2.17.0 blast_formatter of 356 archives, `gb|X|`
-// looked up among `emb|X.1|`, `ref|X.1|` and `gb|X|NAMEY`): the records of one Bioseq lie before
-// those of the next one, but in any order among themselves where the queries are Bioseqs.
-#[test]
-fn the_records_of_one_bioseq_lie_in_any_order() {
-    let finds_in = |bioseqs: &[&[&str]], located: bool| {
-        let ids: Vec<Vec<ParsedSeqId>> = (bioseqs.iter())
-            .map(|ids| ids.iter().map(|text| id(text)).collect())
-            .collect();
-        let places = match located {
-            true => RecordPlaces::of_request(std::iter::empty(), ids.iter(), true),
-            false => RecordPlaces::of_request(ids.iter(), std::iter::empty(), false),
-        };
-        let held: Vec<(&ParsedSeqId, usize)> = (ids.iter().enumerate())
-            .flat_map(|(at, ids)| ids.iter().map(move |id| (id, at)))
-            .filter(|(id, _)| id.textseq().is_some())
-            .collect();
-        weak_match_choice_of(&held, |_| true, |at| places.of(held[at].0))
-    };
-    let finds = |bioseqs: &[&[&str]]| finds_in(bioseqs, false);
-    let (emb, other, named) = ("emb|ABCDE7.1|", "ref|ABCDE7.1|", "gb|ABCDE7|NAMEY");
-    assert_eq!(finds(&[&[emb], &[other], &[named]]), Some(2));
-    assert_eq!(finds(&[&[other], &[emb], &[named]]), Some(1));
-    assert_eq!(finds(&[&[emb], &[other, named]]), Some(1));
-    assert_eq!(finds(&[&[emb, other], &[named]]), None);
-    assert_eq!(finds(&[&[other, emb], &[named]]), None);
-    // Of `-subject` Bioseqs in a request of query locations, in the order made but for the first
-    // record made after the third id's (archive `gi_gi_35` of review 8 of #2507).
-    let located = |bioseqs: &[&[&str]]| finds_in(bioseqs, true);
-    assert_eq!(located(&[&[emb, other], &[named]]), Some(1));
-    assert_eq!(located(&[&[other, emb], &[named]]), Some(0));
-    let (one, two) = ("lcl|a", "lcl|b");
-    assert_eq!(located(&[&[one, emb, other], &[named]]), Some(1));
-    assert_eq!(located(&[&[one, two, emb, other], &[named]]), None);
-    assert_eq!(located(&[&[one, two, emb, one, other], &[named]]), None);
-    assert_eq!(
-        located(&[&[one, two, emb, one, two, other], &[named]]),
-        None
-    );
-    assert_eq!(located(&[&[one, two, two, emb, other], &[named]]), Some(1));
-    let third = "sp|ABCDE8|NAMEX";
-    assert_eq!(
-        located(&[&[one, two, emb, third, other], &[named]]),
-        Some(1)
     );
 }
 

@@ -1,3 +1,5 @@
+<!-- description: Compare LOSAT and NCBI BLAST+ speed, -num_threads scaling, and peak memory on core_nt and published tools, plus DIAMOND, MMseqs2, and out-of-memory advice. -->
+
 # Threads, speed and memory
 
 LOSAT writes the output of NCBI BLAST+ 2.17.0, apart from [listed differences](differences.md), usually in less time and with less memory:
@@ -60,7 +62,7 @@ At 16 threads, LOSAT was 1.5× (`psiblast`) to 85× (`tblastn`) faster in them. 
 
 ## Many searches, one mode at a time
 
-Figure 1 shows how much the gain varies: one search per mode can be far from the mode's median (`tblastn`: 85× against 7.6×; `blastn`: 2.4× against 16×). Across all 126 searches, the median speedup was 3.1× and the largest 178× (`tblastn`, 20 proteins vs GRCh38). LOSAT was slower in one: `rpstblastn`, a single 300-kb genome segment vs CDD (0.6×). By peak memory it used more in two, both vs Swiss-Prot: `blastp`, 10,000 proteins (153%), and `blastp-fast`, 23,879 proteins (301%); by private memory it was above BLAST+ in 34 of the 126 searches (213% and 469% in those two).
+Figure 1 shows how much the gain varies: one search per mode can be far from the mode's median (`tblastn`: 85× against 7.6×; `blastn`: 2.4× against 16×). Across all 126 searches, the median speedup was 3.1× and the largest 178× (`tblastn`, 20 proteins vs GRCh38). LOSAT was slower in one: `rpstblastn`, a single 300-kb genome segment vs CDD (0.6× in v0.2.0: 41.6 s against BLAST+'s 23.1 s; a development build for v0.3.0 took 10.4 s and BLAST+ 23.5 s). By peak memory it used more in two, both vs Swiss-Prot: `blastp`, 10,000 proteins (153%), and `blastp-fast`, 23,879 proteins (301%); by private memory it was above BLAST+ in 34 of the 126 searches (213% and 469% in those two).
 
 LOSAT's output was the same as BLAST+'s in every search of the figure. Left out are one search that BLAST+ had not finished after 12.4 hours (LOSAT: 62.0 s) and four `-subject` searches, which BLAST+ runs on one thread. In one of these, `tblastx` with genetic code 4, LOSAT used 571 against BLAST+'s 279 MiB at 16 threads and the outputs differ on purpose, because BLAST+ translates `-subject` sequences with code 1 ([Differences](differences.md#a-local--subject-search-of-tblastx-and-tblastn-uses--db_gencode)).
 
@@ -111,7 +113,7 @@ Every search program takes `-num_threads N` (default `1`), and LOSAT uses the th
 
 LOSAT's output does not depend on `-num_threads`: it matches BLAST+ 2.17.0's 1-thread output, apart from the version line (tested at 1, 2 and 4 threads on the release test set and up to 16 here). You can raise `-num_threads` without checking results again.
 
-`-mt_mode` is accepted for compatibility and does not change the output either. `blastn`, `blastp`, `blastx` and `tblastn` take `0` (auto), `1` (split by queries) or `2` (split by database); `rpsblast` and `rpstblastn` take `0` (split by database volumes) or `1` (split by queries); `tblastx` and `psiblast` have no `-mt_mode`, as in BLAST+.
+`-mt_mode` is accepted for compatibility and does not change the output either. `blastn`, `blastp`, `blastx` and `tblastn` take `0` (auto), `1` (split by queries) or `2` (split by database); `rpsblast` and `rpstblastn` take `0` (split by database volumes) or `1` (split by queries); `tblastx`, `psiblast` and `deltablast` have no `-mt_mode`, as in BLAST+.
 
 BLAST+ lowers `-num_threads` to the number of CPUs with a warning; LOSAT does neither.
 
@@ -186,7 +188,7 @@ Choose DIAMOND or MMseqs2 for very many protein queries, or vsearch where your a
 
 ## WebAssembly
 
-The serial build (`wasm32-wasip1`) writes the same bytes as the native Linux x64 program, so it matches BLAST+ 2.17.0 on the release test set apart from the version line. The threaded build (`wasm32-wasip1-threads`) takes `-num_threads`; it is tested in CI, but the release does not claim BLAST+'s output for it ([Platforms and WebAssembly](platforms.md)). Both are slower than native LOSAT, partly because WebAssembly's vector instructions are narrower; WebAssembly `tblastx` gains little from threads. In Node.js, the threaded build also starts from a memory floor that grows with threads, so small searches can use more memory than native BLAST+ ([WebAssembly memory in Node.js](differences.md#webassembly-memory-in-nodejs)).
+The serial build (`wasm32-wasip1`) writes the same bytes as the native Linux x64 program, so it matches BLAST+ 2.17.0 on the release test set apart from the version line. The threaded build (`wasm32-wasip1-threads`) takes `-num_threads`; it is tested in CI, but the release does not claim BLAST+'s output for it ([Platforms and WebAssembly](platforms.md)). Both are slower than native LOSAT ([LOSAT in a browser](how-browser.md#how-long-a-search-takes)); WebAssembly `tblastx` gains little from threads. In Node.js, the threaded build also starts from a memory floor that grows with threads, so small searches can use more memory than native BLAST+ ([WebAssembly memory in Node.js](differences.md#webassembly-memory-in-nodejs)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/fig5_webassembly_dark.png">

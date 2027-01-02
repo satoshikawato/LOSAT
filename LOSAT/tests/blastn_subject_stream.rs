@@ -107,11 +107,12 @@ fn the_report_does_not_depend_on_when_subjects_reach_the_hit_lists() {
 }
 
 // `LOSAT_X_BNHANDANY` (no owner: one of the threads hands over the subjects that are finished, in
-// OID order, and a thread with no subject left leaves) changes no report: the default and `=0` at 1, 2
-// and 4 threads give one thread's report, with the 300 subjects and with two of them (subjects 7
-// and 150: one subject for each of two threads). Its own side runs at 2 threads and more when the
-// subjects go to the pool; one thread hands each subject over itself (its reference side), and so
-// does a search that `LOSAT_X_BNFEWSUBJ` gives the one-subject shape (the subjects one at a time:
+// OID order, and a thread with no subject left leaves unless it holds the hand-over) changes no
+// report: the default and `=0` at 1, 2 and 4 threads give one thread's report, with the 300
+// subjects and with two of them (subjects 7 and 150: one subject for each of two threads). Its own
+// side runs at 2 threads and more when the subjects go to the pool; one thread hands each subject
+// over itself (its reference side), and so does a search that `LOSAT_X_BNFEWSUBJ` gives the
+// one-subject shape (the subjects one at a time:
 // the two subjects of dc-megablast at 4 threads), which the run's own reach of that switch shows.
 // The 300 subjects at 2 and 4 threads must go to the pool (that switch's other side), so that a
 // fault of `LOSAT_X_BNFEWSUBJ` that searched them one at a time fails here instead of leaving the

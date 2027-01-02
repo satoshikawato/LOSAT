@@ -18,7 +18,7 @@ use super::gapalign::{
 };
 use super::rows::PssmRows;
 use super::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
-use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
+use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, TreeHsp};
 use crate::algorithm::blastp::blast_engine::x_soft_subject::{
     x_for_each_hit, x_scan_two_hit_ranges,
 };
@@ -113,6 +113,8 @@ impl Default for PssmSubjectScratch {
 struct RangeRows<'a, R>(&'a R);
 
 impl<R: PssmRows> PssmRows for RangeRows<'_, R> {
+    const ANY_SCORE: bool = R::ANY_SCORE;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         self.0.row(pos)
@@ -164,8 +166,6 @@ fn tree_hsp(hsp: &BlastpPreliminaryHsp) -> TreeHsp {
         subject_offset: hsp.subject_start,
         subject_end: hsp.subject_end,
         score: hsp.raw_score,
-        query_frame: 1,
-        query_length: hsp.query_length as i32,
         query_context_offset: 0,
         subject_frame_sign: 0,
     }
@@ -608,8 +608,6 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
                 subject_offset: ungapped.s_start,
                 subject_end: ungapped.s_start + ungapped.length,
                 score: ungapped.score,
-                query_frame: 1,
-                query_length: query_length as i32,
                 query_context_offset: 0,
                 subject_frame_sign: 0,
             };
@@ -654,7 +652,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
                 q_idx: 0,
                 s_idx,
             };
-            tree.add_hsp(tree_hsp(&hsp), 0, IndexMethod::QueryAndSubject);
+            tree.add_hsp(tree_hsp(&hsp), 0);
             hsps.push(hsp);
         }
         Ok(())

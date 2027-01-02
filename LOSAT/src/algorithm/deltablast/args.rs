@@ -40,6 +40,11 @@ pub struct DeltablastArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1961-1962
     // (`CQueryOptionsArgs`, psiblast_args.cpp:86)
     pub parse_deflines: bool,
+    /// The ids of the search's records under `-parse_deflines` (`PsiblastArgs::id_scope`).
+    pub id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// The application settings through which a `-subject` search's reports look for the taxonomy
+    /// database (`PsiblastArgs::taxdb_setting`). Not a public option.
+    pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:234-238
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:303-307
     // psiblast's arguments include `CGenericSearchArgs` (psiblast_args.cpp:66-67). The value is
@@ -145,6 +150,9 @@ pub struct DeltablastArgs {
     /// `BlastpArgs::first_query_ordinal`: the number of the first query of the records of a call
     /// that starts there (`api::run_batches`). 0 on the command line.
     pub first_query_ordinal: usize,
+    /// `BlastpArgs::one_query_batch`: whether these records are one query batch of a run
+    /// (`api::run_batches`). No argument of the command line sets this.
+    pub(crate) one_query_batch: bool,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
     /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
@@ -159,6 +167,12 @@ pub struct DeltablastArgs {
     /// (`pssm::PssmCheckScope`): the call's on the command line; the run's in the first of the
     /// library's query batches, none in the later ones (`api::batches`).
     pub pssm_check: crate::algorithm::psiblast::pssm::PssmCheckScope,
+    /// Where the run's PSSM files go (`PsiblastArgs::pssm_run_files`). Not a public option.
+    pub(crate) pssm_run_files: crate::report::run_files::RunFiles,
+    /// What the searches of the run share of the domain search (`DeltaOptions::domain_run`): the
+    /// command line's run has its own; a library call gives its searches that of its databases
+    /// (`api::start::give_domain_run`). Not a public option.
+    pub(crate) domain_run: crate::algorithm::blastp::blast_engine::DomainRun,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/deltablast_args.cpp:44-120
     pub domain_inclusion_ethresh: f64,
     pub rpsdb: OsString,
@@ -184,6 +198,8 @@ impl DeltablastArgs {
             show_gis: args.flag("show_gis"),
             html: args.flag("html"),
             parse_deflines: args.flag("parse_deflines"),
+            id_scope: Default::default(),
+            taxdb_setting: Default::default(),
             searchsp: args.given_option("searchsp")?,
             sum_stats: args.given_option("sum_stats")?,
             evalue: args.given_option("evalue")?,
@@ -226,9 +242,12 @@ impl DeltablastArgs {
             save_pssm_after_last_round: args.flag("save_pssm_after_last_round"),
             save_each_pssm: args.flag("save_each_pssm"),
             first_query_ordinal: Default::default(),
+            one_query_batch: Default::default(),
             batch_scope: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
+            pssm_run_files: Default::default(),
+            domain_run: Default::default(),
             domain_inclusion_ethresh: args.option_or_default("domain_inclusion_ethresh")?,
             rpsdb: args.option_or_default("rpsdb")?,
             show_domain_hits: args.flag("show_domain_hits"),
@@ -257,6 +276,7 @@ impl DeltablastArgs {
             domain_inclusion_ethresh,
             show_domain_hits: self.show_domain_hits,
             domain: Box::new(domain),
+            domain_run: self.domain_run,
         };
         let num_iterations = self.num_iterations;
         let psi = PsiblastArgs {
@@ -267,8 +287,8 @@ impl DeltablastArgs {
             dbsize: self.dbsize,
             show_gis: self.show_gis,
             parse_deflines: self.parse_deflines,
-            id_scope: None,
-            taxdb_setting: None,
+            id_scope: self.id_scope,
+            taxdb_setting: self.taxdb_setting,
             searchsp: self.searchsp,
             sum_stats: self.sum_stats,
             evalue: self.evalue,
@@ -318,10 +338,11 @@ impl DeltablastArgs {
             phi_pattern: None,
             phi_pattern_bytes: None,
             first_query_ordinal: self.first_query_ordinal,
+            one_query_batch: self.one_query_batch,
             batch_scope: self.batch_scope,
             pssm_versions: self.pssm_versions,
             pssm_check: self.pssm_check,
-            pssm_run_files: Default::default(),
+            pssm_run_files: self.pssm_run_files,
         };
         let mut args = psi.into_blastp_args()?;
         args.app = BlastpApp::Deltablast;
@@ -390,6 +411,8 @@ impl DeltablastArgs {
             parse_deflines: false,
             num_threads: 1,
             mt_mode: None,
+            first_query_ordinal: 0,
+            one_query_batch: false,
         };
         let mut blastp = rps.into_blastp_args()?;
         if let Some(rps) = blastp.rps.as_mut() {

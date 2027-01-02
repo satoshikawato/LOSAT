@@ -10,177 +10,77 @@
 //! its code writes them there: the paths of its messages (`ncbi_windows_paths`), the titles it takes
 //! from a path given with `/` (`as_on_linux`); on Windows and macOS, the rows whose input it reads
 //! otherwise there (`READ_ON_WINDOWS_AND_MACOS_AS`).
+//! Every row runs through the library API too (`losat::api::run_blastdb_aliastool`, by
+//! `examples/library_command_line`).
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::library_examples::example_binary;
 use crate::ncbi_windows_paths::{
     canonical, mapped_file_paths_on_platform, ncbi_paths_on_windows,
     text_file_as_on_linux_or_marked, NOT_NCBIS_WINDOWS_LINE_ENDS,
 };
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::dbfiles::{
+    digest_row, listing, named_runs, text, undated_alias_file, undated_digest_row, with_run,
+};
+use crate::support::temp::{empty_home, undated_seqid_list};
+use crate::support::{clean, copy_tree, fixture, scratch};
+
 mod windows_text_mode_support;
 use windows_text_mode_support::windows_text_mode;
 
 /// `tests/fixtures/blastdb_aliastool`.
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/blastdb_aliastool")
+    fixture("blastdb_aliastool")
 }
 
 /// The rows of the table: the name and the command-line words.
 fn cases() -> Vec<(String, Vec<String>)> {
-    let table = fs::read_to_string(fixtures().join("cases.tsv")).unwrap();
-    table
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty())
-        .map(|line| {
-            let (name, arguments) = line.split_once('\t').unwrap_or((line, ""));
-            (name.to_string(), words(arguments))
-        })
-        .collect()
-}
-
-/// The words of `text` as bash splits them: spaces separate words, single quotes keep their text
-/// (the table's only quoting).
-fn words(text: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word: Option<String> = None;
-    let mut quoted = false;
-    for c in text.chars() {
-        match c {
-            '\'' => {
-                quoted = !quoted;
-                word.get_or_insert_with(String::new);
-            }
-            ' ' if !quoted => {
-                if let Some(word) = word.take() {
-                    words.push(word);
-                }
-            }
-            _ => word.get_or_insert_with(String::new).push(c),
-        }
-    }
-    words.extend(word);
-    words
-}
-
-/// FNV-1a 64 of `bytes`.
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
+    named_runs(&fixtures().join("cases.tsv"))
 }
 
 /// The bytes of a file that holds the run's date with the date replaced by `<DATE>`: the
 /// `MM/DD/YYYY hh:mm:ss` of an alias file's header, and in a binary seqid list its date
-/// (`temp_support::undated_seqid_list`: its size field zeroed only when it holds the file's
+/// (`temp::undated_seqid_list`: its size field zeroed only when it holds the file's
 /// length); `None` for another file.
 fn masked(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
     if [".pal", ".nal", ".pvl", ".nvl"]
         .iter()
         .any(|extension| name.ends_with(extension))
     {
-        let marker = b"# Alias file created ";
-        let at = bytes.windows(marker.len()).position(|w| w == marker)? + marker.len();
-        let mut out = bytes[..at].to_vec();
-        out.extend_from_slice(b"<DATE>");
-        out.extend_from_slice(&bytes[at + "MM/DD/YYYY hh:mm:ss".len()..]);
-        return Some(out);
+        return undated_alias_file(bytes);
     }
     if name.ends_with(".bsl") {
-        return temp_support::undated_seqid_list(bytes);
+        return undated_seqid_list(bytes);
     }
     None
 }
 
-/// A command of `binary` with no LOSAT, NCBI or BLAST variable, run in `dir` in UTC.
+/// A command of `binary` in a cleaned environment, run in `dir` in UTC.
 fn command(binary: &Path, dir: &Path) -> Command {
     let mut command = Command::new(binary);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
+    clean(&mut command);
     command.env("NCBI_CONFIG_PATH", dir);
     empty_home(&mut command, dir);
     command.env("TZ", "UTC").current_dir(dir);
     command
 }
 
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
-/// Every file below `dir` with its bytes, by its `/`-separated path relative to `dir`.
-fn listing(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    let mut found = BTreeMap::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(at) = stack.pop() {
-        for entry in fs::read_dir(&at).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                stack.push(path);
-            } else {
-                let relative = path.strip_prefix(dir).unwrap();
-                let parts: Vec<String> = relative
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                    .collect();
-                found.insert(parts.join("/"), fs::read(&path).unwrap());
-            }
-        }
-    }
-    found
-}
-
 /// What a run gave: stdout, stderr, exit status, and the files it made, changed or removed
 /// (`path\tsize\tdigest`).
 type Run = (Vec<u8>, Vec<u8>, i32, String);
 
-/// `bytes` with the run's directory `dir` replaced by `<RUN>`, on Windows also where the message
-/// of a mapped file names it with `/` (`mapped_file_paths_on_platform`).
-fn with_run(bytes: &[u8], dir: &Path) -> Vec<u8> {
-    let run = dir.as_os_str().as_encoded_bytes();
-    let mapped = if cfg!(windows) {
-        dir.to_string_lossy().replace('\\', "/").into_bytes()
-    } else {
-        run.to_vec()
-    };
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(run) || bytes[i..].starts_with(&mapped) {
-            out.extend_from_slice(b"<RUN>");
-            i += run.len();
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// The run of `losat blastdb_aliastool words` in a fresh copy of `in/`, in the directory `dir`.
-fn run(dir: &Path, words: &[String]) -> Run {
-    let _ = fs::remove_dir_all(dir);
+/// The run of `binary` (`losat`, or the library's example) with `blastdb_aliastool words` in a
+/// fresh copy of `in/`, in the directory `dir`.
+fn run(binary: &Path, dir: &Path, words: &[String]) -> Run {
     copy_tree(&fixtures().join("in"), &dir.join("in"));
     let dir = canonical(dir);
     let before = listing(&dir);
-    let output = command(Path::new(env!("CARGO_BIN_EXE_losat")), &dir)
+    let output = command(binary, &dir)
         .arg("blastdb_aliastool")
         .args(words)
         .stdin(Stdio::null())
@@ -194,12 +94,8 @@ fn run(dir: &Path, words: &[String]) -> Run {
         }
         let bytes = &as_on_linux(path, bytes, words);
         match masked(path, bytes) {
-            Some(masked) => files.push_str(&format!("{path}\t*\t{:016x}\n", fnv1a64(&masked))),
-            None => files.push_str(&format!(
-                "{path}\t{}\t{:016x}\n",
-                bytes.len(),
-                fnv1a64(bytes)
-            )),
+            Some(masked) => files.push_str(&undated_digest_row(path, &masked)),
+            None => files.push_str(&digest_row(path, bytes)),
         }
     }
     for path in before.keys().filter(|path| !after.contains_key(*path)) {
@@ -405,23 +301,18 @@ fn failed_write_end(dir: &Path, words: &[String], ncbi: Run) -> Run {
     }
 }
 
-fn scratch(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("blastdb_aliastool-{name}-{}", std::process::id()))
-}
-
-/// The text of `bytes` for a report, cut to 800 characters.
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).chars().take(800).collect()
-}
-
-#[test]
-fn blastdb_aliastool_gives_ncbis_bytes() {
+/// The rows whose run by `binary` differs from NCBI's (`library`: the example, which ends every
+/// failure with exit status 1).
+fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
+    let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
     for (name, words) in cases() {
-        let dir = scratch(&name);
-        let got = run(&dir, &words);
-        let want = failed_write_end(&dir, &words, paths_on_platform(expected(ncbi_row(&name))));
+        let dir = scratch(&format!("blastdb_aliastool-{tag}-{name}"));
+        let got = run(binary, &dir, &words);
+        let mut want = failed_write_end(&dir, &words, paths_on_platform(expected(ncbi_row(&name))));
+        if library {
+            want.2 = i32::from(want.2 != 0);
+        }
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\
@@ -436,11 +327,26 @@ fn blastdb_aliastool_gives_ncbis_bytes() {
                 want.3,
             );
             differ.push(name);
-        } else {
-            let _ = fs::remove_dir_all(&dir);
+            // The directory of a row that differs stays to be looked at.
+            std::mem::forget(dir);
         }
     }
+    differ
+}
+
+#[test]
+fn blastdb_aliastool_gives_ncbis_bytes() {
+    let differ = rows_that_differ(Path::new(env!("CARGO_BIN_EXE_losat")), false);
     assert!(differ.is_empty(), "rows that differ from NCBI: {differ:?}");
+}
+
+#[test]
+fn blastdb_aliastool_through_the_library_gives_the_command_line_s_bytes() {
+    let differ = rows_that_differ(&example_binary("library_command_line"), true);
+    assert!(
+        differ.is_empty(),
+        "rows that differ through the library: {differ:?}"
+    );
 }
 
 /// Each pair of `READ_ON_WINDOWS_AND_MACOS_AS`: the second row is the first with its input file replaced by

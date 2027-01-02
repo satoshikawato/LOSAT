@@ -126,8 +126,8 @@ const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.
  * while it holds it (holdFocus). A notice that leaves with its button ("Clear the filters") hands the focus to the panel,
  * which moves it to the next control (`focus-lost`).
  */
-const root = ref<HTMLElement>();
-const madeNotice = ref<HTMLElement>();
+const root = ref<HTMLElement | null>(null);
+const madeNotice = ref<HTMLElement | null>(null);
 useKeepFocus(
   (focus) => (madeNotice.value?.contains(focus) === true ? 'made' : root.value?.contains(focus) === true ? 'other' : undefined),
   (was) => {
@@ -135,8 +135,8 @@ useKeepFocus(
     else emit('focus-lost');
   },
 );
-// While the reader is at a plot or a table, the notice does not become shorter as its words or its Cancel go: the page at
-// its top could not keep the row under the pointer.
+// While the reader is at a plot, a table or a row of buttons below it, the notice does not become shorter as its words or its Cancel go: the page at
+// its top could not keep what is under the pointer.
 useHeldHeight(
   () => madeNotice.value,
   () => `${props.state.runId}:${props.state.qIdx}:${props.state.round ?? 0}`,

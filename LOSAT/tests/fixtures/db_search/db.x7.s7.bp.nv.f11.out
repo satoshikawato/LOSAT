@@ -83,10 +83,8 @@ ETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC"
         },
         {
           id {
-            embl {
-              name "LOCN",
-              accession "CAA00002",
-              version 2
+            genbank {
+              name "LOCN"
             }
           },
           descr {
@@ -95,22 +93,21 @@ ETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC"
               data {
                 {
                   label str "DefLine",
-                  data str ">emb|CAA00002.2|LOCN second, the name with a
- higher version"
+                  data str ">gb||LOCN the name alone"
                 }
               }
             },
-            title "second, the name with a higher version"
+            title "the name alone"
           },
           inst {
             repr raw,
             mol aa,
-            length 340,
-            seq-data ncbieaa "FWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLC
-NCVRVHQGTFEQIDADPSYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDSVLQQVPMQWARWMLSVTMDSNTFN
-HRYNHCLMTLFKYWDHHHSCHMDTRHAGICWSHQSWQKSQIVPYCIVPMVLVSAQGWMPNELGGHTCHLANQECSPWM
-YTMKWALTPSDIFNAPKSTGHLGKDLHIKHISCGFFCCRRRGVDRFMAKCLLFIDLPPTWSMYAWECIIAQGALIAPA
-ETFLANVMEWDFWTYLATDCPMPHPWWLLEADIWLRLFLWSSPGNVREMDTKDWIYPC"
+            length 300,
+            seq-data ncbieaa "QGGWGPKNTVYLVLRAGNNRFPNKQIFMQPCTWWPVGQLPCCFFTHIK
+ETENESKFIQNSNSAMVDDNELEARQNDGSLDISIPIASHFCKETCLCQEMFGNPNEVQDYMQHQWCNSLEFSHSRKM
+ECKLIHYCWYTIEFWCMNLDGLAHEIMPKDWTWYADHPMHGDHHNDKWLKWFDYKRVMFLCNCVRVHQGTFEQIDADP
+SYFKHYRMHDTLHGCIFNINAQKAKISQRQRSNSPDMYVKNIVRLFTANIFQCDYTADNAPIDDRCCEFHDTEWCNSK
+QMGLWHCCWVISDLYDWG"
           }
         }
       },

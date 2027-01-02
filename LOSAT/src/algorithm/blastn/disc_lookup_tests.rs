@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 const ALL_TEMPLATES: [DiscTemplateType; 12] = [
     DiscTemplateType::T11_16Coding,
@@ -31,15 +32,8 @@ fn pack(bases: &[u8]) -> Vec<u8> {
     packed
 }
 
-fn bases(len: usize, mut seed: u64) -> Vec<u8> {
-    (0..len)
-        .map(|_| {
-            seed = seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            ((seed >> 33) & 3) as u8
-        })
-        .collect()
+fn bases(len: usize, seed: u64) -> Vec<u8> {
+    Random::lcg(seed).picks(&[0, 1, 2, 3], len)
 }
 
 /// The index of the word at `start` read base by base, as `s_FillDiscMBTable` builds
@@ -210,6 +204,97 @@ fn scans_give_every_word_of_any_range_and_stop_where_told() {
                             assert_eq!(words(stop_after), want[..n], "stop after {stop_after}");
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// The words that `disc_scan_groups::<FIRST, T>` hands over in at most `max_steps` steps, those
+/// outside `range` too: each one's subject offset, and its cell for each template.
+fn stepped<const FIRST: i32, const T: usize>(
+    packed: &[u8],
+    tl: i32,
+    range: [i32; 2],
+    max_steps: usize,
+) -> Vec<(i32, Vec<u32>)> {
+    let (mut words, mut steps) = (Vec::new(), 0usize);
+    disc_scan_groups::<FIRST, T>(packed, tl, range, |first, cells| {
+        for g in 0..DISC_WORDS / 4 {
+            for k in 0..4 {
+                let s = first + (4 * g + k) as i32;
+                assert_eq!(
+                    (s + tl - 1) % 4,
+                    k as i32,
+                    "a group is not one byte's words"
+                );
+                words.push((s, cells.iter().map(|cells| cells[4 * k + g]).collect()));
+            }
+        }
+        steps += 1;
+        steps < max_steps
+    });
+    words
+}
+
+/// `stepped` for the template `t`, or with `two` for it and the next one.
+fn stepped_of(
+    t: DiscTemplateType,
+    two: bool,
+    packed: &[u8],
+    range: [i32; 2],
+    max_steps: usize,
+) -> Vec<(i32, Vec<u32>)> {
+    let tl = template_length(t) as i32;
+    macro_rules! of {
+        ($($one:literal)*; $($pair:literal)*) => {
+            match (t as i32, two) {
+                $(($one, false) => stepped::<$one, 1>(packed, tl, range, max_steps),)*
+                $(($pair, true) => stepped::<$pair, 2>(packed, tl, range, max_steps),)*
+                other => panic!("no such templates: {other:?}"),
+            }
+        };
+    }
+    of!(1 2 3 4 5 6 7 8 9 10 11 12; 1 3 5 7 9 11)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:2202-2273,2289-2367
+// The scan in groups (`disc_scan_groups`) gives the words of `disc_word_scan_subject`, for one
+// template and for both, on ranges that start and end at each place of a byte, from none and one
+// group to 21 (a step is four); it reads no byte after the last word's (the packed sequence ends
+// there), makes no step without a group of the range, and stops when told.
+#[test]
+fn the_scan_in_groups_gives_the_words_of_the_scan() {
+    let inside = |range: [i32; 2], s: i32| range[0] <= s && s <= range[1];
+    for t in ALL_TEMPLATES {
+        let tl = template_length(t);
+        let seq = bases(tl + 300, 77 + t as u64);
+        let index = |s: i32, t| index_from_bases(&seq, s as usize, t);
+        for start in (0..5).chain([30, 31, 32, 33]) {
+            for span in 0..84 {
+                let range = [start, start + span - 1];
+                let letters = (start + span) as usize + tl - 1;
+                let packed = pack(&seq[..letters]);
+                let byte = |s: i32| (s as usize + tl - 1) / 4;
+                let groups = if span == 0 {
+                    0
+                } else {
+                    byte(range[1]) + 1 - byte(range[0])
+                };
+                for two in [false, true] {
+                    if two && t as i32 % 2 == 0 {
+                        continue;
+                    }
+                    let at = format!("{t:?} two {two} {range:?}");
+                    let got = stepped_of(t, two, &packed, range, usize::MAX);
+                    assert_eq!(got.len(), groups.div_ceil(4) * DISC_WORDS, "{at}: steps");
+                    let got = got.into_iter().filter(|w| inside(range, w.0));
+                    let templates = if two { vec![t, t.next()] } else { vec![t] };
+                    let want = (range[0]..=range[1])
+                        .map(|s| (s, templates.iter().map(|&t| index(s, t)).collect()));
+                    assert!(got.eq(want), "{at}");
+                    let first = stepped_of(t, two, &packed, range, 1);
+                    assert!(first.len() <= DISC_WORDS, "{at}: not stopped");
                 }
             }
         }

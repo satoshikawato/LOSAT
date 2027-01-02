@@ -1,6 +1,7 @@
 use super::*;
 use crate::blastinput::fasta_reader::{read_subjects, FastaInputSource, ReaderConfig};
 use crate::blastinput::seq_range::{cut_subjects, SequenceRange};
+use crate::utils::random_tests::Random;
 
 // No NCBI counterpart: when the letters of a subject are packed for its plan. The test holds
 // with the switch on (the default) and off (`LOSAT_X_TBNSTORE=0` in the test's environment).
@@ -34,15 +35,12 @@ fn a_plan_packs_its_letters_unless_it_reads_their_case_or_cannot() {
 // the ambiguous bases otherwise.
 #[test]
 fn a_range_packs_the_records_cut_to_it() {
-    let mut state = 5u64;
+    let mut random = Random::lcg(5);
     let mut fasta = Vec::new();
     for (index, length) in [3_000usize, 2_500, 4_000].into_iter().enumerate() {
         fasta.extend_from_slice(format!(">s{index} title {index}\n").as_bytes());
         for _ in 0..length {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let draw = (state >> 33) as usize;
+            let draw = random.next() as usize;
             fasta.push(if draw.is_multiple_of(8) {
                 b"RYKMSWBDHVNrykmswbdhvn"[draw / 8 % 22]
             } else {

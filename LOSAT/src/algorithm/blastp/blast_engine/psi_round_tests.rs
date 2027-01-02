@@ -31,29 +31,16 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     use crate::algorithm::blastp::seqalign::EngineCounts;
     let list = |subject: u32, e_value: f64| {
         let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
-            identity: 0.0,
             length: 1,
-            mismatch: 0,
-            gapopen: 0,
             q_start: 1,
             q_end: 1,
             s_start: 1,
             s_end: 1,
             e_value,
             bit_score: 10.0,
-            num_ident: 0,
-            query_frame: 0,
-            query_length: 0,
-            q_idx: 0,
             s_idx: subject,
             raw_score: 10,
-            sort_query_offset: 0,
-            sort_query_end: 0,
-            sort_subject_offset: 0,
-            sort_subject_end: 0,
-            has_sort_offsets: false,
-            gap_info: None,
-            num_positives: 0,
+            ..crate::common::Hit::blank()
         });
         hsp.e_value = e_value;
         BlastpHspList {
@@ -465,11 +452,7 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
         aa_seq: vec![0, 1, 2, 3, 0],
         aa_len: 3,
     }];
-    let titles: [Arc<[u8]>; 1] = [Arc::from(&b"stored"[..])];
-    let listed = ShownSubjects::Listed {
-        subjects: &subjects,
-        titles: &titles,
-    };
+    let listed = ShownSubjects::Listed(&subjects);
     let letters = keys.letters(listed, 0, 0).unwrap().unwrap();
     assert!(matches!(letters, Cow::Borrowed(_)));
     assert_eq!(&*letters, &[1, 2, 3]);
@@ -724,15 +707,7 @@ fn a_line_apart_keeps_its_formats_round_counts_to_the_runs_end() {
                 refusal: FormatRefusal::FailsCall,
             })
             .collect();
-        let mut outputs = ReportOutputs {
-            formats,
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-            other_outfmts: &[],
-            html_posts: None,
-        };
+        let mut outputs = ReportOutputs::of(formats, &mut diagnostics);
         let mut apart: Vec<isize> = Vec::new();
         // Query 1: the first line ends after its 2 rounds, the line of outfmt 7 and the table
         // after 3.
@@ -822,15 +797,7 @@ fn end_xml2_line_apart(
             },
         })
         .collect();
-    let mut outputs = ReportOutputs {
-        formats,
-        diagnostics: &mut diagnostics,
-        later_warnings: None,
-        hits: None,
-        observer: None,
-        other_outfmts: &[],
-        html_posts: None,
-    };
+    let mut outputs = ReportOutputs::of(formats, &mut diagnostics);
     let mut apart: Vec<isize> = Vec::new();
     let first_end = LineEnd::of(&carries, [2; 3], [held(line_held), held(false)]);
     let ended = first_end
@@ -879,13 +846,8 @@ fn the_first_lines_format_after_one_of_a_line_apart_notes_what_the_diagnostics_h
             })
             .collect();
         let mut outputs = ReportOutputs {
-            formats,
-            diagnostics: &mut diagnostics,
             later_warnings: receives.then_some(&mut later[..]),
-            hits: None,
-            observer: None,
-            other_outfmts: &[],
-            html_posts: None,
+            ..ReportOutputs::of(formats, &mut diagnostics)
         };
         let masked: &[usize] = if apart { &[1] } else { &[] };
         let mask = LineMask::apply(&mut outputs, masked, false);
@@ -941,13 +903,8 @@ fn a_line_aparts_lines_are_no_copies_of_the_diagnostics() {
         refusal: FormatRefusal::FailsAlone,
     });
     let mut outputs = ReportOutputs {
-        formats: formats.into(),
-        diagnostics: &mut diagnostics,
         later_warnings: Some(&mut later[..]),
-        hits: None,
-        observer: None,
-        other_outfmts: &[],
-        html_posts: None,
+        ..ReportOutputs::of(formats.into(), &mut diagnostics)
     };
     let report = |outputs: &mut ReportOutputs<'_>, line: &[u8]| {
         let lead = outputs.lead().expect("a written format");
@@ -1103,15 +1060,7 @@ fn archives_stopped(
             refusal: FormatRefusal::FailsAlone,
         })
         .collect();
-    let mut outputs = ReportOutputs {
-        formats,
-        diagnostics: &mut diagnostics,
-        later_warnings: None,
-        hits: None,
-        observer: None,
-        other_outfmts: &[],
-        html_posts: None,
-    };
+    let mut outputs = ReportOutputs::of(formats, &mut diagnostics);
     archives_at_boundary(reads, keys, &aparts, used, &mut outputs)
         .expect("the archives fail alone");
     (0..4)
@@ -1146,4 +1095,62 @@ fn an_archive_stops_where_its_own_run_makes_another_pssm() {
     let mut reads = ArchiveReads::new();
     assert_eq!(archives_stopped(&mut reads, &held, &[2], false), none);
     assert_eq!(archives_stopped(&mut reads, &own, &[], true), [1, 2, 3]);
+}
+
+// Deltablast's round 1 of a `-subject` set holds one result for each query and subject from its
+// prefetch to its report (`search_delta_batch`: `prefetched`; the search's one `held` entry is
+// one for each query), so the size of a result is the run's memory by pairs (20 queries x 23,879
+// records = 477,580 pairs; NCBI's whole run takes 412 MiB, 905 bytes a pair): what is the
+// query's is held once (`CallShared`, `DeltaQuery`, `PsiRoundShared`, `ReportLabels`), and what
+// only a database's or a PHI-BLAST call has, or most results have none of, is boxed or held
+// only where it is not empty (`Sparse`, `HitLists`). The three parts of a result together stay
+// under 640 bytes.
+#[test]
+fn a_subject_result_holds_no_more_than_what_is_its_own() {
+    use super::super::{CallPrefetch, SearchedCall};
+    use std::mem::size_of;
+    let (searched, io, call, done) = (
+        size_of::<SearchedCall<'_>>(),
+        size_of::<PsiRoundIo>(),
+        size_of::<DeltaCall<'_>>(),
+        size_of::<CallPrefetch<'_>>(),
+    );
+    assert!(searched <= 144, "SearchedCall {searched}");
+    assert!(io <= 96, "PsiRoundIo {io}");
+    assert!(call <= 120, "DeltaCall {call}");
+    assert!(done <= 384, "CallPrefetch {done}");
+    assert!(searched + call + done <= 640, "{}", searched + call + done);
+}
+
+// A result of a split `-subject` set with no HSP list holds the search's empty hit lists, not
+// its own (`HitLists`); one with a list, or whose list is not `BlastpHitList::new`'s, holds its own.
+#[test]
+fn a_result_without_hits_shares_the_searchs_empty_lists() {
+    use super::super::HitLists;
+    let empty: Arc<[Option<BlastpHitList>]> = Arc::from(vec![Some(BlastpHitList::new(500)), None]);
+    let same = || vec![Some(BlastpHitList::new(500)), None];
+    let shared = HitLists::of(same(), Some(&empty));
+    assert!(matches!(&shared, HitLists::Empty(lists) if Arc::ptr_eq(lists, &empty)));
+    assert_eq!(shared.len(), 2);
+    let mut other = same();
+    other[0].as_mut().expect("a list").num_hits = 1;
+    assert!(matches!(
+        HitLists::of(other, Some(&empty)),
+        HitLists::Own(_)
+    ));
+    let mut sized = same();
+    sized[0] = Some(BlastpHitList::new(250));
+    assert!(matches!(
+        HitLists::of(sized, Some(&empty)),
+        HitLists::Own(_)
+    ));
+    assert!(matches!(HitLists::of(same(), None), HitLists::Own(_)));
+    assert!(matches!(
+        HitLists::of(vec![Some(BlastpHitList::new(500))], Some(&empty)),
+        HitLists::Own(_)
+    ));
+    let mut edited = HitLists::of(same(), Some(&empty));
+    edited.make_mut()[1] = Some(BlastpHitList::new(1));
+    assert!(matches!(edited, HitLists::Own(_)));
+    assert!(empty[1].is_none(), "the shared set is not edited");
 }

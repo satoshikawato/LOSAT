@@ -7,47 +7,19 @@
 //! count the same. That the bytes equal NCBI BLAST+ `tblastn -culling_limit` is the business
 //! of the NCBI parity probe (`ncbi-parity-20261019/O3b`).
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta/outfmt0")
-        .join(name)
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path (`LOSAT_BLASTX_WORKER_LOG`
-/// stays: a binary built with the `blastx-worker-probe` feature needs that file name as soon
-/// as a search has more than one thread, and it selects nothing).
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
+use crate::support::{fasta, losat, LosatCommand};
 
 fn search(cbs: &str, extra: &[&str], threads: u32) -> Vec<String> {
-    let output = losat()
+    let run = losat()
         .arg("tblastn")
-        .arg("-query")
-        .arg(fasta("e2e_many_query.faa"))
-        .arg("-subject")
-        .arg(fasta("e2e_many_subject.fna"))
+        .query(fasta("outfmt0/e2e_many_query.faa"))
+        .subject(fasta("outfmt0/e2e_many_subject.fna"))
         .args(["-outfmt", "6"])
         .args(["-evalue", "1000", "-comp_based_stats", cbs])
-        .args(["-num_threads", &threads.to_string()])
+        .threads(threads)
         .args(extra)
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        output.status.success(),
-        "{extra:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout)
+        .ok();
+    String::from_utf8(run.stdout)
         .unwrap()
         .lines()
         .map(str::to_string)

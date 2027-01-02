@@ -1,10 +1,11 @@
-//! The shape of a query batch's search: what NCBI decides once for a batch from its queries
-//! before it reads a subject. That is the lookup table (its kind and width, and with them a
-//! two-stage or direct table and the scan step: `coordination::LookupShape`), the word finder's
-//! diagonal container (an array, or a hash above 8000 letters), whether the preliminary search
-//! runs in query chunks, and the gapped X-dropoff pair. `search_query_batch` makes the value once
-//! (`BatchShape::of`), after the batch's Karlin-Altschul blocks, and its set-up reads each of these
-//! from it.
+//! The shape of a query batch's search: four of the decisions that NCBI makes once for a batch
+//! from its queries, before it reads a subject. They are the lookup table (its kind and width, and
+//! with them a two-stage or direct table and the scan step: `coordination::LookupShape`), the word
+//! finder's diagonal container (an array, or a hash above 8000 letters), whether the preliminary
+//! search runs in query chunks, and the gapped X-dropoff pair. The ungapped X-dropoff of each context is not in it (`subject_env`'s `x_dropoff_init`):
+//! two batches of equal shape can differ in those.
+//! `search_query_batch` makes the value once (`BatchShape::of`), after the batch's Karlin-Altschul
+//! blocks, and reads the table, the container and the X-dropoffs from it.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:45-185
 //! (`BlastChooseNaLookupTable`); c++/src/algo/blast/core/blast_parameters.c:166-233 (the
@@ -14,13 +15,13 @@
 //!
 //! This module is a child of `run` for the types it keeps private (`BatchStage`, `SetupOnly`).
 
-use super::{BatchStage, ContextKarlin, SetupOnly};
+use super::{BatchStage, SetupOnly};
 use crate::algorithm::blastn::coordination::{LookupShape, TaskConfig};
 use crate::algorithm::blastn::query_split::{splits, SplitSizes};
-use crate::algorithm::blastn::scoring::gap_x_dropoffs;
+use crate::algorithm::blastn::scoring::{gap_x_dropoffs, ContextKarlin};
 use crate::core::blast_util::ncbi_int4_from_double;
 
-/// What NCBI decides once for a query batch's search (the module's doc). Public as the type of
+/// Four of NCBI's decisions for a query batch's search (the module's doc). Public as the type of
 /// `FormatObserver::batch_shape`'s argument; its fields are the crate's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BatchShape {
@@ -76,9 +77,9 @@ impl BatchShape {
                 config.x_drop_final,
             )
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:166-233
         Self {
             lookup,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:166-233
             diag_array: inputs.diag_container_query_length <= 8000,
             split: inputs.split,
             x_drops,
@@ -111,3 +112,7 @@ pub(super) fn searched_in_chunks<const UNGAPPED: bool>(
         BatchStage::ChunkPrelim { .. } => false,
     }
 }
+
+#[cfg(test)]
+#[path = "batch_shape_tests.rs"]
+mod tests;

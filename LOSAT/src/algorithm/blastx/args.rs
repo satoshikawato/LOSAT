@@ -194,6 +194,9 @@ pub struct BlastxArgs {
     /// records are the whole input. A later call's prefetch has no record of the loads of the
     /// calls before (`common::database::TaxdbRun::note_calls_before`). Not a public option.
     pub first_query_ordinal: usize,
+    /// Whether these records are one query batch of a run (`api::run_batches`): the search reads
+    /// them as one batch (`app::call_batch_size`). No argument of the command line sets this.
+    pub(crate) one_query_batch: bool,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
     /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
@@ -275,6 +278,7 @@ impl BlastxArgs {
             taxdb_setting: Default::default(),
             matrix_search: Default::default(),
             first_query_ordinal: Default::default(),
+            one_query_batch: Default::default(),
             batch_scope: Default::default(),
         })
     }
@@ -288,7 +292,8 @@ impl BlastxArgs {
 /// own search runs. It is a trait of BLASTX's so that BLASTX does not depend on the RPS engine.
 pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
-    /// Puts the scoring of the `.aux` of `database` in place of the defaults of `options`, as
+    /// Puts the scoring of the first volume of `database` in place of the defaults of `options`,
+    /// and keeps the last volume's (`shown`), as
     /// rpsblast's `rps_hooks::take_scoring`, once per run where the database opens (a run that
     /// ends at the check of the XInclude formats opens no RPS file). Returns the search with
     /// `matrix_search`, where NCBI looks for the file of a matrix that its tables do not have.
@@ -339,6 +344,9 @@ pub(crate) trait RpsTblastnSearch: std::fmt::Debug + Send + Sync {
     /// after the first batch's): the search that `for_database` returned for a run that writes
     /// one knows it.
     fn handle_sets(&self) -> Vec<crate::report::archive::options::Param>;
+    /// The matrix name and the gap costs (existence, extension) that the reports show: the last
+    /// volume's (`ResolvedOptions::epilog_scoring`).
+    fn shown(&self) -> (&str, (i32, i32));
     /// Whether the batches' results are merged over a database of several volumes, as NCBI's
     /// `CLocalRPSBlast` merges them: the merge keeps only NCBI's messages of error severity (no
     /// query warning, `report::query_warning`) and gives a batch that was not searched an empty
@@ -465,6 +473,12 @@ impl ResolvedOptions {
         }
     }
 
+    /// Whether the report takes every list of a query (`shown_lists`): the archive (11) and the
+    /// organism report (18).
+    pub(crate) fn takes_every_list(&self) -> bool {
+        matches!(self.outfmt, 11 | 18)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:184 (c++/src/app/blast/blastx_app.cpp:247-249
     // hands the sorts over too, cited at `formatting`)
     /// The sorts of the pairwise report (`-sorthits`, `-sorthsps`): BLASTX's; none for an
@@ -557,17 +571,6 @@ pub(crate) fn composition_mode(value: impl AsRef<[u8]>) -> u8 {
         Ok((CompositionMode::NoCompositionBasedStats, _)) | Err(_) => 0,
     }
 }
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:43-49
-/// The fields that ABI v1 accepts (`web::v1_outfmt`, frozen, plan TD-1): the custom fields
-/// of BLASTX's report before it wrote them through the shared tabular writer.
-#[cfg(any(losat_web_abi_v1, test))]
-pub const FIELDS: &[&str] = &[
-    "qseqid", "qacc", "qaccver", "qlen", "sseqid", "sacc", "saccver", "slen", "qstart", "qend",
-    "sstart", "send", "qseq", "sseq", "evalue", "bitscore", "score", "length", "pident", "nident",
-    "mismatch", "positive", "gapopen", "gaps", "ppos", "qframe", "sframe", "frames", "btop",
-    "stitle",
-];
-
 #[derive(Debug, Clone)]
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blastx_options.cpp:57-70
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_prot_options.cpp:131-146
@@ -688,6 +691,25 @@ pub(crate) const AA_LOOKUP_TABLE: i32 = 3;
 pub(crate) const COMPRESSED_AA_LOOKUP_TABLE: i32 = 4;
 
 impl ResolvedOptions {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
+    /// The matrix name as typed and the gap costs (existence, extension) that outfmt 0's epilog,
+    /// 5 and 13 to 16 show: an RPSTBLASTN run's are those that the search of a batch leaves in the
+    /// options (`RpsTblastnSearch::shown`), every other's the search's own.
+    pub(crate) fn epilog_scoring(&self) -> (&str, (i32, i32)) {
+        match &self.rpstblastn {
+            Some(search) => search.shown(),
+            None => (&self.matrix, (self.gap_open, self.gap_extend)),
+        }
+    }
+
+    /// `epilog_scoring`'s name in bytes (a name that is not UTF-8 as typed).
+    pub(crate) fn epilog_matrix_bytes(&self) -> &[u8] {
+        match &self.rpstblastn {
+            Some(search) => search.shown().0.as_bytes(),
+            None => &self.matrix_bytes,
+        }
+    }
+
     /// What the run's opened `database` gives the options: whether a list kept no sequence of it
     /// and, for an RPSTBLASTN run that `runs` past the check of the XInclude formats, the scoring
     /// of its `.aux` (`RpsTblastnSearch::take_scoring`): before what is decided from the matrix
@@ -799,7 +821,7 @@ impl BlastxArgs {
         self.resolve_with_format(&choice)
     }
 
-    /// `resolve` with the format already read (Web ABI v1 reads it its own way, `web.rs`).
+    /// `resolve` with the format already read (`local.rs`).
     pub(crate) fn resolve_with_format(
         &self,
         choice: &crate::blastinput::app::FormatChoice,
@@ -1100,9 +1122,7 @@ impl BlastxArgs {
         // An `-import_search_strategy` was imported by the caller (`import::apply`), before the
         // run. `IdScope` is only needed for `-subject` searches (query-vs-subject sharing and
         // `-subject` query-repeat checks); skipping it on `-db` avoids unused per-query hashing and
-        // map growth. A query that the scope finds a subject record by is resolved where the loop
-        // takes its batch (`native::SubjectRecords::resolve`, line RG-XT item X7-6), not refused at
-        // its read.
+        // map growth.
         self.id_scope = (self.parse_deflines && self.db.is_none())
             .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
         super::native::run(&self, settings)
@@ -1111,6 +1131,22 @@ impl BlastxArgs {
     /// The program of the run's texts (`ProgramName`).
     pub(crate) fn program(&self) -> ProgramName {
         ProgramName::running(&self.rpstblastn, self.app())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:85-139
+    /// The letters of a reader batch of the run (`GetQueryBatchSize`): `BATCH_SIZE` when it is
+    /// set, else the program's default (BLASTX's, or RPSTBLASTN's for an RPSTBLASTN run); in a call
+    /// of one batch of a run that batch (`app::call_batch_size`).
+    pub(crate) fn query_batch_size(&self) -> Result<u32> {
+        let default = match self.rpstblastn {
+            Some(_) => super::query_setup::RPSTBLASTN_BATCH_SIZE,
+            None => super::query_setup::BATCH_SIZE,
+        };
+        let size = crate::blastinput::app::query_batch_size(default as u32)?;
+        Ok(crate::blastinput::app::call_batch_size(
+            size,
+            self.one_query_batch,
+        ))
     }
 
     /// `-seg` as NCBI's filtering handler reads it (`app::read_seg_option`).

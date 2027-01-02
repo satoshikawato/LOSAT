@@ -77,11 +77,41 @@ fn the_partition_cuts_only_groups_wider_than_a_slice() {
     let parts = x_partition(&[(0, 1000), (1000, 1500)], 100, 600).expect("a cut");
     assert_eq!(parts[0].len(), 10);
     assert_eq!(parts[1], vec![1000]);
-    assert_eq!(
-        X_QSLICE_MIN_SPAN_THREADS.div_ceil(8),
-        768 << 10,
-        "8 threads: groups of 768 Ki letters or more"
-    );
+}
+
+// No NCBI counterpart: the built-in rules (module doc): from which span each target cuts a group,
+// at which threads, and the rule this build takes.
+#[test]
+fn the_built_in_rules_cut_from_their_bounds() {
+    let cuts = |rule: XSliceRule, letters: i32, threads: usize| {
+        x_partition(&[(1, 1 + letters)], rule.letters, rule.min_len(threads)).is_some()
+    };
+    // x86-64: the span times the threads, 6 Mi letters.
+    for (threads, least) in [
+        (1, 6 << 20),
+        (4, 1536 << 10),
+        (8, 768 << 10),
+        (16, 384 << 10),
+    ] {
+        assert!(cuts(X_RULE_X86_64, least, threads), "{threads}");
+        assert!(!cuts(X_RULE_X86_64, least - 1, threads), "{threads}");
+    }
+    // aarch64: the span alone, 640 Ki letters.
+    let least = 640 << 10;
+    for threads in [1, 4, 16, 128] {
+        assert!(cuts(X_RULE_AARCH64, least, threads), "{threads}");
+        assert!(!cuts(X_RULE_AARCH64, least - 1, threads), "{threads}");
+    }
+    // However many the threads, never a group that one slice holds.
+    let slice = X_QSLICE_LETTERS as i32;
+    assert!(!cuts(X_RULE_X86_64, slice, 1 << 20));
+    assert!(cuts(X_RULE_X86_64, slice + 1, 1 << 20));
+    let expected = match std::env::consts::ARCH {
+        "x86_64" => Some(X_RULE_X86_64),
+        "aarch64" => Some(X_RULE_AARCH64),
+        _ => None,
+    };
+    assert_eq!(X_BUILT_IN, expected);
 }
 
 // No NCBI counterpart: the cut of the lookup locations (module doc, item 5): every word start of
@@ -159,30 +189,27 @@ fn scan_sliced_variant<S: XInitSink, M: TbxScore, const SENT: usize>(
     got: &mut S,
 ) {
     match variant {
-        0 => pp.scan_unit_sliced_hits::<_, false, false, false, false, SENT>(
-            sliced, unit, inp, scratch, got,
-        ),
-        1 => pp.scan_unit_sliced_hits::<_, false, true, false, false, SENT>(
-            sliced, unit, inp, scratch, got,
-        ),
-        2 => pp.scan_unit_sliced_hits::<_, true, false, false, false, SENT>(
-            sliced, unit, inp, scratch, got,
-        ),
-        3 => pp.scan_unit_sliced_hits::<_, true, true, false, false, SENT>(
-            sliced, unit, inp, scratch, got,
-        ),
-        4 => pp.scan_unit_sliced_hits::<_, false, false, true, true, SENT>(
-            sliced, unit, inp, scratch, got,
-        ),
-        5 => pp.scan_unit_sliced_hits::<_, false, true, true, true, SENT>(
-            sliced, unit, inp, scratch, got,
-        ),
-        6 => pp.scan_unit_sliced_hits::<_, true, false, true, true, SENT>(
-            sliced, unit, inp, scratch, got,
-        ),
-        _ => pp.scan_unit_sliced_hits::<_, true, true, true, true, SENT>(
-            sliced, unit, inp, scratch, got,
-        ),
+        0 => pp
+            .scan_unit_sliced_hits::<_, false, false, false, SENT>(sliced, unit, inp, scratch, got),
+        1 => {
+            pp.scan_unit_sliced_hits::<_, false, true, false, SENT>(sliced, unit, inp, scratch, got)
+        }
+        2 => {
+            pp.scan_unit_sliced_hits::<_, true, false, false, SENT>(sliced, unit, inp, scratch, got)
+        }
+        3 => {
+            pp.scan_unit_sliced_hits::<_, true, true, false, SENT>(sliced, unit, inp, scratch, got)
+        }
+        4 => {
+            pp.scan_unit_sliced_hits::<_, false, false, true, SENT>(sliced, unit, inp, scratch, got)
+        }
+        5 => {
+            pp.scan_unit_sliced_hits::<_, false, true, true, SENT>(sliced, unit, inp, scratch, got)
+        }
+        6 => {
+            pp.scan_unit_sliced_hits::<_, true, false, true, SENT>(sliced, unit, inp, scratch, got)
+        }
+        _ => pp.scan_unit_sliced_hits::<_, true, true, true, SENT>(sliced, unit, inp, scratch, got),
     }
 }
 
@@ -412,7 +439,7 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
                     &mut compact,
                 );
                 let mut compact_bf: Vec<XUnitHsp> = Vec::new();
-                pp.scan_unit_sliced_hits::<_, true, false, true, true, 0>(
+                pp.scan_unit_sliced_hits::<_, true, false, true, 0>(
                     &pp.sliced.as_ref().unwrap()[g],
                     &unit,
                     &inp,
@@ -457,30 +484,22 @@ fn scan_by(
     let sliced = &pp.sliced.as_ref().expect("the slices")[unit.g];
     let no = &mut XNoProbe;
     match form {
-        0 => pp.scan_unit_hits::<_, XNoProbe, false, false, false, 0>(
-            unit, inp, scratch, &mut got, no,
-        ),
-        1 => pp
-            .scan_unit_hits::<_, XNoProbe, true, false, false, 0>(unit, inp, scratch, &mut got, no),
-        2 => pp
-            .scan_unit_hits::<_, XNoProbe, false, true, false, 0>(unit, inp, scratch, &mut got, no),
-        3 => {
-            pp.scan_unit_hits::<_, XNoProbe, true, true, true, 0>(unit, inp, scratch, &mut got, no)
-        }
+        0 => pp.scan_unit_hits::<_, XNoProbe, false, false, 0>(unit, inp, scratch, &mut got, no),
+        1 => pp.scan_unit_hits::<_, XNoProbe, true, false, 0>(unit, inp, scratch, &mut got, no),
+        2 => pp.scan_unit_hits::<_, XNoProbe, false, true, 0>(unit, inp, scratch, &mut got, no),
+        3 => pp.scan_unit_hits::<_, XNoProbe, true, true, 0>(unit, inp, scratch, &mut got, no),
         4 => {
-            pp.scan_unit_batched_hits::<_, false, false, false, 0>(unit, inp, scratch, &mut got, 5);
+            pp.scan_unit_batched_hits::<_, false, false, 0>(unit, inp, scratch, &mut got, 5);
         }
         5 => {
-            pp.scan_unit_batched_hits::<_, true, true, true, 0>(
-                unit, inp, scratch, &mut got, BATCH,
-            );
+            pp.scan_unit_batched_hits::<_, true, true, 0>(unit, inp, scratch, &mut got, BATCH);
         }
         6 => scan_sliced_variant::<_, _, 0>(pp, 0, sliced, unit, inp, scratch, &mut got),
         7 => scan_sliced_variant::<_, _, 0>(pp, 2, sliced, unit, inp, scratch, &mut got),
         8 => scan_sliced_variant::<_, _, 0>(pp, 5, sliced, unit, inp, scratch, &mut got),
         9 => scan_sliced_variant::<_, _, 0>(pp, 7, sliced, unit, inp, scratch, &mut got),
         10 if pp.x_unit_sent(unit, inp) => {
-            pp.scan_unit_hits::<_, XNoProbe, true, true, true, 3>(unit, inp, scratch, &mut got, no)
+            pp.scan_unit_hits::<_, XNoProbe, true, true, 3>(unit, inp, scratch, &mut got, no)
         }
         10 => got = scan_by(pp, 3, unit, inp, scratch),
         _ => {
@@ -501,6 +520,9 @@ fn scan_by(
 // other case starts near the limit of the offset, so that `table` clears the cells on the way.
 // Control: a kept table whose offset does not grow gives other lists, so the units do meet the
 // cells that others left.
+// Then the kept table of a search with a window of 5, whose cells with a flag may hold what is a
+// pending mark in the batched scan (x_tbx_extbatch.rs), meets the same unit of a search with the
+// window 40 in every loop: `table` clears it.
 #[test]
 fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
     let alphabets = [aa("ACDEKLMNPQRSTVWY"), aa("AKLE"), aa("ACW")];
@@ -508,6 +530,7 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
     let serial = crate::utils::threading::SearchPool::x_serial();
     let mut rng = Rng(0x6b65_7074_7ab1_e001);
     let (mut saved, mut masked_units, mut control_differs) = (0usize, 0usize, 0usize);
+    let mut marks_left = 0usize;
     let mut by_form = [0usize; LOOPS];
     for case in 0..6 {
         let abc = &alphabets[case % 3];
@@ -627,6 +650,46 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
             let plain = scan_by(&pp, 0, &unit, &inp, &mut XScratch::new(false));
             control_differs += usize::from(stale != plain);
         }
+        // A thread's next search has another window: a unit after the first unit of a table of a
+        // search with a window of 5.
+        let of_unit = |i: usize| (i / 6, i % 6);
+        for (g, f) in (0..6 * pp.groups.len()).map(of_unit) {
+            if pp.groups[g].lookup.longest_chain <= 0 {
+                continue;
+            }
+            let chunk = SubjectChunk {
+                offset: 0,
+                length: s_frames[f].aa_len,
+                overlap: 0,
+                ncbi_length: s_frames[f].aa_len as i32,
+                overlap_past_list: false,
+            };
+            pp.mask_rule = None;
+            for form in 0..LOOPS {
+                let small = XSubject { window: 5, ..inp };
+                let default = XSubject { window: 40, ..inp };
+                let mut kept = XScratch::new(false);
+                kept.table(longest + source.len(), 0, 5, false);
+                kept.next_offset = 5;
+                scan_by(
+                    &pp,
+                    0,
+                    &pp.x_unit(&small, f, 0, chunk, g),
+                    &small,
+                    &mut kept,
+                );
+                marks_left += (kept.diag.iter())
+                    .filter(|cell| cell.flag() != 0 && cell.last_hit() < BATCH as i32)
+                    .count();
+                let unit = pp.x_unit(&default, f, 0, chunk, g);
+                let got = scan_by(&pp, form, &unit, &default, &mut kept);
+                let mut fresh = XScratch::new(false);
+                let want = scan_by(&pp, form, &unit, &default, &mut fresh);
+                assert_eq!(got, want, "case {case} group {g} frame {f} form {form}");
+                let length = chunk.length;
+                assert_eq!(kept.x_left(length, 40), fresh.x_left(length, 40));
+            }
+        }
         // Cleared on the way in the cases near the limit only.
         assert_eq!(resets > 0, near_limit, "case {case}: {resets} resets");
         assert!(resets <= 1 && kept.next_offset < i32::MAX / 8);
@@ -634,5 +697,6 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
     assert!(saved > 1_000, "saved {saved}");
     assert!(by_form.iter().all(|&n| n > 0), "saved by loop {by_form:?}");
     assert!(masked_units > 50, "masked units {masked_units}");
+    assert!(marks_left > 0, "no cell that reads as a pending mark");
     assert!(control_differs > 10, "control differs {control_differs}");
 }

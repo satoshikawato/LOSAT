@@ -86,7 +86,7 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
     let mut subjects = Subjects::default();
     subjects.sources.push(database_subject());
     subjects.facts.push((true, (1 << 32) + 5));
-    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default(), false);
+    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default(), true, false);
     let id = ParsedSeqId::Local(ObjectId::Str(b"big".to_vec()));
     let query_id = ParsedSeqId::Local(ObjectId::Str(b"Query_1".to_vec()));
     let dense_seg = PairDenseg::new(&[0, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
@@ -102,7 +102,7 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
                 searched_length: 120,
                 offset: 0,
             }),
-            key: SamKey::Own(0),
+            key: 0,
             index: 0,
             length: 120,
         };

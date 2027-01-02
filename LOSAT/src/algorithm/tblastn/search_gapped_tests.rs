@@ -3,17 +3,16 @@ use crate::algorithm::blastp::gapalign::blast_gapped_alignment_with_traceback_wi
 use crate::algorithm::tblastn::search_seed::{
     XFrame, XFrames, XPlanBuffers, XPlanHome, XSubjectPlan,
 };
-use crate::algorithm::tblastn::stage_d_linking::{
-    link_preliminary_hsps, reap_by_evalue, LinkedHspList,
-};
-use crate::algorithm::tblastn::stage_d_stats::{
-    local_parameters_for_call, LocalParameterCall, LocalParameterOptions,
+use crate::algorithm::tblastn::stage_d_linking::reap_by_evalue;
+use crate::algorithm::tblastn::trace_tests::{
+    append_snapshots, assert_query_state, assert_same_list, assert_six_frame_events,
+    assert_stage_d_link_list_matches_trace, atg_around, context_row, default_local_parameters,
+    frame_call, gapped_hsps, hex, hsp_row, hsps_of_context, init_row, long_chunk_call,
+    long_subject, seeds_by_call, single_gapped_hsp, slices, traceback_outputs, traceback_rows,
+    Folder, Row, FRAMES, MULTI_QUERY, PROFILE,
 };
 use crate::algorithm::tblastx::translation::{Frame, OwnedFrame};
-use crate::config::ProteinScoringSpec;
-use crate::stats::spouge::lookup_protein_gumbel_params;
-use crate::stats::tables::{lookup_protein_params_gapped, lookup_protein_params_ungapped};
-use std::fs;
+use crate::utils::random_tests::Random;
 
 /// A frame of `letters` (NCBISTDAA) with its two NULLBs.
 fn one_hit_frame<L: From<Vec<u8>>>(frame: i8, letters: &[u8]) -> Frame<L> {
@@ -702,16 +701,12 @@ fn common_endpoint_purge_keeps_first_tied_gapped_seed() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3924-3927:
 // Read each query context's cutoff from the comparison-only probe.
 fn multi_query_cutoffs() -> [i32; 3] {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/context_cutoffs_20260924/blosum62_word3.tsv"
-    );
+    let trace = Folder::stage_c("context_cutoffs_20260924").trace("blosum62_word3.tsv");
     let mut cutoffs = [None; 3];
     let mut count = 0;
-    for line in fs::read_to_string(path).unwrap().lines() {
-        let f: Vec<_> = line.split('\t').collect();
-        let context: usize = f[2].parse().unwrap();
-        let value: i32 = f[4].parse().unwrap();
+    for row in trace.lines() {
+        let context: usize = row.get(2);
+        let value: i32 = row.get(4);
         assert!(context < cutoffs.len());
         if let Some(previous) = cutoffs[context] {
             assert_eq!(previous, value);
@@ -724,58 +719,92 @@ fn multi_query_cutoffs() -> [i32; 3] {
     cutoffs.map(Option::unwrap)
 }
 
-fn read_fasta(path: &str) -> Vec<(String, Vec<u8>)> {
-    let text = fs::read_to_string(path).unwrap();
-    let mut records: Vec<(String, Vec<u8>)> = Vec::new();
-    for line in text.lines() {
-        if let Some(id) = line.strip_prefix('>') {
-            records.push((id.to_string(), Vec::new()));
-        } else {
-            records.last_mut().unwrap().1.extend(line.as_bytes());
-        }
-    }
-    records
+/// The multi-query run of stage C with the gapped cutoffs of NCBI's probe: its folder, queries,
+/// subject and the stages of the Rust search.
+struct MultiQueryRun {
+    case: Folder,
+    queries: Vec<(String, Vec<u8>)>,
+    subject: Vec<u8>,
+    stages: PreliminaryStages,
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1810:
-// compare the saved ordered NCBI link output after a Rust C-to-D call.
-fn assert_stage_d_link_list_matches_trace(list: &LinkedHspList, trace: &str, event: usize) {
-    let prefix = format!("D_HSP\t{event}\tlink_after\t");
-    let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with(&prefix))
-        .collect();
-    assert_eq!(list.hsps.len(), expected.len());
-    for (actual, line) in list.hsps.iter().zip(expected) {
-        let f: Vec<_> = line.split('\t').collect();
-        assert_eq!(actual.context, f[4].parse::<usize>().unwrap());
-        assert_eq!(actual.hsp.frame, f[5].parse::<i8>().unwrap());
-        assert_eq!(actual.hsp.q_start, f[6].parse::<i32>().unwrap());
-        assert_eq!(actual.hsp.q_end, f[7].parse::<i32>().unwrap());
-        assert_eq!(actual.hsp.s_start, f[8].parse::<i32>().unwrap());
-        assert_eq!(actual.hsp.s_end, f[9].parse::<i32>().unwrap());
-        assert_eq!(actual.hsp.score, f[10].parse::<i32>().unwrap());
-        assert_eq!(actual.num, f[12].parse::<i32>().unwrap());
-        assert_eq!(
-            actual.evalue.to_bits(),
-            f[13].parse::<f64>().unwrap().to_bits()
-        );
+fn multi_query_run() -> MultiQueryRun {
+    let case = Folder::stage_c("multi_query_20260924");
+    let queries = case.queries();
+    let subject = case.subject();
+    let gapped_cutoff = multi_query_cutoffs();
+    let profile = PreliminaryProfile {
+        gapped_cutoff: &gapped_cutoff,
+        ..MULTI_QUERY
+    };
+    let stages = preliminary_stages(&slices(&queries), &subject, 1, profile).unwrap();
+    MultiQueryRun {
+        case,
+        queries,
+        subject,
+        stages,
     }
-    let list_prefix = format!("D_LIST\t{event}\tlink_after\t");
-    let list_row = trace
-        .lines()
-        .find(|line| line.starts_with(&list_prefix))
-        .unwrap();
-    assert_eq!(
-        list.best_evalue.to_bits(),
-        list_row
-            .split('\t')
-            .nth(6)
-            .unwrap()
-            .parse::<f64>()
-            .unwrap()
-            .to_bits()
-    );
+}
+
+// The run of BLOSUM45, word size 2 and gap costs 14 and 2, of the two alternate-matrix tests.
+const BLOSUM45_WORD2: PreliminaryProfile<'static> = PreliminaryProfile {
+    threshold: 16,
+    window: 60,
+    word_xdrop: &[21, 21, 0],
+    word_cutoff: &[0, 0, i32::MAX],
+    matrix: ScoringMatrix::Blosum45,
+    word_size: 2,
+    gap_open: 14,
+    gap_extend: 2,
+    gap_xdrop: 53,
+    gapped_cutoff: &[0, 0, i32::MAX],
+    ..PROFILE
+};
+
+/// The traceback of one HSP of `query` in `subject` (genetic code 1, BLOSUM62, gap costs 11 and 1),
+/// with its identity events (identities, aligned length). The masks are those of `profile`.
+fn traceback_with_identities(
+    query: &[u8],
+    subject: &[u8],
+    hsp: GappedHsp,
+    profile: PreliminaryProfile<'_>,
+) -> (Vec<(GappedHsp, bool)>, Vec<(usize, usize)>) {
+    let mut identities = Vec::new();
+    let rows = full_translation_traceback_with_matrix_and_events_with_mask_mode(
+        query,
+        subject,
+        1,
+        &[hsp],
+        ScoringMatrix::Blosum62,
+        11,
+        1,
+        64,
+        0.0,
+        profile.seg,
+        profile.soft_masking,
+        profile.mask_lowercase,
+        None,
+        None,
+        None,
+        Some(&mut identities),
+    )
+    .unwrap();
+    (rows, identities)
+}
+
+/// One row of `translation_windows.tsv`: the window of a frame that NCBI's probe translated for an
+/// HSP from `hsp_s_start` to `hsp_s_end`. Checks the window's start (`window_start`, the field 4
+/// of the row) and its stop (`window_stop`, the field 5) against Rust's and returns the base of
+/// the window.
+fn assert_translation_window(target: &mut TargetTranslation, row: &Row) -> isize {
+    let frame: i8 = row.get(1);
+    let offset: i32 = row.get(2);
+    let end: i32 = row.get(3);
+    let (_, stop, base) = target.get(frame, offset, end).unwrap();
+    let context = if frame > 0 { frame - 1 } else { 2 - frame };
+    assert_eq!(target.frames[context as usize].start, row.get::<usize>(4));
+    assert_eq!(stop, row.get::<usize>(5));
+    base
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:964-985;
@@ -785,126 +814,36 @@ fn assert_stage_d_link_list_matches_trace(list: &LinkedHspList, trace: &str, eve
 // search; the complete appended list is passed to BLAST_LinkHsps.
 #[test]
 fn computed_default_parameters_preserve_ncbi_preliminary_link_input() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/multi_query_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let refs: Vec<&[u8]> = queries
-        .iter()
-        .map(|(_, sequence)| sequence.as_slice())
-        .collect();
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let gapped = lookup_protein_params_gapped(ScoringMatrix::Blosum62);
-    let ungapped = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let gumbel = lookup_protein_gumbel_params(
-        &ProteinScoringSpec {
-            matrix: ScoringMatrix::Blosum62,
-            gap_open: 11,
-            gap_extend: 1,
-        },
-        (subject.len() / 3) as i64,
-    )
-    .unwrap();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:729-847:
-    let parameters = local_parameters_for_call(
+    let case = Folder::stage_c("multi_query_20260924");
+    let queries = case.queries();
+    let refs = slices(&queries);
+    let subject = &case.subject();
+    let defaults = default_local_parameters(
         &[(120, true), (70, true), (120, false)],
-        subject.len() as i64,
-        1,
-        &[gapped; 3],
-        &[ungapped; 3],
-        LocalParameterOptions {
-            expect_value: 10.0,
-            do_sum_stats: true,
-            max_intron_length: 0,
-            gap_trigger_bits: 22.0,
-            word_xdrop_bits: 7.0,
-            scale_factor: 1.0,
-            gumbel: Some(&gumbel),
-            eff_searchsp_override: None,
-            ungapped: None,
-        },
-        LocalParameterCall::Initial {
-            min_subject_length: (subject.len() / 3) as i32,
-            composition_based_stats: 2,
-        },
-    )
-    .unwrap();
+        subject.len(),
+        (subject.len() / 3) as i32,
+    );
+    let parameters = &defaults.parameters;
     let word_xdrop: Vec<_> = parameters.cutoffs.iter().map(|p| p.word_xdrop).collect();
     let word_cutoff: Vec<_> = parameters.cutoffs.iter().map(|p| p.word_cutoff).collect();
     let hit_cutoff: Vec<_> = parameters.cutoffs.iter().map(|p| p.hit_cutoff).collect();
     assert_eq!(hit_cutoff, [19, 17, i32::MAX]);
     assert_eq!(word_cutoff, [19, 17, i32::MAX]);
     assert_eq!(word_xdrop, [16, 16, 0]);
-    let seg = SegParams::default();
-    let profile = PreliminaryProfile {
-        seg: Some(&seg),
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &word_xdrop,
-        word_cutoff: &word_cutoff,
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &hit_cutoff,
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let preliminary = preliminary_hsps_of_letters(&refs, subject, 1, profile).unwrap();
-    let trace = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_d/run_20260924/multi_query_20260924_default.trace"
-    ))
-    .unwrap();
+    let preliminary = defaults.stage_c(&refs, subject, 1);
+    let trace =
+        Folder::new("tlosan_stage_d/run_20260924").trace("multi_query_20260924_default.trace");
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("D_HSP\t0\tlink_before\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[4].parse::<usize>().unwrap(),
-                f[5].parse::<i8>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-                f[9].parse::<i32>().unwrap(),
-                f[10].parse::<i32>().unwrap(),
-            )
-        })
-        .collect();
-    let actual: Vec<_> = preliminary
+        .rows("D_HSP\t0\tlink_before")
         .iter()
-        .map(|(context, hsp)| {
-            (
-                *context,
-                hsp.frame,
-                hsp.q_start,
-                hsp.q_end,
-                hsp.s_start,
-                hsp.s_end,
-                hsp.score,
-            )
-        })
+        .map(|row| context_row(&row.d_hsp()))
         .collect();
+    let actual: Vec<_> = preliminary.iter().map(context_row).collect();
     assert_eq!(actual, expected);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1810 and c++/src/algo/blast/core/blast_engine.c:643-676:
     // the scored Stage C list is linked before preliminary E-value reap.
-    let mut linked = link_preliminary_hsps(
-        &preliminary,
-        &[120, 70, 120],
-        &parameters.lengths,
-        subject.len() as i32,
-        &[gapped; 3],
-        Some(&gumbel),
-        &parameters.link.unwrap(),
-    )
-    .unwrap();
-    assert_stage_d_link_list_matches_trace(&linked, &trace, 0);
+    let mut linked = defaults.link(&preliminary, &[120, 70, 120], subject.len() as i32);
+    assert_stage_d_link_list_matches_trace(&linked, &trace, 0, "multi_query");
     reap_by_evalue(&mut linked, parameters.prelim_evalue);
     assert_eq!(linked.hsps.len(), 20);
 }
@@ -915,120 +854,31 @@ fn computed_default_parameters_preserve_ncbi_preliminary_link_input() {
 // the appended output is the link input before NCBI modifies num/E-value.
 #[test]
 fn computed_positive_uneven_gap_inputs_match_ncbi_link_before() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_d/uneven_gap_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let gapped = lookup_protein_params_gapped(ScoringMatrix::Blosum62);
-    let ungapped = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
-    let gumbel = lookup_protein_gumbel_params(
-        &ProteinScoringSpec {
-            matrix: ScoringMatrix::Blosum62,
-            gap_open: 11,
-            gap_extend: 1,
-        },
-        (subject.len() / 3) as i64,
-    )
-    .unwrap();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:729-847:
-    let parameters = local_parameters_for_call(
+    let case = Folder::new("tlosan_stage_d/uneven_gap_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
+    let defaults = default_local_parameters(
         &[(query.len(), true)],
-        subject.len() as i64,
-        1,
-        &[gapped],
-        &[ungapped],
-        LocalParameterOptions {
-            expect_value: 10.0,
-            do_sum_stats: true,
-            max_intron_length: 0,
-            gap_trigger_bits: 22.0,
-            word_xdrop_bits: 7.0,
-            scale_factor: 1.0,
-            gumbel: Some(&gumbel),
-            eff_searchsp_override: None,
-            ungapped: None,
-        },
-        LocalParameterCall::Initial {
-            min_subject_length: (subject.len() / 3) as i32,
-            composition_based_stats: 2,
-        },
-    )
-    .unwrap();
-    let word_xdrop = [parameters.cutoffs[0].word_xdrop];
-    let word_cutoff = [parameters.cutoffs[0].word_cutoff];
-    let gapped_cutoff = [parameters.cutoffs[0].hit_cutoff];
+        subject.len(),
+        (subject.len() / 3) as i32,
+    );
+    let parameters = &defaults.parameters;
+    let word_cutoff: Vec<_> = parameters.cutoffs.iter().map(|p| p.word_cutoff).collect();
     assert_eq!(word_cutoff, [10]);
-    let seg = SegParams::default();
-    let profile = PreliminaryProfile {
-        seg: Some(&seg),
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &word_xdrop,
-        word_cutoff: &word_cutoff,
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &gapped_cutoff,
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let preliminary = preliminary_hsps_of_letters(&[query], subject, 1, profile).unwrap();
-    let trace = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_d/uneven_gap_run_20260924/uneven_gap_20260924_default.trace"
-    ))
-    .unwrap();
+    let preliminary = defaults.stage_c(&[query], subject, 1);
+    let trace = Folder::new("tlosan_stage_d/uneven_gap_run_20260924")
+        .trace("uneven_gap_20260924_default.trace");
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("D_HSP\t0\tlink_before\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[4].parse::<usize>().unwrap(),
-                f[5].parse::<i8>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-                f[9].parse::<i32>().unwrap(),
-                f[10].parse::<i32>().unwrap(),
-            )
-        })
-        .collect();
-    let actual: Vec<_> = preliminary
+        .rows("D_HSP\t0\tlink_before")
         .iter()
-        .map(|(context, hsp)| {
-            (
-                *context,
-                hsp.frame,
-                hsp.q_start,
-                hsp.q_end,
-                hsp.s_start,
-                hsp.s_end,
-                hsp.score,
-            )
-        })
+        .map(|row| context_row(&row.d_hsp()))
         .collect();
+    let actual: Vec<_> = preliminary.iter().map(context_row).collect();
     assert_eq!(actual, expected);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1810 and c++/src/algo/blast/core/blast_engine.c:643-676:
     // the scored Stage C list is linked before preliminary E-value reap.
-    let mut linked = link_preliminary_hsps(
-        &preliminary,
-        &[query.len() as i32],
-        &parameters.lengths,
-        subject.len() as i32,
-        &[gapped],
-        Some(&gumbel),
-        &parameters.link.unwrap(),
-    )
-    .unwrap();
-    assert_stage_d_link_list_matches_trace(&linked, &trace, 0);
+    let mut linked = defaults.link(&preliminary, &[query.len() as i32], subject.len() as i32);
+    assert_stage_d_link_list_matches_trace(&linked, &trace, 0, "uneven_gap");
     reap_by_evalue(&mut linked, parameters.prelim_evalue);
     assert_eq!(linked.hsps.len(), 2);
 }
@@ -1040,56 +890,14 @@ fn computed_positive_uneven_gap_inputs_match_ncbi_link_before() {
 // the frame-local tree checks containment before each saved gapped HSP.
 #[test]
 fn multi_query_gapped_hsps_match_ncbi_context_scores_offsets_and_order() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/multi_query_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let refs: Vec<&[u8]> = queries
+    let MultiQueryRun { case, stages, .. } = multi_query_run();
+    let expected: Vec<_> = case
+        .trace("gapped_events.tsv")
+        .rows("GAPPED_HSP")
         .iter()
-        .map(|(_, sequence)| sequence.as_slice())
-        .collect();
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let gapped_cutoff = multi_query_cutoffs();
-    let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16, 16, 0],
-        word_cutoff: &[0, 0, i32::MAX],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &gapped_cutoff,
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let stages = preliminary_stages(&refs, subject, 1, profile).unwrap();
-    let trace = fs::read_to_string(format!("{root}gapped_events.tsv")).unwrap();
-    let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("GAPPED_HSP\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            assert_eq!(f[5], "0");
-            (
-                f[4].parse::<usize>().unwrap(),
-                GappedHsp {
-                    frame: f[9].parse().unwrap(),
-                    score: f[3].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    q_end: f[7].parse().unwrap(),
-                    q_gapped_start: f[8].parse().unwrap(),
-                    s_start: f[10].parse().unwrap(),
-                    s_end: f[11].parse().unwrap(),
-                    s_gapped_start: f[12].parse().unwrap(),
-                },
-            )
+        .map(|row| {
+            assert_eq!(row.str(5), "0");
+            row.gapped_hsp()
         })
         .collect();
     let actual = stages
@@ -1097,20 +905,7 @@ fn multi_query_gapped_hsps_match_ncbi_context_scores_offsets_and_order() {
         .iter()
         .map(|(context, hsp, _)| (*context, *hsp))
         .collect::<Vec<_>>();
-    if actual != expected {
-        let first = actual
-            .iter()
-            .zip(&expected)
-            .position(|(left, right)| left != right)
-            .unwrap_or(actual.len().min(expected.len()));
-        panic!(
-            "first multi-query gapped difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-            actual.get(first),
-            expected.get(first),
-            actual.len(),
-            expected.len()
-        );
-    }
+    assert_same_list("multi-query gapped", &actual, &expected);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:539-552,840-850:
@@ -1120,72 +915,12 @@ fn multi_query_gapped_hsps_match_ncbi_context_scores_offsets_and_order() {
 // the first list is adopted and later lists are combined by score.
 #[test]
 fn multi_query_preliminary_append_snapshots_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/multi_query_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let refs: Vec<&[u8]> = queries
+    let MultiQueryRun { case, stages, .. } = multi_query_run();
+    let expected = append_snapshots(&case.trace("append_events.tsv"), 6);
+    let actual: Vec<Vec<_>> = stages
+        .appended
         .iter()
-        .map(|(_, sequence)| sequence.as_slice())
-        .collect();
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let gapped_cutoff = multi_query_cutoffs();
-    let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16, 16, 0],
-        word_cutoff: &[0, 0, i32::MAX],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &gapped_cutoff,
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let stages = preliminary_stages(&refs, subject, 1, profile).unwrap();
-    let actual = stages.appended.clone();
-    let trace = fs::read_to_string(format!("{root}append_events.tsv")).unwrap();
-    let mut expected: Vec<Vec<(usize, i32, i8, i32, i32, i32, i32)>> = vec![Vec::new(); 6];
-    for line in trace
-        .lines()
-        .filter(|line| line.starts_with("APPEND_OUT_HSP\t"))
-    {
-        let f: Vec<_> = line.split('\t').collect();
-        expected[f[1].parse::<usize>().unwrap()].push((
-            f[3].parse().unwrap(),
-            f[4].parse().unwrap(),
-            f[5].parse().unwrap(),
-            f[6].parse().unwrap(),
-            f[7].parse().unwrap(),
-            f[8].parse().unwrap(),
-            f[9].parse().unwrap(),
-        ));
-    }
-    let actual: Vec<Vec<_>> = actual
-        .iter()
-        .map(|snapshot| {
-            snapshot
-                .iter()
-                .map(|(context, hsp)| {
-                    (
-                        *context,
-                        hsp.score,
-                        hsp.frame,
-                        hsp.q_start,
-                        hsp.q_end,
-                        hsp.s_start,
-                        hsp.s_end,
-                    )
-                })
-                .collect()
-        })
+        .map(|snapshot| snapshot.iter().map(context_row).collect())
         .collect();
     assert_eq!(actual, expected);
     assert_eq!(
@@ -1200,49 +935,28 @@ fn multi_query_preliminary_append_snapshots_match_ncbi() {
 // common-start HSP, then cap the cumulative score-sorted list.
 #[test]
 fn real_chunk_endpoint_deletion_and_append_cap_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let queries = read_fasta(&format!("{root}multi_query_20260924/query.faa"));
-    let refs: Vec<&[u8]> = queries
-        .iter()
-        .map(|(_, sequence)| sequence.as_slice())
-        .collect();
-    let subject = &read_fasta(&format!("{root}multi_query_20260924/subjects.fna"))[0].1;
-    let trace = fs::read_to_string(format!(
-        "{root}chunk_purge_cap_real_path_20260924/trace.tsv"
-    ))
-    .unwrap();
-    let mut expected: Vec<Vec<(usize, i32, i8, i32, i32, i32, i32)>> = vec![Vec::new(); 6];
+    let case = Folder::stage_c("multi_query_20260924");
+    let queries = case.queries();
+    let refs = slices(&queries);
+    let subject = &case.subject();
+    let trace = Folder::stage_c("chunk_purge_cap_real_path_20260924").trace("trace.tsv");
+    let expected = append_snapshots(&trace, 6);
     let mut first_input = Vec::new();
     let mut first_output = Vec::new();
     let mut purge_call = 0;
-    for line in trace.lines() {
-        let f: Vec<_> = line.split('\t').collect();
-        match f[0] {
+    for row in trace.lines() {
+        let hsp = || {
+            (
+                row.get::<i32>(2),
+                row.get::<i8>(3),
+                row.get::<i32>(4),
+                row.get::<i32>(6),
+            )
+        };
+        match row.name() {
             "ENDPOINT_INPUT" => purge_call += 1,
-            "ENDPOINT_IN_HSP" if purge_call == 1 => first_input.push((
-                f[2].parse::<i32>().unwrap(),
-                f[3].parse::<i8>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-            )),
-            "ENDPOINT_OUT_HSP" if purge_call == 1 => first_output.push((
-                f[2].parse::<i32>().unwrap(),
-                f[3].parse::<i8>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-            )),
-            "APPEND_OUT_HSP" => expected[f[1].parse::<usize>().unwrap()].push((
-                f[3].parse().unwrap(),
-                f[4].parse().unwrap(),
-                f[5].parse().unwrap(),
-                f[6].parse().unwrap(),
-                f[7].parse().unwrap(),
-                f[8].parse().unwrap(),
-                f[9].parse().unwrap(),
-            )),
+            "ENDPOINT_IN_HSP" if purge_call == 1 => first_input.push(hsp()),
+            "ENDPOINT_OUT_HSP" if purge_call == 1 => first_output.push(hsp()),
             _ => {}
         }
     }
@@ -1255,22 +969,8 @@ fn real_chunk_endpoint_deletion_and_append_cap_match_ncbi() {
     // the comparison-only C probe changes this one HSP after the first
     // all six real append calls receive hsp_num_max=3.
     let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16, 16, 0],
-        word_cutoff: &[0, 0, i32::MAX],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &[0, 0, i32::MAX],
         hsp_num_max: 3,
-        gapped: true,
-        subject_besthit: false,
+        ..MULTI_QUERY
     };
     let changes = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let hook = {
@@ -1312,26 +1012,15 @@ fn real_chunk_endpoint_deletion_and_append_cap_match_ncbi() {
         .map(|(_, hsp)| (hsp.score, hsp.frame, hsp.q_start, hsp.s_start))
         .collect();
     assert_eq!(actual_purged, first_output);
-    let mut appended = Vec::new();
-    for event in &events {
-        if let PreliminaryEvent::Appended(_, hsps) = event {
-            appended.push(
-                hsps.iter()
-                    .map(|(context, hsp)| {
-                        (
-                            *context,
-                            hsp.score,
-                            hsp.frame,
-                            hsp.q_start,
-                            hsp.q_end,
-                            hsp.s_start,
-                            hsp.s_end,
-                        )
-                    })
-                    .collect::<Vec<_>>(),
-            );
-        }
-    }
+    let appended: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            PreliminaryEvent::Appended(_, hsps) => {
+                Some(hsps.iter().map(context_row).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .collect();
     assert_eq!(appended, expected);
     assert_eq!(
         appended.iter().map(Vec::len).collect::<Vec<_>>(),
@@ -1346,82 +1035,24 @@ fn real_chunk_endpoint_deletion_and_append_cap_match_ncbi() {
 // only the second return with fence_hit=0 is retained here.
 #[test]
 fn multi_query_traceback_lists_match_ncbi_post_fence_hsps() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/multi_query_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let refs: Vec<&[u8]> = queries
-        .iter()
-        .map(|(_, sequence)| sequence.as_slice())
-        .collect();
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let gapped_cutoff = multi_query_cutoffs();
-    let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16, 16, 0],
-        word_cutoff: &[0, 0, i32::MAX],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &gapped_cutoff,
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let stages = preliminary_stages(&refs, subject, 1, profile).unwrap();
-    let appended = stages.list.clone();
-
-    let trace = fs::read_to_string(format!("{root}traceback_events.tsv")).unwrap();
-    let mut expected: Vec<Vec<(i32, i8, i32, i32, i32, i32)>> = vec![Vec::new(); refs.len()];
-    let mut context = 0usize;
-    let mut successful_pass = false;
-    for line in trace.lines() {
-        let f: Vec<_> = line.split('\t').collect();
-        match f[0] {
-            "TRACEBACK_CONTEXT" => context = f[1].parse().unwrap(),
-            "TRACEBACK_OUTPUT" => successful_pass = f[4] == "0",
-            "TRACEBACK_OUT_HSP" if successful_pass => expected[context].push((
-                f[3].parse().unwrap(),
-                f[4].parse().unwrap(),
-                f[5].parse().unwrap(),
-                f[6].parse().unwrap(),
-                f[7].parse().unwrap(),
-                f[8].parse().unwrap(),
-            )),
-            _ => {}
-        }
-    }
+    let MultiQueryRun {
+        case,
+        queries,
+        subject,
+        stages,
+    } = multi_query_run();
+    let refs = slices(&queries);
+    let expected = traceback_outputs(&case.trace("traceback_events.tsv"), refs.len());
     for context in [1usize, 0] {
-        let per_query: Vec<_> = appended
-            .iter()
-            .filter(|(index, _)| *index == context)
-            .map(|(_, hsp)| *hsp)
-            .collect();
+        let per_query = hsps_of_context(&stages.list, context);
         let actual =
-            full_translation_traceback_blosum62(refs[context], subject, 1, &per_query, 11, 1, 64)
+            full_translation_traceback_blosum62(refs[context], &subject, 1, &per_query, 11, 1, 64)
                 .unwrap();
-        let actual: Vec<_> = actual
-            .into_iter()
-            .map(|(hsp, full_retry)| {
-                assert!(full_retry, "NCBI retried this list after a fence");
-                (
-                    hsp.score,
-                    hsp.frame,
-                    hsp.q_start,
-                    hsp.q_end,
-                    hsp.s_start,
-                    hsp.s_end,
-                )
-            })
-            .collect();
-        assert_eq!(actual, expected[context], "query context {context}");
+        assert_eq!(
+            traceback_rows(&actual, true),
+            expected[context],
+            "query context {context}"
+        );
     }
 }
 
@@ -1430,81 +1061,42 @@ fn multi_query_traceback_lists_match_ncbi_post_fence_hsps() {
 // each real NCBI HSPTest call, yielding positive deletions.
 #[test]
 fn real_path_hsp_test_deletion_order_matches_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let queries = read_fasta(&format!("{root}multi_query_20260924/query.faa"));
-    let refs: Vec<&[u8]> = queries
-        .iter()
-        .map(|(_, sequence)| sequence.as_slice())
-        .collect();
-    let subject = &read_fasta(&format!("{root}multi_query_20260924/subjects.fna"))[0].1;
-    let gapped_cutoff = multi_query_cutoffs();
-    let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16, 16, 0],
-        word_cutoff: &[0, 0, i32::MAX],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &gapped_cutoff,
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let stages = preliminary_stages(&refs, subject, 1, profile).unwrap();
-    let appended = stages.list.clone();
-    let trace = fs::read_to_string(format!("{root}hsp_test_real_path_20260924/trace.tsv")).unwrap();
+    let MultiQueryRun {
+        queries,
+        subject,
+        stages,
+        ..
+    } = multi_query_run();
+    let refs = slices(&queries);
+    let trace = Folder::stage_c("hsp_test_real_path_20260924").trace("trace.tsv");
     let mut expected_tests = vec![Vec::new(); refs.len()];
-    let mut expected_output = vec![Vec::new(); refs.len()];
     let mut context = 0usize;
-    let mut successful_pass = false;
-    for line in trace.lines() {
-        let f: Vec<_> = line.split('\t').collect();
-        match f[0] {
-            "TRACEBACK_CONTEXT" => context = f[1].parse().unwrap(),
+    for row in trace.lines() {
+        match row.name() {
+            "TRACEBACK_CONTEXT" => context = row.get(1),
             "HSP_TEST" => expected_tests[context].push((
-                f[1] == "1",
-                f[2].parse::<usize>().unwrap(),
-                f[3].parse::<usize>().unwrap(),
-                f[4].parse::<usize>().unwrap(),
-                f[5].parse::<usize>().unwrap(),
-                f[6].parse::<usize>().unwrap(),
-            )),
-            "TRACEBACK_OUTPUT" => successful_pass = f[4] == "0",
-            "TRACEBACK_OUT_HSP" if successful_pass => expected_output[context].push((
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i8>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
+                row.str(1) == "1",
+                row.get::<usize>(2),
+                row.get::<usize>(3),
+                row.get::<usize>(4),
+                row.get::<usize>(5),
+                row.get::<usize>(6),
             )),
             _ => {}
         }
     }
+    let expected_output = traceback_outputs(&trace, refs.len());
     assert_eq!(expected_tests.iter().map(Vec::len).sum::<usize>(), 31);
     assert_eq!(
         expected_tests.iter().flatten().filter(|row| row.0).count(),
         17
     );
     for context in [1usize, 0] {
-        let per_query: Vec<_> = appended
-            .iter()
-            .filter(|(index, _)| *index == context)
-            .map(|(_, hsp)| *hsp)
-            .collect();
+        let per_query = hsps_of_context(&stages.list, context);
         let mut events = Vec::new();
         let actual = full_translation_traceback_with_matrix_and_events(
             refs[context],
-            subject,
+            &subject,
             1,
             &per_query,
             ScoringMatrix::Blosum62,
@@ -1523,22 +1115,9 @@ fn real_path_hsp_test_deletion_order_matches_ncbi() {
             events, expected_tests[context],
             "query context {context} HSPTest order"
         );
-        let actual: Vec<_> = actual
-            .into_iter()
-            .map(|(hsp, retried)| {
-                assert!(retried);
-                (
-                    hsp.score,
-                    hsp.frame,
-                    hsp.q_start,
-                    hsp.q_end,
-                    hsp.s_start,
-                    hsp.s_end,
-                )
-            })
-            .collect();
         assert_eq!(
-            actual, expected_output[context],
+            traceback_rows(&actual, true),
+            expected_output[context],
             "query context {context} survivors"
         );
     }
@@ -1616,90 +1195,54 @@ fn protein_start_offset_window_boundaries_follow_ncbi() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:446-448: on TRUE, write q_start and s_start
 // into the HSP before alignment; the real-path positive probe tests this.
 fn compare_real_path_start_offset_with_ncbi(positive: bool) {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let queries = read_fasta(&format!("{root}multi_query_20260924/query.faa"));
-    let refs: Vec<&[u8]> = queries
-        .iter()
-        .map(|(_, sequence)| sequence.as_slice())
-        .collect();
-    let subject = &read_fasta(&format!("{root}multi_query_20260924/subjects.fna"))[0].1;
-    let gapped_cutoff = multi_query_cutoffs();
-    let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16, 16, 0],
-        word_cutoff: &[0, 0, i32::MAX],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &gapped_cutoff,
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let stages = preliminary_stages(&refs, subject, 1, profile).unwrap();
-    let appended = stages.list.clone();
-    let case = if positive {
+    let MultiQueryRun {
+        queries,
+        subject,
+        stages,
+        ..
+    } = multi_query_run();
+    let refs = slices(&queries);
+    let name = if positive {
         "start_success_real_path_20260924"
     } else {
         "start_failure_real_path_20260924"
     };
-    let trace = fs::read_to_string(format!("{root}{case}/trace.tsv")).unwrap();
-    let mut expected_output = vec![Vec::new(); refs.len()];
-    let mut expected_starts = Vec::new();
-    let mut expected_after = Vec::new();
-    let mut context = 0usize;
-    let mut successful_pass = false;
-    for line in trace.lines() {
-        let f: Vec<_> = line.split('\t').collect();
-        match f[0] {
-            "TRACEBACK_CONTEXT" => context = f[1].parse().unwrap(),
-            "START_RESULT" => expected_starts.push((
-                f[1] == "1",
-                f[2].parse::<i32>().unwrap(),
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-            )),
-            "AFTER_START_HSP" => expected_after.push((
-                f[2].parse::<i32>().unwrap(),
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-            )),
-            "TRACEBACK_OUTPUT" => successful_pass = f[4] == "0",
-            "TRACEBACK_OUT_HSP" if successful_pass => expected_output[context].push((
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i8>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-            )),
-            _ => {}
-        }
-    }
+    let trace = Folder::stage_c(name).trace("trace.tsv");
+    let expected_output = traceback_outputs(&trace, refs.len());
+    let expected_starts: Vec<_> = trace
+        .rows("START_RESULT")
+        .iter()
+        .map(|row| {
+            (
+                row.str(1) == "1",
+                row.get::<i32>(2),
+                row.get::<i32>(3),
+                row.get::<i32>(4),
+                row.get::<i32>(5),
+                row.get::<i32>(6),
+                row.get::<i32>(7),
+            )
+        })
+        .collect();
+    let expected_after: Vec<_> = trace
+        .rows("AFTER_START_HSP")
+        .iter()
+        .map(|row| {
+            (
+                row.get::<i32>(2),
+                row.get::<i32>(3),
+                row.get::<i32>(4),
+                row.get::<i32>(5),
+                row.get::<i32>(6),
+                row.get::<i32>(7),
+                row.get::<i32>(8),
+            )
+        })
+        .collect();
     assert_eq!(expected_starts.len(), 2);
     assert!(expected_starts.iter().all(|row| row.0 == positive));
     for context in [1usize, 0] {
-        let mut per_query: Vec<_> = appended
-            .iter()
-            .filter(|(index, _)| *index == context)
-            .map(|(_, hsp)| *hsp)
-            .collect();
+        let mut per_query = hsps_of_context(&stages.list, context);
         if context == 0 {
             // Comparison-only NCBI input-state intervention in
             // ncbi_start_failure_inject.c, before the traceback call.
@@ -1714,7 +1257,7 @@ fn compare_real_path_start_offset_with_ncbi(positive: bool) {
         let mut starts = Vec::new();
         let actual = full_translation_traceback_with_matrix_and_events(
             refs[context],
-            subject,
+            &subject,
             1,
             &per_query,
             ScoringMatrix::Blosum62,
@@ -1752,21 +1295,11 @@ fn compare_real_path_start_offset_with_ncbi(positive: bool) {
                 "NCBI successful acquired start writeback"
             );
         }
-        let actual: Vec<_> = actual
-            .into_iter()
-            .map(|(hsp, retried)| {
-                assert!(retried);
-                (
-                    hsp.score,
-                    hsp.frame,
-                    hsp.q_start,
-                    hsp.q_end,
-                    hsp.s_start,
-                    hsp.s_end,
-                )
-            })
-            .collect();
-        assert_eq!(actual, expected_output[context], "query context {context}");
+        assert_eq!(
+            traceback_rows(&actual, true),
+            expected_output[context],
+            "query context {context}"
+        );
     }
 }
 
@@ -1790,38 +1323,10 @@ fn real_path_start_offset_success_writeback_matches_ncbi() {
 // The pinned oracle records old/new lists immediately before each call.
 #[test]
 fn long_chunk_overlap_merge_matches_ncbi_input_score_and_order() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/long_chunk_20260924/"
-    );
-    let trace = fs::read_to_string(format!("{root}gapped_events.tsv")).unwrap();
-    let parse_hsp = |line: &str| {
-        let f: Vec<_> = line.split('\t').collect();
-        (
-            f[3].parse::<usize>().unwrap(),
-            GappedHsp {
-                score: f[4].parse().unwrap(),
-                frame: f[5].parse().unwrap(),
-                q_start: f[6].parse().unwrap(),
-                q_end: f[7].parse().unwrap(),
-                q_gapped_start: f[8].parse().unwrap(),
-                s_start: f[9].parse().unwrap(),
-                s_end: f[10].parse().unwrap(),
-                s_gapped_start: f[11].parse().unwrap(),
-            },
-        )
-    };
-    let rows: Vec<_> = trace.lines().collect();
-    let for_call = |event: &str, call: usize| {
-        rows.iter()
-            .copied()
-            .filter(|line| {
-                let mut fields = line.split('\t');
-                fields.next() == Some(event)
-                    && fields.next() == Some(if call == 0 { "0" } else { "1" })
-            })
-            .map(&parse_hsp)
-            .collect::<Vec<_>>()
+    let trace = Folder::stage_c("long_chunk_20260924").trace("gapped_events.tsv");
+    let for_call = |event: &str, call: usize| -> Vec<_> {
+        let rows = trace.rows(&format!("{event}\t{call}"));
+        rows.iter().map(Row::merge_hsp).collect()
     };
     let mut first = Vec::new();
     let mut first_in = for_call("MERGE_IN_HSP", 0);
@@ -1858,10 +1363,6 @@ fn long_chunk_overlap_merge_matches_ncbi_input_score_and_order() {
 // The expected rows come from the direct comparison-only NCBI C API.
 #[test]
 fn preliminary_append_cap_and_tie_match_ncbi_api() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/append_cap_20260924/oracle.tsv"
-    );
     let hsp = |context: usize, score: i32, frame: i8, start: i32| {
         (
             context,
@@ -1917,21 +1418,20 @@ fn preliminary_append_cap_and_tie_match_ncbi_api() {
             )
         })
         .collect();
-    let trace = fs::read_to_string(path).unwrap();
+    let trace = Folder::stage_c("append_cap_20260924").trace("oracle.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("CAP_HSP\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
+        .rows("CAP_HSP")
+        .iter()
+        .map(|row| {
             (
-                f[1].parse::<usize>().unwrap(),
-                f[2].parse::<usize>().unwrap(),
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i8>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
+                row.get::<usize>(1),
+                row.get::<usize>(2),
+                row.get::<i32>(3),
+                row.get::<i8>(4),
+                row.get::<i32>(5),
+                row.get::<i32>(6),
+                row.get::<i32>(7),
+                row.get::<i32>(8),
             )
         })
         .collect();
@@ -1943,61 +1443,27 @@ fn preliminary_append_cap_and_tie_match_ncbi_api() {
 // `s_BlastProtGappedAlignment`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/phi_gapalign.c:811-811
 fn compare_fixture(fixture_name: &str, oracle_name: &str, lowercase: bool) {
-    let root = format!(
-        "{}/../docs/evidence/tlosan_stage_c/{fixture_name}/",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let oracle = format!(
-        "{}/../docs/evidence/tlosan_stage_c/{oracle_name}/gapped_output.tsv",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subjects = read_fasta(&format!("{root}subjects.fna"));
+    let case = Folder::stage_c(fixture_name);
+    let query = &case.query();
     let mut actual = Vec::new();
-    for (id, subject) in &subjects {
+    for (id, subject) in &case.fasta("subjects.fna") {
         let profile = PreliminaryProfile {
-            seg: None,
-            soft_masking: false,
-            threshold: 13,
-            window: 40,
-            word_xdrop: &[16],
-            word_cutoff: &[0],
             mask_lowercase: lowercase,
-            matrix: ScoringMatrix::Blosum62,
-            word_size: 3,
-            gap_open: 11,
-            gap_extend: 1,
-            gap_xdrop: 38,
-            gapped_cutoff: &[0],
-            hsp_num_max: i32::MAX as usize,
-            gapped: true,
-            subject_besthit: false,
+            ..PROFILE
         };
         let stages = preliminary_stages(&[query], subject, 1, profile).unwrap();
         for (_, hsp, _) in stages.gapped {
             actual.push((id.clone(), hsp));
         }
     }
-    let expected: Vec<_> = fs::read_to_string(oracle)
-        .unwrap()
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[1].to_string(),
-                GappedHsp {
-                    frame: f[2].parse().unwrap(),
-                    score: f[4].parse().unwrap(),
-                    q_start: f[7].parse().unwrap(),
-                    q_end: f[8].parse().unwrap(),
-                    q_gapped_start: f[9].parse().unwrap(),
-                    s_start: f[11].parse().unwrap(),
-                    s_end: f[12].parse().unwrap(),
-                    s_gapped_start: f[13].parse().unwrap(),
-                },
-            )
-        })
+    let oracle = Folder::stage_c(oracle_name).trace("gapped_output.tsv");
+    // The columns of the HSP: raw_score, frame, q_start, q_end, q_gapped_start, s_start, s_end,
+    // s_gapped_start.
+    let columns = [4, 2, 7, 8, 9, 11, 12, 13];
+    let expected: Vec<_> = oracle
+        .table()
+        .iter()
+        .map(|row| (row.str(1).to_string(), row.hsp_at(columns)))
         .collect();
     assert_eq!(actual, expected);
 }
@@ -2024,60 +1490,24 @@ fn ambiguity_gapped_scores_offsets_and_order_match_ncbi() {
 // `s_BlastProtGappedAlignment`.
 #[test]
 fn code32_api_gapped_scores_offsets_and_order_match_ncbi() {
-    let fixture = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_a/fixtures/"
-    );
-    let oracle = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/gapped_code32_20260924/gapped_code32_api.tsv"
-    );
-    let query = &read_fasta(&format!("{fixture}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{fixture}subject_code32.fna"))[0].1;
+    let fixture = Folder::new("tlosan_stage_a/fixtures");
+    let oracle = Folder::stage_c("gapped_code32_20260924").trace("gapped_code32_api.tsv");
+    let query = &fixture.query();
+    let subject = &fixture.fasta("subject_code32.fna")[0].1;
     let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
         word_cutoff: &[13],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
         gapped_cutoff: &[1],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let stages = preliminary_stages(&[query], subject, 32, profile).unwrap();
-    let actual = stages
-        .gapped
+    let actual = gapped_hsps(&stages);
+    let expected: Vec<GappedHsp> = oracle
+        .table()
         .iter()
-        .map(|(_, hsp, _)| *hsp)
-        .collect::<Vec<_>>();
-    let expected: Vec<GappedHsp> = fs::read_to_string(oracle)
-        .unwrap()
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            if f[0] != "32" {
-                return None;
-            }
-            Some(GappedHsp {
-                frame: f[16].parse().unwrap(),
-                score: f[10].parse().unwrap(),
-                q_start: f[13].parse().unwrap(),
-                q_end: f[14].parse().unwrap(),
-                q_gapped_start: f[15].parse().unwrap(),
-                s_start: f[17].parse().unwrap(),
-                s_end: f[18].parse().unwrap(),
-                s_gapped_start: f[19].parse().unwrap(),
-            })
-        })
+        .filter(|row| row.str(0) == "32")
+        // The columns: hsp_raw, subject_frame, q_start, q_end, q_gapped_start, s_start, s_end,
+        // s_gapped_start.
+        .map(|row| row.hsp_at([10, 16, 13, 14, 15, 17, 18, 19]))
         .collect();
     assert_eq!(actual, expected);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-586,804-850:
@@ -2094,42 +1524,13 @@ fn code32_api_gapped_scores_offsets_and_order_match_ncbi() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:503-589:
 #[test]
 fn full_translation_traceback_matches_ncbi_post_fence_scores_and_offsets() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/run_20260923/"
-    );
-    let oracle = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/gapped_20260924/traceback_hsps.tsv"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subjects = read_fasta(&format!("{root}subjects.fna"));
+    let case = Folder::stage_c("run_20260923");
+    let oracle = Folder::stage_c("gapped_20260924").trace("traceback_hsps.tsv");
+    let query = &case.query();
     let mut actual = Vec::new();
-    for (id, subject) in &subjects {
-        let profile = PreliminaryProfile {
-            seg: None,
-            soft_masking: false,
-            threshold: 13,
-            window: 40,
-            word_xdrop: &[16],
-            word_cutoff: &[0],
-            mask_lowercase: false,
-            matrix: ScoringMatrix::Blosum62,
-            word_size: 3,
-            gap_open: 11,
-            gap_extend: 1,
-            gap_xdrop: 38,
-            gapped_cutoff: &[0],
-            hsp_num_max: i32::MAX as usize,
-            gapped: true,
-            subject_besthit: false,
-        };
-        let stages = preliminary_stages(&[query], subject, 1, profile).unwrap();
-        let gapped = stages
-            .gapped
-            .iter()
-            .map(|(_, hsp, _)| *hsp)
-            .collect::<Vec<_>>();
+    for (id, subject) in &case.fasta("subjects.fna") {
+        let stages = preliminary_stages(&[query], subject, 1, PROFILE).unwrap();
+        let gapped = gapped_hsps(&stages);
         for (hsp, fence_hit) in
             full_translation_traceback_blosum62(query, subject, 1, &gapped, 11, 1, 64).unwrap()
         {
@@ -2145,25 +1546,21 @@ fn full_translation_traceback_matches_ncbi_post_fence_scores_and_offsets() {
             ));
         }
     }
-    let expected: Vec<_> = fs::read_to_string(oracle)
-        .unwrap()
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            if f[3] != "2" {
-                return None;
-            }
-            Some((
-                f[2].to_string(),
-                f[16].parse().unwrap(),
-                f[15].parse().unwrap(),
-                f[17].parse().unwrap(),
-                f[18].parse().unwrap(),
-                f[19].parse().unwrap(),
-                f[20].parse().unwrap(),
+    let expected: Vec<_> = oracle
+        .table()
+        .iter()
+        .filter(|row| row.str(3) == "2")
+        .map(|row| {
+            (
+                row.str(2).to_string(),
+                row.get::<i8>(16),
+                row.get::<i32>(15),
+                row.get::<i32>(17),
+                row.get::<i32>(18),
+                row.get::<i32>(19),
+                row.get::<i32>(20),
                 true,
-            ))
+            )
         })
         .collect();
     assert_eq!(actual, expected);
@@ -2178,13 +1575,10 @@ fn full_translation_traceback_matches_ncbi_post_fence_scores_and_offsets() {
 // fence) of a forward and a reverse frame, under genetic codes 1 and 4.
 #[test]
 fn target_translation_of_a_packed_subject_is_that_of_its_letters() {
-    let mut state = 11u64;
+    let mut random = Random::lcg(11);
     let letters: Vec<u8> = (0..3_000)
         .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let draw = (state >> 33) as usize;
+            let draw = random.next() as usize;
             if draw.is_multiple_of(16) {
                 b"RYKMSWBDHVN-rykmswbdhvn"[draw / 16 % 23]
             } else {
@@ -2233,14 +1627,11 @@ fn target_translation_of_a_packed_subject_is_that_of_its_letters() {
 // letters and `-`, under genetic codes 1 and 4.
 #[test]
 fn full_translation_traceback_reads_a_packed_subject_as_its_letters() {
-    let evidence = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
     let (mut retried, mut minus, mut rows) = (false, false, 0);
     for run in ["run_20260923", "multi_hsp_20260924"] {
-        let query = &read_fasta(&format!("{evidence}{run}/query.faa"))[0].1;
-        for (id, subject) in read_fasta(&format!("{evidence}{run}/subjects.fna")) {
+        let case = Folder::stage_c(run);
+        let query = &case.query();
+        for (id, subject) in case.fasta("subjects.fna") {
             let mut letters = subject.to_ascii_lowercase();
             for (index, letter) in letters.iter_mut().enumerate() {
                 if index % 37 == 11 {
@@ -2251,30 +1642,8 @@ fn full_translation_traceback_reads_a_packed_subject_as_its_letters() {
                 crate::sequence::packed_subject::PackedNucleotide::from_subject_letters(&letters)
                     .expect("letters with ncbi4na codes");
             for db_gencode in [1, 4] {
-                let profile = PreliminaryProfile {
-                    seg: None,
-                    soft_masking: false,
-                    threshold: 13,
-                    window: 40,
-                    word_xdrop: &[16],
-                    word_cutoff: &[0],
-                    mask_lowercase: false,
-                    matrix: ScoringMatrix::Blosum62,
-                    word_size: 3,
-                    gap_open: 11,
-                    gap_extend: 1,
-                    gap_xdrop: 38,
-                    gapped_cutoff: &[0],
-                    hsp_num_max: i32::MAX as usize,
-                    gapped: true,
-                    subject_besthit: false,
-                };
-                let stages = preliminary_stages(&[query], &letters, db_gencode, profile).unwrap();
-                let mut gapped = stages
-                    .gapped
-                    .iter()
-                    .map(|(_, hsp, _)| *hsp)
-                    .collect::<Vec<_>>();
+                let stages = preliminary_stages(&[query], &letters, db_gencode, PROFILE).unwrap();
+                let mut gapped = gapped_hsps(&stages);
                 sort_gapped_score_if_needed(&mut gapped);
                 let traceback = |subject: SubjectNt<'_>| {
                     full_translation_traceback_with_matrix_and_events_with_mask_mode_owned(
@@ -2324,13 +1693,10 @@ fn full_translation_traceback_reads_a_packed_subject_as_its_letters() {
 // of fewer than 12 letters gives what `get(frame, -1, _)` gives it (no residues).
 #[test]
 fn whole_windows_hold_the_whole_translation() {
-    let mut state = 23u64;
+    let mut random = Random::lcg(23);
     let letters: Vec<u8> = (0..9_001)
         .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let draw = (state >> 33) as usize;
+            let draw = random.next() as usize;
             if draw.is_multiple_of(16) {
                 b"RYKMSWBDHVN-rykmswbdhvn"[draw / 16 % 23]
             } else {
@@ -2448,25 +1814,14 @@ fn whole_windows_hold_the_whole_translation() {
 // windows end inside the frame), letters and store, under genetic codes 1 and 4.
 #[test]
 fn whole_windows_trace_as_the_whole_translation() {
-    let evidence = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let mut state = 31u64;
-    let mut flank = |length: usize| -> Vec<u8> {
-        (0..length)
-            .map(|_| {
-                state = state
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                b"ACGT"[(state >> 33) as usize % 4]
-            })
-            .collect()
-    };
+    let mut random = Random::lcg(31);
+    let mut flank =
+        |length: usize| -> Vec<u8> { (0..length).map(|_| random.pick(b"ACGT")).collect() };
     let (mut retried, mut rows, mut flanked, mut widened) = (false, 0, false, false);
     for run in ["run_20260923", "multi_hsp_20260924"] {
-        let query = &read_fasta(&format!("{evidence}{run}/query.faa"))[0].1;
-        for (id, subject) in read_fasta(&format!("{evidence}{run}/subjects.fna")) {
+        let case = Folder::stage_c(run);
+        let query = &case.query();
+        for (id, subject) in case.fasta("subjects.fna") {
             let mut padded = flank(9_001);
             padded.extend_from_slice(&subject);
             padded.extend(flank(8_999));
@@ -2477,31 +1832,9 @@ fn whole_windows_trace_as_the_whole_translation() {
                     )
                     .expect("letters with ncbi4na codes");
                 for db_gencode in [1, 4] {
-                    let profile = PreliminaryProfile {
-                        seg: None,
-                        soft_masking: false,
-                        threshold: 13,
-                        window: 40,
-                        word_xdrop: &[16],
-                        word_cutoff: &[0],
-                        mask_lowercase: false,
-                        matrix: ScoringMatrix::Blosum62,
-                        word_size: 3,
-                        gap_open: 11,
-                        gap_extend: 1,
-                        gap_xdrop: 38,
-                        gapped_cutoff: &[0],
-                        hsp_num_max: i32::MAX as usize,
-                        gapped: true,
-                        subject_besthit: false,
-                    };
                     let stages =
-                        preliminary_stages(&[query], &letters, db_gencode, profile).unwrap();
-                    let mut gapped = stages
-                        .gapped
-                        .iter()
-                        .map(|(_, hsp, _)| *hsp)
-                        .collect::<Vec<_>>();
+                        preliminary_stages(&[query], &letters, db_gencode, PROFILE).unwrap();
+                    let mut gapped = gapped_hsps(&stages);
                     sort_gapped_score_if_needed(&mut gapped);
                     let traceback = |subject: SubjectNt<'_>, margin| {
                         let mut events = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -2563,118 +1896,37 @@ fn whole_windows_trace_as_the_whole_translation() {
 // Refetches the whole subject and retries the HSP list when traceback hits a fence sentinel.
 #[test]
 fn long_multi_hsp_partial_windows_and_retry_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/multi_hsp_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let case = Folder::stage_c("multi_hsp_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
     let code = GeneticCode::try_from_id(1).unwrap();
     let mut target = TargetTranslation::new(subject, &code);
-    for (index, line) in fs::read_to_string(format!("{root}translation_windows.tsv"))
-        .unwrap()
-        .lines()
-        .skip(1)
+    for (index, row) in case
+        .trace("translation_windows.tsv")
+        .table()
+        .iter()
         .enumerate()
     {
         if index == 1 {
             target = TargetTranslation::new(subject, &code);
         }
-        let f: Vec<_> = line.split('\t').collect();
-        let frame: i8 = f[1].parse().unwrap();
-        let offset: i32 = f[2].parse().unwrap();
-        let end: i32 = f[3].parse().unwrap();
-        let (_, stop, _) = target.get(frame, offset, end).unwrap();
-        let context = if frame > 0 { frame - 1 } else { 2 - frame };
-        assert_eq!(
-            target.frames[context as usize].start,
-            f[4].parse::<usize>().unwrap()
-        );
-        assert_eq!(stop, f[5].parse::<usize>().unwrap());
+        assert_translation_window(&mut target, row);
     }
-    let expected: Vec<GappedHsp> = fs::read_to_string(format!("{root}gapped_hsps.tsv"))
-        .unwrap()
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            GappedHsp {
-                frame: f[9].parse().unwrap(),
-                score: f[3].parse().unwrap(),
-                q_start: f[6].parse().unwrap(),
-                q_end: f[7].parse().unwrap(),
-                q_gapped_start: f[8].parse().unwrap(),
-                s_start: f[10].parse().unwrap(),
-                s_end: f[11].parse().unwrap(),
-                s_gapped_start: f[12].parse().unwrap(),
-            }
-        })
-        .collect();
-    let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
-        word_cutoff: &[0],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &[0],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let stages = preliminary_stages(&[query], subject, 1, profile).unwrap();
-    let gapped = stages
-        .gapped
+    let expected: Vec<GappedHsp> = case
+        .trace("gapped_hsps.tsv")
+        .table()
         .iter()
-        .map(|(_, hsp, _)| *hsp)
-        .collect::<Vec<_>>();
+        .map(|row| row.gapped_hsp().1)
+        .collect();
+    let stages = preliminary_stages(&[query], subject, 1, PROFILE).unwrap();
+    let gapped = gapped_hsps(&stages);
     assert_eq!(gapped, expected);
     let actual =
         full_translation_traceback_blosum62(query, subject, 1, &gapped, 11, 1, 64).unwrap();
-    let mut pass = 0;
-    let mut oracle = Vec::new();
-    for line in fs::read_to_string(format!("{root}traceback_events.tsv"))
-        .unwrap()
-        .lines()
-        .skip(1)
-    {
-        let f: Vec<_> = line.split('\t').collect();
-        if f[0] == "TRACEBACK_INPUT" {
-            pass += 1;
-        }
-        if pass == 2 && f[0] == "TRACEBACK_OUT_HSP" {
-            oracle.push((
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i8>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-            ));
-        }
-    }
-    assert_eq!(pass, 2);
-    let actual: Vec<_> = actual
-        .iter()
-        .map(|(hsp, retried)| {
-            assert!(*retried);
-            (
-                hsp.score,
-                hsp.frame,
-                hsp.q_start,
-                hsp.q_end,
-                hsp.s_start,
-                hsp.s_end,
-            )
-        })
-        .collect();
-    assert_eq!(actual, oracle);
+    let trace = case.trace("traceback_events.tsv");
+    assert_eq!(trace.rows("TRACEBACK_INPUT").len(), 2, "two passes");
+    let oracle = traceback_outputs(&trace, 1).remove(0);
+    assert_eq!(traceback_rows(&actual, true), oracle);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1154-1228:
@@ -2682,158 +1934,54 @@ fn long_multi_hsp_partial_windows_and_retry_match_ncbi() {
 // Only a fence causes full-subject retry.
 #[test]
 fn nonzero_base_partial_traceback_without_fence_matches_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/multi_hsp_no_fence_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let case = Folder::stage_c("multi_hsp_no_fence_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
     let code = GeneticCode::try_from_id(1).unwrap();
     let mut target = TargetTranslation::new(subject, &code);
-    for line in fs::read_to_string(format!("{root}translation_windows.tsv"))
-        .unwrap()
-        .lines()
-        .skip(1)
-    {
-        let f: Vec<_> = line.split('\t').collect();
-        let frame: i8 = f[1].parse().unwrap();
-        let offset: i32 = f[2].parse().unwrap();
-        let end: i32 = f[3].parse().unwrap();
-        let (_, stop, base) = target.get(frame, offset, end).unwrap();
-        let context = if frame > 0 { frame - 1 } else { 2 - frame };
-        assert_eq!(
-            target.frames[context as usize].start,
-            f[4].parse::<usize>().unwrap()
-        );
-        assert_eq!(stop, f[5].parse::<usize>().unwrap());
-        assert!(base > 0);
+    for row in case.trace("translation_windows.tsv").table() {
+        assert!(assert_translation_window(&mut target, &row) > 0);
     }
     let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
-        word_cutoff: &[0],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
         gap_xdrop: 12,
-        gapped_cutoff: &[0],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let stages = preliminary_stages(&[query], subject, 1, profile).unwrap();
-    let gapped = stages
-        .gapped
+    let gapped = gapped_hsps(&stages);
+    let oracle_gapped: Vec<_> = case
+        .trace("gapped_hsps.tsv")
+        .table()
         .iter()
-        .map(|(_, hsp, _)| *hsp)
-        .collect::<Vec<_>>();
-    let oracle_gapped: Vec<_> = fs::read_to_string(format!("{root}gapped_hsps.tsv"))
-        .unwrap()
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[3].parse::<i32>().unwrap(),
-                f[9].parse::<i8>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[10].parse::<i32>().unwrap(),
-                f[11].parse::<i32>().unwrap(),
-            )
-        })
+        .map(|row| hsp_row(&row.gapped_hsp().1))
         .collect();
-    let actual_gapped: Vec<_> = gapped
-        .iter()
-        .map(|h| (h.score, h.frame, h.q_start, h.q_end, h.s_start, h.s_end))
-        .collect();
+    let actual_gapped: Vec<_> = gapped.iter().map(hsp_row).collect();
     assert_eq!(actual_gapped, oracle_gapped);
     let actual =
         full_translation_traceback_blosum62(query, subject, 1, &gapped, 11, 1, 12).unwrap();
-    let oracle: Vec<_> = fs::read_to_string(format!("{root}traceback_events.tsv"))
-        .unwrap()
-        .lines()
-        .skip(1)
-        .filter(|line| line.starts_with("TRACEBACK_OUT_HSP\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i8>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-            )
-        })
-        .collect();
-    let actual: Vec<_> = actual
+    let oracle: Vec<_> = case
+        .trace("traceback_events.tsv")
+        .rows("TRACEBACK_OUT_HSP")
         .iter()
-        .map(|(h, retried)| {
-            assert!(!retried);
-            (h.score, h.frame, h.q_start, h.q_end, h.s_start, h.s_end)
-        })
+        .map(Row::traceback_out)
         .collect();
-    assert_eq!(actual, oracle);
+    assert_eq!(traceback_rows(&actual, false), oracle);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:804-844:
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:635-693:
 #[test]
 fn six_frame_merged_traceback_endpoint_deletion_matches_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/six_frame_merged_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let expected_gapped: Vec<GappedHsp> = fs::read_to_string(format!("{root}gapped_hsps.tsv"))
-        .unwrap()
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            GappedHsp {
-                frame: f[9].parse().unwrap(),
-                score: f[3].parse().unwrap(),
-                q_start: f[6].parse().unwrap(),
-                q_end: f[7].parse().unwrap(),
-                q_gapped_start: f[8].parse().unwrap(),
-                s_start: f[10].parse().unwrap(),
-                s_end: f[11].parse().unwrap(),
-                s_gapped_start: f[12].parse().unwrap(),
-            }
-        })
-        .collect();
-    let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
-        word_cutoff: &[0],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &[0],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let stages = preliminary_stages(&[query], subject, 1, profile).unwrap();
-    let gapped = stages
-        .gapped
+    let case = Folder::stage_c("six_frame_merged_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
+    let expected_gapped: Vec<GappedHsp> = case
+        .trace("gapped_hsps.tsv")
+        .table()
         .iter()
-        .map(|(_, hsp, _)| *hsp)
-        .collect::<Vec<_>>();
+        .map(|row| row.gapped_hsp().1)
+        .collect();
+    let stages = preliminary_stages(&[query], subject, 1, PROFILE).unwrap();
+    let gapped = gapped_hsps(&stages);
     assert_eq!(gapped, expected_gapped);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:503-589,635-666:
     // The extra -1 HSP grows from raw 38 to raw 236 before endpoint purge.
@@ -2863,26 +2011,22 @@ fn six_frame_merged_traceback_endpoint_deletion_matches_ncbi() {
     )
     .unwrap();
     assert!(!fence);
-    let endpoint = fs::read_to_string(format!("{root}endpoint_events.tsv")).unwrap();
-    let mut in_traceback_purge = false;
-    let mut expected_removed = None;
-    for line in endpoint.lines().skip(1) {
-        if line == "ENDPOINT_INPUT\t0\t18" {
-            in_traceback_purge = true;
-        }
-        if in_traceback_purge && line.starts_with("ENDPOINT_IN_HSP\t6\t") {
-            let f: Vec<_> = line.split('\t').collect();
-            expected_removed = Some((
-                f[2].parse::<i32>().unwrap(),
+    let endpoint = case.trace("endpoint_events.tsv");
+    let endpoint_rows = endpoint.table();
+    let expected_removed = endpoint_rows
+        .iter()
+        .skip_while(|row| row.fields() != ["ENDPOINT_INPUT", "0", "18"])
+        .find(|row| row.str(0) == "ENDPOINT_IN_HSP" && row.str(1) == "6")
+        .map(|row| {
+            (
+                row.get::<i32>(2),
                 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:85-88: Int4 query_start/query_stop/subject_start/subject_stop.
-                f[4].parse::<i32>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-            ));
-            break;
-        }
-    }
+                row.get::<i32>(4),
+                row.get::<i32>(5),
+                row.get::<i32>(6),
+                row.get::<i32>(7),
+            )
+        });
     assert_eq!(
         Some((
             before_purge.score,
@@ -2895,46 +2039,12 @@ fn six_frame_merged_traceback_endpoint_deletion_matches_ncbi() {
     );
     let actual =
         full_translation_traceback_blosum62(query, subject, 1, &gapped, 11, 1, 64).unwrap();
-    let mut pass = 0;
-    let mut expected = Vec::new();
-    for line in fs::read_to_string(format!("{root}traceback_events.tsv"))
-        .unwrap()
-        .lines()
-        .skip(1)
-    {
-        let f: Vec<_> = line.split('\t').collect();
-        if f[0] == "TRACEBACK_INPUT" {
-            pass += 1;
-        }
-        if pass == 2 && f[0] == "TRACEBACK_OUT_HSP" {
-            expected.push((
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i8>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-            ));
-        }
-    }
-    assert_eq!(pass, 2);
+    let trace = case.trace("traceback_events.tsv");
+    assert_eq!(trace.rows("TRACEBACK_INPUT").len(), 2, "two passes");
+    let expected = traceback_outputs(&trace, 1).remove(0);
     assert_eq!(gapped.len(), 18);
     assert_eq!(expected.len(), 17);
-    let actual: Vec<_> = actual
-        .iter()
-        .map(|(hsp, retried)| {
-            assert!(*retried);
-            (
-                hsp.score,
-                hsp.frame,
-                hsp.q_start,
-                hsp.q_end,
-                hsp.s_start,
-                hsp.s_end,
-            )
-        })
-        .collect();
-    assert_eq!(actual, expected);
+    assert_eq!(traceback_rows(&actual, true), expected);
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3924-3927,4057-4091:
 // BLAST_GetGappedScore saves each qualifying HSP in frame/chunk order.
@@ -2942,108 +2052,29 @@ fn six_frame_merged_traceback_endpoint_deletion_matches_ncbi() {
 // purge, merge, and append follow each chunk's gapped extension.
 #[test]
 fn alternate_matrix_word2_gapped_and_append_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/alternate_matrix_word2_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 16,
-        window: 60,
-        word_xdrop: &[21, 21, 0],
-        word_cutoff: &[0, 0, i32::MAX],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum45,
-        word_size: 2,
-        gap_open: 14,
-        gap_extend: 2,
-        gap_xdrop: 53,
-        gapped_cutoff: &[0, 0, i32::MAX],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let stages = preliminary_stages(&refs, subject, 1, profile).unwrap();
+    let case = Folder::stage_c("alternate_matrix_word2_20260924");
+    let queries = case.queries();
+    let refs = slices(&queries);
+    let subject = &case.subject();
+    let stages = preliminary_stages(&refs, subject, 1, BLOSUM45_WORD2).unwrap();
     let gapped = stages.gapped.clone();
-    let trace = fs::read_to_string(format!("{root}gapped_events.tsv")).unwrap();
-    let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("GAPPED_HSP\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            assert_eq!(f[5], "0");
-            (
-                f[4].parse::<usize>().unwrap(),
-                GappedHsp {
-                    score: f[3].parse().unwrap(),
-                    frame: f[9].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    q_end: f[7].parse().unwrap(),
-                    q_gapped_start: f[8].parse().unwrap(),
-                    s_start: f[10].parse().unwrap(),
-                    s_end: f[11].parse().unwrap(),
-                    s_gapped_start: f[12].parse().unwrap(),
-                },
-                0usize,
-            )
-        })
-        .collect();
-    if gapped != expected {
-        let first = gapped
-            .iter()
-            .zip(&expected)
-            .position(|(left, right)| left != right)
-            .unwrap_or(gapped.len().min(expected.len()));
-        panic!(
-            "first BLOSUM45/word2 gapped difference at {first}: Rust={:?}, NCBI={:?}; counts Rust={} NCBI={}",
-            gapped.get(first), expected.get(first), gapped.len(), expected.len()
-        );
-    }
-
-    let snapshots = stages.appended.clone();
-    let append_trace = fs::read_to_string(format!("{root}append_events.tsv")).unwrap();
-    let expected_snapshots: Vec<Vec<_>> = (0..6)
-        .map(|call| {
-            append_trace
-                .lines()
-                .filter(|line| line.starts_with(&format!("APPEND_OUT_HSP\t{call}\t")))
-                .map(|line| {
-                    let f: Vec<_> = line.split('\t').collect();
-                    (
-                        f[3].parse::<usize>().unwrap(),
-                        f[4].parse::<i32>().unwrap(),
-                        f[5].parse::<i8>().unwrap(),
-                        f[6].parse::<i32>().unwrap(),
-                        f[7].parse::<i32>().unwrap(),
-                        f[8].parse::<i32>().unwrap(),
-                        f[9].parse::<i32>().unwrap(),
-                    )
-                })
-                .collect()
-        })
-        .collect();
-    let actual_snapshots: Vec<Vec<_>> = snapshots
+    let expected: Vec<_> = case
+        .trace("gapped_events.tsv")
+        .rows("GAPPED_HSP")
         .iter()
-        .map(|snapshot| {
-            snapshot
-                .iter()
-                .map(|(context, hsp)| {
-                    (
-                        *context,
-                        hsp.score,
-                        hsp.frame,
-                        hsp.q_start,
-                        hsp.q_end,
-                        hsp.s_start,
-                        hsp.s_end,
-                    )
-                })
-                .collect()
+        .map(|row| {
+            assert_eq!(row.str(5), "0");
+            let (context, hsp) = row.gapped_hsp();
+            (context, hsp, 0usize)
         })
+        .collect();
+    assert_same_list("BLOSUM45/word2 gapped", &gapped, &expected);
+
+    let expected_snapshots = append_snapshots(&case.trace("append_events.tsv"), 6);
+    let actual_snapshots: Vec<Vec<_>> = stages
+        .appended
+        .iter()
+        .map(|snapshot| snapshot.iter().map(context_row).collect())
         .collect();
     assert_eq!(actual_snapshots, expected_snapshots);
 }
@@ -3052,154 +2083,69 @@ fn alternate_matrix_word2_gapped_and_append_match_ncbi() {
 // containment, including the full-translation retry.
 #[test]
 fn alternate_matrix_traceback_positive_containment_matches_ncbi() {
-    use std::collections::HashMap;
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/alternate_matrix_word2_20260924/"
-    );
-    let queries = read_fasta(&format!("{root}query.faa"));
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
-    let append_trace = fs::read_to_string(format!("{root}append_events.tsv")).unwrap();
-    let mut appended = Vec::new();
-    let mut merged_by_key = HashMap::new();
-    for line in append_trace.lines() {
-        let f: Vec<_> = line.split('\t').collect();
-        if f[0] == "MERGE_OUT_HSP" {
-            let context: usize = f[3].parse().unwrap();
-            let hsp = GappedHsp {
-                score: f[4].parse().unwrap(),
-                frame: f[5].parse().unwrap(),
-                q_start: f[6].parse().unwrap(),
-                q_end: f[7].parse().unwrap(),
-                q_gapped_start: f[8].parse().unwrap(),
-                s_start: f[9].parse().unwrap(),
-                s_end: f[10].parse().unwrap(),
-                s_gapped_start: f[11].parse().unwrap(),
-            };
-            merged_by_key.insert(
-                (
-                    context,
-                    hsp.score,
-                    hsp.frame,
-                    hsp.q_start,
-                    hsp.q_end,
-                    hsp.s_start,
-                    hsp.s_end,
-                ),
-                hsp,
-            );
-        } else if f[0] == "APPEND_OUT_HSP" && f[1] == "5" {
-            appended.push((
-                f[3].parse::<usize>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
-                f[5].parse::<i8>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-                f[9].parse::<i32>().unwrap(),
-            ));
-        }
-    }
+    let case = Folder::stage_c("alternate_matrix_word2_20260924");
+    let queries = case.queries();
+    let subject = &case.subject();
+    let append_trace = case.trace("append_events.tsv");
+    let merged_by_key: std::collections::HashMap<_, _> = append_trace
+        .rows("MERGE_OUT_HSP")
+        .iter()
+        .map(|row| {
+            let merged = row.merge_hsp();
+            (context_row(&merged), merged.1)
+        })
+        .collect();
+    let appended: Vec<_> = append_trace
+        .rows("APPEND_OUT_HSP")
+        .iter()
+        .filter(|row| row.str(1) == "5")
+        .map(Row::append_out)
+        .collect();
     assert_eq!(appended.len(), 22);
-    let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
+    let refs = slices(&queries);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-586,804-850:
     // the same natural query/subject inputs pass through WordFinder, gapped extension, chunk
     // purge, merge and append (BLOSUM45/word-2) before the positive traceback interval-tree
     // containment call.
-    let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 16,
-        window: 60,
-        word_xdrop: &[21, 21, 0],
-        word_cutoff: &[0, 0, i32::MAX],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum45,
-        word_size: 2,
-        gap_open: 14,
-        gap_extend: 2,
-        gap_xdrop: 53,
-        gapped_cutoff: &[0, 0, i32::MAX],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
-    };
-    let integrated = preliminary_hsps_of_letters(&refs, subject, 1, profile).unwrap();
+    let integrated = preliminary_hsps_of_letters(&refs, subject, 1, BLOSUM45_WORD2).unwrap();
     let complete_path = &integrated;
-    let actual_appended: Vec<_> = complete_path
-        .iter()
-        .map(|(context, hsp)| {
-            (
-                *context,
-                hsp.score,
-                hsp.frame,
-                hsp.q_start,
-                hsp.q_end,
-                hsp.s_start,
-                hsp.s_end,
-            )
-        })
-        .collect();
+    let actual_appended: Vec<_> = complete_path.iter().map(context_row).collect();
     assert_eq!(actual_appended, appended);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:572-586,840-850;
     // c++/src/algo/blast/core/blast_hits.c:2809-2864:
     // append keeps each merged HSP's gapped starts. Check the exact
     // traceback input state, which APPEND_OUT_HSP does not print.
-    for (context, hsp) in complete_path {
-        let key = (
-            *context,
-            hsp.score,
-            hsp.frame,
-            hsp.q_start,
-            hsp.q_end,
-            hsp.s_start,
-            hsp.s_end,
-        );
-        assert_eq!(*hsp, *merged_by_key.get(&key).unwrap());
+    for entry in complete_path {
+        assert_eq!(entry.1, *merged_by_key.get(&context_row(entry)).unwrap());
     }
-    let trace = fs::read_to_string(format!("{root}traceback_events.tsv")).unwrap();
-    let mut expected: Vec<Vec<(i32, i8, i32, i32, i32, i32)>> = vec![Vec::new(); queries.len()];
+    let trace = case.trace("traceback_events.tsv");
+    let expected = traceback_outputs(&trace, queries.len());
     let mut expected_containment = vec![Vec::new(); queries.len()];
     let mut context = 0usize;
-    let mut successful_pass = false;
     let mut in_traceback = false;
     let mut positive_containment = 0;
-    for line in trace.lines() {
-        let f: Vec<_> = line.split('\t').collect();
-        match f[0] {
+    for row in trace.lines() {
+        match row.name() {
             "TRACEBACK_INPUT" => in_traceback = true,
-            "TRACEBACK_CONTEXT" => context = f[1].parse().unwrap(),
+            "TRACEBACK_CONTEXT" => context = row.get(1),
             "CONTAINS" if in_traceback => {
-                let result = f[1] == "1";
+                let result = row.str(1) == "1";
                 positive_containment += usize::from(result);
                 expected_containment[context].push((
                     result,
-                    f[2].parse::<i8>().unwrap(),
-                    f[3].parse::<i32>().unwrap(),
-                    f[4].parse::<i32>().unwrap(),
-                    f[5].parse::<i32>().unwrap(),
-                    f[6].parse::<i32>().unwrap(),
+                    row.get::<i8>(2),
+                    row.get::<i32>(3),
+                    row.get::<i32>(4),
+                    row.get::<i32>(5),
+                    row.get::<i32>(6),
                 ));
             }
-            "TRACEBACK_OUTPUT" => successful_pass = f[4] == "0",
-            "TRACEBACK_OUT_HSP" if successful_pass => expected[context].push((
-                f[3].parse().unwrap(),
-                f[4].parse().unwrap(),
-                f[5].parse().unwrap(),
-                f[6].parse().unwrap(),
-                f[7].parse().unwrap(),
-                f[8].parse().unwrap(),
-            )),
             _ => {}
         }
     }
     assert!(positive_containment > 0);
     for context in [1usize, 0] {
-        let per_query: Vec<_> = complete_path
-            .iter()
-            .filter(|(index, _)| *index == context)
-            .map(|(_, hsp)| *hsp)
-            .collect();
+        let per_query = hsps_of_context(complete_path, context);
         let mut containment_events = Vec::new();
         let actual = full_translation_traceback_with_matrix_and_events(
             &queries[context].1,
@@ -3222,19 +2168,7 @@ fn alternate_matrix_traceback_positive_containment_matches_ncbi() {
             containment_events, expected_containment[context],
             "NCBI containment predicate and call order, context {context}"
         );
-        let actual: Vec<_> = actual
-            .into_iter()
-            .map(|(hsp, _)| {
-                (
-                    hsp.score,
-                    hsp.frame,
-                    hsp.q_start,
-                    hsp.q_end,
-                    hsp.s_start,
-                    hsp.s_end,
-                )
-            })
-            .collect();
+        let actual: Vec<_> = actual.iter().map(|(hsp, _)| hsp_row(hsp)).collect();
         assert_eq!(actual, expected[context], "context {context}");
     }
 }
@@ -3243,41 +2177,15 @@ fn alternate_matrix_traceback_positive_containment_matches_ncbi() {
 // Blast_HSPListAdjustOffsets and Blast_HSPListsMerge.
 #[test]
 fn long_subject_chunk_local_gapped_hsps_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let query = &read_fasta(&format!("{root}long_chunk_20260924/query.faa"))[0].1;
-    let inserts = read_fasta(&format!("{root}run_20260923/subjects.fna"));
-    let plus1 = &inserts.iter().find(|(id, _)| id == "plus1").unwrap().1;
-    let mut subject = Vec::with_capacity(15_000_962);
-    for _ in 0..4_999_950 {
-        subject.extend_from_slice(b"ATG");
-    }
-    subject.extend_from_slice(plus1);
-    for _ in 0..250 {
-        subject.extend_from_slice(b"ATG");
-    }
-    assert_eq!(subject.len(), 15_000_962);
+    let case = Folder::stage_c("long_chunk_20260924");
+    let query = &case.query();
+    let subject = long_subject();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-590:
     // Retained long-fixture PARAM rows give cutoff 28.
     let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
         word_cutoff: &[28],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
         gapped_cutoff: &[28],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let stages = preliminary_stages(&[query], &subject, 1, profile).unwrap();
     let chunked = stages.gapped.clone();
@@ -3286,23 +2194,11 @@ fn long_subject_chunk_local_gapped_hsps_match_ncbi() {
         [0, 4_999_900]
     );
     let actual: Vec<_> = chunked.iter().map(|(_, hsp, _)| *hsp).collect();
-    let trace = fs::read_to_string(format!("{root}long_chunk_20260924/gapped_events.tsv")).unwrap();
+    let trace = case.trace("gapped_events.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("GAPPED_HSP\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            GappedHsp {
-                score: f[3].parse().unwrap(),
-                q_start: f[6].parse().unwrap(),
-                q_end: f[7].parse().unwrap(),
-                q_gapped_start: f[8].parse().unwrap(),
-                frame: f[9].parse().unwrap(),
-                s_start: f[10].parse().unwrap(),
-                s_end: f[11].parse().unwrap(),
-                s_gapped_start: f[12].parse().unwrap(),
-            }
-        })
+        .rows("GAPPED_HSP")
+        .iter()
+        .map(|row| row.gapped_hsp().1)
         .collect();
     assert_eq!(actual, expected);
     assert_eq!(actual.len(), 2);
@@ -3324,24 +2220,9 @@ fn long_subject_chunk_local_gapped_hsps_match_ncbi() {
     )
     .unwrap();
     let merged_expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("MERGE_OUT_HSP\t1\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[3].parse().unwrap(),
-                GappedHsp {
-                    score: f[4].parse().unwrap(),
-                    frame: f[5].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    q_end: f[7].parse().unwrap(),
-                    q_gapped_start: f[8].parse().unwrap(),
-                    s_start: f[9].parse().unwrap(),
-                    s_end: f[10].parse().unwrap(),
-                    s_gapped_start: f[11].parse().unwrap(),
-                },
-            )
-        })
+        .rows("MERGE_OUT_HSP\t1")
+        .iter()
+        .map(Row::merge_hsp)
         .collect();
     assert_eq!(merged, merged_expected);
     let snapshots = stages.appended.clone();
@@ -3355,38 +2236,17 @@ fn long_subject_chunk_local_gapped_hsps_match_ncbi() {
 // frame list is appended in score order for both valid query contexts.
 #[test]
 fn long_multi_query_chunk_hsps_and_append_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let fixture = format!("{root}long_multi_query_20260924/");
-    let queries = read_fasta(&format!("{fixture}query.faa"));
-    let refs: Vec<&[u8]> = queries.iter().map(|(_, seq)| seq.as_slice()).collect();
-    let plus1 = read_fasta(&format!("{root}run_20260923/subjects.fna"))
-        .into_iter()
-        .find(|(id, _)| id == "plus1")
-        .unwrap()
-        .1;
-    let mut subject = Vec::with_capacity(15_000_962);
-    for _ in 0..4_999_950 {
-        subject.extend_from_slice(b"ATG");
-    }
-    subject.extend_from_slice(&plus1);
-    for _ in 0..250 {
-        subject.extend_from_slice(b"ATG");
-    }
-    assert_eq!(subject.len(), 15_000_962);
-    let cutoffs = fs::read_to_string(format!("{fixture}context_cutoffs.tsv")).unwrap();
+    let case = Folder::stage_c("long_multi_query_20260924");
+    let queries = case.queries();
+    let refs = slices(&queries);
+    let subject = long_subject();
+    let cutoffs = case.trace("context_cutoffs.tsv");
     let gapped_cutoff_rows: Vec<_> = cutoffs
         .lines()
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            assert_eq!(f[0], "GAPPED_CONTEXT_CUTOFF");
-            (
-                f[1].parse::<usize>().unwrap(),
-                f[2].parse::<usize>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
-            )
+        .iter()
+        .map(|row| {
+            assert_eq!(row.name(), "GAPPED_CONTEXT_CUTOFF");
+            (row.get::<usize>(1), row.get::<usize>(2), row.get::<i32>(4))
         })
         .collect();
     assert_eq!(gapped_cutoff_rows.len(), 6);
@@ -3401,18 +2261,18 @@ fn long_multi_query_chunk_hsps_and_append_match_ncbi() {
     let expected_cutoffs = [28, 25, i32::MAX];
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:547-583:
     // the saved probe records 28, 25, INT4_MAX in all 12 chunk calls.
-    let word_trace = fs::read_to_string(format!("{fixture}word_context_cutoffs.tsv")).unwrap();
+    let word_trace = case.trace("word_context_cutoffs.tsv");
     let word_rows: Vec<_> = word_trace
         .lines()
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            assert_eq!(f[0], "WORD_CONTEXT_CUTOFF");
+        .iter()
+        .map(|row| {
+            assert_eq!(row.name(), "WORD_CONTEXT_CUTOFF");
             (
-                f[1].parse::<usize>().unwrap(),
-                f[2].parse::<usize>().unwrap(),
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
+                row.get::<usize>(1),
+                row.get::<usize>(2),
+                row.get::<i32>(3),
+                row.get::<i32>(4),
+                row.get::<i32>(5),
             )
         })
         .collect();
@@ -3432,90 +2292,29 @@ fn long_multi_query_chunk_hsps_and_append_match_ncbi() {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:200-234,547-614:
     // after per-context extension/cutoff, sorted chunk-local init HSPs
     // enter GetGappedScore; compare all rows before any gapped deletion.
-    let wordfinder_trace = fs::read_to_string(format!("{fixture}frame_chunks.tsv")).unwrap();
-    let expected_initial: Vec<_> = wordfinder_trace
-        .lines()
-        .filter(|line| line.starts_with("INIT\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            let call: usize = f[1].parse().unwrap();
-            InitHsp {
-                frame: [1, 2, 3, -1, -2, -3][call / 2],
-                chunk_offset: if call.is_multiple_of(2) { 0 } else { 4_999_900 },
-                q_seed: f[3].parse().unwrap(),
-                s_seed: f[4].parse().unwrap(),
-                q_start: f[5].parse().unwrap(),
-                s_start: f[6].parse().unwrap(),
-                length: f[7].parse().unwrap(),
-                score: f[8].parse().unwrap(),
-            }
-        })
+    let expected_initial: Vec<_> = case
+        .trace("frame_chunks.tsv")
+        .rows("INIT")
+        .iter()
+        .map(|row| row.init_hsp(3, long_chunk_call(row.call())))
         .collect();
-    let trace = fs::read_to_string(format!("{fixture}gapped_events.tsv")).unwrap();
+    let trace = case.trace("gapped_events.tsv");
     let expected: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("GAPPED_HSP\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            let call: usize = f[1].parse().unwrap();
-            (
-                f[4].parse::<usize>().unwrap(),
-                GappedHsp {
-                    score: f[3].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    q_end: f[7].parse().unwrap(),
-                    q_gapped_start: f[8].parse().unwrap(),
-                    frame: f[9].parse().unwrap(),
-                    s_start: f[10].parse().unwrap(),
-                    s_end: f[11].parse().unwrap(),
-                    s_gapped_start: f[12].parse().unwrap(),
-                },
-                if call == 0 { 0 } else { 4_999_900 },
-            )
+        .rows("GAPPED_HSP")
+        .iter()
+        .map(|row| {
+            let (context, hsp) = row.gapped_hsp();
+            (context, hsp, if row.call() == 0 { 0 } else { 4_999_900 })
         })
         .collect();
-    let expected_snapshots: Vec<Vec<_>> = (0..6)
-        .map(|call| {
-            trace
-                .lines()
-                .filter(|line| line.starts_with(&format!("APPEND_OUT_HSP\t{call}\t")))
-                .map(|line| {
-                    let f: Vec<_> = line.split('\t').collect();
-                    (
-                        f[3].parse::<usize>().unwrap(),
-                        f[4].parse::<i32>().unwrap(),
-                        f[5].parse::<i8>().unwrap(),
-                        f[6].parse::<i32>().unwrap(),
-                        f[7].parse::<i32>().unwrap(),
-                        f[8].parse::<i32>().unwrap(),
-                        f[9].parse::<i32>().unwrap(),
-                    )
-                })
-                .collect()
-        })
-        .collect();
+    let expected_snapshots = append_snapshots(&trace, 6);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:572-586,840-850:
     // The final merged HSPs
     // retain exact gapped starts through append into traceback.
     let expected_merged: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("MERGE_OUT_HSP\t1\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[3].parse::<usize>().unwrap(),
-                GappedHsp {
-                    score: f[4].parse().unwrap(),
-                    frame: f[5].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    q_end: f[7].parse().unwrap(),
-                    q_gapped_start: f[8].parse().unwrap(),
-                    s_start: f[9].parse().unwrap(),
-                    s_end: f[10].parse().unwrap(),
-                    s_gapped_start: f[11].parse().unwrap(),
-                },
-            )
-        })
+        .rows("MERGE_OUT_HSP\t1")
+        .iter()
+        .map(Row::merge_hsp)
         .collect();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-586,804-850:
     // each chunk's scansub -> WordFinder -> GetGappedScore -> purge ->
@@ -3523,41 +2322,13 @@ fn long_multi_query_chunk_hsps_and_append_match_ncbi() {
     // each frame. Compare this one-call Rust path with every saved NCBI
     // function input and output, including all 394 candidate pairs.
     let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16, 16, 0],
         word_cutoff: &word_cutoffs,
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
         gapped_cutoff: &expected_cutoffs,
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..MULTI_QUERY
     };
     let (integrated, events) = preliminary_hsps_traced(&refs, &subject, 1, profile, None).unwrap();
     assert_eq!(integrated, expected_merged);
-    let frame_order = [1, 2, 3, -1, -2, -3];
-    let candidate_trace = fs::read_to_string(format!("{fixture}candidate.stderr")).unwrap();
-    let mut candidate_by_call = vec![Vec::new(); 12];
-    for line in candidate_trace
-        .lines()
-        .filter(|line| line.starts_with("CAND\t"))
-    {
-        let f: Vec<_> = line.split('\t').collect();
-        let call: usize = f[1].parse().unwrap();
-        candidate_by_call[call].push(Seed {
-            frame: frame_order[call / 2],
-            chunk_offset: if call.is_multiple_of(2) { 0 } else { 4_999_900 },
-            query_offset: f[3].parse().unwrap(),
-            subject_offset: f[4].parse().unwrap(),
-        });
-    }
+    let candidate_by_call = seeds_by_call(&case.trace("candidate.stderr"), 12, long_chunk_call);
     assert_eq!(candidate_by_call.iter().map(Vec::len).sum::<usize>(), 394);
     // The per-event compares below filter these lists by (frame, chunk); the sizes show that
     // no expected row is left outside the events.
@@ -3570,12 +2341,10 @@ fn long_multi_query_chunk_hsps_and_append_match_ncbi() {
         match event {
             PreliminaryEvent::Candidates(frame, offset, seeds) => {
                 tags.push("C");
+                let (expected_frame, expected_offset) = long_chunk_call(call);
                 assert_eq!(
                     (*frame, *offset),
-                    (
-                        frame_order[call / 2],
-                        if call.is_multiple_of(2) { 0 } else { 4_999_900 }
-                    )
+                    (expected_frame, expected_offset as usize)
                 );
                 assert_eq!(seeds, &candidate_by_call[call], "candidate call {call}");
                 call += 1;
@@ -3612,44 +2381,16 @@ fn long_multi_query_chunk_hsps_and_append_match_ncbi() {
                 let merge_call = if *offset == 0 { 0 } else { 1 };
                 assert_eq!(*frame, 1);
                 let expected: Vec<_> = trace
-                    .lines()
-                    .filter(|line| line.starts_with(&format!("MERGE_OUT_HSP\t{merge_call}\t")))
-                    .map(|line| {
-                        let f: Vec<_> = line.split('\t').collect();
-                        (
-                            f[3].parse::<usize>().unwrap(),
-                            GappedHsp {
-                                score: f[4].parse().unwrap(),
-                                frame: f[5].parse().unwrap(),
-                                q_start: f[6].parse().unwrap(),
-                                q_end: f[7].parse().unwrap(),
-                                q_gapped_start: f[8].parse().unwrap(),
-                                s_start: f[9].parse().unwrap(),
-                                s_end: f[10].parse().unwrap(),
-                                s_gapped_start: f[11].parse().unwrap(),
-                            },
-                        )
-                    })
+                    .rows(&format!("MERGE_OUT_HSP\t{merge_call}"))
+                    .iter()
+                    .map(Row::merge_hsp)
                     .collect();
                 assert_eq!(*hsps, expected, "merge call {merge_call}");
             }
             PreliminaryEvent::Appended(frame, hsps) => {
                 tags.push("A");
-                assert_eq!(*frame, frame_order[append]);
-                let actual: Vec<_> = hsps
-                    .iter()
-                    .map(|(context, hsp)| {
-                        (
-                            *context,
-                            hsp.score,
-                            hsp.frame,
-                            hsp.q_start,
-                            hsp.q_end,
-                            hsp.s_start,
-                            hsp.s_end,
-                        )
-                    })
-                    .collect();
+                assert_eq!(*frame, FRAMES[append]);
+                let actual: Vec<_> = hsps.iter().map(context_row).collect();
                 assert_eq!(actual, expected_snapshots[append], "append call {append}");
                 append += 1;
             }
@@ -3687,52 +2428,20 @@ fn long_multi_query_chunk_hsps_and_append_match_ncbi() {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:259-312,401-449,583-721:
     // Process each
     // query-indexed appended list; a fence retries on full translation.
-    let mut expected_final = vec![Vec::new(); refs.len()];
-    let mut context = 0usize;
-    let mut successful_pass = false;
-    for line in trace.lines() {
-        let f: Vec<_> = line.split('\t').collect();
-        match f[0] {
-            "TRACEBACK_CONTEXT" => context = f[1].parse().unwrap(),
-            "TRACEBACK_OUTPUT" => successful_pass = f[4] == "0",
-            "TRACEBACK_OUT_HSP" if successful_pass => expected_final[context].push((
-                f[3].parse::<i32>().unwrap(),
-                f[4].parse::<i8>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-            )),
-            _ => {}
-        }
-    }
+    let expected_final = traceback_outputs(&trace, refs.len());
     for context in [1usize, 0] {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:259-312:
         // each query-indexed HSP list enters traceback from the completed
         // frame append stream; the saved trace visits context 1 then 0.
-        let per_query: Vec<_> = integrated
-            .iter()
-            .filter(|(index, _)| *index == context)
-            .map(|(_, hsp)| *hsp)
-            .collect();
+        let per_query = hsps_of_context(&integrated, context);
         let actual =
             full_translation_traceback_blosum62(refs[context], &subject, 1, &per_query, 11, 1, 64)
                 .unwrap();
-        let actual: Vec<_> = actual
-            .into_iter()
-            .map(|(hsp, retry)| {
-                assert!(retry);
-                (
-                    hsp.score,
-                    hsp.frame,
-                    hsp.q_start,
-                    hsp.q_end,
-                    hsp.s_start,
-                    hsp.s_end,
-                )
-            })
-            .collect();
-        assert_eq!(actual, expected_final[context], "query context {context}");
+        assert_eq!(
+            traceback_rows(&actual, true),
+            expected_final[context],
+            "query context {context}"
+        );
     }
 }
 
@@ -3741,64 +2450,24 @@ fn long_multi_query_chunk_hsps_and_append_match_ncbi() {
 // positive-frame chunk yields one local HSP, then gets offset-adjusted.
 #[test]
 fn no_range_middle_chunk_gapped_and_merged_hsp_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let query = &read_fasta(&format!("{root}no_range_middle_20260924/query.faa"))[0].1;
-    let inserts = read_fasta(&format!("{root}run_20260923/subjects.fna"));
-    let plus1 = &inserts.iter().find(|(id, _)| id == "plus1").unwrap().1;
-    let mut subject = Vec::with_capacity(30_001_262);
-    for _ in 0..10_000_050 {
-        subject.extend_from_slice(b"ATG");
-    }
-    subject.extend_from_slice(plus1);
-    for _ in 0..250 {
-        subject.extend_from_slice(b"ATG");
-    }
+    let case = Folder::stage_c("no_range_middle_20260924");
+    let query = &case.query();
+    let plus1 = Folder::stage_c("run_20260923").subject_named("plus1");
+    let mut subject = atg_around(&plus1, 10_000_050, 250);
     subject[14_997_000..30_000_000].make_ascii_lowercase();
-    let trace =
-        fs::read_to_string(format!("{root}no_range_middle_20260924/gapped_events.tsv")).unwrap();
+    let trace = case.trace("gapped_events.tsv");
     let local: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("GAPPED_HSP\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[4].parse().unwrap(),
-                GappedHsp {
-                    score: f[3].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    q_end: f[7].parse().unwrap(),
-                    q_gapped_start: f[8].parse().unwrap(),
-                    frame: f[9].parse().unwrap(),
-                    s_start: f[10].parse().unwrap(),
-                    s_end: f[11].parse().unwrap(),
-                    s_gapped_start: f[12].parse().unwrap(),
-                },
-                9_999_800,
-            )
+        .rows("GAPPED_HSP")
+        .iter()
+        .map(|row| {
+            let (context, hsp) = row.gapped_hsp();
+            (context, hsp, 9_999_800)
         })
         .collect();
     let merged: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("MERGE_OUT_HSP\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[3].parse().unwrap(),
-                GappedHsp {
-                    score: f[4].parse().unwrap(),
-                    frame: f[5].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    q_end: f[7].parse().unwrap(),
-                    q_gapped_start: f[8].parse().unwrap(),
-                    s_start: f[9].parse().unwrap(),
-                    s_end: f[10].parse().unwrap(),
-                    s_gapped_start: f[11].parse().unwrap(),
-                },
-            )
-        })
+        .rows("MERGE_OUT_HSP")
+        .iter()
+        .map(Row::merge_hsp)
         .collect();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-590:
     // Retained long-fixture PARAM rows give cutoff 30.
@@ -3806,22 +2475,10 @@ fn no_range_middle_chunk_gapped_and_merged_hsp_match_ncbi() {
     // SUBJECT_SPLIT_NO_RANGE skips WordFinder/GetGappedScore in the
     // masked middle chunk; append still occurs once for every frame.
     let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
         word_cutoff: &[30],
         mask_lowercase: true,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
         gapped_cutoff: &[30],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let (integrated, events) =
         preliminary_hsps_traced(&[query], &subject, 1, profile, None).unwrap();
@@ -3875,128 +2532,47 @@ fn no_range_middle_chunk_gapped_and_merged_hsp_match_ncbi() {
 // the unmasked suffix still produces a real HSP and traceback.
 #[test]
 fn hard_seg_query_bytes_and_integrated_hsp_match_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/seg_hard_query_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let case = Folder::stage_c("seg_hard_query_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
     let seg = SegParams::default();
     let encoded = encode_protein_query_frame_with_seg(query, Some(&seg));
     assert!(!encoded.seg_masks.is_empty());
     assert!(encoded.aa_seq[1..41].iter().all(|&b| b == 21));
-    let hex: String = encoded.aa_seq[1..1 + query.len()]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let state = fs::read_to_string(format!("{root}seg_state.stderr")).unwrap();
-    let word: Vec<_> = state
-        .lines()
-        .filter(|line| line.starts_with("WORD_QUERY_BYTES\t"))
-        .collect();
-    let gap: Vec<_> = state
-        .lines()
-        .filter(|line| line.starts_with("GAPPED_QUERY_BYTES\t"))
-        .collect();
-    assert_eq!((word.len(), gap.len()), (6, 1));
-    for (call, row) in word.iter().enumerate() {
-        assert_eq!(*row, format!("WORD_QUERY_BYTES\t{call}\t160\t{hex}"));
-    }
-    assert_eq!(gap[0], format!("GAPPED_QUERY_BYTES\t0\t160\t{hex}"));
+    let bytes = hex(&encoded.aa_seq[1..1 + query.len()]);
+    let unmasked = hex(&encoded.aa_seq_nomask.as_ref().unwrap()[1..1 + query.len()]);
+    assert_query_state(
+        &case.trace("seg_state.stderr"),
+        160,
+        &bytes,
+        &format!("656\t120\t120\t40\t160\t{unmasked}"),
+    );
     let profile = PreliminaryProfile {
         seg: Some(&seg),
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
-        word_cutoff: &[0],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &[0],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let (integrated, events) =
         preliminary_hsps_traced(&[query], subject, 1, profile, None).unwrap();
-    let candidate_trace = fs::read_to_string(format!("{root}candidate.stderr")).unwrap();
-    let mut candidates = vec![Vec::new(); 6];
-    for line in candidate_trace
-        .lines()
-        .filter(|line| line.starts_with("CAND\t"))
-    {
-        let f: Vec<_> = line.split('\t').collect();
-        let call: usize = f[1].parse().unwrap();
-        candidates[call].push(Seed {
-            frame: [1, 2, 3, -1, -2, -3][call],
-            chunk_offset: 0,
-            query_offset: f[3].parse().unwrap(),
-            subject_offset: f[4].parse().unwrap(),
-        });
-    }
+    let candidates = seeds_by_call(&case.trace("candidate.stderr"), 6, frame_call);
     assert_eq!(candidates.iter().map(Vec::len).sum::<usize>(), 185);
-    let gapped_trace = fs::read_to_string(format!("{root}gapped_events.tsv")).unwrap();
-    let fields: Vec<_> = gapped_trace
-        .lines()
-        .find(|line| line.starts_with("GAPPED_HSP\t"))
-        .unwrap()
-        .split('\t')
-        .collect();
-    let ncbi_hsp = GappedHsp {
-        score: fields[3].parse().unwrap(),
-        frame: fields[9].parse().unwrap(),
-        q_start: fields[6].parse().unwrap(),
-        q_end: fields[7].parse().unwrap(),
-        q_gapped_start: fields[8].parse().unwrap(),
-        s_start: fields[10].parse().unwrap(),
-        s_end: fields[11].parse().unwrap(),
-        s_gapped_start: fields[12].parse().unwrap(),
-    };
+    let ncbi_hsp = single_gapped_hsp(&case.trace("gapped_events.tsv"));
     assert_eq!(integrated, vec![(0, ncbi_hsp)]);
-    let mut call = 0usize;
-    let mut append = 0usize;
+    assert_six_frame_events(
+        &events,
+        &candidates,
+        &[(43, 3, 40, 0, 120, 656)],
+        &integrated,
+    );
     for event in &events {
         match event {
-            PreliminaryEvent::Candidates(frame, offset, seeds) => {
-                assert_eq!(
-                    (*frame, *offset, seeds),
-                    ([1, 2, 3, -1, -2, -3][call], 0, &candidates[call])
-                );
-                call += 1;
-            }
-            PreliminaryEvent::Initial(frame, _, hsps) => {
-                assert_eq!(*frame, [1, 2, 3, -1, -2, -3][call - 1]);
-                assert_eq!(hsps.len(), usize::from(call == 1));
-                if call == 1 {
-                    assert_eq!(
-                        (
-                            hsps[0].q_seed,
-                            hsps[0].s_seed,
-                            hsps[0].q_start,
-                            hsps[0].s_start,
-                            hsps[0].length,
-                            hsps[0].score
-                        ),
-                        (43, 3, 40, 0, 120, 656)
-                    );
-                }
-            }
-            PreliminaryEvent::Gapped(_, _, hsps) | PreliminaryEvent::Purged(_, _, hsps) => {
+            PreliminaryEvent::Gapped(_, _, hsps)
+            | PreliminaryEvent::Purged(_, _, hsps)
+            | PreliminaryEvent::Merged(_, _, hsps) => {
                 assert_eq!(*hsps, integrated)
             }
-            PreliminaryEvent::Merged(_, _, hsps) => assert_eq!(*hsps, integrated),
-            PreliminaryEvent::Appended(frame, hsps) => {
-                assert_eq!(*frame, [1, 2, 3, -1, -2, -3][append]);
-                assert_eq!(*hsps, integrated);
-                append += 1;
-            }
+            _ => {}
         }
     }
-    assert_eq!((call, append), (6, 6));
     let traceback =
         full_translation_traceback_blosum62(query, subject, 1, &[integrated[0].1], 11, 1, 64)
             .unwrap();
@@ -4009,85 +2585,30 @@ fn hard_seg_query_bytes_and_integrated_hsp_match_ncbi() {
 // The retained NCBI call has a real HSP spanning masked residues 60..78.
 #[test]
 fn internal_seg_crossing_traceback_uses_masked_score_and_unmasked_identity() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/seg_cross_traceback_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let case = Folder::stage_c("seg_cross_traceback_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
     let seg = SegParams::default();
     let encoded = encode_protein_query_frame_with_seg(query, Some(&seg));
     assert_eq!(query.len(), 138);
     assert!(encoded.aa_seq[61..79].iter().all(|&b| b == 21));
     let unmasked = encoded.aa_seq_nomask.as_ref().unwrap();
     assert!(unmasked[61..79].iter().all(|&b| b == 10));
-    let masked_hex: String = encoded.aa_seq[1..139]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let unmasked_hex: String = unmasked[1..139]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let state = fs::read_to_string(format!("{root}seg_state.stderr")).unwrap();
-    let word: Vec<_> = state
-        .lines()
-        .filter(|line| line.starts_with("WORD_QUERY_BYTES\t"))
-        .collect();
-    let gap: Vec<_> = state
-        .lines()
-        .filter(|line| line.starts_with("GAPPED_QUERY_BYTES\t"))
-        .collect();
-    let identity: Vec<_> = state
-        .lines()
-        .filter(|line| line.starts_with("IDENTITY_STATE\t"))
-        .collect();
-    assert_eq!((word.len(), gap.len(), identity.len()), (6, 1, 1));
-    for (call, row) in word.iter().enumerate() {
-        assert_eq!(*row, format!("WORD_QUERY_BYTES\t{call}\t138\t{masked_hex}"));
-    }
-    assert_eq!(gap[0], format!("GAPPED_QUERY_BYTES\t0\t138\t{masked_hex}"));
-    assert_eq!(
-        identity[0],
-        format!("IDENTITY_STATE\t0\t638\t138\t138\t0\t138\t{unmasked_hex}")
+    let masked_hex = hex(&encoded.aa_seq[1..139]);
+    let unmasked_hex = hex(&unmasked[1..139]);
+    assert_query_state(
+        &case.trace("seg_state.stderr"),
+        138,
+        &masked_hex,
+        &format!("638\t138\t138\t0\t138\t{unmasked_hex}"),
     );
     let profile = PreliminaryProfile {
         seg: Some(&seg),
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
-        word_cutoff: &[0],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &[0],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let (integrated, events) =
         preliminary_hsps_traced(&[query], subject, 1, profile, None).unwrap();
-    let trace = fs::read_to_string(format!("{root}gapped_events.tsv")).unwrap();
-    let f: Vec<_> = trace
-        .lines()
-        .find(|line| line.starts_with("GAPPED_HSP\t"))
-        .unwrap()
-        .split('\t')
-        .collect();
-    let expected = GappedHsp {
-        score: f[3].parse().unwrap(),
-        frame: f[9].parse().unwrap(),
-        q_start: f[6].parse().unwrap(),
-        q_end: f[7].parse().unwrap(),
-        q_gapped_start: f[8].parse().unwrap(),
-        s_start: f[10].parse().unwrap(),
-        s_end: f[11].parse().unwrap(),
-        s_gapped_start: f[12].parse().unwrap(),
-    };
+    let expected = single_gapped_hsp(&case.trace("gapped_events.tsv"));
     assert_eq!(expected.score, 638);
     assert_eq!((expected.q_start, expected.q_end), (0, 138));
     assert_eq!(integrated, vec![(0, expected)]);
@@ -4098,24 +2619,7 @@ fn internal_seg_crossing_traceback_uses_masked_score_and_unmasked_identity() {
             .count(),
         6
     );
-    let mut identities = Vec::new();
-    let actual = full_translation_traceback_with_matrix_and_events(
-        query,
-        subject,
-        1,
-        &[integrated[0].1],
-        ScoringMatrix::Blosum62,
-        11,
-        1,
-        64,
-        0.0,
-        Some(&seg),
-        None,
-        None,
-        None,
-        Some(&mut identities),
-    )
-    .unwrap();
+    let (actual, identities) = traceback_with_identities(query, subject, integrated[0].1, profile);
     assert_eq!(actual, vec![(expected, true)]);
     assert_eq!(identities, [(138, 138)]);
     let unmasked_result = full_translation_traceback_with_matrix(
@@ -4141,144 +2645,32 @@ fn internal_seg_crossing_traceback_uses_masked_score_and_unmasked_identity() {
 // WordFinder, GetGappedScore and traceback query input.
 #[test]
 fn internal_soft_seg_crossing_matches_ncbi_query_hsp_and_traceback() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/seg_soft_traceback_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let case = Folder::stage_c("seg_soft_traceback_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
     let seg = SegParams::default();
     let unmasked = encode_protein_query_frame_with_seg(query, None);
-    let hex: String = unmasked.aa_seq[1..139]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let state = fs::read_to_string(format!("{root}seg_state.stderr")).unwrap();
-    let word: Vec<_> = state
-        .lines()
-        .filter(|line| line.starts_with("WORD_QUERY_BYTES\t"))
-        .collect();
-    assert_eq!(word.len(), 6);
-    for (call, row) in word.iter().enumerate() {
-        assert_eq!(*row, format!("WORD_QUERY_BYTES\t{call}\t138\t{hex}"));
-    }
-    assert!(state
-        .lines()
-        .any(|row| row == format!("GAPPED_QUERY_BYTES\t0\t138\t{hex}")));
-    assert!(state
-        .lines()
-        .any(|row| row == format!("IDENTITY_STATE\t0\t746\t138\t138\t0\t138\t{hex}")));
+    let bytes = hex(&unmasked.aa_seq[1..139]);
+    assert_query_state(
+        &case.trace("seg_state.stderr"),
+        138,
+        &bytes,
+        &format!("746\t138\t138\t0\t138\t{bytes}"),
+    );
     let profile = PreliminaryProfile {
         seg: Some(&seg),
         soft_masking: true,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
-        word_cutoff: &[0],
-        mask_lowercase: false,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &[0],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let (integrated, events) =
         preliminary_hsps_traced(&[query], subject, 1, profile, None).unwrap();
-    let candidate_trace = fs::read_to_string(format!("{root}candidate.stderr")).unwrap();
-    let mut candidates = vec![Vec::new(); 6];
-    for line in candidate_trace
-        .lines()
-        .filter(|line| line.starts_with("CAND\t"))
-    {
-        let f: Vec<_> = line.split('\t').collect();
-        let call: usize = f[1].parse().unwrap();
-        candidates[call].push(Seed {
-            frame: [1, 2, 3, -1, -2, -3][call],
-            chunk_offset: 0,
-            query_offset: f[3].parse().unwrap(),
-            subject_offset: f[4].parse().unwrap(),
-        });
-    }
+    let candidates = seeds_by_call(&case.trace("candidate.stderr"), 6, frame_call);
     assert_eq!(candidates.iter().map(Vec::len).sum::<usize>(), 183);
-    let mut call = 0;
-    let mut append = 0;
-    for event in &events {
-        match event {
-            PreliminaryEvent::Candidates(frame, offset, seeds) => {
-                assert_eq!(
-                    (*frame, *offset, seeds),
-                    ([1, 2, 3, -1, -2, -3][call], 0, &candidates[call])
-                );
-                call += 1;
-            }
-            PreliminaryEvent::Initial(_, _, hsps) => {
-                assert_eq!(hsps.len(), usize::from(call == 1));
-                if call == 1 {
-                    assert_eq!(
-                        (
-                            hsps[0].q_seed,
-                            hsps[0].s_seed,
-                            hsps[0].q_start,
-                            hsps[0].s_start,
-                            hsps[0].length,
-                            hsps[0].score
-                        ),
-                        (3, 3, 0, 0, 138, 746)
-                    );
-                }
-            }
-            PreliminaryEvent::Appended(frame, hsps) => {
-                assert_eq!(*frame, [1, 2, 3, -1, -2, -3][append]);
-                assert_eq!(*hsps, integrated);
-                append += 1;
-            }
-            _ => {}
-        }
-    }
-    assert_eq!((call, append), (6, 6));
-    let trace = fs::read_to_string(format!("{root}gapped_events.tsv")).unwrap();
-    let f: Vec<_> = trace
-        .lines()
-        .find(|line| line.starts_with("GAPPED_HSP\t"))
-        .unwrap()
-        .split('\t')
-        .collect();
-    let expected = GappedHsp {
-        score: f[3].parse().unwrap(),
-        frame: f[9].parse().unwrap(),
-        q_start: f[6].parse().unwrap(),
-        q_end: f[7].parse().unwrap(),
-        q_gapped_start: f[8].parse().unwrap(),
-        s_start: f[10].parse().unwrap(),
-        s_end: f[11].parse().unwrap(),
-        s_gapped_start: f[12].parse().unwrap(),
-    };
+    assert_six_frame_events(&events, &candidates, &[(3, 3, 0, 0, 138, 746)], &integrated);
+    let expected = single_gapped_hsp(&case.trace("gapped_events.tsv"));
     assert_eq!(expected.score, 746);
     assert_eq!(integrated, vec![(0, expected)]);
-    let mut identities = Vec::new();
-    let actual = full_translation_traceback_with_matrix_and_events_with_mask_mode(
-        query,
-        subject,
-        1,
-        &[expected],
-        ScoringMatrix::Blosum62,
-        11,
-        1,
-        64,
-        0.0,
-        Some(&seg),
-        true,
-        false,
-        None,
-        None,
-        None,
-        Some(&mut identities),
-    )
-    .unwrap();
+    let (actual, identities) = traceback_with_identities(query, subject, expected, profile);
     assert_eq!(actual, vec![(expected, true)]);
     assert_eq!(identities, [(138, 138)]);
 }
@@ -4291,160 +2683,41 @@ fn internal_soft_seg_crossing_matches_ncbi_query_hsp_and_traceback() {
 // the original sequence after the traceback score is computed.
 #[test]
 fn lowercase_query_mask_matches_ncbi_candidates_hsps_and_traceback() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/lcase_query_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let case = Folder::stage_c("lcase_query_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
     let masked = encode_tblastn_lookup_query(query, None, true);
     assert_eq!(query.len(), 120);
     assert!(masked.aa_seq[41..61].iter().all(|&residue| residue == 21));
     let nomask = masked.aa_seq_nomask.as_ref().unwrap();
-    let masked_hex: String = masked.aa_seq[1..121]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let nomask_hex: String = nomask[1..121]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let state = fs::read_to_string(format!("{root}seg_state.stderr")).unwrap();
-    for call in 0..6 {
-        assert!(state
-            .lines()
-            .any(|row| row == format!("WORD_QUERY_BYTES\t{call}\t120\t{masked_hex}")));
-    }
-    assert!(state
-        .lines()
-        .any(|row| row == format!("GAPPED_QUERY_BYTES\t0\t120\t{masked_hex}")));
-    assert!(state
-        .lines()
-        .any(|row| row == format!("IDENTITY_STATE\t0\t528\t120\t120\t0\t120\t{nomask_hex}")));
+    let masked_hex = hex(&masked.aa_seq[1..121]);
+    let nomask_hex = hex(&nomask[1..121]);
+    assert_query_state(
+        &case.trace("seg_state.stderr"),
+        120,
+        &masked_hex,
+        &format!("528\t120\t120\t0\t120\t{nomask_hex}"),
+    );
     let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
-        word_cutoff: &[0],
         mask_lowercase: true,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &[0],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let (integrated, events) =
         preliminary_hsps_traced(&[query], subject, 1, profile, None).unwrap();
-    let candidate_trace = fs::read_to_string(format!("{root}candidate.stderr")).unwrap();
-    let mut candidates = vec![Vec::new(); 6];
-    for line in candidate_trace
-        .lines()
-        .filter(|line| line.starts_with("CAND\t"))
-    {
-        let f: Vec<_> = line.split('\t').collect();
-        let call: usize = f[1].parse().unwrap();
-        candidates[call].push(Seed {
-            frame: [1, 2, 3, -1, -2, -3][call],
-            chunk_offset: 0,
-            query_offset: f[3].parse().unwrap(),
-            subject_offset: f[4].parse().unwrap(),
-        });
-    }
+    let candidates = seeds_by_call(&case.trace("candidate.stderr"), 6, frame_call);
     assert_eq!(candidates.iter().map(Vec::len).sum::<usize>(), 154);
-    let initial_trace = fs::read_to_string(format!("{root}wordfinder.stderr")).unwrap();
-    let initial: Vec<_> = initial_trace
-        .lines()
-        .filter(|line| line.starts_with("INIT\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[3].parse::<u32>().unwrap(),
-                f[4].parse::<u32>().unwrap(),
-                f[5].parse::<i32>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-            )
-        })
+    let initial: Vec<_> = case
+        .trace("wordfinder.stderr")
+        .rows("INIT")
+        .iter()
+        .map(|row| init_row(&row.init_hsp(3, frame_call(row.call()))))
         .collect();
     assert_eq!(initial, [(63, 63, 60, 60, 60, 325), (3, 3, 0, 0, 40, 223)]);
-    let trace = fs::read_to_string(format!("{root}gapped_events.tsv")).unwrap();
-    let f: Vec<_> = trace
-        .lines()
-        .find(|line| line.starts_with("GAPPED_HSP\t"))
-        .unwrap()
-        .split('\t')
-        .collect();
-    let expected = GappedHsp {
-        score: f[3].parse().unwrap(),
-        frame: f[9].parse().unwrap(),
-        q_start: f[6].parse().unwrap(),
-        q_end: f[7].parse().unwrap(),
-        q_gapped_start: f[8].parse().unwrap(),
-        s_start: f[10].parse().unwrap(),
-        s_end: f[11].parse().unwrap(),
-        s_gapped_start: f[12].parse().unwrap(),
-    };
+    let expected = single_gapped_hsp(&case.trace("gapped_events.tsv"));
     assert_eq!(expected.score, 528);
     assert_eq!(integrated, vec![(0, expected)]);
-    let mut call = 0;
-    let mut append = 0;
-    for event in &events {
-        match event {
-            PreliminaryEvent::Candidates(frame, offset, seeds) => {
-                assert_eq!(
-                    (*frame, *offset, seeds),
-                    ([1, 2, 3, -1, -2, -3][call], 0, &candidates[call])
-                );
-                call += 1;
-            }
-            PreliminaryEvent::Initial(_, _, hsps) => {
-                assert_eq!(
-                    hsps.iter()
-                        .map(|h| (h.q_seed, h.s_seed, h.q_start, h.s_start, h.length, h.score))
-                        .collect::<Vec<_>>(),
-                    if call == 1 {
-                        initial.clone()
-                    } else {
-                        Vec::new()
-                    }
-                );
-            }
-            PreliminaryEvent::Appended(frame, hsps) => {
-                assert_eq!(*frame, [1, 2, 3, -1, -2, -3][append]);
-                assert_eq!(*hsps, integrated);
-                append += 1;
-            }
-            _ => {}
-        }
-    }
-    assert_eq!((call, append), (6, 6));
-    let mut identities = Vec::new();
-    let actual = full_translation_traceback_with_matrix_and_events_with_mask_mode(
-        query,
-        subject,
-        1,
-        &[expected],
-        ScoringMatrix::Blosum62,
-        11,
-        1,
-        64,
-        0.0,
-        None,
-        false,
-        true,
-        None,
-        None,
-        None,
-        Some(&mut identities),
-    )
-    .unwrap();
+    assert_six_frame_events(&events, &candidates, &initial, &integrated);
+    let (actual, identities) = traceback_with_identities(query, subject, expected, profile);
     assert_eq!(actual, vec![(expected, true)]);
     assert_eq!(identities, [(120, 120)]);
 }
@@ -4455,152 +2728,39 @@ fn lowercase_query_mask_matches_ncbi_candidates_hsps_and_traceback() {
 // traceback, while its complement still restricts lookup positions.
 #[test]
 fn lowercase_query_soft_mask_matches_ncbi_lookup_and_traceback() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/lcase_soft_query_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let case = Folder::stage_c("lcase_soft_query_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:614-638 keeps this query unmasked when
     // mask_at_hash is true; all six WordFinder calls see the same bytes.
     let unmasked = encode_protein_query_frame_with_seg(query, None);
-    let hex: String = unmasked.aa_seq[1..121]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let state = fs::read_to_string(format!("{root}seg_state.stderr")).unwrap();
-    for call in 0..6 {
-        assert!(state
-            .lines()
-            .any(|row| row == format!("WORD_QUERY_BYTES\t{call}\t120\t{hex}")));
-    }
-    assert!(state
-        .lines()
-        .any(|row| row == format!("GAPPED_QUERY_BYTES\t0\t120\t{hex}")));
-    assert!(state
-        .lines()
-        .any(|row| row == format!("IDENTITY_STATE\t0\t656\t120\t120\t0\t120\t{hex}")));
+    let bytes = hex(&unmasked.aa_seq[1..121]);
+    assert_query_state(
+        &case.trace("seg_state.stderr"),
+        120,
+        &bytes,
+        &format!("656\t120\t120\t0\t120\t{bytes}"),
+    );
     let profile = PreliminaryProfile {
-        seg: None,
         soft_masking: true,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
-        word_cutoff: &[0],
         mask_lowercase: true,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &[0],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let (integrated, events) =
         preliminary_hsps_traced(&[query], subject, 1, profile, None).unwrap();
-    let reference = fs::read_to_string(format!("{root}gapped_events.tsv")).unwrap();
-    let f: Vec<_> = reference
-        .lines()
-        .find(|line| line.starts_with("GAPPED_HSP\t"))
-        .unwrap()
-        .split('\t')
-        .collect();
-    let expected = GappedHsp {
-        score: f[3].parse().unwrap(),
-        frame: f[9].parse().unwrap(),
-        q_start: f[6].parse().unwrap(),
-        q_end: f[7].parse().unwrap(),
-        q_gapped_start: f[8].parse().unwrap(),
-        s_start: f[10].parse().unwrap(),
-        s_end: f[11].parse().unwrap(),
-        s_gapped_start: f[12].parse().unwrap(),
-    };
+    let expected = single_gapped_hsp(&case.trace("gapped_events.tsv"));
     assert_eq!(expected.score, 656);
     assert_eq!(integrated, vec![(0, expected)]);
-    let hard = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/lcase_query_20260924/candidate.stderr"
-    ))
-    .unwrap();
-    assert_eq!(
-        fs::read_to_string(format!("{root}candidate.stderr")).unwrap(),
-        hard
+    let hard = Folder::stage_c("lcase_query_20260924");
+    assert_eq!(case.text("candidate.stderr"), hard.text("candidate.stderr"));
+    let saved_candidates = seeds_by_call(&hard.trace("candidate.stderr"), 6, frame_call);
+    assert_six_frame_events(
+        &events,
+        &saved_candidates,
+        &[(3, 3, 0, 0, 120, 656)],
+        &integrated,
     );
-    let mut saved_candidates = vec![Vec::new(); 6];
-    for line in hard.lines().filter(|line| line.starts_with("CAND\t")) {
-        let f: Vec<_> = line.split('\t').collect();
-        let call: usize = f[1].parse().unwrap();
-        saved_candidates[call].push(Seed {
-            frame: [1, 2, 3, -1, -2, -3][call],
-            chunk_offset: 0,
-            query_offset: f[3].parse().unwrap(),
-            subject_offset: f[4].parse().unwrap(),
-        });
-    }
-    let mut candidate_call = 0;
-    let mut initial_call = 0;
-    let mut append_call = 0;
-    for event in &events {
-        match event {
-            PreliminaryEvent::Candidates(frame, offset, seeds) => {
-                assert_eq!(
-                    (*frame, *offset, seeds),
-                    (
-                        [1, 2, 3, -1, -2, -3][candidate_call],
-                        0,
-                        &saved_candidates[candidate_call]
-                    )
-                );
-                candidate_call += 1;
-            }
-            PreliminaryEvent::Initial(_, _, hsps) => {
-                assert_eq!(hsps.len(), usize::from(initial_call == 0));
-                if initial_call == 0 {
-                    assert_eq!(
-                        (
-                            hsps[0].q_seed,
-                            hsps[0].s_seed,
-                            hsps[0].q_start,
-                            hsps[0].s_start,
-                            hsps[0].length,
-                            hsps[0].score
-                        ),
-                        (3, 3, 0, 0, 120, 656)
-                    );
-                }
-                initial_call += 1;
-            }
-            PreliminaryEvent::Appended(frame, hsps) => {
-                assert_eq!(*frame, [1, 2, 3, -1, -2, -3][append_call]);
-                assert_eq!(*hsps, integrated);
-                append_call += 1;
-            }
-            _ => {}
-        }
-    }
-    assert_eq!((candidate_call, initial_call, append_call), (6, 6, 6));
-    let mut identities = Vec::new();
-    let actual = full_translation_traceback_with_matrix_and_events_with_mask_mode(
-        query,
-        subject,
-        1,
-        &[expected],
-        ScoringMatrix::Blosum62,
-        11,
-        1,
-        64,
-        0.0,
-        None,
-        true,
-        true,
-        None,
-        None,
-        None,
-        Some(&mut identities),
-    )
-    .unwrap();
+    let (actual, identities) = traceback_with_identities(query, subject, expected, profile);
     assert_eq!(actual, vec![(expected, true)]);
     assert_eq!(identities, [(120, 120)]);
 }
@@ -4610,140 +2770,41 @@ fn lowercase_query_soft_mask_matches_ncbi_lookup_and_traceback() {
 // The SEG prefix and overlapping lowercase span combine into [0,45).
 #[test]
 fn overlapping_seg_and_lowercase_query_mask_matches_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/seg_lcase_overlap_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let case = Folder::stage_c("seg_lcase_overlap_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
     let seg = SegParams::default();
     let masked = encode_tblastn_lookup_query(query, Some(&seg), true);
     assert_eq!(masked.seg_masks, [(0, 45)]);
     assert!(masked.aa_seq[1..46].iter().all(|&residue| residue == 21));
-    let hex: String = masked.aa_seq[1..161]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let state = fs::read_to_string(format!("{root}seg_state.stderr")).unwrap();
-    for call in 0..6 {
-        assert!(state
-            .lines()
-            .any(|row| row == format!("WORD_QUERY_BYTES\t{call}\t160\t{hex}")));
-    }
-    assert!(state
-        .lines()
-        .any(|row| row == format!("GAPPED_QUERY_BYTES\t0\t160\t{hex}")));
+    let bytes = hex(&masked.aa_seq[1..161]);
+    let nomask = masked.aa_seq_nomask.as_ref().unwrap();
+    let unmasked = hex(&nomask[1..161]);
+    assert_query_state(
+        &case.trace("seg_state.stderr"),
+        160,
+        &bytes,
+        &format!("623\t115\t115\t45\t160\t{unmasked}"),
+    );
     let profile = PreliminaryProfile {
         seg: Some(&seg),
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
-        word_cutoff: &[0],
         mask_lowercase: true,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &[0],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let (integrated, events) =
         preliminary_hsps_traced(&[query], subject, 1, profile, None).unwrap();
-    let candidate_trace = fs::read_to_string(format!("{root}candidate.stderr")).unwrap();
-    let mut saved_candidates = vec![Vec::new(); 6];
-    for line in candidate_trace
-        .lines()
-        .filter(|line| line.starts_with("CAND\t"))
-    {
-        let f: Vec<_> = line.split('\t').collect();
-        let call: usize = f[1].parse().unwrap();
-        saved_candidates[call].push(Seed {
-            frame: [1, 2, 3, -1, -2, -3][call],
-            chunk_offset: 0,
-            query_offset: f[3].parse().unwrap(),
-            subject_offset: f[4].parse().unwrap(),
-        });
-    }
+    let saved_candidates = seeds_by_call(&case.trace("candidate.stderr"), 6, frame_call);
     assert_eq!(saved_candidates.iter().map(Vec::len).sum::<usize>(), 168);
-    let trace = fs::read_to_string(format!("{root}gapped_events.tsv")).unwrap();
-    let f: Vec<_> = trace
-        .lines()
-        .find(|line| line.starts_with("GAPPED_HSP\t"))
-        .unwrap()
-        .split('\t')
-        .collect();
-    let expected = GappedHsp {
-        score: f[3].parse().unwrap(),
-        frame: f[9].parse().unwrap(),
-        q_start: f[6].parse().unwrap(),
-        q_end: f[7].parse().unwrap(),
-        q_gapped_start: f[8].parse().unwrap(),
-        s_start: f[10].parse().unwrap(),
-        s_end: f[11].parse().unwrap(),
-        s_gapped_start: f[12].parse().unwrap(),
-    };
+    let expected = single_gapped_hsp(&case.trace("gapped_events.tsv"));
     assert_eq!(expected.score, 623);
     assert_eq!(integrated, vec![(0, expected)]);
-    let mut call = 0;
-    let mut append = 0;
-    for event in &events {
-        match event {
-            PreliminaryEvent::Candidates(frame, offset, seeds) => {
-                assert_eq!(
-                    (*frame, *offset, seeds),
-                    ([1, 2, 3, -1, -2, -3][call], 0, &saved_candidates[call])
-                );
-                call += 1;
-            }
-            PreliminaryEvent::Initial(_, _, hsps) => {
-                assert_eq!(hsps.len(), usize::from(call == 1));
-                if call == 1 {
-                    assert_eq!(
-                        (
-                            hsps[0].q_seed,
-                            hsps[0].s_seed,
-                            hsps[0].q_start,
-                            hsps[0].s_start,
-                            hsps[0].length,
-                            hsps[0].score
-                        ),
-                        (48, 8, 45, 5, 115, 623)
-                    );
-                }
-            }
-            PreliminaryEvent::Appended(frame, hsps) => {
-                assert_eq!(*frame, [1, 2, 3, -1, -2, -3][append]);
-                assert_eq!(*hsps, integrated);
-                append += 1;
-            }
-            _ => {}
-        }
-    }
-    assert_eq!((call, append), (6, 6));
-    let mut identities = Vec::new();
-    let actual = full_translation_traceback_with_matrix_and_events_with_mask_mode(
-        query,
-        subject,
-        1,
-        &[expected],
-        ScoringMatrix::Blosum62,
-        11,
-        1,
-        64,
-        0.0,
-        Some(&seg),
-        false,
-        true,
-        None,
-        None,
-        None,
-        Some(&mut identities),
-    )
-    .unwrap();
+    assert_six_frame_events(
+        &events,
+        &saved_candidates,
+        &[(48, 8, 45, 5, 115, 623)],
+        &integrated,
+    );
+    let (actual, identities) = traceback_with_identities(query, subject, expected, profile);
     assert_eq!(actual, vec![(expected, true)]);
     assert_eq!(identities, [(115, 115)]);
 }
@@ -4754,144 +2815,40 @@ fn overlapping_seg_and_lowercase_query_mask_matches_ncbi() {
 // WordFinder, GetGappedScore and traceback use the unmasked query.
 #[test]
 fn overlapping_seg_lowercase_soft_mask_matches_ncbi() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/seg_lcase_overlap_soft_20260924/"
-    );
-    let query = &read_fasta(&format!("{root}query.faa"))[0].1;
-    let subject = &read_fasta(&format!("{root}subjects.fna"))[0].1;
+    let case = Folder::stage_c("seg_lcase_overlap_soft_20260924");
+    let query = &case.query();
+    let subject = &case.subject();
     let seg = SegParams::default();
     let unmasked = encode_protein_query_frame_with_seg(query, None);
-    let hex: String = unmasked.aa_seq[1..161]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let state = fs::read_to_string(format!("{root}seg_state.stderr")).unwrap();
-    for call in 0..6 {
-        assert!(state
-            .lines()
-            .any(|row| row == format!("WORD_QUERY_BYTES\t{call}\t160\t{hex}")));
-    }
-    assert!(state
-        .lines()
-        .any(|row| row == format!("GAPPED_QUERY_BYTES\t0\t160\t{hex}")));
-    assert!(state
-        .lines()
-        .any(|row| row == format!("IDENTITY_STATE\t0\t656\t120\t120\t40\t160\t{hex}")));
+    let bytes = hex(&unmasked.aa_seq[1..161]);
+    assert_query_state(
+        &case.trace("seg_state.stderr"),
+        160,
+        &bytes,
+        &format!("656\t120\t120\t40\t160\t{bytes}"),
+    );
     let profile = PreliminaryProfile {
         seg: Some(&seg),
         soft_masking: true,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
-        word_cutoff: &[0],
         mask_lowercase: true,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
-        gapped_cutoff: &[0],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let (integrated, events) =
         preliminary_hsps_traced(&[query], subject, 1, profile, None).unwrap();
-    let trace = fs::read_to_string(format!("{root}gapped_events.tsv")).unwrap();
-    let f: Vec<_> = trace
-        .lines()
-        .find(|line| line.starts_with("GAPPED_HSP\t"))
-        .unwrap()
-        .split('\t')
-        .collect();
-    let expected = GappedHsp {
-        score: f[3].parse().unwrap(),
-        frame: f[9].parse().unwrap(),
-        q_start: f[6].parse().unwrap(),
-        q_end: f[7].parse().unwrap(),
-        q_gapped_start: f[8].parse().unwrap(),
-        s_start: f[10].parse().unwrap(),
-        s_end: f[11].parse().unwrap(),
-        s_gapped_start: f[12].parse().unwrap(),
-    };
+    let expected = single_gapped_hsp(&case.trace("gapped_events.tsv"));
     assert_eq!(expected.score, 656);
     assert_eq!(integrated, vec![(0, expected)]);
-    let candidates = fs::read_to_string(format!("{root}candidate.stderr")).unwrap();
-    let hard_candidates = fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/seg_lcase_overlap_20260924/candidate.stderr"
-    ))
-    .unwrap();
-    assert_eq!(candidates, hard_candidates);
-    let mut saved_candidates = vec![Vec::new(); 6];
-    for line in candidates.lines().filter(|line| line.starts_with("CAND\t")) {
-        let f: Vec<_> = line.split('\t').collect();
-        let call: usize = f[1].parse().unwrap();
-        saved_candidates[call].push(Seed {
-            frame: [1, 2, 3, -1, -2, -3][call],
-            chunk_offset: 0,
-            query_offset: f[3].parse().unwrap(),
-            subject_offset: f[4].parse().unwrap(),
-        });
-    }
+    let hard = Folder::stage_c("seg_lcase_overlap_20260924");
+    assert_eq!(case.text("candidate.stderr"), hard.text("candidate.stderr"));
+    let saved_candidates = seeds_by_call(&case.trace("candidate.stderr"), 6, frame_call);
     assert_eq!(saved_candidates.iter().map(Vec::len).sum::<usize>(), 168);
-    let mut call = 0;
-    let mut append = 0;
-    for event in &events {
-        match event {
-            PreliminaryEvent::Candidates(frame, offset, seeds) => {
-                assert_eq!(
-                    (*frame, *offset, seeds),
-                    ([1, 2, 3, -1, -2, -3][call], 0, &saved_candidates[call])
-                );
-                call += 1;
-            }
-            PreliminaryEvent::Initial(_, _, hsps) => {
-                assert_eq!(hsps.len(), usize::from(call == 1));
-                if call == 1 {
-                    assert_eq!(
-                        (
-                            hsps[0].q_seed,
-                            hsps[0].s_seed,
-                            hsps[0].q_start,
-                            hsps[0].s_start,
-                            hsps[0].length,
-                            hsps[0].score
-                        ),
-                        (48, 8, 40, 0, 120, 656)
-                    );
-                }
-            }
-            PreliminaryEvent::Appended(frame, hsps) => {
-                assert_eq!(*frame, [1, 2, 3, -1, -2, -3][append]);
-                assert_eq!(*hsps, integrated);
-                append += 1;
-            }
-            _ => {}
-        }
-    }
-    assert_eq!((call, append), (6, 6));
-    let mut identities = Vec::new();
-    let actual = full_translation_traceback_with_matrix_and_events_with_mask_mode(
-        query,
-        subject,
-        1,
-        &[expected],
-        ScoringMatrix::Blosum62,
-        11,
-        1,
-        64,
-        0.0,
-        Some(&seg),
-        true,
-        true,
-        None,
-        None,
-        None,
-        Some(&mut identities),
-    )
-    .unwrap();
+    assert_six_frame_events(
+        &events,
+        &saved_candidates,
+        &[(48, 8, 40, 0, 120, 656)],
+        &integrated,
+    );
+    let (actual, identities) = traceback_with_identities(query, subject, expected, profile);
     assert_eq!(actual, vec![(expected, true)]);
     assert_eq!(identities, [(120, 120)]);
 }
@@ -4903,133 +2860,57 @@ fn overlapping_seg_lowercase_soft_mask_matches_ncbi() {
 // Blast_HSPListsMerge retains both nonoverlapping equal-score HSPs.
 #[test]
 fn skipped_middle_chunk_preserves_both_hsps_and_all_append_rows() {
-    let root = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../docs/evidence/tlosan_stage_c/"
-    );
-    let case = format!("{root}no_range_two_hits_20260924/");
-    let query = &read_fasta(&format!("{case}query.faa"))[0].1;
-    let inserts = read_fasta(&format!("{root}run_20260923/subjects.fna"));
-    let plus1 = &inserts.iter().find(|(id, _)| id == "plus1").unwrap().1;
-    let mut subject = Vec::with_capacity(30_001_262);
-    for _ in 0..4_998_450 {
-        subject.extend_from_slice(b"ATG");
-    }
-    subject.extend_from_slice(plus1);
+    let case = Folder::stage_c("no_range_two_hits_20260924");
+    let query = &case.query();
+    let plus1 = Folder::stage_c("run_20260923").subject_named("plus1");
+    let mut subject = atg_around(&plus1, 4_998_450, 0);
     subject.push(b'A');
-    for _ in 0..(10_000_050 - 4_998_450 - 121) {
-        subject.extend_from_slice(b"ATG");
-    }
-    subject.extend_from_slice(plus1);
-    for _ in 0..250 {
-        subject.extend_from_slice(b"ATG");
-    }
+    subject.extend(atg_around(&plus1, 10_000_050 - 4_998_450 - 121, 250));
     assert_eq!(subject.len(), 30_001_262);
     subject[14_997_000..30_000_000].make_ascii_lowercase();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:570-590:
     // Retained long-fixture PARAM rows give cutoff 30.
     let profile = PreliminaryProfile {
-        seg: None,
-        soft_masking: false,
-        threshold: 13,
-        window: 40,
-        word_xdrop: &[16],
         word_cutoff: &[30],
         mask_lowercase: true,
-        matrix: ScoringMatrix::Blosum62,
-        word_size: 3,
-        gap_open: 11,
-        gap_extend: 1,
-        gap_xdrop: 38,
         gapped_cutoff: &[30],
-        hsp_num_max: i32::MAX as usize,
-        gapped: true,
-        subject_besthit: false,
+        ..PROFILE
     };
     let stages = preliminary_stages(&[query], &subject, 1, profile).unwrap();
     let initial = stages.initial.clone();
-    let word_trace = fs::read_to_string(format!("{case}frame_chunks.tsv")).unwrap();
-    let expected_init: Vec<_> = word_trace
-        .lines()
-        .filter(|line| line.starts_with("INIT\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            let call: usize = f[1].parse().unwrap();
-            assert!(call < 2);
-            super::super::search_init::InitHsp {
-                frame: 1,
-                chunk_offset: if call == 0 { 0 } else { 9_999_800 },
-                q_seed: f[3].parse().unwrap(),
-                s_seed: f[4].parse().unwrap(),
-                q_start: f[5].parse().unwrap(),
-                s_start: f[6].parse().unwrap(),
-                length: f[7].parse().unwrap(),
-                score: f[8].parse().unwrap(),
-            }
-        })
+    // The chunk of the row's call: the first at 0, the second at 9,999,800.
+    let place = |call: usize| {
+        assert!(call < 2);
+        (1, if call == 0 { 0 } else { 9_999_800 })
+    };
+    let expected_init: Vec<_> = case
+        .trace("frame_chunks.tsv")
+        .rows("INIT")
+        .iter()
+        .map(|row| row.init_hsp(3, place(row.call())))
         .collect();
     assert_eq!(initial, expected_init);
     let chunked = stages.gapped.clone();
-    let trace = fs::read_to_string(format!("{case}gapped_events.tsv")).unwrap();
+    let trace = case.trace("gapped_events.tsv");
     let expected_local: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("GAPPED_HSP\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            let call: usize = f[1].parse().unwrap();
-            assert!(call < 2);
-            (
-                f[4].parse().unwrap(),
-                GappedHsp {
-                    score: f[3].parse().unwrap(),
-                    q_start: f[6].parse().unwrap(),
-                    q_end: f[7].parse().unwrap(),
-                    q_gapped_start: f[8].parse().unwrap(),
-                    frame: f[9].parse().unwrap(),
-                    s_start: f[10].parse().unwrap(),
-                    s_end: f[11].parse().unwrap(),
-                    s_gapped_start: f[12].parse().unwrap(),
-                },
-                if call == 0 { 0 } else { 9_999_800 },
-            )
+        .rows("GAPPED_HSP")
+        .iter()
+        .map(|row| {
+            let (context, hsp) = row.gapped_hsp();
+            (context, hsp, place(row.call()).1 as usize)
         })
         .collect();
     assert_eq!(chunked, expected_local);
     let snapshots = stages.appended.clone();
     let expected_append: Vec<_> = trace
-        .lines()
-        .filter(|line| line.starts_with("APPEND_OUT_HSP\t"))
-        .map(|line| {
-            let f: Vec<_> = line.split('\t').collect();
-            (
-                f[1].parse::<usize>().unwrap(),
-                f[3].parse::<usize>().unwrap(),
-                f[4].parse::<i32>().unwrap(),
-                f[5].parse::<i8>().unwrap(),
-                f[6].parse::<i32>().unwrap(),
-                f[7].parse::<i32>().unwrap(),
-                f[8].parse::<i32>().unwrap(),
-                f[9].parse::<i32>().unwrap(),
-            )
-        })
+        .rows("APPEND_OUT_HSP")
+        .iter()
+        .map(|row| (row.call(), row.append_out()))
         .collect();
     let actual_append: Vec<_> = snapshots
         .iter()
         .enumerate()
-        .flat_map(|(call, hsps)| {
-            hsps.iter().map(move |(context, hsp)| {
-                (
-                    call,
-                    *context,
-                    hsp.score,
-                    hsp.frame,
-                    hsp.q_start,
-                    hsp.q_end,
-                    hsp.s_start,
-                    hsp.s_end,
-                )
-            })
-        })
+        .flat_map(|(call, hsps)| hsps.iter().map(move |hsp| (call, context_row(hsp))))
         .collect();
     assert_eq!(actual_append, expected_append);
     assert_eq!(snapshots.iter().map(Vec::len).collect::<Vec<_>>(), [2; 6]);

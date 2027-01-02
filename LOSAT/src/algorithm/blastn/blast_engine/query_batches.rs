@@ -23,10 +23,14 @@
 //!
 //! The hand-over in ordinal order (`diag_spec.rs`) is one check per batch: a batch's decisions depend
 //! on its own hash only. The batches' records of a sequence travel together (`BatchHandOver`): the
-//! sequence waits when it may for every batch, and it counts as handed over after the check of the last
-//! one. A batch that does not pass is searched again alone (`BatchSet`): the pairs of the others are
-//! skipped, so their hashes, counts and HSPs stay. Its new HSPs replace its old ones
-//! (`TableBatches::replace`).
+//! sequence waits when it may for every batch. A batch that does not pass is searched again alone
+//! (`BatchSet`): the pairs of the others are skipped, so their hashes, counts and HSPs stay. Its new
+//! HSPs replace its old ones (`TableBatches::replace`).
+//!
+//! The chunks of a worker's long sequence, which wait for the hand-over, are each batch's own: its list
+//! of the chunk and its record wait in its hash (`BatchHashes::keep_apart`), so the hand-over settles
+//! them (`OrdinalCheck::settle_batches`) and any thread merges them (`prelim_subject::merge_settled`) as
+//! in the batch's own search.
 //!
 //! A chunk's list and a subject's hold the HSPs of all batches. Each batch's HSPs are in the order of its
 //! own search there, on which later steps depend (a filter keeps the first of two HSPs that tie);
@@ -50,7 +54,7 @@ use super::super::super::extension::{
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 use super::diag_spec::ChainLengths;
-use super::diag_spec::{self, HandOver, HandedOver, OrdinalCheck, Packed};
+use super::diag_spec::{self, Apart, HandOver, KeptChunk, OrdinalCheck, Packed};
 use super::prelim_subject::PrelimBatch;
 use super::{
     advance_diag_hash_offset, DiagHashTable, PrelimHit, QueryContext, SubjectScratch, UngappedHit,
@@ -507,6 +511,10 @@ impl BatchHashes {
         }
     }
 
+    fn table(&mut self, batch: usize) -> &mut DiagHashTable {
+        of_batch(&mut self.first, &mut self.rest, batch)
+    }
+
     fn tables(&mut self) -> impl Iterator<Item = &mut DiagHashTable> {
         std::iter::once(&mut self.first).chain(&mut self.rest)
     }
@@ -530,18 +538,7 @@ impl BatchHashes {
         first
     }
 
-    /// `DiagHashTable::begin_worker` for every batch.
-    pub(super) fn begin_worker(&mut self, handed_over: &Arc<HandedOver>) {
-        for table in self.tables() {
-            table.begin_worker(handed_over);
-        }
-    }
-
     /// `DiagHashTable::begin_spec` for every batch.
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
     pub(super) fn begin_spec(&mut self) {
         for table in self.tables() {
             table.begin_spec();
@@ -568,11 +565,7 @@ impl BatchHashes {
     /// `DiagHashTable::skips_scan` of the batch searched.
     #[inline(always)]
     pub(super) fn skips_scan(&self) -> bool {
-        self.second_scan
-            && match self.searched.first() {
-                0 => self.first.skips_scan(),
-                batch => self.rest[batch - 1].skips_scan(),
-            }
+        self.second_scan && self.lead().skips_scan()
     }
 
     /// `DiagHashTable::hand_over` for every batch.
@@ -620,43 +613,70 @@ impl BatchHashes {
             .map(BatchHandOver::Several)
     }
 
-    /// `DiagHashTable::append_spec_chunks` for every batch.
-    #[cfg(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    ))]
-    pub(super) fn append_spec_chunks(&mut self, found: BatchHandOver) {
-        match found {
-            BatchHandOver::One(found) => self.first.append_spec_chunks(found),
-            BatchHandOver::Several(found) => {
-                for (table, found) in self.tables().zip(found.into_vec()) {
-                    table.append_spec_chunks(found);
-                }
-            }
+    /// The hash of the first batch searched now (`PairTables::lead`).
+    #[inline(always)]
+    pub(super) fn lead(&self) -> &DiagHashTable {
+        match self.searched.first() {
+            0 => &self.first,
+            batch => &self.rest[batch - 1],
         }
     }
 
-    /// `DiagHashTable::take_over` for every batch: the checks of all of them, or none.
+    /// `lead`, to change it.
+    #[inline(always)]
+    pub(super) fn lead_mut(&mut self) -> &mut DiagHashTable {
+        self.table(self.searched.first())
+    }
+
+    /// `DiagHashTable::keep_apart` of the next chunk of a worker's long sequence for every batch: each
+    /// with its HSPs of `chunk` and what it handed over, `found`, as `of_batch` leaves them.
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    pub(super) fn take_over(&mut self, ordinal: usize) -> Option<OrdinalCheck> {
-        let mut check = self.first.take_over(ordinal)?;
-        if let (false, Some(handed_over)) = (self.rest.is_empty(), &self.first.handed_over) {
-            // (Every batch's hash saw the same chunks, so none of them has one that waits.)
-            let checks = handed_over.check();
-            check.more = (checks.more.iter().zip(&mut self.rest))
-                .map(|(check, table)| check.go_on(table))
-                .collect();
+    pub(super) fn keep_apart(
+        &mut self,
+        batches: &TableBatches,
+        mut chunk: KeptChunk,
+        found: BatchHandOver,
+        of_batch: impl Fn(KeptChunk) -> KeptChunk,
+    ) {
+        let found = match found {
+            BatchHandOver::One(found) if self.rest.is_empty() => {
+                chunk.found = found;
+                self.first.keep_apart(of_batch(chunk));
+                return;
+            }
+            // (Nothing, for every batch.)
+            BatchHandOver::One(_) => self.tables().map(|_| HandOver::Nothing).collect(),
+            BatchHandOver::Several(found) => found,
+        };
+        let lists = batches.take_apart(&mut chunk.hits);
+        for ((table, found), hits) in self.tables().zip(found.into_vec()).zip(lists) {
+            table.keep_apart(of_batch(KeptChunk {
+                hits,
+                found,
+                merge_order: Vec::new(),
+                ..chunk
+            }));
         }
-        Some(check)
+    }
+
+    /// Drops what `keep_apart` kept.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn drop_apart(&mut self) {
+        for table in self.tables() {
+            table.apart = Vec::new();
+        }
     }
 
     /// Batch `batch` is the one searched, on its table as it is; the others' tables take its offset
     /// (`BatchHashes`), which is all that is read of them.
     fn begin_alone(&mut self, batch: usize) {
-        let table = of_batch(&mut self.first, &mut self.rest, batch);
+        let table = self.table(batch);
         let (offset, second_scan) = (table.offset, table.is_verify());
         for table in self.tables() {
             table.offset = offset;
@@ -811,6 +831,49 @@ impl super::database::XWaitingBytes for BatchHandOver {
     }
 }
 
+impl BatchHandOver {
+    /// Whether it is a long sequence's chunks (`HandOver::Apart`), for every batch.
+    pub(super) fn is_apart(&self) -> bool {
+        match self {
+            Self::One(found) => matches!(found, HandOver::Apart(_)),
+            Self::Several(found) => matches!(found[0], HandOver::Apart(_)),
+        }
+    }
+
+    /// Each batch's chunks of a long sequence (`is_apart`); else what it is.
+    pub(super) fn into_apart(self) -> Result<Vec<Apart>, Self> {
+        if !self.is_apart() {
+            return Err(self);
+        }
+        let found = match self {
+            Self::One(found) => vec![found],
+            Self::Several(found) => found.into_vec(),
+        };
+        let apart = |found| match found {
+            HandOver::Apart(apart) => *apart,
+            _ => unreachable!("every batch keeps the chunks of a long sequence"),
+        };
+        Ok(found.into_iter().map(apart).collect())
+    }
+
+    /// What `batch`, the one of `batches` that is searched, handed over.
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    pub(super) fn of_alone(found: HandOver, batch: usize, batches: usize) -> Self {
+        if batches == 1 {
+            return Self::One(found);
+        }
+        let mut all: Box<[HandOver]> = (0..batches).map(|_| HandOver::Nothing).collect();
+        all[batch] = found;
+        Self::Several(all)
+    }
+}
+
+/// The chunks of a long sequence, settled, of each batch of the lookup table in their order.
+pub(super) type BatchChunks = Vec<Vec<KeptChunk>>;
+
 /// The batches of a sequence whose check does not pass, with what each handed over.
 pub(super) struct Refused(Vec<(usize, Packed)>);
 
@@ -823,6 +886,21 @@ impl HasHashes for SubjectScratch {
     fn hashes(&mut self) -> &mut BatchHashes {
         &mut self.diag_hashes
     }
+}
+
+/// `search` of a sequence, or of a chunk of a long subject, for batch `batch` alone
+/// (`BatchHashes::begin_alone`).
+fn search_alone<S: HasHashes, R>(
+    state: &mut S,
+    batch: usize,
+    search: impl FnOnce(&mut S) -> R,
+) -> R {
+    let searched = state.hashes().searched;
+    state.hashes().begin_alone(batch);
+    let found = search(state);
+    state.hashes().searched = searched;
+    state.hashes().second_scan = false;
+    found
 }
 
 /// The checks of all batches of a lookup table: the first one's, with the others' (`more`).
@@ -880,7 +958,7 @@ impl OrdinalCheck {
 
     /// `search_again` for each batch of `refused`, alone among the batches searched. `hits`, what the
     /// first search found, gets the HSPs of each that is searched again. The counts taken back go out
-    /// of `extensions` and of LOSAT_TIMING's.
+    /// of `extensions` and of LOSAT_TIMING's. Returns whether `hits` changed.
     pub(super) fn search_batches_again<S: HasHashes, E>(
         &mut self,
         refused: Refused,
@@ -889,25 +967,16 @@ impl OrdinalCheck {
         state: &mut S,
         mut search: impl FnMut(&mut S) -> Result<Vec<PrelimHit>, E>,
         hits: &mut Vec<PrelimHit>,
-    ) -> Result<(), E> {
+    ) -> Result<bool, E> {
         let batches = batch.query_batches;
+        let mut changed = false;
         for (alone, found) in refused.0 {
             let again = self.batch(alone).search_again(
                 found,
                 state,
-                |state| {
-                    let hashes = state.hashes();
-                    of_batch(&mut hashes.first, &mut hashes.rest, alone)
-                },
+                |state| state.hashes().table(alone),
                 |counts| diag_spec::take_back(counts, extensions.of(alone), batch.timing_ref),
-                |state| {
-                    let searched = state.hashes().searched;
-                    state.hashes().begin_alone(alone);
-                    let found = search(state);
-                    state.hashes().searched = searched;
-                    state.hashes().second_scan = false;
-                    found
-                },
+                |state| search_alone(state, alone, &mut search),
             )?;
             #[cfg(test)]
             if let Some(noted) = &batches.noted {
@@ -915,7 +984,35 @@ impl OrdinalCheck {
             }
             if let Some(again) = again {
                 batches.replace(hits, alone, again);
+                changed = true;
             }
+        }
+        Ok(changed)
+    }
+
+    /// `passes_apart` of each batch's chunks of a long sequence, `apart`: the batches that have a chunk
+    /// which does not pass.
+    pub(super) fn pass_batches(&mut self, apart: &mut [Apart]) -> Vec<usize> {
+        (apart.iter_mut().enumerate())
+            .filter_map(|(batch, apart)| (!self.batch(batch).passes_apart(apart)).then_some(batch))
+            .collect()
+    }
+
+    /// `search_apart` for each batch of `refused` (`pass_batches`), alone among the batches searched.
+    pub(super) fn settle_batches<S: HasHashes, E>(
+        &mut self,
+        apart: &mut [Apart],
+        refused: Vec<usize>,
+        state: &mut S,
+        mut search: impl FnMut(&mut S) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for alone in refused {
+            self.batch(alone).search_apart(
+                &mut apart[alone],
+                state,
+                |state| state.hashes().table(alone),
+                |state| search_alone(state, alone, &mut search),
+            )?;
         }
         Ok(())
     }

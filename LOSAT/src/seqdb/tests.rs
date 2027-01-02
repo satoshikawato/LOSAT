@@ -9,11 +9,12 @@ use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-use super::alias::{test_read_value, test_read_values, test_split_quoted};
+use super::alias::{split_quoted, test_read_value, test_read_values};
 use super::header::{decode_defline_set, decode_defline_taxids, holds_a_seqid};
 use super::index::IndexFile;
 use super::*;
 use crate::core::blast_encoding::{encode_iupac_to_blastna, iupacna_to_ncbi4na};
+use crate::utils::random_tests::Random;
 use crate::utils::test_dir::ncbi_dir;
 
 /// NCBIstdaa: the residue at position `i` has the code `i`
@@ -1608,6 +1609,39 @@ fn copy_database(name: &str, exts: &[&str], dir: &Path) {
     }
 }
 
+// The lengths of a whole volume from one read of the offsets are those of one read for each
+// sequence, and offsets that are not in order give the same error.
+#[test]
+fn the_lengths_of_a_volume_are_those_of_each_protein() {
+    let dir = temp_dir("lengths");
+    copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
+    let pin = dir.join("prot_v4.pin");
+    let whole = std::fs::read(&pin).unwrap();
+    let ends_at = |oid: usize| whole.len() - 4 * (11 - oid);
+    let compare = || {
+        let db = SeqDb::open(dir.join("prot_v4").to_str().unwrap(), SeqType::Protein).unwrap();
+        let volume = &db.volumes()[0];
+        let each: Result<Vec<u32>, String> = (0..volume.num_oids())
+            .map(|oid| {
+                volume
+                    .protein_length(oid)
+                    .map_err(|error| error.to_string())
+            })
+            .collect();
+        let lengths = volume.protein_lengths().map_err(|error| error.to_string());
+        assert_eq!(lengths, each);
+        lengths
+    };
+    let lengths = compare().unwrap();
+    assert_eq!((lengths.len(), lengths.iter().sum::<u32>()), (10, 801));
+    for oid in [1, 4, 10] {
+        let mut bytes = whole.clone();
+        bytes[ends_at(oid)..ends_at(oid) + 4].copy_from_slice(&0u32.to_be_bytes());
+        std::fs::write(&pin, bytes).unwrap();
+        compare().unwrap_err();
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:369-374
 /// `makeprofiledb -index true` deletes its `.pog`, so a version 5 database of parsed Seq-ids keeps
 /// `.pos` alone, which counts as an index of Seq-ids (`SeqDb::has_seqid_index`); a database without
@@ -1762,15 +1796,8 @@ fn a_large_file_of_distinct_keys_is_read_without_a_search_per_line() {
 #[test]
 fn a_file_of_random_bytes_as_an_alias_file_names_no_database() {
     let dir = temp_dir("alias-random");
-    let mut state = 0x2545_f491_4f6c_dd1du64;
-    let bytes: Vec<u8> = (0..65_536)
-        .map(|_| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 24) as u8
-        })
-        .collect();
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let bytes: Vec<u8> = (0..65_536).map(|_| (random.next() >> 24) as u8).collect();
     let bytes: Vec<u8> = [b"#\x00\r".as_slice(), &bytes].concat();
     std::fs::write(dir.join("junk.nal"), &bytes).unwrap();
     let name = dir.join("junk");
@@ -1807,28 +1834,22 @@ fn alias_lines_are_read_as_ncbi_reads_them() {
         ]
     );
     assert_eq!(
-        test_split_quoted(b"one \"two words\"  three\"four\" five", false),
+        split_quoted(b"one \"two words\"  three\"four\" five", false),
         [b"one".as_slice(), b"two words", b"three", b"four", b"five"]
     );
-    assert!(test_split_quoted(b"  ", false).is_empty());
+    assert!(split_quoted(b"  ", false).is_empty());
     assert_eq!(
-        test_split_quoted(b"\"open quote", false),
+        split_quoted(b"\"open quote", false),
         [b"open quote".as_slice()]
     );
     // The reports keep the quotes (`SeqDB_SplitQuoted` with true), and NCBI's step of `i` past a
     // closing quote also skips the byte after it.
     assert_eq!(
-        test_split_quoted(b"\"a b\" \"c\"", true),
+        split_quoted(b"\"a b\" \"c\"", true),
         [b"\"a b\"".as_slice(), b"\"c\""]
     );
-    assert_eq!(
-        test_split_quoted(b"\"a\"b c", true),
-        [b"\"a\"".as_slice(), b"c"]
-    );
-    assert_eq!(
-        test_split_quoted(b"x\"open", true),
-        [b"x".as_slice(), b"\"open"]
-    );
+    assert_eq!(split_quoted(b"\"a\"b c", true), [b"\"a\"".as_slice(), b"c"]);
+    assert_eq!(split_quoted(b"x\"open", true), [b"x".as_slice(), b"\"open"]);
     // The names the reports open alone: white space at their ends dropped, empty ones left
     // out (probe DI-8f K01, K02: `<db>` of XML2).
     assert_eq!(
@@ -1843,6 +1864,29 @@ fn alias_lines_are_read_as_ncbi_reads_them() {
         super::alias::report_names(b"a\t b"),
         [b"a".to_vec(), b"b".to_vec()]
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+#[test]
+fn a_list_of_names_is_split_at_spaces_and_double_quotes() {
+    let rows: [(&[u8], &[&[u8]]); 11] = [
+        (b"", &[]),
+        (b"a.fa", &[b"a.fa"]),
+        (b"a.fa b.fa", &[b"a.fa", b"b.fa"]),
+        (b"  a.fa  ", &[b"a.fa"]),
+        (b"\"a b.fa\"", &[b"a b.fa"]),
+        (b"\"a b.fa\" c.fa", &[b"a b.fa", b"c.fa"]),
+        // A quote ends the name before it: no name has a quoted and an unquoted part.
+        (b"a\"b c\"", &[b"a", b"b c"]),
+        (b"\"b c\"a", &[b"b c", b"a"]),
+        (b"a\"\"b", &[b"a", b"b"]),
+        // No other white space splits, and a name need not be UTF-8.
+        (b"a\tb c", &[b"a\tb", b"c"]),
+        (b"d\xe9 e", &[b"d\xe9", b"e"]),
+    ];
+    for (list, names) in rows {
+        assert_eq!(split_quoted(list, false), names, "{}", list.escape_ascii());
+    }
 }
 
 /// BER bytes of one `Blast-def-line-set` with one definition line.
@@ -2920,6 +2964,55 @@ fn the_check_of_a_block_refuses_a_sequence_past_32_bits() {
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A file replaced between its look-up and its opening: the bytes read are of the second one, which
+// the record of a session's files holds from the opened file, whatever the name gives later.
+#[test]
+fn the_opening_of_a_file_records_the_file_that_it_opened() {
+    use crate::utils::files_read::{enter, FilesRead};
+    let dir = temp_dir("files-read");
+    let [path, first] = ["name", "first"].map(|name| dir.join(name));
+    std::fs::write(&path, b"one").unwrap();
+    let files = std::sync::Arc::new(FilesRead::default());
+    let run = enter(Some(files.clone()));
+    assert!(alias::exists(&path));
+    std::fs::rename(&path, &first).unwrap();
+    std::fs::write(&path, b"second").unwrap();
+    assert_eq!(file::DbFile::open_existing(&path).unwrap().len(), 6);
+    drop(run);
+    assert!(files.changed());
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&first, &path).unwrap();
+    assert!(files.changed());
+}
+
+// Each refusal of the system marks the record of a session's files, whose next call then opens the
+// database again: a file that does not open, one whose first byte is not read, and a later read,
+// also one that goes past the file's end to the end of its page.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_that_the_system_refuses_marks_the_record() {
+    use crate::utils::files_read::{enter, FilesRead};
+    let dir = temp_dir("files-refused");
+    let path = dir.join("name");
+    std::fs::write(&path, [7; 9000]).unwrap();
+    let files = std::sync::Arc::new(FilesRead::default());
+    let _run = enter(Some(files.clone()));
+    let marked = |refused: bool| {
+        assert!(refused && files.changed());
+        files.forget();
+    };
+    let opened = file::DbFile::open(&path).unwrap().zero_pad_last_page();
+    file::failing_ranges::fail(&path, 4096, 4100);
+    file::failing_ranges::fail(&path, 8990, 8995);
+    assert!(opened.read_range(0, 4096).is_ok() && opened.read_range(8995, 9005).is_ok());
+    assert!(!files.changed());
+    marked(opened.read_range(4090, 4100).is_err());
+    marked(opened.read_range(8980, 9005).is_err());
+    marked(file::DbFile::open_existing(&dir.join("none")).is_err());
+    file::refused_reads::refuse(&path, &dir);
+    marked(file::DbFile::open(&path).is_err());
 }
 
 #[test]
@@ -4232,10 +4325,8 @@ fn open_probe() {
 // at `isam::index_exists`): `IndexExists` is `CFile::Exists` of both files, `IsFile`.
 /// Review 4 of line DBID loadord, H1: a directory in place of a file of a version 4 volume's
 /// string ISAM (`.psi`, `.psd`) or PIG ISAM (`.ppi`, `.ppd`) is no ISAM, as NCBI's `IndexExists`
-/// says: the lookup finds nothing in the volume, with no error, and the search's gate
-/// (`isams_may_fail_to_open`, which asks the lookup's own open) says that no lookup can stop on
-/// it. An index file that is a regular file and does not open (mode 000) is NCBI's `Could not
-/// open input file` at the lookup, and the gate says so.
+/// says: the lookup finds nothing in the volume, with no error. An index file that is a regular
+/// file and does not open (mode 000) is NCBI's `Could not open input file` at the lookup.
 #[test]
 fn a_directory_in_place_of_an_isam_file_is_no_isam() {
     use super::damaged_files_tests::{copy_fixtures, name};
@@ -4259,7 +4350,6 @@ fn a_directory_in_place_of_an_isam_file_is_no_isam() {
     let intact = TempDir::unique("damaged-isamdir");
     copy_fixtures(&intact, &source, &["pmg"]);
     let db = SeqDb::open(&name(&intact, "pmg"), SeqType::Protein).unwrap();
-    assert!(!db.isams_may_fail_to_open());
     assert_eq!(lookups(&db), (Ok(vec![0]), Ok(Some(Some(0)))));
     for ext in ["psi", "psd", "ppi", "ppd"] {
         let dir = TempDir::unique("damaged-isamdir");
@@ -4269,7 +4359,6 @@ fn a_directory_in_place_of_an_isam_file_is_no_isam() {
         std::fs::create_dir(&file).unwrap();
         std::fs::write(file.join("placeholder"), b"").unwrap();
         let db = SeqDb::open(&name(&dir, "pmg"), SeqType::Protein).unwrap();
-        assert!(!db.isams_may_fail_to_open(), "{ext}");
         let (string, pig) = lookups(&db);
         if ext.starts_with("ps") {
             assert_eq!((string, pig), (Ok(Vec::new()), Ok(Some(Some(0)))), "{ext}");
@@ -4290,7 +4379,6 @@ fn a_directory_in_place_of_an_isam_file_is_no_isam() {
             continue;
         }
         let db = SeqDb::open(&name(&dir, "pmg"), SeqType::Protein).unwrap();
-        assert!(db.isams_may_fail_to_open(), "{ext}");
         let (string, pig) = lookups(&db);
         let failed = if ext == "psi" {
             string.unwrap_err()

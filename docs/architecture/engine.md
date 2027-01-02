@@ -30,8 +30,10 @@ follow from that and shape everything below:
 The same engine is reached three ways. Each of the five programs blastn, blastp, blastx, tblastn
 and tblastx has three entry functions: `run` for the command line (`BlastxArgs::run` and
 `TblastnArgs::run` in blastx and tblastn), `run_local` for records in memory against records, and
-`run_local_database` for records against a BLAST database. psiblast and rpsblast have only `run`,
-which runs blastp's; the library runs psiblast through blastp's `run_local*`.
+`run_local_database` for records against a BLAST database. psiblast, deltablast and rpsblast have
+only `run`, which runs blastp's; the library runs psiblast and deltablast through blastp's
+`run_local*`, and rpsblast through its `run_local_database`. In the same way, rpstblastn has only `run`, which runs blastx's, and the
+library runs it through blastx's `run_local_database`.
 
 ```mermaid
 flowchart LR
@@ -41,7 +43,7 @@ flowchart LR
   api --> lb["api::local_blast"]
   adapter["web/adapter<br/>(Web ABI v2)"] --> lb
   webapi["web_api<br/>(Web ABI v1, wasm32 but the WASI command)"] -->|"blastn, blastp, tblastx"| local
-  webapi -->|"blastx, tblastn"| pair["blastx::web::run_pair<br/>tblastn::web::run_pair"]
+  webapi -->|"tblastn"| pair["tblastn::web::run_pair"]
   pair --> engine
   lb --> local["&lt;program&gt;::run_local<br/>&lt;program&gt;::run_local_database"]
   run --> engine["search engine of the program"]
@@ -62,12 +64,13 @@ flowchart LR
   records, validates a command line and runs it through `api::local_blast`, which re-exports the
   programs' `run_local*` functions. A library search writes nothing to the process's standard
   output or error and never ends the process (`api/mod.rs`).
-- The Web: Web ABI v1 is the `extern "C"` exports of `web_api` (built only for `wasm32`, and not
-  for the WASI command line, which selects the feature `no-web-abi-v1`), which
-  call `run_local` for blastn, blastp and tblastx and `web::run_pair` for blastx and tblastn; Web
-  ABI v2 is the separate crate `web/adapter`, which calls `run_local` like the library, and for a
-  database `api::run::search_database`, the library's one dispatch to `run_local_database`. The
-  searches of one run or library call share the databases that the first opens (`api::held`).
+- The Web: Web ABI v1 is the `extern "C"` exports of `web_api` (built only for `wasm32`, and
+  not for the WASI command line, which selects the feature `no-web-abi-v1`), which call
+  `run_local` for blastn, blastp and tblastx and `web::run_pair` for tblastn (v1 has no
+  blastx); Web ABI v2 is the separate crate `web/adapter`, which calls `run_local` like the
+  library, and for a database `api::run::search_database`, the library's one dispatch to
+  `run_local_database`. The searches of one run or library call share the databases that the
+  first opens (`api::held`).
 
 `-db` is not a separate entry: each program's `run` branches on `args.db` and opens the database
 through `algorithm::common::database`.
@@ -149,14 +152,16 @@ the diagram leaves out also close the cycle: `core` → `common` (`GapEditOp`), 
 | Directory | Command line | Library and Web | Notes |
 | :--- | :--- | :--- | :--- |
 | `blastn` | `blast_engine::run` | `run_local`, `run_local_database` | megablast, blastn, dc-megablast, blastn-short, rmblastn; `blast_engine/run.rs` holds the search |
-| `blastp` | `blast_engine::run` | `run_local`, `run_local_database` | also the driver of psiblast and rpsblast (`args::BlastpApp`) |
-| `blastx` | `BlastxArgs::run` → `native::run` | `local::run_local`, `run_local_database`; Web ABI v1 `web::run_pair` | reads FASTA with `blastinput::fasta_reader`; `input_source.rs` gives each record BLASTX's form and cuts the reader batches of the command line, the library and the Web |
+| `blastp` | `blast_engine::run` | `run_local`, `run_local_database` | also the driver of psiblast, deltablast and rpsblast (`args::BlastpApp`) |
+| `blastx` | `BlastxArgs::run` → `native::run` | `local::run_local`, `run_local_database` | reads FASTA with `blastinput::fasta_reader`; `input_source.rs` gives each record BLASTX's form and cuts the reader batches of the command line, the library and the Web; also the driver of rpstblastn (`args::RpsTblastnSearch`) |
 | `tblastn` | `TblastnArgs::run` | `run_local`, `run_local_database`; Web ABI v1 `web::run_pair` | |
 | `tblastx` | `blast_engine::run` | `run_local`, `run_local_database` | `lookup/` is the protein word lookup that the other protein programs also use |
 | `psiblast` | `psiblast::run` → `blastp::run` | through `api` as `Program::Psiblast` | PSSM build and files, rounds, `-in_pssm` |
-| `rpsblast` | `rpsblast::run` → `blastp::run` | none | arguments only |
+| `deltablast` | `deltablast::run` → `blastp::run` | the library: through `api` as `Program::Deltablast`; LOSAT Web: none | arguments only; the domain search and its PSSM are blastp's hook `blast_engine/delta_hooks.rs` |
+| `rpsblast` | `rpsblast::run` → `blastp::run` | the library: through `api` as `Program::Rpsblast`, databases only; LOSAT Web: none | arguments only |
+| `rpstblastn` | `rpstblastn::run` → `blastx::run` | the library: through `api` as `Program::Rpstblastn`, databases only; LOSAT Web: none | arguments, and the RPS search of blastx's query batches (`search.rs`) |
 | `pssm_search` | none | none | the search of a query given as a PSSM, reached from blastp's hooks |
-| `rps_search` | none | none | the search of a profile database, reached from blastp's hooks |
+| `rps_search` | none | none | the search of a profile database, reached from blastp's hooks (rpsblast, and deltablast's domain search) and from `rpstblastn/search.rs`; blastp's and blastx's databases keep its set-up (`RpsRunState`) between searches |
 | `common` | none | none | `-db` glue (`database.rs`), masks, tabular helpers, chaining |
 
 The five layered programs are ordered `common < blastn < tblastx < blastp < tblastn < blastx`
@@ -174,7 +179,11 @@ flowchart BT
   blastx --> tblastn
   subgraph pssm["PSSM programs (outside the layer order)"]
     psiblast --> pssm_search
+    deltablast --> psiblast
+    deltablast --> rpsblast
     rpsblast --> rps_search
+    rpstblastn --> rpsblast
+    rpstblastn --> rps_search
     rps_search --> pssm_search
   end
   pssm_search --> blastp
@@ -183,7 +192,10 @@ flowchart BT
   rps_search --> blastp
   rps_search --> blastn
   psiblast --> blastp
+  deltablast --> blastp
   rpsblast --> blastp
+  rpstblastn --> blastx
+  blastx --> rps_search
   blastp -.->|cycle| psiblast
   blastp -.->|cycle| pssm_search
   blastp -.->|cycle| rps_search
@@ -202,11 +214,11 @@ tblastx sits below blastp in the order.
 The statistics layer is one module (`stats`; `core/blast_stat` is gone) and the five layered
 programs have no cycle. The PSSM programs still form one with blastp: blastp's driver names their
 types (in `blastp/args.rs`, `blastp/blast_engine.rs` and the hook files `blast_engine/psi_round.rs`,
-`pssm_hooks.rs` and `rps_hooks.rs`), and they use blastp's kernels and HSP types (`blastp::hsp`,
+`pssm_hooks.rs`, `rps_hooks.rs` and `delta_hooks.rs`), and they use blastp's kernels and HSP types (`blastp::hsp`,
 `blastp::gapalign`, `blastp::extension`). The cycles are blastp↔psiblast, blastp↔pssm_search and
 blastp↔rps_search. Once they are cut, psiblast and pssm_search join the layer order above blastp
-(`algorithm/mod.rs`, `LOSAT/tests/check_program_edges.py`); neither file places rps_search and
-rpsblast yet.
+(`algorithm/mod.rs`, `LOSAT/tests/check_program_edges.py`); neither file places rps_search,
+rpsblast, rpstblastn and deltablast yet.
 
 The top-level modules (`lib.rs`) have no layer order. On 2026-12-26, 35 of the 40 formed one cycle.
 `LOSAT/tests/module_edges.tsv` lists every edge between two of them (but not what a module
@@ -280,9 +292,9 @@ flowchart LR
 | Stage | NCBI | blastn | blastp |
 | :--- | :--- | :--- | :--- |
 | input | `CBlastInput::GetNextSeqBatch`; subjects as a `BlastSeqSrc` (`MultiSeqBlastSeqSrcInit`, `SeqDbBlastSeqSrcInit`) | `read_cli_subjects` or `open_search_database`, then `search_cli` reads the queries | the same names in `blast_engine.rs` |
-| query batches | `CBatchSizeMixer` (blastn), `GetQueryBatchSize` | `run_in_pool` with the adaptive `BatchSizeMixer` (`blastinput/query_batch.rs`) | a fixed size: 10,000 letters unless `BATCH_SIZE` is set; psiblast one query |
+| query batches | `CBatchSizeMixer` (blastn), `GetQueryBatchSize` | `run_in_pool` with the adaptive `BatchSizeMixer` (`blastinput/query_batch.rs`) | a fixed size: 10,000 letters unless `BATCH_SIZE` is set; psiblast one query, deltablast too with more than one round |
 | masking, encoding | `Blast_FindDustFilterLoc`, `BlastSetUp_Filter`, `SetupQueries_OMF` | `blastn/coordination.rs` (`query_masks`); the encoding in `batch_setup.rs` (`encode_query_block`) | SEG in `blastp/encoding.rs` |
-| setup | `BlastSetup_ScoreBlkInit`, `BLAST_CalcEffLengths`, `BlastInitialWordParametersUpdate` | `batch_setup.rs` (the encoding, the lookup tables, the preliminary stage's search spaces in `batch_spaces`, the cutoffs of the batch in `batch_cutoffs` and `batch_cutoff_set`, the statistics of one subject in `subject_statistics`), `context_statistics.rs` and `subject_env.rs`, called from the head of `search_query_batch` | `call_scoring` (`blast_engine/call_setup.rs`; the contexts' Karlin blocks with the lookup table in `call_lookup`; the database's length and number of subjects in `db_extent`, the search spaces in `call_search_spaces`, the preliminary cutoffs in `prelim_cutoffs`, the statistics of each subject in `subject_parameters` and the scan's X-drops and sizes in `scan_shape`) |
+| setup | `BlastSetup_ScoreBlkInit`, `BLAST_CalcEffLengths`, `BlastInitialWordParametersUpdate` | `batch_setup.rs` (the encoding, the lookup tables, the preliminary stage's search spaces in `batch_spaces`, the cutoffs of the batch in `batch_cutoffs` and `batch_cutoff_set`, the statistics of one subject in `subject_statistics`), `batch_shape.rs` (the lookup table's kind and width, the diagonal container and the gapped X-dropoffs of the batch), `context_statistics.rs` and `subject_env.rs`, called from the head of `search_query_batch` | `call_scoring` (`blast_engine/call_setup.rs`; the contexts' Karlin blocks with the lookup table in `call_lookup`; the database's length and number of subjects in `db_extent`, the search spaces in `call_search_spaces`, the preliminary cutoffs in `prelim_cutoffs`, the statistics of each subject in `subject_parameters` and the scan's X-drops and sizes in `scan_shape`) |
 | lookup table | `LookupTableWrapInit` (`BlastMBLookupTableNew`, `BlastAaLookupTableNew`, ...) | `build_lookup_tables` (`blastn/coordination.rs`); discontiguous tables in `disc_lookup.rs` | `blastp_aa_lookup` or `blastp_compressed_lookup` (blastp-fast); PSSM and RPS tables through the hooks; the call's choice among them in `call_lookup` (`blast_engine/call_setup.rs`) |
 | scan, ungapped | `BlastNaWordFinder` with `s_BlastNaExtend`, or `s_BlastNaExtendDirect` for a table whose width is the word size (in LOSAT: a small or na table in `na_scan.rs`; megablast-kind and discontiguous tables of that width in `pair_extend.rs`); `BlastAaWordFinder` with `s_BlastAaExtendTwoHit` | `scan_subject_kmers_with_ranges`; for a two-stage table the scan that collects the offset pairs in `two_stage_scan.rs` (`scan_two_stage_lookup`) and their extension in `pair_extend.rs` (`extend_offset_pairs`, with the word extension `word_extend_pair` and the off-diagonal search `off_diagonal_found`), for the other tables the scan with the steps of each seed in `na_scan.rs` (`scan_na_lookup`); and `blastn/extension.rs` | `x_seed_fused` (the scan and the two-hit test in one loop) and `blastp/extension.rs` |
 | gapped (score only) | `BLAST_GetGappedScore`; greedy `BLAST_GreedyGappedAlignment` for megablast | `prelim_hsp_list.rs` (`gapped_hsp_list`, its loop `gapped_score_list`, per subject chunk) with `alignment/gapped.rs` or the greedy aligner | `extend_preliminary_blastp_hit` |
@@ -320,7 +332,7 @@ tblastn spread their stages over files (blastx `preliminary.rs`, `traceback.rs`,
 - **blastp** (`algorithm/blastp/blast_engine.rs`): `run` → `search_cli` → `search` →
   `run_resolved_in_pool`, once for the queries of every batch that NCBI does not split (a blastp
   query's preliminary hit list does not depend on the other queries of its batch), once per query
-  block, or once per query and round of psiblast. It calls `run_call`, whose
+  block, or once per query and round of psiblast and deltablast. It calls `run_call`, whose
   `process_subject` does the preliminary search of a subject (its kernel, from the scan of its words to its
   HSP lists, is `BlastpPrelimKernel::search_subject` in `blast_engine/prelim_kernel.rs`; the stage's drivers, the choice of the
   pool and the call's branch: the calls of RPS-BLAST's and the PSSM search's hooks, the query blocks,
@@ -370,6 +382,13 @@ psiblast is blastp with a round driver (`blastp/blast_engine/psi_round.rs`, `sea
 
 `-in_pssm` starts at the PSSM search. rpsblast runs the same way through `rps_hooks.rs` and
 `rps_search`.
+
+deltablast is psiblast whose round 1 searches a PSSM too (NCBI's `CDeltaBlast::Run`). Before it,
+`blast_engine/delta_hooks.rs` runs `rps_search` on the domain database (`-rpsdb`), and
+`rps_search::cdd_input` and `core::psi::cd_stages` make the PSSM from the domains it finds. The
+searches of one run share the open domain database and what a query batch leaves for the next
+(`DomainRun`); in the library, the calls of a session share the database too
+(`api::start::give_domain_run`).
 
 ### The translated programs and rpsblast
 

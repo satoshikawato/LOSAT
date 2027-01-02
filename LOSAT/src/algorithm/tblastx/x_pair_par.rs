@@ -87,12 +87,8 @@
 //!      (q', s') on d' has q' >= 0, so `s' - s0 = q' - q0 + m 2^k >= 2^k - q0 >= QL + window - q0`,
 //!      and `s' >= s_last_off + window`: the first d' hit is never masked; it resets the cell.
 //!
-//!    Hence no condition on the lengths: with LOSAT_X_TBXBAND (section below) the units take every
-//!    batch the gates let through and `last_hit_fits` holds. Without the switch the guard of the
-//!    earlier, weaker argument (`guard`: max context length <= slack, or longest subject chunk
-//!    <= slack) sends the other batches to the reference path ("fallback: guard"). That argument
-//!    bounded `s_last_off - s0` by `len_c` and `s' - s0` by `slack + 3` apart, and so needed
-//!    that `len_c` is at most `slack`.
+//!    Hence no condition on the lengths: the units take every batch the gates let through and
+//!    `last_hit_fits` holds.
 //! 4. Same list. Within a unit the saved InitHSPs are the reference's saved InitHSPs of that
 //!    context, in the same order. The reference sorts the chunk list with the stable
 //!    `score_compare_match` (score, s_start, length, absolute q_start; blast_extend.c:274-310,
@@ -109,21 +105,6 @@
 //! boundaries. The groups depend on the inputs and, with LOSAT_X_TBXFEWGROUPS, on the units the pool
 //! can use (`x_groups_wanted`, `group_starts`), which changes no output: a group boundary only decides
 //! where the concatenation above is cut; with one thread they run in order on the calling thread.
-//!
-//! `LOSAT_X_TBXBAND` (in the strict set: on unless `LOSAT_X_TBXBAND` is `0`)
-//! : `decide` does not apply `guard` (item 3) to a batch whose longest subject
-//! chunk has at most as many letters as the reference table has cells (`x_band_fits`, a memory
-//! rule: the units' tables grow with the subject chunk). The batches the guard let through change
-//! nothing. The ones it rejected have a longest context and a longest subject chunk both longer than
-//! the slack: for one query of N bases, N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells (1.76-2.0
-//! kb, 7.0-8.2 kb, ..., 56-65 kb, 112-131 kb, 225-262 kb, 0.45-0.52 Mb, 0.90-1.05 Mb, 1.8-2.1 Mb,
-//! 3.6-4.2 Mb), and multi-query batches whose letters lie just below a power of two. With the rule,
-//! those against subject frames of at most 2^k letters (genome pairs of similar size) take
-//! the units like any other batch instead of going to the reference frame loop,
-//! which searches a subject on one thread; those against longer subjects (a gene against a genome)
-//! keep the reference loop without LOSAT_X_TBXUNITMASK and take the units on masked tables with it
-//! (section below). The `[X_STATS] PAIRPAR` line counts the band batches
-//! the units took (`band`).
 //!
 //! PAIRLUT (graduated on 2026-10-22: no variable): for a batch that takes the unit path the group
 //! tables are built directly from the
@@ -179,8 +160,9 @@
 //! path before the switch. Same index, so the same init HSPs.
 //!
 //! `LOSAT_X_TBXQSLICE` (in the strict set, a value switch: on unless it is `0`;
-//! x86-64 only): unset (or `=1`), a context group of more than
-//! 128 Ki letters whose span times the search's threads reaches 6 Mi letters is cut into slices of
+//! x86-64 and aarch64): unset (or `=1`), a context group of more than
+//! 128 Ki letters whose span times the search's threads reaches 6 Mi letters (x86-64), or whose
+//! span reaches 640 Ki letters (aarch64), is cut into slices of
 //! at most 128 Ki consecutive query offsets; `=N` cuts every group of more than N letters into
 //! slices of at most N (at most 64 slices a group). Each slice has its own lookup table, and the
 //! units of a batch with a cut group scan their chunk once per slice on their one diagonal table
@@ -196,26 +178,29 @@
 //! last context, `x_group_extents`) plus the window, and the cell of hit (q, s) is
 //! (q - s - lo) & (P - 1) (`XMasked`), where its unmasked table (`x_unit_width`) has at least four
 //! times P cells and P is at most the switch's KiB at eight threads or more, at most 8,192 cells
-//! below (`x_mask_max_cells`), or, in a batch that `guard` rejects
-//! (LOSAT_X_TBXBAND), where its subject chunk is longer than the reference table has cells
-//! (`x_unit_mask_for`). A unit's hit loop does one more instruction per hit on a masked table,
-//! which is smaller: fewer cache lines and less memory per thread. Measured (workstation node 1)
-//! while every unit still cleared its table (now the default clears it only at the limit of its
-//! offset, `XScratch::table`), which weighed against the unmasked one too: masking pays where the
-//! group is short against the chunk (1.5 kb against MG1655 and the fruit fly genome database
-//! x0.80-0.85 at 16 threads, max RSS 784 -> 309 MiB; Sakai 1-100,000 x MG1655 x0.987 at 16, 143 ->
-//! 61 MiB, where NCBI BLAST+ takes 130 MiB), costs 0.8-1.7 % with groups of 100,000 letters or more
-//! (Sakai 1-300,000 x MG1655 with `=512`). With fewer threads it gave less: at two and four threads
-//! tables of 1-4 Ki cells gain (x0.895-0.971) and those of 32-64 Ki cells lose 0.2-0.9 %, and at
-//! one thread, where a unit's table is the only one, Sakai 1-100,000 loses 0.6 %.
+//! below (`x_mask_max_cells`), or, in a batch whose longest context and longest subject chunk are
+//! both longer than the reference table's slack (`x_band`), where its subject chunk is longer than
+//! that table has cells (`x_unit_mask_for`): a memory rule, for such a unit's unmasked table would
+//! be larger than the table of the reference frame loop, which took these batches before the units
+//! did. For one query of N bases a band batch has N in (3/7 2^k, 2^(k-1)] for the table of 2^k cells,
+//! one range at every doubling (..., 1.76-2.0 kb, 3.5-4.1 kb, ..., 0.90-1.05 Mb, ...). The `[X_STATS]
+//! PAIRPAR` line counts these batches (`band`). A unit's hit loop does one more instruction per hit
+//! on a masked table, which is smaller: fewer cache lines and less memory per thread. Measured
+//! (workstation node 1) while every unit still cleared its table (now the default clears it only at
+//! the limit of its offset, `XScratch::table`), which weighed against the unmasked one too: masking
+//! pays where the group is short against the chunk (1.5 kb against MG1655 and the fruit fly genome
+//! database x0.80-0.85 at 16 threads, max RSS 784 -> 309 MiB; Sakai 1-100,000 x MG1655 x0.987 at
+//! 16, 143 -> 61 MiB, where NCBI BLAST+ takes 130 MiB), costs 0.8-1.7 % with groups of 100,000
+//! letters or more (Sakai 1-300,000 x MG1655 with `=512`). With fewer threads it gave less: at two
+//! and four threads tables of 1-4 Ki cells gain (x0.895-0.971) and those of 32-64 Ki cells lose
+//! 0.2-0.9 %, and at one thread, where a unit's table is the only one, Sakai 1-100,000 loses 0.6 %.
 //! On the tables that are kept (#2451): 2.1 kb against MG1655 takes x0.87 of the CPU time at eight
 //! threads and x0.82 at 16, max RSS 40 and 78 MiB lower, and against the zebrafish cDNA database
 //! x0.98-1.00.
 //! The units of a batch whose groups LOSAT_X_TBXQSLICE's rule cuts keep their unmasked tables
-//! (`x_tbx_qslice::rule_cuts`, whatever the diagnostics switches say). With the switch, `decide`
-//! does not apply `x_band_fits` to a batch whose groups the rule does not cut: every unit whose
-//! chunk is longer than the reference table then takes a masked table, of at most the reference
-//! table's cells. Why the units' init HSPs do not change, item 3's masked-aliasing argument for the
+//! (`x_tbx_qslice::rule_cuts`, whatever the diagnostics switches say); the rule cuts no batch
+//! whose units would need a masked one (`x_unmasked_fits`).
+//! Why the units' init HSPs do not change, item 3's masked-aliasing argument for the
 //! group: raw diagonals d > d' of the unit share a masked cell when d - d' = m P (m >= 1); every hit
 //! of the group has q in [a, a + G), so for hits (q, s) on d and (q', s') on d',
 //! s' - s = m P - (q - q') >= P - G + 1 > window, and the cell sees all hits of d before those of
@@ -239,7 +224,7 @@ use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
 use crate::algorithm::tblastx::x_work_board::XTaker;
-use crate::utils::x_mapped::X_MAPPED_BYTES;
+use crate::utils::x_mapped::{self, X_MAPPED_BYTES};
 use crate::utils::x_regions::XRegions;
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -302,8 +287,8 @@ static SC_RECORDS: AtomicU64 = AtomicU64::new(0);
 static SU_DIAG: AtomicU64 = AtomicU64::new(0);
 static SU_RECORDS: AtomicU64 = AtomicU64::new(0);
 static SU_COPIES: AtomicU64 = AtomicU64::new(0);
-// No NCBI counterpart: the counter of LOSAT_X_TBXBAND (batches the units took that `guard`
-// rejects); it does not change any value NCBI computes.
+// No NCBI counterpart: the counter of the band batches the units took (`x_band`); it does not
+// change any value NCBI computes.
 static BAND: AtomicU64 = AtomicU64::new(0);
 // No NCBI counterpart: the counter of LOSAT_X_TBXUNITMASK (units that took a masked table); it does
 // not change any value NCBI computes.
@@ -365,16 +350,6 @@ fn x_groups_wanted(
 /// group's diagonal table outgrows the cache: 100-300 kb queries x1.03-1.05 in one or three groups,
 /// x1.05-1.11 for 291 kb x 590 kb (BLOSUM45), so those batches keep their six groups.
 const X_FEW_GROUPS_LETTERS: usize = 1 << 17;
-
-// No NCBI counterpart: a LOSAT variable that chooses, per batch, between two LOSAT paths with the
-// same result (the unit path and the reference frame loop, module doc item 3); NCBI has one path.
-// Read once per process, as the other modes of this file.
-/// LOSAT_X_TBXBAND: a strict-set switch (on unless it is `0`;
-/// `utils/xswitch.rs`). With it `decide` does not apply `guard` (module doc item 3).
-fn tbx_band() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXBAND"))
-}
 
 // No NCBI counterpart: a LOSAT variable that chooses, per unit, between two tables with the same
 // result (module doc, LOSAT_X_TBXUNITMASK); NCBI has one table per thread. Read once per process,
@@ -441,9 +416,9 @@ pub(super) trait XCells: Copy {
     fn of(lo: u32, mask: u32) -> Self;
     /// The cell of hit (q, s).
     fn cell(self, query_offset: u32, subject_offset: u32) -> usize;
-    /// LOSAT_X_TBXHITSTEP (x_tbx_hitbf.rs `x_hits_steps`): the unit's lowest raw diagonal as an
-    /// exact integer, so that the cell of a hit (q, s) of the unit is q - s minus it, without a
-    /// wrap (`XUnmasked`); 0 for `XMasked`, whose cells are masked (`cell`).
+    /// For `x_hits_bf` (x_tbx_hitbf.rs): the unit's lowest raw diagonal as an exact integer, so that
+    /// the cell of a hit (q, s) of the unit is q - s minus it, without a wrap (`XUnmasked`); 0 for
+    /// `XMasked`, whose cells are masked (`cell`).
     fn lowest_diagonal(self) -> isize;
 }
 
@@ -520,8 +495,8 @@ struct XMaskRule {
     /// at least `ratio` times as many (`X_UNITMASK_RATIO`)...
     max_cells: usize,
     ratio: usize,
-    /// ... and, in a batch that `guard` rejects (LOSAT_X_TBXBAND), a unit whose subject chunk is
-    /// longer than the reference table's cells (these) takes it whatever its size (`x_band_fits`).
+    /// ... and, in a band batch (`x_band`), a unit whose subject chunk is longer than the
+    /// reference table's cells (these) takes it whatever its size (`x_band_fits`).
     band_cells: Option<i32>,
 }
 
@@ -667,6 +642,7 @@ fn add_ns(counter: &AtomicU64, t0: Option<Instant>) {
 // No NCBI counterpart: prints counters; it does not change any value NCBI computes.
 pub fn print_summary() {
     x_kmerge::print_summary();
+    crate::algorithm::tblastx::x_scan_bf::print_summary();
     // LOSAT_X_SEEDCOMPACT: printed whenever the switch is on, so also when the unit path does not
     // run (zero counters). `bytes_saved` is what the unit outputs no longer
     // request: records x (size of `InitHSP` - size of `XUnitHsp`).
@@ -757,21 +733,20 @@ pub fn print_summary() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-63
-// The reference table has diag_array_length cells and masks the diagonal with diag_mask. The units
-// use unmasked tables; the masking cannot change a decision (module doc, item 3). This test is the
-// condition of the earlier, weaker argument of item 3: every context is at most `slack` long, or no
-// subject chunk is longer than `slack`. `decide` applies it only without LOSAT_X_TBXBAND.
-/// The first exactness guard of the earlier argument: `max context length <= slack || longest
-/// subject chunk <= slack`, with `slack = diag_array_size - query_length` (the reference's own
-/// table).
-pub(super) fn guard(
+// The reference table has diag_array_length cells and masks the diagonal with diag_mask; its slack is
+// the cells left beside the query. No exactness condition (module doc, item 3): the units take these
+// batches as any other. Where the subject chunk is also longer than the table, the test gives the
+// units masked tables (LOSAT_X_TBXUNITMASK) and keeps the batch's groups whole (`x_unmasked_fits`).
+/// A band batch: its longest context and its longest subject chunk are both longer than
+/// `slack = diag_array_size - query_length` (the reference's own table).
+fn x_band(
     max_context_len: usize,
     longest_subject_chunk: usize,
     query_length: i32,
     diag_array_size: i32,
 ) -> bool {
     let slack = diag_array_size as i64 - query_length as i64;
-    max_context_len as i64 <= slack || longest_subject_chunk as i64 <= slack
+    max_context_len as i64 > slack && longest_subject_chunk as i64 > slack
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
@@ -785,7 +760,7 @@ pub(super) fn guard(
 // query_length + window cells), which keeps this test on the safe side
 // without the window; `X_LAST_HIT_MARGIN` covers what a frame adds to a chunk's letters
 // (sentinels, the chunk overlap).
-/// The second exactness guard: the reference's `last_hit` cannot wrap,
+/// The exactness guard: the reference's `last_hit` cannot wrap,
 /// `slack + 2 * longest subject chunk + margin < 2^29` with `slack = diag_array_size - query_length`.
 pub(super) fn last_hit_fits(
     longest_subject_chunk: usize,
@@ -826,8 +801,7 @@ pub(super) enum XDecision {
     /// A trace, debug, diagnostics or chunk switch, or a subject or word finder that only the
     /// reference loop has (`XGates::reference_loop`): the reference loop ("fallback: gate").
     Gate,
-    /// An exactness guard fails (`last_hit_fits`, or `guard` without LOSAT_X_TBXBAND): the
-    /// reference loop ("fallback: guard").
+    /// The exactness guard fails (`last_hit_fits`): the reference loop ("fallback: guard").
     Guard,
     /// The units run.
     Units,
@@ -842,127 +816,64 @@ pub(super) struct XGates<'a> {
     pub subjects: crate::algorithm::tblastx::subjects::Subjects<'a>,
     pub reference_loop: bool,
     pub chunk_switches: bool,
-    /// The threads of the batch's search pool (`SearchPool::threads`).
-    pub threads: usize,
-    /// `tbx_band()`: LOSAT_X_TBXBAND, `guard` is not applied.
-    pub band: bool,
-    /// `unit_mask_kib().is_some()`: LOSAT_X_TBXUNITMASK, `x_band_fits` is not applied to a batch
-    /// whose groups LOSAT_X_TBXQSLICE does not cut.
-    pub unit_mask: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:52-63
-// The decision of `prepare` (the gates, then the guard against the reference table size above,
-// which LOSAT_X_TBXBAND drops, and the second guard, `last_hit_fits`) as one function, so that the
-// lookup build site (`lut_build`, before the table exists) and `prepare` (after it) decide with the
-// same code.
+// The decision of `prepare` (the gates, then the guard, `last_hit_fits`) as one function, so that
+// the lookup build site (`lut_build`, before the table exists) and `prepare` (after it) decide with
+// the same code.
 /// Whether the unit path runs for a batch.
 pub(super) fn decide(g: &XGates<'_>) -> XDecision {
     if g.reference_loop || g.chunk_switches {
         return XDecision::Gate;
     }
-    let (max_context_len, longest_subject_chunk) = x_guard_lengths(g.contexts, g.subjects);
-    // EXPERIMENT (LOSAT_X_TBXBAND): with the switch the first guard is not applied (module doc
-    // item 3) where the subject chunks fit the reference table (`x_band_fits`), or, with
-    // LOSAT_X_TBXUNITMASK, where the units' tables are masked or small (`x_band_masked`).
-    let band_takes =
-        g.band && (x_band_fits(longest_subject_chunk, g.diag_array_size) || x_band_masked(g));
-    let first_guard = band_takes
-        || guard(
-            max_context_len,
-            longest_subject_chunk,
-            g.query_length,
-            g.diag_array_size,
-        );
-    // The old guard rejects, and the switch's memory rule does not take the batch: the reference
-    // loop. The batches the switch takes are marked in `prepare` (`band`).
-    if g.band && !first_guard {
-        crate::utils::xreach::x_reach!("LOSAT_X_TBXBAND", false);
-    }
-    if !first_guard || !last_hit_fits(longest_subject_chunk, g.query_length, g.diag_array_size) {
+    let (_, longest_subject_chunk) = x_guard_lengths(g.contexts, g.subjects);
+    if !last_hit_fits(longest_subject_chunk, g.query_length, g.diag_array_size) {
         return XDecision::Guard;
     }
     XDecision::Units
 }
 
-// No NCBI counterpart: `decide` for a batch whose groups are never cut (SC10b PR-3: words of 4
-// letters, `x_tbx_qslice::x_slices_fit`). With LOSAT_X_TBXBAND and LOSAT_X_TBXUNITMASK the memory
-// rule of such a batch holds whatever LOSAT_X_TBXQSLICE's rule says (`x_band_masked` without
-// `rule_cuts`), as `prepare` keeps its masked tables: the first guard holds. `decide` reads the
-// contexts for that guard only (the longest context, `x_guard_lengths`, and `x_band_masked`); with
-// no context the guard holds (a slack of `diag_array_size - query_length > 0` letters), and the
-// gates before it and the second guard after it read the same values. So this is `decide` on the
-// gates without their contexts.
-/// `decide` for a batch whose groups are never cut.
-#[inline(never)]
-pub(super) fn decide_uncut(g: &XGates<'_>) -> XDecision {
-    if g.band && g.unit_mask {
-        return decide(&XGates {
-            contexts: &[],
-            query_length: g.query_length,
-            diag_array_size: g.diag_array_size,
-            subjects: g.subjects,
-            reference_loop: g.reference_loop,
-            chunk_switches: g.chunk_switches,
-            threads: g.threads,
-            band: g.band,
-            unit_mask: g.unit_mask,
-        });
-    }
-    decide(g)
-}
-
-// No NCBI counterpart: the choice between `decide` and `decide_uncut` by the search's word length
-// (`x_tbx_qslice::x_slices_fit`; constant for BLOSUM62's instance, which calls `decide`).
-/// The decision for a batch of `word`-letter words.
-#[inline(always)]
-pub(super) fn decide_for(word: usize, g: &XGates<'_>) -> XDecision {
-    if x_tbx_qslice::x_slices_fit(word) {
-        decide(g)
-    } else {
-        decide_uncut(g)
-    }
-}
-
-// No NCBI counterpart: a memory rule of LOSAT_X_TBXBAND (module doc). The units need no length
-// condition for exactness (item 3), but a unit's unmasked diagonal table has a cell for every raw
-// diagonal of its query group and subject chunk, one table per thread, where the reference loop
-// has one table of `diag_array_size` cells per subject in flight (LOSAT_X_TBXUNITMASK masks the
-// tables of the units this rule would stop, `x_band_masked`). With a subject chunk of at most that
-// many letters a unit's table is less than twice the reference's. Measured (workstation, 8 and 16
-// threads): a 1 Mb and a 3.9 Mb query against 1 and 4.6 Mb genomes (chunks of 0.16 and 0.18 of the
-// table) ran x0.08-0.13 with a lower max RSS; 3 fruit fly transcripts (2,005 bases, 4,096 cells)
-// against the fruit fly genome database and a 1.9 kb query against MG1655 (chunks of 2,000 and
-// 380 times the table) ran x0.29-0.74, but their max RSS grew from 318 to 600-873 MiB (NCBI 368
-// MiB at 8 threads) and from 21 to 68-111 MiB, so such batches keep the reference loop without
-// LOSAT_X_TBXUNITMASK.
-/// LOSAT_X_TBXBAND: the longest subject chunk has at most as many letters as the reference's
-/// diagonal table has cells.
+// No NCBI counterpart: the memory rule of LOSAT_X_TBXUNITMASK for the units of a band batch (module
+// doc). A unit's unmasked diagonal table has a cell for every raw diagonal of its query group and
+// subject chunk, one table per thread, where the reference loop has one table of `diag_array_size`
+// cells per subject in flight. With a subject chunk of at most that many letters a unit's table is
+// less than twice the reference's. Measured (workstation, 8 and 16 threads) with unmasked tables
+// for every unit: a 1 Mb and a 3.9 Mb query against 1 and 4.6 Mb genomes (chunks of 0.16 and 0.18
+// of the table) took less memory than the reference loop; 3 fruit fly transcripts (2,005 bases,
+// 4,096 cells) against the fruit fly genome database and a 1.9 kb query against MG1655 (chunks of
+// 2,000 and 380 times the table) took 600-873 MiB for its 318 (NCBI 368 MiB at 8 threads) and
+// 68-111 MiB for its 21.
+/// The longest subject chunk has at most as many letters as the reference's diagonal table has
+/// cells.
 fn x_band_fits(longest_subject_chunk: usize, diag_array_size: i32) -> bool {
     longest_subject_chunk as i64 <= diag_array_size as i64
 }
 
-// No NCBI counterpart: the memory rule of LOSAT_X_TBXBAND with LOSAT_X_TBXUNITMASK (module doc).
-// A unit whose subject chunk is longer than the reference's table has cells then takes a masked
-// table (`x_unit_mask_for`: `x_masked_cells`, at most the reference's), so `x_band_fits` holds for
-// every unit that keeps an unmasked one. The scan in slices of LOSAT_X_TBXQSLICE never takes a
-// masked table (module doc), so a batch whose groups its rule cuts keeps `x_band_fits`.
-// `rule_cuts` reads only the contexts, the thread count, the subjects' lengths (through the
-// groups, `x_groups_wanted`) and process-wide switches (not the
-// diagnostics ones), so the lookup build site and `prepare` agree, with and without diagnostics.
-/// LOSAT_X_TBXBAND with LOSAT_X_TBXUNITMASK: the switch is on and LOSAT_X_TBXQSLICE's rule cuts
-/// no group of the batch.
-fn x_band_masked(g: &XGates<'_>) -> bool {
-    g.unit_mask
-        && !x_tbx_qslice::rule_cuts(
-            g.contexts,
-            &group_starts(g.contexts, x_groups_wanted(g.threads, g.subjects)),
-            g.threads,
+// No NCBI counterpart: the same rule for LOSAT_X_TBXQSLICE (x_tbx_qslice.rs, "The rule"). The scan
+// in slices never takes a masked table, so only a batch whose units may keep unmasked ones is cut. It
+// reads the contexts, the subjects' lengths and the reference table's size only, so the lookup build
+// site and `prepare` agree, with and without diagnostics.
+/// Whether every unit of a batch may keep an unmasked table: the subject chunks fit the reference
+/// table (`x_band_fits`), or the batch is no band batch (`x_band`).
+fn x_unmasked_fits(
+    contexts: &[QueryContext],
+    subjects: crate::algorithm::tblastx::subjects::Subjects<'_>,
+    query_length: i32,
+    diag_array_size: i32,
+) -> bool {
+    let (max_context_len, longest_subject_chunk) = x_guard_lengths(contexts, subjects);
+    x_band_fits(longest_subject_chunk, diag_array_size)
+        || !x_band(
+            max_context_len,
+            longest_subject_chunk,
+            query_length,
+            diag_array_size,
         )
 }
 
-// No NCBI counterpart: the lengths the guards compare, from the batch's contexts and subjects (a
-// subject's frame length, at most one chunk).
+// No NCBI counterpart: the lengths `last_hit_fits` and `x_band` compare, from the batch's contexts
+// and subjects (a subject's frame length, at most one chunk).
 /// The longest context and the longest subject chunk of a batch, in letters.
 fn x_guard_lengths(
     contexts: &[QueryContext],
@@ -1106,11 +1017,8 @@ fn lut_direct<M: TbxScore>(e: &XLutEarly<'_, M>) -> Option<XLutBatch> {
             e.use_serial_scan_chunks,
             e.subjects,
         ),
-        threads: e.pool.threads(),
-        band: tbx_band(),
-        unit_mask: unit_mask_kib().is_some(),
     };
-    if decide_for(e.sc.word(), &gates) != XDecision::Units {
+    if decide(&gates) != XDecision::Units {
         return None;
     }
     // EXPERIMENT (LOSAT_X_TBXQSLICE): the tables of the slices of the groups the switch cuts,
@@ -1124,7 +1032,8 @@ fn lut_direct<M: TbxScore>(e: &XLutEarly<'_, M>) -> Option<XLutBatch> {
     if !crate::algorithm::tblastx::lookup::x_pair_lut::x_direct_covers(e.sc.word()) {
         return lut_wide(q, &starts, e.pool);
     }
-    let (groups, sliced) = match x_tbx_qslice::partition(contexts, &starts, threads) {
+    let unmasked = x_unmasked_fits(contexts, e.subjects, query_length, diag_array_size);
+    let (groups, sliced) = match x_tbx_qslice::partition(contexts, &starts, threads, unmasked) {
         None => (lut_direct_groups(&q, wanted, e.pool, lut_on_pool())?, None),
         Some(parts) => {
             let sliced =
@@ -1305,6 +1214,8 @@ pub(super) struct XSubjectUnits {
     frame_chunks: XFrameChunks,
     units: Vec<XUnit>,
     outputs: XUnitOutputs,
+    /// The memory of the merge's list of one frame (x_kmerge.rs, "Memory").
+    frame_hits: Vec<UngappedHit>,
 }
 
 impl XSubjectUnits {
@@ -1322,22 +1233,22 @@ impl XSubjectUnits {
             SC_UNITS.fetch_add(units, AtomicOrdering::Relaxed);
             SC_RECORDS.fetch_add(records, AtomicOrdering::Relaxed);
         }
-        x_kmerge::count_subject(&self.frame_chunks, records);
+        x_kmerge::count_subject(&self.frame_chunks);
     }
 
-    // No NCBI counterpart: the lists of a subject without init HSPs, whose merge is empty, so that a
-    // worker's next subject lists its units without an allocation.
-    /// Leaves the lists in the scratch that `taker` keeps, if it keeps one, for its next subject.
-    /// The units saved no init HSP (`records`).
-    pub(super) fn keep_lists(self, taker: &mut XTaker) {
-        debug_assert_eq!(self.records(), 0);
-        if let Some(scratch) = XScratch::kept(taker) {
-            scratch.frame_chunks = self.frame_chunks;
-            scratch.units = self.units;
-            if let XUnitOutputs::Compact(outputs) = self.outputs {
-                scratch.outputs = outputs;
-            }
+    // No NCBI counterpart: a worker's next subject lists its units, writes their records and merges
+    // them in the memory of these lists, without an allocation.
+    /// Leaves the lists in the scratch of `taker` for its next subject, whose units write over them.
+    fn keep_lists(self, taker: &mut XTaker) {
+        let scratch = XScratch::of(taker, false);
+        scratch.frame_chunks = self.frame_chunks;
+        scratch.units = self.units;
+        scratch.frame_hits = self.frame_hits;
+        if let XUnitOutputs::Compact(outputs) = self.outputs {
+            scratch.outputs = outputs;
         }
+        x_mapped::x_keep_small(&mut scratch.frame_chunks.chunks, x_kmerge::X_KEPT_BELOW);
+        x_mapped::x_keep_small(&mut scratch.units, x_kmerge::X_KEPT_BELOW);
     }
 
     // EXPERIMENT (LOSAT_X_TBXBOARD): the records the units returned (a bound on the HSPs the
@@ -1616,7 +1527,7 @@ impl std::ops::DerefMut for XKeptPairs {
     }
 }
 
-/// The places of a subject's unit lists, each written by the thread that runs the unit
+/// The places of a subject's unit lists, each used by the thread that runs the unit
 /// (`XPairPar::run_units`).
 #[cfg(all(
     feature = "parallel",
@@ -1634,8 +1545,8 @@ impl<T> XSlots<T> {
     }
 }
 
-// SAFETY: a slot is written by one thread, with a value made there (`T: Send`), and read by the
-// owner of the lists when every unit has run.
+// SAFETY: a slot is read and written by one thread (`T: Send`), and by the owner of the lists before
+// the units run and when every unit has run.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1645,24 +1556,32 @@ unsafe impl<T: Send> Sync for XSlots<T> {}
 /// What a thread keeps between the units it runs: the offset pairs, the unit diagonal table (whose
 /// offset grows from unit to unit, `table`) and the lists of its last subject. A taker holds it
 /// (`XTaker`): a helper until it stops, a worker of the subject loop also from subject to subject
-/// while they save no init HSP (`blast_engine/subject_prep.rs` drops it before a subject's merge),
-/// and never while the thread waits for units that others took.
+/// (only the lists of the merge from a subject's merge on: `blast_engine/subject_prep.rs`), and
+/// never while the thread waits for units that others took. Units that run as
+/// jobs of the search pool find it with their thread (`XPoolScratch`).
 #[derive(Default)]
 struct XScratch {
     offset_pairs: XKeptPairs,
     diag: Vec<DiagStruct>,
     /// The `diag_offset` of the next unit on `diag` (`table`); 0 while no unit has used it.
     next_offset: i32,
+    /// The two-hit window of the units on `diag` (`table`).
+    window: i32,
     /// LOSAT_X_SEEDCOMPACT: the records of the unit that runs (`run_unit_compact`), cleared at
     /// the start of every unit and kept across units; empty while the switch is off.
     records: Vec<XUnitHsp>,
-    /// The lists of the worker's last subject, when its units saved no init HSP
-    /// (`XSubjectUnits::keep_lists`): `run_subject_units` and `run_units` fill them again.
+    /// The memory of the list that the unit that runs returns (`XUnitSort::x_reuse`): that of the
+    /// same unit of the worker's last subject.
+    list: Vec<XUnitHsp>,
+    /// The lists of the worker's last subject (`XSubjectUnits::keep_lists`): `run_subject_units`,
+    /// `run_units` and `merge_subject` fill them again.
     frame_chunks: XFrameChunks,
     units: Vec<XUnit>,
     outputs: Vec<Vec<XUnitHsp>>,
-    /// LOSAT_X_SEEDUNMAP as it acts in this process (`seed_unmap_active`) when the scratch was made
-    /// (`x_unit_mapped`); always false for the serial path of `run_units`.
+    frame_hits: Vec<UngappedHit>,
+    /// LOSAT_X_SEEDUNMAP as it acts in this process (`seed_unmap_active`) for the units that run
+    /// (`x_unit_mapped`; set by `of` and `XPoolScratch::get`); always false for the serial path of
+    /// `run_units`.
     unmap: bool,
     /// LOSAT_TIMING: the clocks of the unit that runs (x_unit_probe.rs).
     time_probe: XTimeProbe,
@@ -1694,6 +1613,9 @@ impl XScratch {
     // there as a fresh one does (0, flag 0): with flag 0 `s + D' - last_hit >= window` is too far,
     // with flag 1 `s + D' >= last_hit` resets it, and both leave s + D' with flag 0 and extend
     // nothing. Here the test for the limit counts the unit's own length, so no value reaches it.
+    // The window is one for all units on a table: a thread of the search pool keeps its table for
+    // its next search (`XPoolScratch`), which clears it when its window is another one. A cell with
+    // flag 1 then also keeps the lower bound that x_tbx_extbatch.rs needs (its module doc).
     /// The unit table with at least `width` cells for a unit of `chunk_len` letters: its
     /// `diag_offset`. `mapped`: a table that has to grow is made with the mapped capacity
     /// (LOSAT_X_SEEDUNMAP).
@@ -1706,7 +1628,11 @@ impl XScratch {
             }
             self.diag.resize(width, DiagStruct::default());
             self.next_offset = window;
+        } else if self.window != window {
+            self.diag.fill(DiagStruct::default());
+            self.next_offset = window;
         }
+        self.window = window;
         let grown = |offset: i32| i64::from(offset) + chunk_len as i64 + i64::from(window);
         // The diagonal statistics (LOSAT_X_STATS) tell a cell with the flag from one without, and
         // which of the two an earlier unit left depends on the thread's units: they count on a
@@ -1726,13 +1652,72 @@ impl XScratch {
         taker.scratch.as_mut()?.downcast_mut::<Self>()
     }
 
-    /// The scratch that `taker` keeps, made with `new(unmap)` when it has none.
+    /// The scratch that `taker` keeps, made when it has none, for units that run with `unmap`
+    /// (`new`).
     fn of(taker: &mut XTaker, unmap: bool) -> &mut Self {
-        taker
+        let scratch = taker
             .scratch
             .get_or_insert_with(|| Box::new(Self::new(unmap)))
             .downcast_mut::<Self>()
-            .expect("a taker's scratch is the unit path's")
+            .expect("a taker's scratch is the unit path's");
+        scratch.unmap = unmap;
+        scratch
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+thread_local! {
+    /// The scratch of this thread's last job of the pool (`XPoolScratch`).
+    static X_POOL_SCRATCH: Cell<Option<Box<XScratch>>> = const { Cell::new(None) };
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1002-1004
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1040-1043
+// Each search thread of NCBI makes its diagonal table (`BlastExtendWordNew`), its offset pairs and
+// its init hit list once for all its subjects. Units that run as jobs of the search pool
+// (`run_units` without the board) have no taker, and a short subject's jobs each made a table;
+// they take it from their thread. A unit waits for nothing, so no other job runs on the thread
+// while one has the scratch.
+/// The scratch of a thread's jobs of the search pool, taken for one job and left for the next one
+/// without a diagonal table or records of 1 MiB or more. A job that panics leaves none: its table
+/// may hold pending marks (x_tbx_extbatch.rs).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct XPoolScratch(Option<Box<XScratch>>);
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl XPoolScratch {
+    fn take() -> Self {
+        Self(X_POOL_SCRATCH.try_with(Cell::take).ok().flatten())
+    }
+
+    fn get(&mut self, unmap: bool) -> &mut XScratch {
+        let scratch = self.0.get_or_insert_default();
+        scratch.unmap = unmap;
+        scratch
+    }
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XPoolScratch {
+    fn drop(&mut self) {
+        if let Some(mut scratch) = self.0.take().filter(|_| !std::thread::panicking()) {
+            x_mapped::x_keep_small(&mut scratch.diag, x_mapped::X_MAPPED_FROM);
+            x_mapped::x_keep_small(&mut scratch.records, x_mapped::X_MAPPED_FROM);
+            // A thread that ends has no scratch left to keep.
+            let _ = X_POOL_SCRATCH.try_with(|kept| kept.set(Some(scratch)));
+        }
     }
 }
 
@@ -1791,9 +1776,9 @@ impl XScratch {
 //
 // Why no value changes: (1) `XScratch::table` still writes every cell of a table that it makes or
 // that grows, and reads no capacity but to choose the block; (2) the record vector is still cleared at the
-// start of the unit and filled by the same pushes; (3) the copy is the records in their order
-// (`extend_from_slice` instead of `to_vec`), and the merge (`merge_subject_compact`,
-// `x_expand_unit`) reads the lengths and the elements of the copies, never their capacity.
+// start of the unit and filled by the same pushes; (3) the copy is the records in their order,
+// and the merge (`x_kmerge.rs`; `merge_subject_compact`, `x_expand_unit`) reads the lengths and
+// the elements of the copies, never their capacity.
 // ---------------------------------------------------------------------------------------------
 
 // `X_MAPPED_BYTES` (glibc's largest dynamic mmap threshold and one page more; a block of at least
@@ -1823,17 +1808,19 @@ fn x_unit_mapped(on: bool, span: usize, chunk_len: usize) -> bool {
 }
 
 /// No NCBI counterpart (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): a unit's copy of its
-/// records, exact (`to_vec`), or, for a unit where `x_unit_mapped` holds (`mapped`) whose records
-/// have at least `X_MAPPED_MIN` bytes, the records in their order in a vector of the mapped capacity.
-fn x_unit_copy(records: &[XUnitHsp], mapped: bool) -> Vec<XUnitHsp> {
+/// records in their order, made in the memory of `copy` where that has the room (what it held is
+/// dropped), else in a block of their length, or, for a unit where `x_unit_mapped` holds
+/// (`mapped`) whose records have at least `X_MAPPED_MIN` bytes, of the mapped capacity.
+fn x_unit_copy(records: &[XUnitHsp], mapped: bool, mut copy: Vec<XUnitHsp>) -> Vec<XUnitHsp> {
+    copy.clear();
     if mapped && std::mem::size_of_val(records) >= X_MAPPED_MIN {
-        let mut copy = Vec::with_capacity(x_mapped_len::<XUnitHsp>(records.len()));
-        copy.extend_from_slice(records);
+        copy.reserve_exact(x_mapped_len::<XUnitHsp>(records.len()));
         SU_COPIES.fetch_add(1, AtomicOrdering::Relaxed);
-        copy
     } else {
-        records.to_vec()
+        copy.reserve_exact(records.len());
     }
+    copy.extend_from_slice(records);
+    copy
 }
 
 /// No NCBI counterpart (LOSAT_X_SEEDUNMAP, section above): `x_unit_mapped` for a unit whose query
@@ -2018,9 +2005,10 @@ enum XHit {
 //    `q_seed_absolute`, `s_seed`, `score` and `ctx_idx` of the `InitHSP` that `x_hit` built.
 // 2. The records of a unit go into its thread's scratch vector (`XScratch::records`, cleared at the
 //    start of every unit and kept across units, as NCBI keeps one init hit list per thread and
-//    resets it per chunk, blast_engine.c:491,1043), and the unit's output is an exact copy of the
-//    records (`to_vec`, `run_unit_compact`; with LOSAT_X_SEEDUNMAP a large copy has the mapped
-//    capacity, section above `X_MAPPED_BYTES`, and the same elements).
+//    resets it per chunk, blast_engine.c:491,1043), and the unit's output is a copy of the records
+//    (`x_unit_copy`, `run_unit_compact`), in the memory of the same unit of the worker's last
+//    subject where that has the room; with LOSAT_X_SEEDUNMAP a large copy has the mapped capacity
+//    (section above `X_MAPPED_BYTES`).
 // 3. `merge_subject_compact` fills each chunk's init list by expanding the records of the chunk's
 //    units (`x_expand_unit`), converts it with `get_ungapped_hsp_list_into` into a Vec reserved at
 //    the list's length, and a chunk list that meets an empty frame list becomes the frame list.
@@ -2042,7 +2030,7 @@ enum XHit {
 // b. The expansion maps a unit's records one to one, in their order, and the chunk loop takes the
 //    units of a chunk in unit order (today's loop), so each chunk's init list is today's element for
 //    element.
-// c. No element changes after that: the exact copy holds the scratch's records in their order; the
+// c. No element changes after that: the copy holds the scratch's records in their order; the
 //    conversion's body reads the length and the elements of the Vec it fills, never its capacity
 //    (the Vec starts empty: `get_ungapped_hsp_list_into` asserts it); and the move gives the empty
 //    frame list the chunk list's elements in their order, which is what the empty-list branch of
@@ -2210,24 +2198,18 @@ impl<M: TbxScore> XPairPar<M> {
     // Dispatch point (per batch, after the lookup build): checks the gates and the guard (`decide`)
     // and builds the sub-lookups, or takes the ones PAIRLUT built at the lookup build site
     // (`lut_build`). None means the reference loop runs for every subject of the batch.
-    /// The unit path for this batch, or None (a gate or a guard sends it to the reference
+    /// The unit path for this batch, or None (a gate or the guard sends it to the reference
     /// loop).
     pub(super) fn prepare(b: XBatch<'_, M>) -> Option<Self> {
         let wanted = x_groups_wanted(b.threads, b.subjects);
-        let decision = decide_for(
-            b.sc.word(),
-            &XGates {
-                contexts: b.contexts,
-                query_length: b.query_length,
-                diag_array_size: b.diag_array_size,
-                subjects: b.subjects,
-                reference_loop: b.reference_loop,
-                chunk_switches: b.chunk_switches,
-                threads: b.threads,
-                band: tbx_band(),
-                unit_mask: unit_mask_kib().is_some(),
-            },
-        );
+        let decision = decide(&XGates {
+            contexts: b.contexts,
+            query_length: b.query_length,
+            diag_array_size: b.diag_array_size,
+            subjects: b.subjects,
+            reference_loop: b.reference_loop,
+            chunk_switches: b.chunk_switches,
+        });
         BATCHES.fetch_add(1, AtomicOrdering::Relaxed);
         match decision {
             XDecision::Gate => {
@@ -2238,7 +2220,7 @@ impl<M: TbxScore> XPairPar<M> {
             }
             XDecision::Units => {}
         }
-        // The unit path runs for the batch (`Units`), or a gate or a guard leaves it with the
+        // The unit path runs for the batch (`Units`), or a gate or the guard leaves it with the
         // reference loop. LOSAT_X_SEEDCOMPACT, LOSAT_X_TBXKMERGE and LOSAT_X_TBXCTXTABLE act in
         // every unit of the path (class `always`: nothing to record); LOSAT_X_STATS shows them.
         let units = decision == XDecision::Units;
@@ -2260,6 +2242,7 @@ impl<M: TbxScore> XPairPar<M> {
             );
             return None;
         }
+        let unmasked = x_unmasked_fits(b.contexts, b.subjects, b.query_length, b.diag_array_size);
         let (mut groups, mut sliced, stub) = match b.lut {
             // PAIRLUT: the groups built at the lookup build site (`lut_build`); the batch's table
             // is the stub the build site took.
@@ -2275,7 +2258,7 @@ impl<M: TbxScore> XPairPar<M> {
                 // As at the build site (`lut_direct`): no cut where a slice's table does not fit
                 // beside its window (`x_slices_fit`; constant for BLOSUM62's instance).
                 let sliced = if x_tbx_qslice::x_slices_fit(b.sc.word()) {
-                    x_tbx_qslice::partition(b.contexts, &starts, b.threads)
+                    x_tbx_qslice::partition(b.contexts, &starts, b.threads, unmasked)
                         .map(|parts| x_tbx_qslice::build_sliced(b.lookup, &parts))
                 } else {
                     None
@@ -2289,11 +2272,11 @@ impl<M: TbxScore> XPairPar<M> {
                 (groups, sliced, false)
             }
         };
-        // LOSAT_X_TBXBAND: a batch the first guard rejects, counted for the `[X_STATS] PAIRPAR`
-        // line (without the switch no such batch gets here).
-        let band = tbx_band() && {
+        // LOSAT_X_TBXUNITMASK's memory rule is for band batches, which the `[X_STATS] PAIRPAR` line
+        // counts.
+        let band = {
             let (max_context_len, longest_subject_chunk) = x_guard_lengths(b.contexts, b.subjects);
-            !guard(
+            x_band(
                 max_context_len,
                 longest_subject_chunk,
                 b.query_length,
@@ -2302,12 +2285,11 @@ impl<M: TbxScore> XPairPar<M> {
         };
         if band {
             BAND.fetch_add(1, AtomicOrdering::Relaxed);
-            crate::utils::xreach::x_reach!("LOSAT_X_TBXBAND", true);
         }
         // EXPERIMENT (LOSAT_X_TBXUNITMASK): the batch's rule and the groups' extents for the units'
         // masked tables; none where LOSAT_X_TBXQSLICE's rule cuts a group (module doc;
-        // `x_band_masked`), so a batch takes the same tables with and without the diagnostics that
-        // stop the slicing.
+        // `x_tbx_qslice::rule_cuts`), so a batch takes the same tables with and without the
+        // diagnostics that stop the slicing.
         // A batch whose groups are never cut (`x_slices_fit`; constant for BLOSUM62's instance)
         // keeps the rule's masked tables whatever the slicing rule says.
         let mask_rule = if x_tbx_qslice::x_slices_fit(b.sc.word()) {
@@ -2318,6 +2300,7 @@ impl<M: TbxScore> XPairPar<M> {
                             b.contexts,
                             &group_starts(b.contexts, wanted),
                             b.threads,
+                            unmasked,
                         );
                     // A batch with cut groups keeps the unmasked tables.
                     if !ungrouped {
@@ -2419,10 +2402,11 @@ impl<M: TbxScore> XPairPar<M> {
     ) -> XSubjectUnits {
         let max_dbseq_len = tblastx_max_dbseq_len_for_run();
         let frames = inp.s_frames_preliminary.len();
-        let (mut frame_chunks, mut units) = match XScratch::kept(taker) {
+        let (mut frame_chunks, mut units, frame_hits) = match XScratch::kept(taker) {
             Some(kept) => (
                 std::mem::take(&mut kept.frame_chunks),
                 std::mem::take(&mut kept.units),
+                std::mem::take(&mut kept.frame_hits),
             ),
             None => Default::default(),
         };
@@ -2517,6 +2501,7 @@ impl<M: TbxScore> XPairPar<M> {
             frame_chunks,
             units,
             outputs,
+            frame_hits,
         };
         x_units.count();
         x_units
@@ -2562,7 +2547,7 @@ impl<M: TbxScore> XPairPar<M> {
                         chunk_units.iter().map(|_| Vec::new()).collect();
                     self.x_scan_in_order(chunk_units, inp, &mut scratch, &mut again);
                     for (slot, records) in lists[start..end].iter_mut().zip(again) {
-                        let mut list = x_unit_copy(&records, false);
+                        let mut list = x_unit_copy(&records, false, std::mem::take(slot));
                         if sort {
                             x_kmerge::XUnitSort::x_sort_in(&mut list, &mut scratch);
                         }
@@ -2662,7 +2647,7 @@ impl<M: TbxScore> XPairPar<M> {
                 let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
                 // Scan batches until the current subject offset advances past the end bound.
                 while scan_range[1] <= scan_range[2] {
-                    if !x_unit_batch::<S, XNoProbe, XUnmasked, _, false, false, false, 0>(
+                    if !x_unit_batch::<S, XNoProbe, XUnmasked, _, false, false, 0>(
                         table,
                         subject,
                         &seq_ranges,
@@ -2692,12 +2677,19 @@ impl<M: TbxScore> XPairPar<M> {
     // LOSAT_X_TBXKMERGE (x_kmerge.rs) computes the same list without the full sorts. It has no
     // `self`: it reads the units' own lists and the subject's inputs, never a group table, so the
     // tables may already be freed when it runs.
-    /// `combined_ungapped_hits` of one subject, from its units.
-    pub(super) fn merge_subject(x_units: XSubjectUnits, inp: &XSubject<'_>) -> Vec<UngappedHit> {
+    /// `combined_ungapped_hits` of one subject, from its units, whose lists stay with `taker` for
+    /// its next subject (`XSubjectUnits::keep_lists`).
+    pub(super) fn merge_subject(
+        mut x_units: XSubjectUnits,
+        inp: &XSubject<'_>,
+        taker: &mut XTaker,
+    ) -> Vec<UngappedHit> {
         // EXPERIMENT (LOSAT_X_TBXKMERGE), dispatch: the same list without the full sorts
         // (x_kmerge.rs); with the switch off the body below runs.
         if x_kmerge::on() {
-            return x_kmerge::merge_subject(x_units, inp);
+            let combined = x_kmerge::merge_subject(&mut x_units, inp);
+            x_units.keep_lists(taker);
+            return combined;
         }
         Self::merge_subject_listed(x_units, inp)
     }
@@ -2710,6 +2702,7 @@ impl<M: TbxScore> XPairPar<M> {
             frame_chunks,
             units,
             outputs,
+            frame_hits: _,
         } = x_units;
         // EXPERIMENT (LOSAT_X_SEEDCOMPACT): the form `run_subject_units` chose, read once per
         // subject; today's lists continue into today's statements below.
@@ -2939,7 +2932,7 @@ impl<M: TbxScore> XPairPar<M> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-149
-    // Scheduling only: the units run on the search pool (an indexed map, results in unit order),
+    // Scheduling only: the units run on the search pool (each writes its own list, in unit order),
     // or in order on the calling thread when the search has one thread. `unit_fn` is
     // `Self::run_unit` (today's lists) or `Self::run_unit_compact` (LOSAT_X_SEEDCOMPACT), each
     // with or without LOSAT_X_TBXPREFETCH's hint (`PF`), a function item, so this function is
@@ -2948,6 +2941,8 @@ impl<M: TbxScore> XPairPar<M> {
     // above `X_MAPPED_BYTES`, rule 3: at one thread nothing is retained, mapping only costs).
     // EXPERIMENT (LOSAT_X_TBXKMERGE, x_kmerge.rs item 1): with `sort` each unit's list is sorted
     // in the unit's own task, after its scan, by the comparator of the chunk's init sort.
+    // Each unit gets the list that the same unit of the worker's last subject returned, for its
+    // memory (`XUnitSort::x_reuse`).
     fn run_units<T: Send + x_kmerge::XUnitSort>(
         &self,
         units: &[XUnit],
@@ -2957,13 +2952,15 @@ impl<M: TbxScore> XPairPar<M> {
         unit_fn: impl Fn(&Self, &XUnit, &XSubject<'_>, &mut XScratch) -> T + Sync,
         sort: bool,
     ) -> Vec<T> {
-        let run = |unit: &XUnit, scratch: &mut XScratch| {
-            let mut list = unit_fn(self, unit, inp, scratch);
+        let run = |unit: &XUnit, scratch: &mut XScratch, list: &mut T| {
+            std::mem::take(list).x_reuse(scratch);
+            *list = unit_fn(self, unit, inp, scratch);
             if sort {
                 list.x_sort_in(scratch);
             }
-            list
         };
+        let mut lists = T::x_kept(taker);
+        lists.resize_with(units.len(), T::default);
         #[cfg(all(
             feature = "parallel",
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -2974,32 +2971,32 @@ impl<M: TbxScore> XPairPar<M> {
             // order (tblastx/x_work_board.rs); the same unit function on each unit, so the same
             // lists in unit order.
             if let Some((board, batch)) = crate::algorithm::tblastx::x_work_board::current() {
-                let mut lists = T::x_kept(taker);
-                lists.clear();
-                lists.resize_with(units.len(), T::default);
                 let slots = XSlots(lists.as_mut_ptr());
                 let item = |i: usize, taker: &mut XTaker| {
-                    let list = run(&units[i], XScratch::of(taker, unmap));
                     // SAFETY: the board takes each `i < units.len()` once and `board.run_units`
                     // returns, or unwinds, only when every unit taken has run, so `lists` lives, no
-                    // other reference to it is in use, and no other thread writes slot `i`.
-                    unsafe { *slots.slot(i) = list };
+                    // other reference to it is in use, and no other thread uses slot `i`.
+                    let list = unsafe { &mut *slots.slot(i) };
+                    run(&units[i], XScratch::of(taker, unmap), list);
                 };
                 board.run_units(batch, inp.s_idx, units.len(), &item, taker);
                 return lists;
             }
-            return pool.install(|| {
-                units
-                    .par_iter()
-                    .map_init(|| XScratch::new(unmap), |scratch, unit| run(unit, scratch))
-                    .collect()
+            pool.install(|| {
+                units.par_iter().zip(lists.par_iter_mut()).for_each_init(
+                    XPoolScratch::take,
+                    |scratch, (unit, list)| {
+                        run(unit, scratch.get(unmap), list);
+                    },
+                );
             });
+            return lists;
         }
         let _ = pool;
-        let mut lists = T::x_kept(taker);
-        lists.clear();
         let scratch = XScratch::of(taker, false);
-        lists.extend(units.iter().map(|unit| run(unit, scratch)));
+        for (unit, list) in units.iter().zip(&mut lists) {
+            run(unit, scratch, list);
+        }
         lists
     }
 
@@ -3084,8 +3081,9 @@ impl<M: TbxScore> XPairPar<M> {
     // EXPERIMENT (LOSAT_X_SEEDCOMPACT): the records of one unit (section above `XUnitHsp`, item
     // 2). NCBI keeps one init hit list per thread and empties it for every chunk, keeping its
     // array; the unit fills its thread's scratch vector, emptied here and kept for the thread's
-    // next unit, and returns an exact copy of it (`to_vec`: the records in their order, with
-    // no spare room), since the outputs of a subject's units live until its merge.
+    // next unit, and returns a copy of it (`x_unit_copy`: the records in their order, in the memory
+    // of the same unit of the worker's last subject), since the outputs of a subject's units live
+    // until its merge.
     // EXPERIMENT (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): for a unit where
     // `x_unit_mapped` holds, the scratch vector is replaced, before the scan, by an empty one of the
     // mapped capacity unless it has that much room, and a copy of at least `X_MAPPED_MIN` bytes is
@@ -3104,7 +3102,7 @@ impl<M: TbxScore> XPairPar<M> {
         let mapped = self.x_unit_records(unit, scratch, &mut records);
         // EXPERIMENT (LOSAT_X_TBXHITBF): `scan_unit` or its branch-free hit loop (x_tbx_hitbf.rs).
         self.scan_unit_or_bf::<_, PF>(unit, inp, scratch, &mut records);
-        let exact = x_unit_copy(&records, mapped);
+        let exact = x_unit_copy(&records, mapped, std::mem::take(&mut scratch.list));
         scratch.records = records;
         exact
     }
@@ -3125,7 +3123,7 @@ impl<M: TbxScore> XPairPar<M> {
         records.clear();
         let mapped = self.x_unit_records(unit, scratch, &mut records);
         self.scan_unit::<_, _, PF>(unit, inp, scratch, &mut records, &mut probe);
-        let exact = x_unit_copy(&records, mapped);
+        let exact = x_unit_copy(&records, mapped, std::mem::take(&mut scratch.list));
         scratch.records = records;
         *P::slot(scratch) = probe;
         exact
@@ -3151,7 +3149,7 @@ impl<M: TbxScore> XPairPar<M> {
         init_hsps: &mut S,
         probe: &mut P,
     ) {
-        self.scan_unit_hits::<S, P, PF, false, false, 0>(unit, inp, scratch, init_hsps, probe);
+        self.scan_unit_hits::<S, P, PF, false, 0>(unit, inp, scratch, init_hsps, probe);
     }
 
     // EXPERIMENT (LOSAT_X_TBXHITBF, x_tbx_hitbf.rs): with `BF` the hits of a batch go through
@@ -3165,7 +3163,6 @@ impl<M: TbxScore> XPairPar<M> {
         P: XProbe,
         const PF: bool,
         const BF: bool,
-        const STEP: bool,
         const SENT: usize,
     >(
         &self,
@@ -3177,12 +3174,11 @@ impl<M: TbxScore> XPairPar<M> {
     ) {
         // EXPERIMENT (LOSAT_X_TBXUNITMASK): the masked table where the rule holds (module doc).
         match self.x_unit_mask(unit, inp.window) {
-            None => self.scan_unit_cells::<S, P, XUnmasked, PF, BF, STEP, SENT>(
+            None => self.scan_unit_cells::<S, P, XUnmasked, PF, BF, SENT>(
                 unit, inp, scratch, init_hsps, probe, 0,
             ),
-            Some(mask) => self.scan_unit_masked::<S, P, PF, BF, STEP, SENT>(
-                unit, inp, scratch, init_hsps, probe, mask,
-            ),
+            Some(mask) => self
+                .scan_unit_masked::<S, P, PF, BF, SENT>(unit, inp, scratch, init_hsps, probe, mask),
         }
     }
 
@@ -3195,7 +3191,6 @@ impl<M: TbxScore> XPairPar<M> {
         P: XProbe,
         const PF: bool,
         const BF: bool,
-        const STEP: bool,
         const SENT: usize,
     >(
         &self,
@@ -3206,7 +3201,7 @@ impl<M: TbxScore> XPairPar<M> {
         probe: &mut P,
         mask: u32,
     ) {
-        self.scan_unit_cells::<S, P, XMasked, PF, BF, STEP, SENT>(
+        self.scan_unit_cells::<S, P, XMasked, PF, BF, SENT>(
             unit, inp, scratch, init_hsps, probe, mask,
         );
     }
@@ -3263,7 +3258,6 @@ impl<M: TbxScore> XPairPar<M> {
         C: XCells,
         const PF: bool,
         const BF: bool,
-        const STEP: bool,
         const SENT: usize,
     >(
         &self,
@@ -3348,7 +3342,7 @@ impl<M: TbxScore> XPairPar<M> {
         // Scan batches until the current subject offset advances past the end bound.
         while scan_range[1] <= scan_range[2] {
             // One batch per call (`x_unit_batch`: its own function on wasm32 only).
-            if !x_unit_batch::<S, P, C, _, PF, BF, STEP, SENT>(
+            if !x_unit_batch::<S, P, C, _, PF, BF, SENT>(
                 group,
                 subject,
                 &seq_ranges,
@@ -3389,7 +3383,6 @@ fn x_unit_batch<
     M: TbxScore,
     const PF: bool,
     const BF: bool,
-    const STEP: bool,
     const SENT: usize,
 >(
     group: &XGroup,
@@ -3429,7 +3422,7 @@ fn x_unit_batch<
         // scratch.diag.len() as below; `fits` holds (the caller's rule). `x_hit` gets the cell of
         // its hit, as below.
         unsafe {
-            x_tbx_hitbf::x_hits_bf::<C, PF, STEP>(
+            x_tbx_hitbf::x_hits_bf::<C, PF>(
                 diag_ptr,
                 offset_pairs_ptr,
                 hits as usize,

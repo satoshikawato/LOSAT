@@ -58,10 +58,11 @@ on protein databases whose records hold the Seq-align id `ref|NP_800001.1|`:
   position 61 (S to W).
 - `xc`: C, `gb|CCC00001.1|` with `ref|NP_800001.1|` on its second line; A's letters with W at positions 31 and 101.
 
-Rows `db.hr2.bx.w2a.0` and `.7` use `-db "xa_a xb_a"` with `PRE_FETCH_SEQS_LIMIT=0` (outfmt 0 and
+Row `db.hr2.bx.w2a.7` uses `-db "xa_a xb_a"` with `PRE_FETCH_SEQS_LIMIT=0` (outfmt
 `7 qseqid sseqid sallseqid stitle bitscore`); row `db.hr2.bx.w2c.0` uses `-db "xa_a xb_a xc"` with
 `PRE_FETCH_SEQS_LIMIT=1`, outfmt 0. NCBI 2.17.0 exits 0: the first batch's report registers a record for
-`ref|NP_800001.1|` and the later batch's report reads that record, whichever of the holders it came from. LOSAT
+`ref|NP_800001.1|` and the later batch's report reads that record, whichever of the holders it came from (since line
+OWN-BX LOSAT writes each holder as itself, and the rows hold NCBI's run with ids that do not meet). LOSAT
 refused these (rc 1, "database sequence 0 has the Seq-align id ref|NP_800001.1|, for which LOSAT cannot list whether
 database sequence 1, which also holds it, is loaded before it") until BLASTX's note of a batch took the walk's order,
 as the nucleotide programs' did (the first batch has no held load, so these rows pin the order only).

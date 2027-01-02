@@ -9,7 +9,8 @@
 //! 2026-12-22); blastn and tblastx with a query that
 //! the scope finds for the database's sequence (`ldgn`, `-parse_deflines`, rows `btd.*.found.*`
 //! of line RG item X7-2a-2, review 1 S1: the found query's row looks no taxid up, so nothing
-//! throws). The expected bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is
+//! throws; LOSAT's blastn and tblastx show the sequence itself, whose taxid they look up, and
+//! refuse). The expected bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is
 //! not the superuser (tests/seqdb/expected/taxdb_unreadable.tsv, frozen from probe 12 of D18b and,
 //! for the found rows, on 2026-12-01; NCBI is not run here). NCBI's every load of a sequence
 //! with a taxid throws there; the rows that LOSAT writes as NCBI (`same`) are compared byte for
@@ -24,10 +25,9 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::empty_home;
+use crate::support::temp::empty_home;
+use crate::support::{crate_dir, losat, TestDir};
 
 /// The rows: `id program db query words target status stdout stderr losat`. A text field escapes
 /// `\\`, `\n` and `\t`; `\e` is empty; `{W}` is the run's directory. `words` are the arguments
@@ -136,7 +136,7 @@ fn prepare(dir: &Path, db: &str, query: &str, words: &str, target: &str) {
         fs::remove_dir_all(dir).unwrap();
     }
     fs::create_dir_all(dir.join("home")).unwrap();
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let source = crate_dir().join("tests");
     for (from, name) in files(db, query, words) {
         let to = dir.join(name);
         fs::copy(source.join(&from), &to).unwrap();
@@ -153,22 +153,11 @@ fn prepare(dir: &Path, db: &str, query: &str, words: &str, target: &str) {
     }
 }
 
-/// `losat PROGRAM -db DB [-query QUERY] words... [-num_threads N]` in `dir`, with no NCBI, BLAST or
-/// LOSAT variable but `BLASTDB=dir`, and `HOME` a directory without files; the output files of
-/// outfmt 13 and 14 (`-out o`) are appended to standard output in name order.
-/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature (`cargo
-/// test --all-features`) writes its worker diagnostics there and needs it at more than one thread.
+/// `losat PROGRAM -db DB [-query QUERY] words... [-num_threads N]` in `dir`, in the environment of
+/// [`losat`] with `BLASTDB=dir`, and `HOME` a directory without files; the output files of outfmt 13
+/// and 14 (`-out o`) are appended to standard output in name order.
 fn run(dir: &Path, row: &[String], threads: Option<&str>) -> (String, String, i32) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI")
-            || text.starts_with("BLAST")
-        {
-            command.env_remove(&name);
-        }
-    }
+    let mut command = losat();
     command.current_dir(dir);
     empty_home(&mut command, dir.join("home"));
     let output = command
@@ -220,9 +209,7 @@ fn run(dir: &Path, row: &[String], threads: Option<&str>) -> (String, String, i3
 // `blastdbcmd::retrieve::Source::tax_info`).
 #[test]
 fn taxonomy_files_that_cannot_be_read_give_ncbis_bytes_or_losats_refusal() {
-    let root = std::env::temp_dir().join(format!("losat_taxdb_unreadable_{}", std::process::id()));
-    fs::create_dir_all(&root).unwrap();
-    let root: PathBuf = fs::canonicalize(&root).unwrap();
+    let root = TestDir::new("losat_taxdb_unreadable");
     let probe = root.join("probe");
     fs::write(&probe, "").unwrap();
     fs::set_permissions(&probe, fs::Permissions::from_mode(0o000)).unwrap();
@@ -291,7 +278,6 @@ fn taxonomy_files_that_cannot_be_read_give_ncbis_bytes_or_losats_refusal() {
         }
     }
     let _ = fs::set_permissions(&probe, fs::Permissions::from_mode(0o644));
-    fs::remove_dir_all(&root).unwrap();
     eprintln!("{same} rows as NCBI, {refused} refused");
     assert!(
         same + refused >= if superuser { 82 } else { 311 },

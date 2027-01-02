@@ -4,6 +4,8 @@
 //! a program's output or exit status, and rejects them explicitly (plan DW-13); a registry
 //! file with only entries that change no output (such as `[BLAST] BLASTDB`) is accepted.
 
+use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -426,15 +428,7 @@ fn unix_program_name(
                 app_path.clear();
             }
         } else {
-            let entry = PathRules::Unix.reset(given);
-            let file = match entry.iter().rposition(|&byte| byte == b'/') {
-                Some(at) => &entry[at + 1..],
-                None => entry,
-            };
-            let base = match file.iter().rposition(|&byte| byte == b'.') {
-                Some(at) => &file[..at],
-                None => file,
-            };
+            let (base, _) = PathRules::Unix.base_and_ext(PathRules::Unix.reset(given));
             app_path = path_env
                 .split(|&byte| byte == b':')
                 .filter(|dir| !dir.is_empty())
@@ -450,6 +444,9 @@ fn unix_program_name(
     };
     normalize_path(name, None).expect("a path normalized without links has no link limit")
 }
+
+/// The target of the symbolic link at a path (`readlink`), `None` where it is no link.
+pub(crate) type ReadLink<'a> = &'a dyn Fn(&[u8]) -> Option<Vec<u8>>;
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:102-115
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:298-313, 439-452, 455-472, 487-505
@@ -474,7 +471,7 @@ impl PathRules {
     };
 
     /// `DIR_SEPARATOR` (`CDirEntry::GetPathSeparator`).
-    pub(crate) fn separator(self) -> u8 {
+    pub(crate) const fn separator(self) -> u8 {
         match self {
             Self::Unix => b'/',
             Self::Windows => b'\\',
@@ -549,16 +546,20 @@ impl PathRules {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:3917-3922
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:358-377
-    /// The base and the extension of `path` as `SplitPath` cuts its name (the bytes after its
-    /// last separator) at the name's last `.`: the extension keeps its `.`; a name without one
-    /// has an empty extension.
-    pub(crate) fn base_and_ext(self, path: &[u8]) -> (&[u8], &[u8]) {
-        let name_at = path
-            .iter()
+    /// `CDirEntry::GetName` of `path` as it is given: the bytes after its last separator.
+    pub(crate) fn name(self, path: &[u8]) -> &[u8] {
+        path.iter()
             .rposition(|&byte| self.is_separator(byte))
-            .map_or(0, |at| at + 1);
-        let name = &path[name_at..];
+            .map_or(path, |at| &path[at + 1..])
+    }
+
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:358-377
+    /// The base and the extension of `path` as `SplitPath` cuts its name (`name`) at the name's
+    /// last `.`: the extension keeps its `.`; a name without one has an empty extension.
+    pub(crate) fn base_and_ext(self, path: &[u8]) -> (&[u8], &[u8]) {
+        let name = self.name(path);
         match name.iter().rposition(|&byte| byte == b'.') {
             Some(dot) => name.split_at(dot),
             None => (name, &name[name.len()..]),
@@ -733,39 +734,75 @@ impl PathRules {
     /// letters. At a depth of 1024 links NCBI posts a warning and stops following them: `None`
     /// then (a loop of links; the path that the system resolved to run the program, within its
     /// own limit of 40 links on Linux, never reaches it, but the name "ncbi" of a program before
-    /// its arguments are set can, `program_directories`). Without `read_link`, never `None`.
-    pub(crate) fn normalize(
+    /// its arguments are set can, `program_directories`; `normalize_to_link_limit` gives NCBI's
+    /// path). Without `read_link`, never `None`.
+    pub(crate) fn normalize(self, path: &[u8], read_link: Option<ReadLink<'_>>) -> Option<Vec<u8>> {
+        let (path, followed) = self.normalize_to_link_limit(path, read_link);
+        followed.then_some(path)
+    }
+
+    /// `normalize` with NCBI's path where the depth limit of the links was reached (the links
+    /// after it are kept as parts), and whether every link was followed.
+    pub(crate) fn normalize_to_link_limit(
         self,
         path: &[u8],
-        read_link: Option<&dyn Fn(&[u8]) -> Option<Vec<u8>>>,
-    ) -> Option<Vec<u8>> {
-        use std::borrow::Cow;
-        use std::collections::VecDeque;
+        read_link: Option<ReadLink<'_>>,
+    ) -> (Vec<u8>, bool) {
         if path.is_empty() {
-            return Some(Vec::new());
+            return (Vec::new(), true);
         }
-        let windows = self == Self::Windows;
-        let separator = self.separator();
         // The parts borrow the bytes of `path` (on Windows both '/' and '\\' separate them, as
         // after NCBI's replacing each '/' with '\\'); only a link's target is copied.
-        let start = if windows && path.contains(&b':') {
+        let start = if self == Self::Windows && path.contains(&b':') {
             path
         } else {
             self.delete_trailing_separators(path)
         };
         if start.is_empty() {
-            return Some(vec![separator]);
+            return (vec![self.separator()], true);
         }
+        self.follow_parts(Vec::new(), VecDeque::new(), Some(start), read_link)
+    }
+
+    /// `normalize_to_link_limit` of `normal`, `DIR_SEPARATOR` and `rest`, where `normal` is a Unix
+    /// path that it gives back unchanged with every link followed, and neither `.` nor the root:
+    /// the parts of `normal` are taken as they are, and only those of `rest` are read.
+    pub(crate) fn normalize_under(
+        self,
+        normal: &[u8],
+        rest: &[u8],
+        read_link: Option<ReadLink<'_>>,
+    ) -> (Vec<u8>, bool) {
+        let is_separator = |byte: &u8| self.is_dir_separator(*byte);
+        let rest = self.delete_trailing_separators(rest);
+        self.follow_parts(
+            normal.split(is_separator).map(Cow::Borrowed).collect(),
+            rest.split(is_separator).map(Cow::Borrowed).collect(),
+            None,
+            read_link,
+        )
+    }
+
+    /// The steps of `CDirEntry::NormalizePath` from the parts `head` already taken, the parts
+    /// `tail` still to take and the path `start` to split before them.
+    fn follow_parts<'a>(
+        self,
+        mut head: Vec<Cow<'a, [u8]>>,
+        mut tail: VecDeque<Cow<'a, [u8]>>,
+        start: Option<&'a [u8]>,
+        read_link: Option<ReadLink<'_>>,
+    ) -> (Vec<u8>, bool) {
+        let windows = self == Self::Windows;
+        let separator = self.separator();
         // NCBI follows links on Unix only.
-        let follow = if windows { None } else { read_link };
+        let mut follow = if windows { None } else { read_link };
+        let mut followed = true;
         let mut link_depth = 0;
-        let mut current: Option<Cow<'_, [u8]>> = Some(Cow::Borrowed(start));
-        let mut head: Vec<Cow<'_, [u8]>> = Vec::new();
-        let mut tail: VecDeque<Cow<'_, [u8]>> = VecDeque::new();
+        let mut current = start.map(Cow::Borrowed);
         while current.is_some() || !tail.is_empty() {
             if let Some(text) = current.take() {
                 let is_separator = |byte: &u8| self.is_dir_separator(*byte);
-                let mut pretail: VecDeque<Cow<'_, [u8]>> = match text {
+                let mut pretail: VecDeque<Cow<'a, [u8]>> = match text {
                     Cow::Borrowed(text) => text.split(is_separator).map(Cow::Borrowed).collect(),
                     Cow::Owned(text) => text
                         .split(is_separator)
@@ -830,7 +867,8 @@ impl PathRules {
                     current = Some(Cow::Owned(target));
                     link_depth += 1;
                     if link_depth >= 1024 {
-                        return None;
+                        follow = None;
+                        followed = false;
                     }
                     continue;
                 }
@@ -838,19 +876,19 @@ impl PathRules {
             head.push(next);
         }
         if head.is_empty() || (head.len() == 2 && &*head[0] == b"." && head[1].is_empty()) {
-            return Some(b".".to_vec());
+            return (b".".to_vec(), followed);
         }
         if head.len() == 1 && head[0].is_empty() {
-            return Some(vec![separator]);
+            return (vec![separator], followed);
         }
         if windows
             && head[0].contains(&b':')
             && ((head.len() == 2 && &*head[1] == b".")
                 || (head.len() == 3 && &*head[1] == b"." && head[2].is_empty()))
         {
-            return Some([&*head[0], &[separator]].concat());
+            return ([&*head[0], &[separator]].concat(), followed);
         }
-        Some(head.join(&separator))
+        (head.join(&separator), followed)
     }
 }
 
@@ -858,10 +896,7 @@ impl PathRules {
 /// (`rpsbproc::program_paths`, `eIgnoreLinks`) is normalized here on every target.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:820-971
-pub(crate) fn normalize_path(
-    path: &[u8],
-    read_link: Option<&dyn Fn(&[u8]) -> Option<Vec<u8>>>,
-) -> Option<Vec<u8>> {
+pub(crate) fn normalize_path(path: &[u8], read_link: Option<ReadLink<'_>>) -> Option<Vec<u8>> {
     PathRules::Unix.normalize(path, read_link)
 }
 
@@ -1539,7 +1574,7 @@ impl DiagTarget {
 
     /// Writes `text` where the diagnostics go (`place`; `stderr` for `cerr`). A shared reference is
     /// enough: makeblastdb writes its log through the target's file while its diagnostics go to the
-    /// target (`writedb::makeblastdb::run_with`). A failed write to the file of `-logfile` is
+    /// target (`writedb::makeblastdb::run_in`). A failed write to the file of `-logfile` is
     /// noted (`write_to_file`); one to `stderr` is dropped.
     pub fn write_text(&self, text: &[u8], stderr: &mut dyn Write) {
         match self.place() {
@@ -2082,8 +2117,8 @@ pub enum Preparsed<S> {
     /// The words left for the argument reader, the registry file of the last `-conffile FILE`
     /// or `-conffile=FILE` (`conf_arg`, which NCBI loads in place of `<program>.ini`), and
     /// whether there was `-dryrun` (NCBI reads the arguments, then runs nothing: the command
-    /// line's entry, `cli::main_entry`; rpsbproc runs its own `DryRun` after its `Init`,
-    /// `rpsbproc::dry_run`; a call of the library API ends after its start,
+    /// line's entry, `cli::main_entry`; rpsbproc and makeprofiledb run their own `DryRun` after
+    /// their `Init`, `ncbi_app::Tool::dry_run`; a call of the library API ends after its start,
     /// `api::start::CallStart::dry_run`; the Web engine refuses it).
     Words {
         words: Vec<S>,
@@ -2097,10 +2132,9 @@ pub enum Preparsed<S> {
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1304-1308
 /// Whether `program` with `-dryrun` reads inputs after its argument reader: rpsbproc and
 /// makeprofiledb run their own `DryRun` after their `Init`, which opens the files of a run's
-/// `Init` (rpsbproc's, `rpsbproc::dry_run`, which the command line's entry runs for its
-/// `Commands::Rpsbproc`; a program on `ncbi_app` whose `Tool::dry_run` is a body, read from
-/// there: makeprofiledb's); every other program keeps NCBI's default `DryRun`, which reads
-/// nothing (`cli::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
+/// `Init` (their `ncbi_app::Tool::dry_run`: rpsbproc's `Tool` is its own, `rpsbproc::TOOL`,
+/// makeprofiledb's is of `ncbi_app`'s table); every other program keeps NCBI's default `DryRun`,
+/// which reads nothing (`cli::main_entry`, `ncbi_app`). For the runs and the `-logfile` check
 /// (`report::log_inputs`; one owner).
 pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
     program == "rpsbproc"
@@ -2112,7 +2146,7 @@ pub(crate) fn dry_run_reads_inputs(program: &str) -> bool {
 /// versions anywhere before `--` (but not as the value of `-logfile` or `-conffile`; the first
 /// one is printed, line RG item E3), `-dryrun` and `-conffile`. A `-logfile` or `-conffile`
 /// without a value is dropped. `-dryrun` ends the run after the arguments (`cli::main_entry`;
-/// rpsbproc's after its `Init`, `rpsbproc::dry_run`); the file of the last `-conffile` is the
+/// rpsbproc's after its `Init`, `rpsbproc::TOOL`); the file of the last `-conffile` is the
 /// application start's configuration (`ApplicationStart::of_process`, line RG item E1).
 /// `words` are the arguments after the program's name. This is the one reading of these words:
 /// the command line's entry (the versions, before the configuration load, and the words that

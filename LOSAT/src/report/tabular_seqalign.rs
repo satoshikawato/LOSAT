@@ -32,7 +32,7 @@ use crate::report::serial::seqalign::{
 };
 use crate::report::serial::seqalign_read::{PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular::{SubjectFetch, TabularField, TabularHsp, TabularSpec};
-use crate::seqid::defline_set::{compare, Sic};
+use crate::seqid::ParsedSeqId;
 use TabularField::*;
 
 /// What a row reads besides its Seq-align.
@@ -58,6 +58,10 @@ pub(crate) struct RowContext<'s> {
     /// subject that no Bioseq holds (an empty Bioseq handle), whose minus-strand frame NCBI
     /// cannot read (`row_hsp`).
     pub(crate) subject_found: bool,
+    /// Whether that Bioseq is a query's that the scope finds before a database's sequence, which can
+    /// be another one: `nident` alone counts none of its letters
+    /// (`TabularSpec::keeps_engine_count`).
+    pub(crate) subject_is_query: bool,
 }
 
 /// Resolved display translation tables for a row's query (`[0]`) and subject (`[1]`), passed by
@@ -195,10 +199,35 @@ pub(crate) struct RowScores {
 }
 
 impl RowScores {
-    /// The engine's count of the row's identities as `opens_counts` reads it and the row prints
-    /// it (0 where the Seq-align has none or no field reads the scores).
+    /// The engine's count of the row's identities as `opens_counts` reads it, which a row prints
+    /// where nothing counts them again (0 where the Seq-align has none or no field reads the
+    /// scores).
     pub(crate) fn identities(&self) -> usize {
         usize::try_from(self.num_ident).unwrap_or(0)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908,973-1007
+    /// Whether the row of `align`, whose scores these are, opens the counts' block: where NCBI
+    /// opens it (`TabularSpec::opens_counts`), and for `nident` alone also where the Seq-align's
+    /// count is 0, which may leave out masked letters or be no count at all
+    /// (`TabularSpec::shows_counts`). Not in BLASTN's report (`no_fetch`), which prints the
+    /// Seq-align's count, nor in a row without letters, which has no identity, nor where the
+    /// letters of the subject row would be a query's (`subject_is_query`,
+    /// `TabularSpec::keeps_engine_count`).
+    pub(crate) fn opens_block(
+        &self,
+        align: &ReadAlign<'_>,
+        spec: &TabularSpec,
+        no_fetch: bool,
+        subject_is_query: bool,
+    ) -> bool {
+        spec.opens_counts(&self.identities())
+            || (!no_fetch
+                && spec.shows_counts()
+                && !spec.keeps_engine_count(self.identities(), || subject_is_query)
+                && align
+                    .dense_seg(false)
+                    .is_ok_and(|ds| ds.rows_with_letters() == [true, true]))
     }
 }
 
@@ -235,14 +264,6 @@ fn coverage_caught(stop: &ReadStop) -> bool {
     )
 }
 
-/// Whether a row of `align` whose query the scope gives ends at the query block's `catch`
-/// (`RowPlan::leaves`), its coverage throwing ([`row_plan`]).
-pub(crate) fn query_coverage_catches(align: &ReadAlign<'_>) -> bool {
-    matches!(align.variant(), "std" | "disc")
-        && align.named_real("hsp_percent_coverage").is_none()
-        && align.row_range(0).is_err_and(|stop| coverage_caught(&stop))
-}
-
 /// What a row reads of its Seq-align after its scores and ids and before its letters
 /// (`row_plan`): the query's coverage and, where the counts' block opens, the Dense-seg.
 #[derive(Debug)]
@@ -269,7 +290,8 @@ pub(crate) struct RowPlan {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:776-905
 /// The plan of the row of `align` whose scores are `scores`: the query block's coverage
 /// (`x_SetQueryCovSeqalign`; a Std-seg's or discontinuous segments' query range that throws ends
-/// the row there, `RowPlan::leaves`) and whether the counts' block opens (`opens_counts`), whose
+/// the row there, `RowPlan::leaves`) and whether the counts' block opens (`RowScores::opens_block`;
+/// where NCBI leaves it closed, only with the two sequences that the scope gives), whose
 /// Dense-seg it reads (`ReadAlign::dense_seg`, a Std-seg's `ReadAlign::converted_dense_seg`;
 /// that of a Std-seg or of discontinuous segments that is not made is `RowPlan::counts_stop`, a
 /// read of a row without letters `RowPlan::gaps_only_read`). A BLASTN row
@@ -282,7 +304,10 @@ pub(crate) fn row_plan(
     ctx: &RowContext<'_>,
 ) -> Result<RowPlan, ReadStop> {
     let spec = ctx.spec;
-    let counts = spec.opens_counts(&scores.identities());
+    let counts = spec.opens_counts(&scores.identities())
+        || (ctx.query_found
+            && ctx.subject_found
+            && scores.opens_block(align, spec, ctx.no_fetch, ctx.subject_is_query));
     let query_block = spec.has_any(&QUERY_FIELDS);
     let plan = |qcovhsp, ds, leaves| RowPlan {
         scores,
@@ -474,17 +499,17 @@ impl RowPlan {
     /// Whether NCBI's formatter looks the row's subject up by its Seq-align id, `lookup` being
     /// the field list's [`TabularSpec::subject_lookup`]: a row that ends at the query block's
     /// `catch` (`leaves`) reaches only the subject block (`reads_subject_bioseq`), the others
-    /// also `slen` and the counts' block (by the engine's identities, as `opens_counts`).
+    /// also `slen` and the counts' block where it opens.
     pub(crate) fn looks_up_subject(&self, spec: &TabularSpec, lookup: SubjectFetch) -> bool {
         if self.leaves {
             spec.reads_subject_bioseq()
         } else {
-            lookup.reads(self.identities())
+            // `WithIdentities`: only `nident` opens the block, on this row or not.
+            lookup.reads(usize::from(self.ds.is_some() || self.counts_stop.is_some()))
         }
     }
 
-    /// The engine's count of the row's identities as `opens_counts` reads it (0 where no field
-    /// reads the scores).
+    /// The Seq-align's count of the row's identities (0 where no field reads the scores).
     pub(crate) fn identities(&self) -> usize {
         self.scores.identities()
     }
@@ -718,6 +743,7 @@ pub(crate) fn row_hsp<'r>(
         bit_score,
         score,
         num_ident: plan.identities(),
+        engine_ident: plan.identities(),
         qcovhsp: plan.qcovhsp,
         ..empty_hsp()
     };
@@ -912,6 +938,7 @@ fn empty_hsp<'r>() -> TabularHsp<'r> {
         gap_opens: 0,
         gaps: 0,
         num_ident: 0,
+        engine_ident: 0,
         q_frame: 0,
         s_frame: 0,
         rows: None,
@@ -976,7 +1003,7 @@ pub(crate) type SubjectScores = Vec<(i32, i32)>;
 /// (the format's field list as typed) holds `qcovs`, `qcovus` where it holds `qcovus` and the
 /// program is BLASTN (`blastn`), each unless the first Seq-align has its score, and none where
 /// the query's length as an `int` is not above 0; per group of adjacent Seq-aligns whose subject
-/// ids match, set on the group's first where its covered length (an `int`) is not 0
+/// ids are of `one_hit`, set on the group's first where its covered length (an `int`) is not 0
 /// (`report::tabular::coverage_percent`, the search programs' rule). A row's coverage is its
 /// Seq-align's score, else `N/A` where its subject's FASTA id is not that of the last row with a
 /// score, else that row's. A score is read only where a field prints it, as NCBI reads it.
@@ -984,8 +1011,8 @@ pub(crate) fn subject_scores(
     aligns: &[ReadAlign<'_>],
     query_length: Option<i64>,
     spec: &TabularSpec,
-    spec_text: &[u8],
-    blastn: bool,
+    (spec_text, blastn): (&[u8], bool),
+    one_hit: impl Fn(&ParsedSeqId, &ParsedSeqId) -> bool,
 ) -> Result<SubjectScores, ReadStop> {
     let names = ["seq_percent_coverage", "uniq_seq_percent_coverage"];
     let printed = [spec.has(QueryCovSubject), spec.has(QueryCovUniqSubject)];
@@ -1031,7 +1058,7 @@ pub(crate) fn subject_scores(
         let groups = crate::report::blast_xml::try_hit_ranges(
             aligns,
             |align| align.seq_id(1).map(Some),
-            |&first, &id| Ok(compare(id, first) == Sic::Yes),
+            |&first, &id| Ok(one_hit(id, first)),
         );
         for group in groups {
             let group = group?;

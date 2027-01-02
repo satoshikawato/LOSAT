@@ -1,5 +1,8 @@
+use super::exercise_tests::profile_bounds;
 use super::*;
+use crate::algorithm::rps_search::score_check::LOWEST_SCORE;
 use crate::ncbi_app::files::LineEnds;
+use crate::utils::random_tests::Random;
 
 /// A temporary directory of this test (tests of one binary run in parallel).
 fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
@@ -123,14 +126,12 @@ fn the_matrix_name_ends_at_its_first_nul() {
             Err(AuxFault::NoMatrix),
             "{text:?}"
         );
-        let opened = RpsVolumeFiles::open_for_in_pool(
+        let opened = RpsVolumeFiles::open_for(
             &write_volume(&dir, 28, text),
             VolumeNamed::AsRecorded,
             &[3, 2],
             "RPSBLAST",
             None,
-            None,
-            false,
         );
         assert!(matches!(opened, Err(RpsVolumeFault::NoMatrix)), "{text:?}");
     }
@@ -286,14 +287,12 @@ fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
     assert_eq!(read, LineEnds::HOST.text_mode_read(cut.into_bytes()));
     // Only white space (`\v` among it): no matrix.
     assert!(matches!(
-        RpsVolumeFiles::open_for_in_pool(
+        RpsVolumeFiles::open_for(
             &write_volume(&dir, 28, " \x0b\r\n"),
             VolumeNamed::AsRecorded,
             &[3, 2],
             "RPSBLAST",
             None,
-            None,
-            false,
         ),
         Err(RpsVolumeFault::NoMatrix)
     ));
@@ -403,15 +402,7 @@ fn open_cbs(
     program: &str,
     named: FreqNamed<'_>,
 ) -> Result<RpsVolumeFiles, RpsVolumeFault> {
-    RpsVolumeFiles::open_for_in_pool(
-        base,
-        VolumeNamed::AsRecorded,
-        &[3, 2],
-        program,
-        Some(named),
-        None,
-        false,
-    )
+    RpsVolumeFiles::open_for(base, VolumeNamed::AsRecorded, &[3, 2], program, Some(named))
 }
 
 #[test]
@@ -488,14 +479,7 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
         k: 0.134,
         h: 0.4012,
     };
-    // Marsaglia's xorshift64.
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut random = move |below: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % below
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let dir = scratch("freq-info");
     // Of the 80 profiles of each alphabet, this generator's ratios give a negative mean score or
     // no usable score range (the given block stays), so matrix information, for all 80 of 26
@@ -506,10 +490,10 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
         for _ in 0..20 {
             let base = write_volume(&dir, alphabet, AUX);
             let mut freq = vec![RPS_MAGIC_NUM_28, 2, 0, 4, 7];
-            freq.extend((0..7 * 28).map(|_| match random(8) {
+            freq.extend((0..7 * 28).map(|_| match random.below(8) {
                 0 => 0,
-                1 => random(200_000) as i32,
-                _ => random(100_000_000) as i32,
+                1 => random.below(200_000),
+                _ => random.below(100_000_000),
             }));
             let file = words(&freq);
             std::fs::write(base.with_extension("freq"), &file).unwrap();
@@ -517,7 +501,7 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
             let mut bytes = Vec::new();
             for (start, count) in [(0, 7), (4, 4), (2, 3), (6, 1)] {
                 // Letters of NCBIstdaa from A to Y, X among them.
-                let query: Vec<u8> = (0..count).map(|_| random(22) as u8 + 1).collect();
+                let query: Vec<u8> = (0..count).map(|_| random.below(22) + 1).collect();
                 let copied = copied_freq_rows(&file, alphabet, start, count);
                 let rows = files.freq_ratios(start, count, &mut bytes).unwrap();
                 let rows = rows.unwrap();
@@ -556,54 +540,17 @@ fn the_score_bound_of_a_profile_sums_its_rows_positive_maxima() {
     let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
     // Row r holds r * 100 + c: the maximum of a row is r * 100 + 27. Profile 0 has rows
     // 0..=3 (the last is its sentinel row), profile 1 rows 4..=6.
-    let (bounds, too_low) = files.profile_score_bounds(&base).unwrap();
-    assert_eq!(bounds, vec![27 + 127 + 227 + 327, 427 + 527 + 627]);
-    assert_eq!(too_low, None);
+    assert_eq!(
+        profile_bounds(&files),
+        [(27 + 127 + 227 + 327, 0), (427 + 527 + 627, 0)]
+    );
 }
 
-/// The sums and the limit against the plain reading of every score, with the score that decides at
-/// each place of a row and of the groups that the loops take, for both alphabets of the format.
+/// A profile of 8,192 rows, with a score below the limit in the first row of the profile before it
+/// and one in its own last row: each profile's bounds are those of all its rows and of no other's.
 #[test]
-fn the_score_bounds_are_those_of_every_single_score() {
-    for alphabet in [26, 28] {
-        // Three rows: more than one group of 64 bytes and a rest.
-        let mut cells: Vec<i32> = (0..3 * alphabet).map(|cell| cell % 7 * 300 - 900).collect();
-        cells[5] = -32768;
-        let bytes =
-            |cells: &[i32]| -> Vec<u8> { cells.iter().flat_map(|c| c.to_le_bytes()).collect() };
-        assert_eq!(score_below_limit(&bytes(&cells)), None);
-        for place in 0..cells.len() {
-            let kept = cells[place];
-            // The limit itself shares its upper half with scores on both sides of it.
-            for score in [
-                i32::MIN,
-                LOWEST_SCORE - 1,
-                LOWEST_SCORE,
-                LOWEST_SCORE + 1,
-                i32::MAX,
-            ] {
-                cells[place] = score;
-                let below = (score < LOWEST_SCORE).then_some(score);
-                assert_eq!(score_below_limit(&bytes(&cells)), below, "{place} {score}");
-                for row in cells.chunks_exact(alphabet as usize) {
-                    let best = row.iter().copied().max().unwrap().max(0);
-                    assert_eq!(row_maximum(&bytes(row)), best, "{place} {score}");
-                }
-            }
-            cells[place] = kept;
-        }
-        assert_eq!(row_maximum(&bytes(&vec![-1; alphabet as usize])), 0);
-        // Of two such scores the lower one, not the first.
-        (cells[3], cells[40]) = (LOWEST_SCORE - 1, LOWEST_SCORE - 2);
-        assert_eq!(score_below_limit(&bytes(&cells)), Some(LOWEST_SCORE - 2));
-    }
-}
-
-/// A volume of more rows than one read of the file takes (8,192), with a score below the limit in
-/// its first and its last row: the lowest score is that of all reads, and the sums go on.
-#[test]
-fn the_score_bounds_cover_every_read_of_the_file() {
-    let dir = scratch("bounds-reads");
+fn the_score_bounds_cover_every_row_of_the_file() {
+    let dir = scratch("bounds-rows");
     let base = write_volume(&dir, 28, AUX);
     const ROWS: usize = 8196;
     let mut scores = vec![1i32; ROWS * 28];
@@ -613,9 +560,10 @@ fn the_score_bounds_cover_every_read_of_the_file() {
     let rps = [words(&header), words(&scores)].concat();
     std::fs::write(base.with_extension("rps"), rps).unwrap();
     let files = RpsVolumeFiles::open(&base, &[3, ROWS as u32 - 5]).unwrap();
-    let (bounds, too_low) = files.profile_score_bounds(&base).unwrap();
-    assert_eq!(bounds, vec![4, ROWS as i64 - 4]);
-    assert_eq!(too_low, Some(LOWEST_SCORE - 2));
+    assert_eq!(
+        profile_bounds(&files),
+        [(4, LOWEST_SCORE - 2), (ROWS as i64 - 4, LOWEST_SCORE - 1)]
+    );
 }
 
 #[test]
@@ -690,13 +638,12 @@ fn the_freq_file_opens_after_the_rps_file_and_before_the_aux_is_read() {
     // An `.aux` without a matrix name.
     assert_eq!(open(), freq_error);
     assert_eq!(
-        RpsVolumeFiles::open_checked(
+        RpsVolumeFiles::open_for(
             &base,
             VolumeNamed::AsRecorded,
             &[3, 2],
             "RPSBLAST",
             Some(FreqNamed::Volume),
-            false
         )
         .err(),
         freq_error
@@ -944,16 +891,7 @@ fn an_aux_that_is_a_directory_has_no_token_where_a_directory_opens() {
     std::fs::create_dir(base.with_extension("aux")).unwrap();
     let shown = base.display().to_string();
     let open = || {
-        RpsVolumeFiles::open_for_in_pool(
-            &base,
-            VolumeNamed::AsRecorded,
-            &[3, 2],
-            "RPSBLAST",
-            None,
-            None,
-            false,
-        )
-        .err()
+        RpsVolumeFiles::open_for(&base, VolumeNamed::AsRecorded, &[3, 2], "RPSBLAST", None).err()
     };
     let ncbi = |message: String| {
         Some(RpsVolumeFault::Files(RpsOpenError::Ncbi(
@@ -1129,64 +1067,91 @@ fn an_empty_loo_or_rps_is_refused_and_a_short_one_reads_its_magic_number_zero_pa
     assert!(open().is_none());
 }
 
-// D6 of PS12s: the files of a volume checked once in the run open again without LOSAT's check of
-// the table's hits (`open_checked`): the presence bits are the same, and a hit outside the
-// rows, which `open_for` refuses, is not read again.
+// The opening reads the table's cells, not the hits that they list: a hit outside the rows is
+// told where its cell is asked for (`check_cell`), a missing file at the opening.
 #[test]
-fn files_checked_in_the_run_open_without_the_check_of_the_hits() {
+fn a_hit_outside_the_rows_opens_and_is_told_of_its_cell() {
     let dir = scratch("checked");
     let base = write_volume(&dir, 28, AUX);
-    let checked = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-    let reopened = RpsVolumeFiles::open_checked(
-        &base,
-        VolumeNamed::AsRecorded,
-        &[3, 2],
-        "RPSBLAST",
-        None,
-        false,
-    )
-    .unwrap();
-    assert_eq!(reopened.pv(), checked.pv());
-    assert_eq!(reopened.rows(), checked.rows());
-    drop((checked, reopened));
-    // The hit of word 5 at row 99 of 7 (cell 5's first entry, byte 40 + 5 * 16 + 4).
-    let mut loo = std::fs::read(base.with_extension("loo")).unwrap();
-    loo[124..128].copy_from_slice(&99i32.to_le_bytes());
-    std::fs::write(base.with_extension("loo"), &loo).unwrap();
-    assert!(matches!(
-        RpsVolumeFiles::open(&base, &[3, 2]),
-        Err(RpsOpenError::Refused(text)) if text.contains(".loo word 5 names a position")
-    ));
-    let reopened = RpsVolumeFiles::open_checked(
-        &base,
-        VolumeNamed::AsRecorded,
-        &[3, 2],
-        "RPSBLAST",
-        None,
-        false,
-    )
-    .unwrap();
-    assert_ne!(reopened.pv()[0] & (1 << 5), 0);
-    drop(reopened);
-    // NCBI's own errors of the files stay: a missing .loo.
+    let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+    assert_eq!(files.pv()[0], 1 << 5 | 1 << 9);
+    assert!(files.pv()[1..].iter().all(|&bits| bits == 0));
+    assert_eq!(
+        (files.check_cell(5), files.check_cell(9)),
+        (Ok(true), Ok(true))
+    );
+    drop(files);
+    let good = std::fs::read(base.with_extension("loo")).unwrap();
+    let cell = 40 + 5 * 16;
+    let run = 40 + (RPS_BACKBONE_SIZE + 1) * 16 + 4;
+    // The one hit of word 5, the first hit of word 9 and the last of its run, at rows that the 7
+    // rows do not have (the last position of a word is row 6, its entry the row's index).
+    for (word, at) in [(5, cell + 4), (9, 40 + 9 * 16 + 4), (9, run + 8)] {
+        for entry in [99, 7, 1, 0, -1, i32::MIN, i32::MAX] {
+            let mut loo = good.clone();
+            loo[at..at + 4].copy_from_slice(&entry.to_le_bytes());
+            std::fs::write(base.with_extension("loo"), &loo).unwrap();
+            let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+            assert_eq!(files.pv()[0], 1 << 5 | 1 << 9);
+            assert_eq!(
+                files.check_cell(word),
+                Err(format!(
+                    ".loo word {word} names a position outside the profiles' rows"
+                )),
+                "{entry}"
+            );
+            assert_eq!(files.check_cell(14 - word), Ok(true), "{entry}");
+        }
+    }
+    // NCBI's own errors of the files: a missing .loo.
     std::fs::remove_file(base.with_extension("loo")).unwrap();
     assert!(matches!(
-        RpsVolumeFiles::open_checked(
-            &base,
-            VolumeNamed::AsRecorded,
-            &[3, 2],
-            "RPSBLAST",
-            None,
-            false
-        ),
-        Err(RpsVolumeFault::Files(RpsOpenError::Ncbi(_)))
+        RpsVolumeFiles::open(&base, &[3, 2]),
+        Err(RpsOpenError::Ncbi(_))
     ));
 }
 
-/// A volume of two profiles of 140,000 and 100 letters (140,102 rows: 69 buckets, so two groups
-/// of `RPS_GROUP_BUCKETS`) whose table holds the given cells' hits (word, hits in the cell's
-/// order), the long lists in the overflow array.
-fn write_wide_volume(dir: &Path, cell_hits: &[(usize, &[i32])]) -> PathBuf {
+// What the cells show without their hits is refused at the opening: a list that is not inside the
+// overflow array, and more hits than a scan takes.
+#[test]
+fn a_cell_that_no_scan_can_read_is_refused_at_the_opening() {
+    let dir = scratch("cells");
+    let base = write_volume(&dir, 28, AUX);
+    let good = std::fs::read(base.with_extension("loo")).unwrap();
+    let cell = 40 + 9 * 16;
+    let outside = ".loo word 9 names a position outside the profiles' rows";
+    let many = ".loo word 9 has 4000001 hits, more than one scan takes";
+    // The run of word 9: 3 entries at byte 4 of an array of 4 entries.
+    for (at, value, refusal) in [
+        (cell, 5, outside),
+        (cell, 4_000_000, outside),
+        (cell, 4_000_001, many),
+        (cell + 8, 8, outside),
+        (cell + 8, -4, outside),
+        (cell + 8, i32::MAX, outside),
+    ] {
+        let mut loo = good.clone();
+        loo[at..at + 4].copy_from_slice(&i32::to_le_bytes(value));
+        std::fs::write(base.with_extension("loo"), &loo).unwrap();
+        assert!(
+            matches!(
+                RpsVolumeFiles::open(&base, &[3, 2]),
+                Err(RpsOpenError::Refused(text)) if text.contains(refusal)
+            ),
+            "{value} at {at}"
+        );
+    }
+    // A cell without hits is not read, whatever it holds.
+    let mut loo = good.clone();
+    loo[cell..cell + 4].copy_from_slice(&(-4i32).to_le_bytes());
+    std::fs::write(base.with_extension("loo"), &loo).unwrap();
+    let files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+    assert_eq!(files.pv()[0], 1 << 5);
+}
+
+/// A volume of two profiles of 140,000 and 100 letters (140,102 rows: 69 buckets) whose table holds
+/// the given cells' hits (word, hits in the cell's order), the long lists in the overflow array.
+pub(crate) fn write_wide_volume(dir: &Path, cell_hits: &[(usize, &[i32])]) -> PathBuf {
     let base = dir.join("wide");
     let (a, b) = (140_000usize, 100usize);
     let mut rps = vec![RPS_MAGIC_NUM_28, 2, 0, (a + 1) as i32, (a + b + 2) as i32];
@@ -1213,243 +1178,103 @@ fn write_wide_volume(dir: &Path, cell_hits: &[(usize, &[i32])]) -> PathBuf {
     base
 }
 
-// PS12m: the walk of `check_cells` (`hits_in_rows_and_groups`) and the regroup's test
-// (`list_is_grouped`) are one predicate: they agree on random cells, ordered and not, in
-// a cell's head and run, with entries in and out of the rows.
+// The walk of `check_cell` (`hits_in_rows_and_order`) and the test of `sort_cells`
+// (`list_is_ascending`) are one predicate: they agree on random cells, ordered and not, in a cell's
+// head and run, with entries in and out of the rows.
 #[test]
-fn the_check_walk_and_the_regroup_test_agree_on_grouped_cells() {
-    let mut state = 12345u64;
-    let mut next = move || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) as u32
-    };
-    let (mut grouped, mut ungrouped) = (0, 0);
+fn the_check_walk_and_the_sorts_test_agree_on_ascending_cells() {
+    let mut random = Random::lcg(12345);
+    let (mut ascending, mut unordered) = (0, 0);
     for case in 0..4_000 {
-        let len = 1 + next() as usize % 40;
+        let len = 1 + random.below(40);
         let rows = 140_000u32;
-        let mut list: Vec<i32> = (0..len).map(|_| 2 + (next() % (rows - 2)) as i32).collect();
+        let mut list: Vec<i32> = (0..len)
+            .map(|_| 2 + random.below(rows - 2) as i32)
+            .collect();
         if case % 3 != 0 {
-            // Ascending by group (what makeprofiledb writes), the order inside a group free.
-            list.sort_by_key(|&entry| entry_group(entry, RPS_GROUP_BUCKETS));
+            list.sort_unstable();
+        }
+        if case % 5 == 0 {
+            // One drop, or none, between any two neighbors.
+            let at = random.below(len);
+            list.swap(at, (at + 1) % len);
         }
         if case % 11 == 0 {
             list[len / 2] = 1; // a hit outside the rows
         }
-        let split = 1.min(len);
+        let split = random.below(4).min(len);
         let (head, run) = list.split_at(split);
-        let mut walk_ungrouped = false;
-        let in_rows = hits_in_rows_and_groups(head, run, rows - 2, &mut walk_ungrouped);
+        let mut walk_unordered = false;
+        let in_rows = hits_in_rows_and_order(head, run, rows - 2, &mut walk_unordered);
         assert_eq!(in_rows, list.iter().all(|&e| (2..rows as i32).contains(&e)));
-        assert_eq!(
-            !walk_ungrouped,
-            list_is_grouped(head, run, RPS_GROUP_BUCKETS),
-            "{list:?}"
-        );
-        if walk_ungrouped {
-            ungrouped += 1;
+        assert_eq!(!walk_unordered, list_is_ascending(head, run), "{list:?}");
+        assert_eq!(!walk_unordered, list.is_sorted(), "{list:?}");
+        if walk_unordered {
+            unordered += 1;
         } else {
-            grouped += 1;
+            ascending += 1;
         }
     }
-    assert!(grouped > 500 && ungrouped > 500, "{grouped} {ungrouped}");
+    assert!(
+        ascending > 500 && unordered > 500,
+        "{ascending} {unordered}"
+    );
 }
 
-// PS12m: the groups of a cell's hits (entry - 2, per 2,048 rows, per 64 buckets) are
-// non-decreasing in every table that makeprofiledb writes; a table that lists a cell otherwise
-// is regrouped by a stable sort of the cell (the hits of one group keep their order), the copy
-// read in place of the file's cells and overflow array; the other cells, and the cells whose
-// buckets are unordered inside a group, are not touched, and grouped files are not copied.
+// The hits of a cell are ascending in every table that makeprofiledb writes; a table that lists a
+// cell otherwise is read as a copy whose cells are, in place of the file's cells and overflow array;
+// the other cells are not touched, and files whose cells are ascending are not copied.
 #[test]
-fn cells_not_in_groups_of_buckets_are_regrouped_stably() {
-    let dir = scratch("regroup");
-    const G1: i32 = 2 + 65 * 2048; // the first entry of bucket 65: group 1
-                                   // Group 1 is entries from 2 + 64 * 2048 = 131,074.
+fn cells_not_in_ascending_order_are_sorted_in_a_copy() {
+    let dir = scratch("sorted");
+    const G1: i32 = 2 + 65 * 2048;
     let drop_in_cell = [G1 + 5, 10];
     let drop_after_first = [G1 + 5, 10, 20, G1 + 7]; // the drop is between the cell and the run
     let drop_in_run = [10, G1, 20, G1 + 9, 30];
-    let grouped = [10, 20, G1];
-    let unordered_in_group = [3000, 10, 2500, 40_000, G1, G1 + 1]; // buckets drop, groups do not
+    let ascending = [10, 20, G1];
+    let long = [10, 2500, 3000, 3000, G1, G1 + 1];
     let cells: [(usize, &[i32]); 5] = [
         (5, &drop_in_cell),
         (9, &drop_in_run),
-        (11, &grouped),
-        (13, &unordered_in_group),
+        (11, &ascending),
+        (13, &long),
         (15, &drop_after_first),
     ];
     let base = write_wide_volume(&dir, &cells);
     let lengths = [140_000, 100];
     let files = RpsVolumeFiles::open(&base, &lengths).unwrap();
-    assert!(files.is_regrouped());
-    let (cells, overflow) = (files.cells().unwrap(), files.overflow().unwrap());
+    for (word, ascending) in [(5, false), (9, false), (11, true), (13, true), (15, false)] {
+        assert_eq!(files.check_cell(word), Ok(ascending), "word {word}");
+    }
+    let (cells, overflow) = files.sorted_table().unwrap();
     assert_eq!(cells[5], [2, 10, G1 + 5, 0]);
-    // The long list: 10 20 30 (group 0), then G1 and G1 + 9 in their order.
-    assert_eq!(&cells[9][..2], &[5, 10]);
-    let (head, run) = cell_hits(&cells[9], overflow).unwrap();
-    assert_eq!((head, run), (&[10][..], &[20, 30, G1, G1 + 9][..]));
+    let list = |word: usize| {
+        let (head, run) = cell_hits(&cells[word], overflow).unwrap();
+        assert_eq!(cells[word][0] as usize, head.len() + run.len());
+        (head.to_vec(), run.to_vec())
+    };
+    assert_eq!(list(9), (vec![10], vec![20, 30, G1, G1 + 9]));
     assert_eq!(cells[11], [3, 10, 20, G1]);
-    // Unordered buckets inside group 0 stay as they are.
-    let (head, run) = cell_hits(&cells[13], overflow).unwrap();
-    assert_eq!(
-        (head, run),
-        (&[3000][..], &[10, 2500, 40_000, G1, G1 + 1][..])
-    );
-    // The drop between the cell's first hit and the run's first.
-    let (head, run) = cell_hits(&cells[15], overflow).unwrap();
-    assert_eq!((head, run), (&[10][..], &[20, G1 + 5, G1 + 7][..]));
-    // The reopening of a file checked in the run: regrouped when told so, as it was.
-    let reopened = RpsVolumeFiles::open_checked(
-        &base,
-        VolumeNamed::AsRecorded,
-        &lengths,
-        "RPSBLAST",
-        None,
-        true,
-    )
-    .unwrap();
-    assert_eq!(reopened.cells(), files.cells());
-    assert_eq!(reopened.overflow(), files.overflow());
-    let raw = RpsVolumeFiles::open_checked(
-        &base,
-        VolumeNamed::AsRecorded,
-        &lengths,
-        "RPSBLAST",
-        None,
-        false,
-    )
-    .unwrap();
-    assert!(!raw.is_regrouped());
-    assert_eq!(raw.cells().unwrap()[5], [2, G1 + 5, 10, 0]);
-    drop((files, reopened, raw));
-    // A table whose cells are grouped (a bucket drop inside a group is not a drop) is read in place.
-    let cells: [(usize, &[i32]); 2] = [
-        (9, &[10, 20, 3000, 2500, 40_000]),
-        (13, &unordered_in_group),
-    ];
+    assert_eq!(cells[13], files.file_table().0[13]);
+    assert_eq!(list(13), (vec![10], long[1..].to_vec()));
+    assert_eq!(list(15), (vec![10], vec![20, G1 + 5, G1 + 7]));
+    // Made once, and the file's own table stays as it is beside it.
+    let again = files.sorted_table().unwrap();
+    assert_eq!(again.0.as_ptr(), cells.as_ptr());
+    let (cells, _) = files.file_table();
+    assert_eq!(cells[5], [2, G1 + 5, 10, 0]);
+    assert_eq!(files.check_cell(5), Ok(false));
+    drop(files);
+    let cells: [(usize, &[i32]); 2] = [(9, &[10, 20, 2500, 3000, 40_000]), (13, &long)];
     let base = write_wide_volume(&dir, &cells);
     let files = RpsVolumeFiles::open(&base, &lengths).unwrap();
-    assert!(!files.is_regrouped());
-    assert_eq!(files.cells().unwrap()[9][1], 10);
-}
-
-// The sort of one cell: stable, so a group's hits keep the order they had, and idempotent on
-// a grouped list; the regrouping works at any group size.
-#[test]
-fn a_cells_hits_are_sorted_by_group_and_keep_their_order_inside_one() {
-    // Buckets (entry - 2) / 2048: 2, 0, 1, 0, 2, 1, 0.
-    let original = [5000, 12, 2100, 30, 5001, 2050, 20];
-    for (group_buckets, sorted) in [
-        (1, [12, 30, 20, 2100, 2050, 5000, 5001]),
-        (2, [12, 2100, 30, 2050, 20, 5000, 5001]),
-    ] {
-        let mut hits = original;
-        assert!(!list_is_grouped(&hits[..1], &hits[1..], group_buckets));
-        regroup_cell(&mut hits, group_buckets);
-        assert_eq!(hits, sorted, "{group_buckets} buckets a group");
-        assert!(list_is_grouped(&hits[..1], &hits[1..], group_buckets));
-        let again = hits;
-        regroup_cell(&mut hits, group_buckets);
-        assert_eq!(hits, again);
-    }
-    assert_eq!(q_off_bucket(entry_q_off(2)), 0);
-    assert_eq!(q_off_bucket(entry_q_off(2049)), 0);
-    assert_eq!(q_off_bucket(entry_q_off(2050)), 1);
-    assert_eq!(entry_group(2 + 64 * 2048, 64), 1);
-    assert_eq!(entry_group(1 + 64 * 2048, 64), 0);
-}
-
-#[test]
-fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries() {
-    const G1: i32 = 2 + 64 * 2048;
-    let dir = scratch("buffered_check");
-    let lengths = [140_000u32, 100];
-    let grouped_cells: [(usize, &[i32]); 2] = [
-        (3, &[10, 20, 30, 40, 50]),
-        (9, &[10, 20, 3000, 2500, 40_000]),
-    ];
-    let base_grouped = write_wide_volume(&dir, &grouped_cells);
-    let mapped = RpsVolumeFiles::open_for_in_pool(
-        &base_grouped,
-        VolumeNamed::AsRecorded,
-        &lengths,
-        "RPSBLAST",
-        None,
-        None,
-        false,
-    )
-    .unwrap();
-    let buffered = RpsVolumeFiles::open_for_in_pool(
-        &base_grouped,
-        VolumeNamed::AsRecorded,
-        &lengths,
-        "DELTABLAST",
-        None,
-        None,
-        true,
-    )
-    .unwrap();
-    assert_eq!(buffered.pv(), mapped.pv());
-    assert_eq!(buffered.is_regrouped(), mapped.is_regrouped());
-    assert!(!buffered.is_regrouped());
-    // Windows refuses to write a file that a mapping holds (os error 1224): the volumes are
-    // dropped before the files are written again.
-    drop((mapped, buffered));
-
-    let ungrouped_cells: [(usize, &[i32]); 2] =
-        [(5, &[G1 + 5, 10]), (11, &[10, G1 + 5, 20, G1 + 7])];
-    let base_ungrouped = write_wide_volume(&dir, &ungrouped_cells);
-    let mapped_u = RpsVolumeFiles::open_for_in_pool(
-        &base_ungrouped,
-        VolumeNamed::AsRecorded,
-        &lengths,
-        "RPSBLAST",
-        None,
-        None,
-        false,
-    )
-    .unwrap();
-    let buffered_u = RpsVolumeFiles::open_for_in_pool(
-        &base_ungrouped,
-        VolumeNamed::AsRecorded,
-        &lengths,
-        "DELTABLAST",
-        None,
-        None,
-        true,
-    )
-    .unwrap();
-    assert_eq!(buffered_u.pv(), mapped_u.pv());
-    assert!(buffered_u.is_regrouped());
-    assert_eq!(buffered_u.cells(), mapped_u.cells());
-    assert_eq!(buffered_u.overflow(), mapped_u.overflow());
-    drop((mapped_u, buffered_u));
-
-    let bad_cells: [(usize, &[i32]); 1] = [(7, &[10, 20, 30, 300_000])];
-    let base_bad = write_wide_volume(&dir, &bad_cells);
-    let err_m = RpsVolumeFiles::open_for_in_pool(
-        &base_bad,
-        VolumeNamed::AsRecorded,
-        &lengths,
-        "DELTABLAST",
-        None,
-        None,
-        false,
-    )
-    .err()
-    .unwrap();
-    let err_b = RpsVolumeFiles::open_for_in_pool(
-        &base_bad,
-        VolumeNamed::AsRecorded,
-        &lengths,
-        "DELTABLAST",
-        None,
-        None,
-        true,
-    )
-    .err()
-    .unwrap();
-    assert_eq!(err_b, err_m);
+    assert_eq!(
+        (files.check_cell(9), files.check_cell(13)),
+        (Ok(true), Ok(true))
+    );
+    let (cells, _) = files.sorted_table().unwrap();
+    assert_eq!(cells.as_ptr(), files.file_table().0.as_ptr());
+    assert_eq!(cells[9][1], 10);
 }
 
 #[test]

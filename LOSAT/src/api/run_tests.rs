@@ -56,6 +56,77 @@ fn groups_follow_the_hit_list_sizes() {
     assert_eq!(search_groups(&same, &[0, 6], None), vec![vec![0, 1]]);
 }
 
+// No NCBI counterpart: the command line writes one format per run.
+#[test]
+fn the_searches_of_the_rps_programs() {
+    let groups = |program, options: &[&str], formats: &[&str]| {
+        let command = validate(program, options)
+            .unwrap()
+            .command_alone(Inputs::database(&[], "db"))
+            .unwrap();
+        let numbers: Vec<i32> = formats
+            .iter()
+            .map(|format| format.split(' ').next().unwrap().parse().unwrap())
+            .collect();
+        call_groups(&command, formats, &numbers)
+    };
+    let again = [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        // A delimiter with the default fields: outfmt 7 (`TabularSpec::of_app`).
+        "7 delim=, std",
+        "13",
+        "14",
+        "15",
+        "16",
+    ];
+    let all = |formats: &[&str]| vec![(0..formats.len()).collect::<Vec<usize>>()];
+    assert_eq!(groups(Program::Rpsblast, &[], &again), all(&again));
+    let kept = ["6 qseqid", "7 std qseq", "8", "9", "10", "12", "20"];
+    assert_eq!(groups(Program::Rpsblast, &[], &kept), all(&kept));
+    // The archive and the organism report keep the uncut hit lists (`BlastpApp::list_cut`).
+    assert_eq!(
+        groups(Program::Rpsblast, &[], &["18", "11"]),
+        vec![vec![0, 1]]
+    );
+    assert_eq!(
+        groups(Program::Rpsblast, &[], &["0", "8", "11", "18"]),
+        vec![vec![0], vec![1], vec![2, 3]]
+    );
+    // The first format's search comes first, each in the call's order.
+    let mixed = ["8", "0", "6 qseqid", "6"];
+    assert_eq!(
+        groups(Program::Rpsblast, &[], &mixed),
+        vec![vec![0, 2], vec![1, 3]]
+    );
+    assert_eq!(groups(Program::Blastp, &[], &mixed), all(&mixed));
+    // rpstblastn's hits keep one count for every format; only the archive and the organism report,
+    // whose lists the formatter does not cut, are a search of their own.
+    assert_eq!(
+        groups(
+            Program::Rpstblastn,
+            &[],
+            &["6 qseqid", "8", "0", "11", "18", "9"]
+        ),
+        vec![vec![0, 1, 2, 5], vec![3, 4]]
+    );
+    // After the split by the hit list sizes, which puts the tables first.
+    assert_eq!(
+        groups(
+            Program::Rpsblast,
+            &["-num_alignments", "1"],
+            &["0", "6", "8"]
+        ),
+        vec![vec![1], vec![2], vec![0]]
+    );
+}
+
 // The archive that shares the search of a psiblast call with rounds, or with one round that saves
 // its PSSM, fails alone (`FormatRefusal::FailsAlone`: the engine stops it where its own run may
 // differ, and the call goes on with the other formats), and any other archive of one round keeps
@@ -592,7 +663,7 @@ fn psiblast_archive_beside_formats_that_cut_after_the_pssm_is_its_own_searchs() 
 
 /// Asserts that each report of `run_collect(search, inputs, formats)` for each list of `formats`
 /// is the one of its format alone.
-fn each_report_is_its_formats_alone(
+pub(super) fn each_report_is_its_formats_alone(
     search: &Search,
     inputs: Inputs<'_>,
     formats: &[&[&str]],
@@ -1005,16 +1076,11 @@ fn psiblast_archive_joined_with_ranges_is_its_formats_alone() {
     }
 }
 
-// Review rv2_b59 LOW-A of line RG-KB item b5-2, at its entry: a call that writes outfmt 5 beside
-// the pairwise report (LOSAT Web's call of several formats) gives the description line outfmt 5's
-// scope of the run (`QueryScopeSpan::Run`), and a `-query_loc` range that skips no input record
-// leaves no record of that scope before a searched query (`query_bioseq::span_skipped`). The
-// database sequence `gi|91008|lcl|kcd8` of `kb12c/kcp`, whose display id is the second batch's
-// query `lcl|kcd8` (row `db.x73.bp.disp.mp1d.ql.f0` of NCBI BLAST+ 2.17.0 alone), takes that
-// query's title on the description line as in outfmt 0 alone; LOSAT refused it (exit 1) where
-// it bounded the searched queries whenever a range was given.
+// A call that writes outfmt 5 beside the pairwise report, under a `-query_loc` range that skips no
+// input record: the database sequence `gi|91008|lcl|kcd8` of `kb12c/kcp`, whose display id is the
+// second batch's query `lcl|kcd8`, has its own title on outfmt 0's description line, as alone.
 #[test]
-fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_none() {
+fn blastp_outfmt_0_beside_5_names_a_hit_itself_not_a_later_batchs_query() {
     let search = validate(
         Program::Blastp,
         &[
@@ -1052,22 +1118,26 @@ fn blastp_outfmt_0_beside_5_names_a_later_batchs_query_where_the_range_skips_non
     let outcome = run_collect(&search, inputs, &["0", "5"]).unwrap();
     let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
     assert!(
-        pairwise.contains("\nkcd8 q disp pos1 "),
-        "the description line of gi|91008|lcl|kcd8 takes the query's title: {pairwise}"
+        pairwise.contains("\nkcd8 kc12c disp subject "),
+        "the description line of gi|91008|lcl|kcd8 is the sequence's own: {pairwise}"
     );
     each_report_is_its_formats_alone(&search, inputs, &[&["0", "5"]], "blastp -query_loc");
 }
 
 // NCBI's scope of a query batch holds the records that `-query_loc` skips
 // (`blast_fasta_input.cpp:395, 450-453`), so the description line of `gi|91008|lcl|kcd8`, whose
-// display id is the skipped record `lcl|kcd8`, takes that record's title in the translated
-// programs too (`SeenRun::skipped`; BLASTN's and BLASTP's: rows `db.x73.{bn,bp}.disp.skip.ql.f0`).
+// display id is the skipped record `lcl|kcd8`, takes that record's title in PSIBLAST
+// (`SeenRun::skipped`), but not in BLASTN, BLASTP (rows `db.x73.bp.disp.skip.ql.*`), BLASTX,
+// TBLASTN and TBLASTX, whose lines show the sequence's own title.
 #[test]
-fn translated_programs_describe_a_sequence_by_the_query_record_that_the_range_skips() {
-    for (program, range, query, database) in [
-        (Program::Blastx, "41-400", "qnn_skip_1.fna", "kcp"),
-        (Program::Tblastn, "11-120", "qpp_skip_1.faa", "kcn"),
-        (Program::Tblastx, "41-400", "qnn_skip_1.fna", "kcn"),
+fn programs_describe_a_sequence_by_the_query_record_that_the_range_skips_or_as_itself() {
+    // The title of the database sequence (`tests/db_search/x76/{kcp,kcn}.fa`, the same records).
+    const OWN: &str = "\nkcd8 kc12c disp subject ";
+    for (program, range, query, database, line) in [
+        (Program::Blastx, "41-400", "qnn_skip_1.fna", "kcp", OWN),
+        (Program::Tblastn, "11-120", "qpp_skip_1.faa", "kcn", OWN),
+        (Program::Blastn, "41-400", "qnn_skip_1.fna", "kcn", OWN),
+        (Program::Tblastx, "41-400", "qnn_skip_1.fna", "kcn", OWN),
     ] {
         let options = ["-evalue", "1e-10", "-parse_deflines", "-query_loc", range];
         let search = validate(program, &options).unwrap();
@@ -1078,10 +1148,7 @@ fn translated_programs_describe_a_sequence_by_the_query_record_that_the_range_sk
         let inputs = Inputs::database(&queries, &database).named(&query, "ignored");
         let outcome = run_collect(&search, inputs, &["0"]).unwrap();
         let pairwise = String::from_utf8_lossy(&outcome.reports[0].bytes);
-        assert!(
-            pairwise.contains("\nkcd8 SKIPPED short rec "),
-            "{program:?}: {pairwise}"
-        );
+        assert!(pairwise.contains(line), "{program:?}: {pairwise}");
     }
 }
 
@@ -1245,7 +1312,7 @@ fn an_hsp_without_a_heading_after_one_not_shown_has_the_range_of_the_heading_abo
         [b">", id, b" ", title, b"\n", &PROTEIN[..length], b"\n"].concat()
     };
     let query = [b">q\n", PROTEIN, b"\n"].concat();
-    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let search = validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
     let subjects = [
         subject(b"pdb|1ABC|A", b"one", 66),
         subject(b"gb|AB999998.1|", b"Bad \x81 name", 58),
@@ -1266,6 +1333,42 @@ fn an_hsp_without_a_heading_after_one_not_shown_has_the_range_of_the_heading_abo
     let heading = report.subject_headings[0].clone().unwrap();
     assert_eq!(&report.bytes[heading], b">1ABC_A one\nLength=66\n\n");
     assert_eq!(report.subject_headings[2], report.subject_headings[0]);
+}
+
+// The same in BLASTP, which shows every subject as itself: `pdb|1ABC|` is another record than
+// `pdb|1ABC|A`, with a heading of its own.
+#[test]
+fn a_subject_after_one_not_shown_has_the_range_of_its_own_heading() {
+    let subject = |id: &[u8], title: &[u8], length: usize| {
+        [b">", id, b" ", title, b"\n", &PROTEIN[..length], b"\n"].concat()
+    };
+    let query = [b">q\n", PROTEIN, b"\n"].concat();
+    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let subjects = [
+        subject(b"pdb|1ABC|A", b"one", 66),
+        subject(b"gb|AB999998.1|", b"Bad \x81 name", 58),
+        subject(b"pdb|1ABC|", b"three", 50),
+    ]
+    .concat();
+    let (queries, subjects) = crate::api::read_inputs(&search, &query, &subjects).unwrap();
+    let outcome = run_collect(&search, Inputs::new(&queries, &subjects), &["0"]).unwrap();
+    let shown: Vec<usize> = outcome.hsps.iter().map(|hsp| hsp.s_idx).collect();
+    assert_eq!(shown, [0, 1, 2]);
+    let report = &outcome.reports[0];
+    let skipped = report.spans[1].clone().unwrap();
+    assert!(report.bytes[skipped].ends_with(b"...alignment skipped\n"));
+    assert!(report.subject_headings[1].clone().unwrap().is_empty());
+    for hsp in [0, 2] {
+        assert!(report.bytes[report.spans[hsp].clone().unwrap()].starts_with(b" Score ="));
+    }
+    let heading = report.subject_headings[0].clone().unwrap();
+    assert_eq!(&report.bytes[heading], b">1ABC_A one\nLength=66\n\n");
+    let own = report.subject_headings[2].clone().unwrap();
+    let own = String::from_utf8_lossy(&report.bytes[own]);
+    assert!(
+        own.starts_with(">1ABC") && own.ends_with(" three\nLength=50\n\n"),
+        "{own}"
+    );
 }
 
 #[test]
@@ -1386,7 +1489,8 @@ fn the_records_take_the_rows_of_the_hit_lists() {
         let inputs = Inputs::new(&query, &subject).subject_rows(true);
         let search = validate(program, &[]).unwrap();
         let mut diagnostics: Vec<u8> = Vec::new();
-        let mut start = CallStart::new(&search, inputs, &["6", "0"], &mut diagnostics).unwrap();
+        let mut start =
+            CallStart::new(&search, inputs, &["6", "0"], None, &mut diagnostics).unwrap();
         let mut log = start.take_log();
         let (_, threads, _, queries) = searches(
             &search,
@@ -1846,7 +1950,7 @@ fn one_search_refusing(
     let mut diagnostics: Vec<u8> = Vec::new();
     let mut reports: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut refused = Vec::new();
-    let mut start = CallStart::new(search, inputs, formats, &mut diagnostics)?;
+    let mut start = CallStart::new(search, inputs, formats, None, &mut diagnostics)?;
     let mut log = start.take_log();
     let (_, threads, _, queries) = searches(
         search,

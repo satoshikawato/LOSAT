@@ -1,22 +1,13 @@
 use super::*;
-
-// No NCBI counterpart: a fixed xorshift so the cases repeat.
-fn next(state: &mut u64) -> u64 {
-    *state ^= *state << 13;
-    *state ^= *state >> 7;
-    *state ^= *state << 17;
-    *state
-}
+use crate::utils::random_tests::Random;
 
 #[test]
 fn x_sort_stable_by_order_matches_stable_sort() {
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     for n in (0..70).chain([127, 128, 1000, 4099]) {
         for keys in [1u64, 2, 5, 1000, u64::MAX] {
             // (key, input position): ties on the key must keep the input order
-            let input: Vec<(u64, usize)> = (0..n)
-                .map(|i| (next(&mut state) % keys.max(1), i))
-                .collect();
+            let input: Vec<(u64, usize)> = (0..n).map(|i| (random.below(keys), i)).collect();
             let mut want = input.clone();
             want.sort_by(|a, b| a.0.cmp(&b.0));
             let mut got = input.clone();
@@ -42,4 +33,17 @@ fn x_sort_stable_by_order_keeps_sorted_and_reverses() {
     let mut equal = vec![(7u8, 'a'), (7, 'b'), (7, 'c')];
     x_sort_stable_by_order(&mut equal, |_, _| Ordering::Equal);
     assert_eq!(equal, vec![(7, 'a'), (7, 'b'), (7, 'c')]);
+}
+
+// No NCBI counterpart: an order of 1 MiB (131,072 indices) takes the mapped capacity.
+#[test]
+fn x_sort_stable_by_order_matches_stable_sort_with_a_mapped_order() {
+    let n = super::super::x_mapped::X_MAPPED_FROM / size_of::<usize>() + 1;
+    let mut random = Random::xorshift(0x2545_F491_4F6C_DD1D);
+    let input: Vec<(u64, usize)> = (0..n).map(|i| (random.below(1000), i)).collect();
+    let mut want = input.clone();
+    want.sort_by_key(|item| item.0);
+    let mut got = input;
+    x_sort_stable_by_order(&mut got, |a, b| a.0.cmp(&b.0));
+    assert!(got == want);
 }

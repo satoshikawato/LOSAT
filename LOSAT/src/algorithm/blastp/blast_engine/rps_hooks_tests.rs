@@ -4,29 +4,16 @@ use crate::algorithm::blastp::hsp::{BlastpHsp, BlastpHspList};
 /// A list of one subject whose first Seq-align has the given E-value and bit score.
 fn list(oid: u32, e_value: f64, bit_score: f64) -> BlastpHspList {
     let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
-        identity: 0.0,
         length: 1,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: 1,
         s_start: 1,
         s_end: 1,
         e_value,
         bit_score,
-        num_ident: 0,
-        query_frame: 0,
-        query_length: 0,
-        q_idx: 0,
         s_idx: oid,
         raw_score: 10,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
-        num_positives: 0,
+        ..crate::common::Hit::blank()
     });
     hsp.e_value = e_value;
     hsp.bit_score = bit_score;
@@ -105,14 +92,13 @@ fn the_input_is_cut_nowhere_and_volumes_merge_in_order() {
 #[test]
 fn volumes_are_ordered_by_file_name_then_path() {
     use crate::seqdb::SeqDb;
-    use std::path::Path;
-    let mut paths = ["zd/x", "ad/y", "prof_rps2v.01", "b/x", "a/x"]
-        .map(Path::new)
-        .to_vec();
-    paths.sort_by(|a, b| SeqDb::compare_volume_paths(a, b));
-    let sorted: Vec<&str> = paths.iter().map(|p| p.to_str().unwrap()).collect();
+    // A database's volume paths have the host's separator alone (`alias::fix_delimiters`).
+    let host = |path: &str| path.replace('/', std::path::MAIN_SEPARATOR_STR);
+    let mut paths = ["zd/x", "ad/y", "prof_rps2v.01", "b/x", "a/x"].map(host);
+    paths.sort_by(|a, b| SeqDb::compare_volume_paths(a.as_ref(), b.as_ref()));
     // prof_rps2v.01, then x (a/x, b/x, zd/x by path), then y.
-    assert_eq!(sorted, ["prof_rps2v.01", "a/x", "b/x", "zd/x", "ad/y"]);
+    let sorted = ["prof_rps2v.01", "a/x", "b/x", "zd/x", "ad/y"].map(host);
+    assert_eq!(paths, sorted);
 }
 
 #[test]
@@ -226,4 +212,40 @@ fn a_freq_that_is_a_directory_on_the_first_volume_warns_and_drops_the_statistics
     std::fs::remove_dir(dir.join("deltatest.freq")).unwrap();
     std::fs::copy(fixtures.join("deltatest.freq"), dir.join("deltatest.freq")).unwrap();
     assert_eq!(checked(), (true, Vec::new()));
+}
+
+/// The blocks that a volume of another matrix gets (`QueryBlocks::of_matrix`) are those that the
+/// queries' set-up makes of that matrix (`rps_contexts`).
+#[test]
+fn a_later_volumes_query_blocks_are_the_set_ups_of_its_matrix() {
+    let queries: [Vec<u8>; 4] = [
+        (1..=22).chain(5..19).collect(),
+        vec![21; 40],
+        vec![10, 11, 11, 16, 7, 1, 19, 21, 21, 4, 5],
+        vec![20; 30],
+    ];
+    let frame = |letters: &Vec<u8>| QueryFrame {
+        frame: 0,
+        aa_seq: [&[0], letters.as_slice(), &[0]].concat().into(),
+        aa_seq_nomask: None,
+        aa_len: letters.len(),
+        orig_len: letters.len(),
+        seg_masks: Vec::new(),
+    };
+    let frames: Vec<Vec<QueryFrame>> = queries.iter().map(|q| vec![frame(q)]).collect();
+    let values = |block: &KarlinParams| (block.lambda, block.k, block.h);
+    for matrix in [
+        ScoringMatrix::Blosum45,
+        ScoringMatrix::Blosum62,
+        ScoringMatrix::Pam30,
+    ] {
+        let (_, _, contexts) =
+            prepare_matrix_lookup_query_for_word_size(&frames, 3, false, matrix, None);
+        let letters = queries.iter().map(|query| Some(query.as_slice()));
+        let blocks = QueryBlocks::of_matrix(matrix, letters, &[0, 1, 1, 3]);
+        for (ctx, block) in contexts.iter().zip(&blocks.queries) {
+            let set_up = ctx.is_valid.then_some(&ctx.karlin_params);
+            assert_eq!(block.as_ref().map(values), set_up.map(values));
+        }
+    }
 }

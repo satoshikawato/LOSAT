@@ -19,12 +19,11 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:372-375
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
-mod temp_support;
-use temp_support::empty_home;
-
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::reports::short_btd::expected_short_btd;
+use crate::support::reports::{in_losat_words, merged_in_file};
+use crate::support::temp::empty_home;
+use crate::support::{crate_dir, losat, scratch, TempFile};
 
 /// A case: name, program, options (a `.faa` name is an input under `tests/db_search/xpost`; with
 /// a taxonomy database the paths are relative to `tests/db_search`), the taxonomy database under
@@ -387,24 +386,8 @@ const CASES: &[Case] = &[
     ),
 ];
 
-/// Removes the variables that change a run from `command`'s environment.
-fn clear_env(command: &mut Command) {
-    for (variable, _) in std::env::vars() {
-        // `LOSAT_BLASTX_WORKER_LOG` stays: an `--all-features` binary writes its probe there.
-        if variable.starts_with("LOSAT_X_")
-            || variable.starts_with("NCBI")
-            || matches!(
-                variable.as_str(),
-                "BATCH_SIZE" | "BLASTDB" | "CHUNK_SIZE" | "PRE_FETCH_SEQS_LIMIT"
-            )
-        {
-            command.env_remove(variable);
-        }
-    }
-}
-
 fn tests_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests")
+    crate_dir().join("tests")
 }
 
 /// The path of the case's query file (`-query`), as `run` gives it to LOSAT.
@@ -424,18 +407,11 @@ fn query_path(case: &Case) -> Option<PathBuf> {
 /// query is that file's text instead of the case's (`balanced_title`).
 fn run(case: &Case, query: Option<&str>) -> (i32, Vec<u8>, Vec<u8>) {
     let (name, program, options, taxdb, to_file, _) = *case;
-    let dir = std::env::temp_dir().join(format!(
-        "losat-xml-post-order-{}-{name}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("merged");
-    let file = std::fs::File::create(&path).unwrap();
+    let dir = scratch(&format!("losat-xml-post-order-{name}"));
     let db_search = tests_dir().join("db_search");
     let balanced_query = query.map(|query| {
-        // Beside the run's directory: the files of `-out` are read from it.
-        let path = dir.with_extension("q.faa");
+        // Outside the run's directory: the files of `-out` are read from it.
+        let path = TempFile::keep_on_failure("losat-xml-post-order-query", "q.faa");
         std::fs::write(&path, query).unwrap();
         path
     });
@@ -443,11 +419,13 @@ fn run(case: &Case, query: Option<&str>) -> (i32, Vec<u8>, Vec<u8>) {
         .iter()
         .enumerate()
         .map(|(at, &option)| match &balanced_query {
-            Some(query) if at > 0 && options[at - 1] == "-query" => query.clone().into_os_string(),
+            Some(query) if at > 0 && options[at - 1] == "-query" => {
+                query.to_path_buf().into_os_string()
+            }
             _ => option.into(),
         })
         .collect();
-    let mut command = Command::new(BIN);
+    let mut command = losat();
     command.arg(program);
     match taxdb {
         None => {
@@ -470,10 +448,6 @@ fn run(case: &Case, query: Option<&str>) -> (i32, Vec<u8>, Vec<u8>) {
             Some(_) => dir.join("out"),
         });
     }
-    command
-        .stdout(Stdio::from(file.try_clone().unwrap()))
-        .stderr(Stdio::from(file));
-    clear_env(&mut command);
     if let Some((taxdb, variables)) = taxdb {
         command.env("BLASTDB", format!("../seqdb/taxdb/{taxdb}"));
         for variable in variables.split_whitespace() {
@@ -482,8 +456,7 @@ fn run(case: &Case, query: Option<&str>) -> (i32, Vec<u8>, Vec<u8>) {
         }
     }
     empty_home(&mut command, &dir);
-    let status = command.status().expect("run LOSAT CLI");
-    let merged = std::fs::read(&path).unwrap();
+    let (status, merged) = merged_in_file(&mut command, &dir.join("merged"));
     let mut files = Vec::new();
     if to_file {
         let mut names: Vec<_> = std::fs::read_dir(&dir)
@@ -500,18 +473,13 @@ fn run(case: &Case, query: Option<&str>) -> (i32, Vec<u8>, Vec<u8>) {
             files.extend(data);
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
-    if let Some(query) = balanced_query {
-        std::fs::remove_file(query).unwrap();
-    }
-    (status.code().unwrap_or(-1), merged, files)
+    (status.unwrap_or(-1), merged, files)
 }
 
 /// NCBI's merged stream of the row `name` in LOSAT's words (NCBI's bytes through
 /// `losat::wording`, AGENTS.md rule 8).
 fn expected_merged(fixtures: &Path, name: &str) -> Vec<u8> {
-    let frozen = std::fs::read(fixtures.join(format!("{name}.merged"))).unwrap();
-    losat::wording::losat_output_bytes(&frozen).into_owned()
+    in_losat_words(&fixtures.join(format!("{name}.merged")))
 }
 
 /// The merged run of `case` and what LOSAT writes then: where LOSAT's version adds bytes before
@@ -564,6 +532,7 @@ fn the_xml_streams_post_where_ncbi_posts_in_a_merged_stream() {
         let (name, .., to_file, rc) = *case;
         let (query, expected) = merged_run(&fixtures, case);
         let (status, merged, files) = run(case, query.as_deref());
+        let expected = expected_short_btd(&expected, &merged);
         let first = merged
             .iter()
             .zip(&expected)
@@ -602,12 +571,9 @@ fn the_xml_streams_post_where_ncbi_posts_in_a_merged_stream() {
 #[test]
 fn a_strategy_fifo_gets_the_requests_that_ncbi_writes() {
     let fixtures = tests_dir().join("fixtures").join("xml_post_order");
-    let dir =
-        std::env::temp_dir().join(format!("losat-xml-post-order-{}-fifo", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch("losat-xml-post-order-fifo");
     let fifo = dir.join("ss.fifo");
-    assert!(Command::new("mkfifo")
+    assert!(std::process::Command::new("mkfifo")
         .arg(&fifo)
         .status()
         .expect("mkfifo")
@@ -616,9 +582,7 @@ fn a_strategy_fifo_gets_the_requests_that_ncbi_writes() {
         let fifo = fifo.clone();
         std::thread::spawn(move || std::fs::read(fifo).unwrap())
     };
-    let path = dir.join("merged");
-    let file = std::fs::File::create(&path).unwrap();
-    let mut command = Command::new(BIN);
+    let mut command = losat();
     command
         .arg("blastp")
         .current_dir(tests_dir().join("db_search"))
@@ -633,13 +597,10 @@ fn a_strategy_fifo_gets_the_requests_that_ncbi_writes() {
         .arg("-out")
         .arg(dir.join("out"))
         .arg("-export_search_strategy")
-        .arg(&fifo)
-        .stdout(Stdio::from(file.try_clone().unwrap()))
-        .stderr(Stdio::from(file));
-    clear_env(&mut command);
+        .arg(&fifo);
     command.env("BATCH_SIZE", "1");
     empty_home(&mut command, &dir);
-    let status = command.status().expect("run LOSAT CLI");
+    let (status, merged) = merged_in_file(&mut command, &dir.join("merged"));
     // A run that ends before it opens the FIFO leaves the reader waiting in its open: a writer
     // that opens the FIFO without blocking and closes it ends that wait (the reader reads nothing),
     // so the run's failure shows below instead of a hang. Where the reader is done, nothing has the
@@ -652,26 +613,15 @@ fn a_strategy_fifo_gets_the_requests_that_ncbi_writes() {
             .open(&fifo);
     }
     let strategy = reader.join().unwrap();
-    let merged = std::fs::read(&path).unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     let name = "fifo.bp.s3mid.f14";
-    assert_eq!(
-        status.code(),
-        Some(255),
-        "{}",
-        String::from_utf8_lossy(&merged)
-    );
+    assert_eq!(status, Some(255), "{}", String::from_utf8_lossy(&merged));
     assert!(
         merged == expected_merged(&fixtures, name),
         "{name}:\n{}",
         String::from_utf8_lossy(&merged)
     );
     assert!(
-        strategy
-            == losat::wording::losat_output_bytes(
-                &std::fs::read(fixtures.join(format!("{name}.ss"))).unwrap()
-            )
-            .into_owned(),
+        strategy == in_losat_words(&fixtures.join(format!("{name}.ss"))),
         "{name}: the strategy:\n{}",
         String::from_utf8_lossy(&strategy)
     );

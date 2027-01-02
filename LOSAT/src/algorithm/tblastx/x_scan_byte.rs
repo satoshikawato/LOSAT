@@ -1,6 +1,6 @@
 //! EXPERIMENT (LOSAT_X_TBNSCANBYTE): tblastn's lookup scan with the table indexes of a block of
 //! words made at once and their presence read from one byte per index, and the hits of a block
-//! copied with one capacity test.
+//! copied after them.
 //!
 //! The module lives in tblastx, the lowest program that scans with it (tblastx's dense unit-group
 //! tables, LOSAT_X_TBXSCANBYTE; tblastn's units; blastx's direct loop), so that every caller reaches
@@ -29,13 +29,15 @@
 //! again only after a cell of more hits), the hits of a cell of up to `AA_HITS_PER_CELL` are
 //! written without the capacity test, as three pairs of one 8-byte store each (by the vector forms
 //! four pairs, 32 bytes: with AVX2 the cell broadcast, one `vpermd`, one `vpblendd` with the
-//! subject offset and one store; with NEON one `ext` and two `zip`s with it and two stores) of
-//! which the first `num_used` count. A cell of more hits, and every candidate met while the block
-//! could fill the array, takes NCBI's test; a larger cell's hits are then written four pairs at a
-//! time from the overflow array. When a word's hits do not fit, `s_range[1]` is that word's
-//! position and the scan returns, so the next call resumes there. The offset pairs and the
-//! `s_range` values of every call are NCBI's (the words after the stop were looked at but not used;
-//! the next call looks at them again, as with the branch-free scan).
+//! subject offset and one store; with NEON one `ext` and two `zip`s with it and two stores; with
+//! simd128 two shuffles with it and two stores) of which the first `num_used` count. A cell of more
+//! hits, and every candidate met while the block could fill the array, takes NCBI's test; a larger
+//! cell's hits are then written four pairs at a time from the overflow array. When a word's hits do
+//! not fit, `s_range[1]` is that word's position and the scan returns, so the next call resumes
+//! there. The offset pairs and the `s_range` values of every call are NCBI's (the words after the
+//! stop were looked at but not used; the next call looks at them again, as with the branch-free
+//! scan). By default the vector forms copy so only up to a block's first larger cell
+//! (LOSAT_X_COPYTWO, below).
 //!
 //! EXPERIMENT (LOSAT_X_TBNSCANRESUME): the unit path keeps the block where a call stops (its
 //! indexes, its candidates and the word that did not fit, `XScanHeldOf`), and the next call of the
@@ -43,24 +45,23 @@
 //! (`x_scan_one_range_held`; the copy loop is the one above). A stop then costs a call, not a
 //! block of words, and the unit path gives the offset array NCBI's size, 4096 + the longest chain
 //! (`search_seed.rs` `x_scan_unit`; `lookup_wrap.c:264-266`; at most the plan's size), instead of
-//! `LOSAT_X_TBNPAIRCAP`'s 32768 + it. The pairs and the `s_range` of every call are still NCBI's.
+//! 32768 + it (`X_PAIR_ROOM`). The pairs and the `s_range` of every call are still NCBI's.
 //!
-//! EXPERIMENT (LOSAT_X_CHAINRUN): with the vector forms, a cell of more than `AA_HITS_PER_CELL`
-//! hits (a chain in the overflow array) is written as one run of `X_CHAIN_RUN` pairs, four at a
-//! time (AVX2: six 32-byte stores) with no test between them, when the overflow array holds
-//! `X_CHAIN_RUN` query offsets from the chain's start; the chain's hits after the run are written
-//! four pairs at a time, as before, and a chain nearer the array's end takes the copy before. The
-//! copy before loops over every chain four pairs at a time, and the end of that loop, set by the
-//! cell's hit count, which changes from candidate to candidate, is a mispredicted branch for most
-//! chains: on BUSCO's eukaryota ancestral variants x the yeast genome (`-db`, one thread; 1.26 G
-//! candidate words of 11.9 hits on average, 84 % of them chains, 76 % of at most 16 hits) 69 % of
-//! the search's 2.48 G mispredicted branches were in the copy, which took 31 % of the cycles at 1.1
-//! instructions per cycle. The run covers 88 % of the chains there. A cell of up to
-//! `AA_HITS_PER_CELL` hits keeps its one store, so a table whose candidates are such cells (one
-//! protein x the human genome: 99.9 % of 1.23 G candidates) runs the copy before. The pairs past a
-//! cell's hits are not part of the result, as before, and every call returns the same pairs and
-//! `s_range` (unit test `x_scan_byte_equals_ncbi_scan_on_random_subjects`). With the plain loops
-//! nothing changes. `LOSAT_X_CHAINRUN=0` runs the copy before.
+//! LOSAT_X_COPYTWO: with the vector forms, a block's hits are copied in two steps (`copy_two`). The
+//! copy before (`copy_block_hold`) branches, for every candidate, on whether the cell's hits are
+//! its own entries or a chain of the overflow array. Where a table has both, as one of a few
+//! proteins or more has, which of them comes next is hard to predict, and the chain's end is one
+//! more such branch. `copy_two` goes as before up to a block's first chain; from there it writes
+//! the four integers of every candidate's cell, which are its pairs if the hits are its own, and
+//! lists the chains (every candidate from there on takes NCBI's capacity test), and then writes the
+//! listed chains over them, `X_CHAIN_FIXED` hits without a branch on their number. The pairs, their
+//! order and `s_range` of every call are those of the copy before (unit tests
+//! `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
+//! `the_copy_stage_equals_ncbis_statements_at_every_exit`); nothing is written past a chain's hits.
+//! With the plain loops nothing changes. `LOSAT_X_COPYTWO=0` runs the copy before, which, like the
+//! vector copy of a list of positions, writes a chain's first `X_CHAIN_RUN` pairs as one run where
+//! the overflow array holds that many from its start, without reading its hit count (until this
+//! switch LOSAT_X_CHAINRUN, 2026-11-16).
 //!
 //! EXPERIMENT (LOSAT_X_LISTSTEP): with the vector forms, the candidate list of a block is written
 //! `X_LIST_STEP` words a step by masks (`list_mask`) instead of a word a step (`list`). `list`
@@ -70,7 +71,7 @@
 //! bytes of a step and sums them into the step's mask (bit `j` = word `j`), reads the positions of
 //! the mask's set bits from a table of 256 rows (`X_MASK_POS`, 2 KiB), writes the step's eight
 //! entries (the step's first position plus those positions) at once at the entry pointer (as
-//! subject offsets, LOSAT_X_COPYHOLD, one 32-byte store with AVX2 and two of 16 bytes with NEON;
+//! subject offsets, LOSAT_X_COPYHOLD, one 32-byte store with AVX2, two of 16 bytes elsewhere;
 //! as positions one 16-byte store), and moves the pointer on by the count of the mask's set bits:
 //! per step the eight presence loads stay (summed into the mask by adds off the pointer's chain),
 //! and one table load, that store, one count and one pointer add replace eight stores and eight
@@ -80,20 +81,23 @@
 //! of the list (`n`: the copy stage reads `cand[..n]`). Empty `asm!`s (no instruction;
 //! `opaque_entry`, `opaque_bits`) keep every store's address the pointer alone (unrolled, LLVM
 //! folds the adds into the next stores' addresses, which the workstation's Ice Lake cores issue as
-//! two µops instead of one) and the mask two sums of four bytes. The count takes POPCNT on x86-64,
+//! two µops instead of one) and the mask two sums of four bytes (not on WebAssembly, for which
+//! stable Rust has no `asm!`). The count takes POPCNT on x86-64,
 //! which every CPU with AVX2 has (the vector forms run where the CPU has both, `vector_detected`),
-//! and a table of the 256 masks' counts on aarch64 (Neoverse-N2 and V3: less time than NEON's
-//! `cnt`, which takes the mask to a vector register and back). The candidates and their order are
-//! those of `list` (unit tests `list_forms_equal_the_presence_bytes_at_every_density`,
+//! `i32.popcnt` on WebAssembly, and a table of the 256 masks' counts on aarch64 (Neoverse-N2 and
+//! V3: less time than NEON's `cnt`, which takes the mask to a vector register and back). The
+//! candidates and their order are those of `list` (unit tests
+//! `list_forms_equal_the_presence_bytes_at_every_density`,
 //! `indexes_and_presence_equal_the_rolled_index_and_pv`). The plain loops keep `list`.
-//! `LOSAT_X_LISTSTEP=0` takes `list` with the vector forms too. Before the mask form (2026-11-23
-//! to 2026-12) the switch wrote a step's words one store and one pointer add each (`list_steps`);
-//! one protein x the human genome (`-db`, one core, ws A/B against dev a46dc6c07b) takes cycles
-//! x0.979 (instructions x0.951) of that form by masks.
+//! `LOSAT_X_LISTSTEP=0` takes `list` with the vector forms too. Before the mask form (2026-11-23 to
+//! 2026-12) the switch wrote a step's words one store and one pointer add each (`list_steps`); one
+//! protein x the human genome (`-db`, one core, ws A/B against dev a46dc6c07b) takes cycles x0.979
+//! (instructions x0.951) of that form by masks.
 //!
 //! EXPERIMENT (LOSAT_X_COPYHOLD): with the vector forms, a block's candidate list holds the words'
 //! subject offsets (`XOff`, a `u32`) instead of their positions in the block (`u16`), in both list
-//! forms, and the vector copy stage (`copy_block_hold`) holds its pointers through the whole block:
+//! forms, and the vector copy stage (`copy_block_hold`; by default now `copy_two`, LOSAT_X_COPYTWO,
+//! which holds them too) holds its pointers through the whole block:
 //! `c` the next candidate's entry and `d` the next pair, with the end of the list and the end of
 //! the offset array as pointers set once. NCBI's two tests become pointer differences of the same
 //! values (the room of `room_for_rest` is `AA_HITS_PER_CELL * (end - c) <= lim - d`, the test of a
@@ -107,11 +111,10 @@
 //! subject offset from the block's first offset for every candidate, and computes the room again
 //! after each chain; a form that ran the small cells on pointers but turned them back into counts
 //! at each chain and made them again after it (probe a8727e2f69) cost 15 instructions a chain (40
-//! BUSCO proteins x the yeast genome, `-db`, one core: cycles +2.8 %). Every block, cell and chain
-//! takes the same code whatever the table or subject. One core on the workstation, against the copy
-//! before (probe 2fe72f2b18, warm-up + 5 rounds): one protein x the human genome (`-db`) cycles
-//! -3.85 %, the 40 BUSCO proteins -0.46 %, the other cases within the copy's spread. The
-//! candidates, their order, the pairs and `s_range` of every call, the word where a full offset
+//! BUSCO proteins x the yeast genome, `-db`, one core: cycles +2.8 %). One core on the workstation,
+//! against the copy before (probe 2fe72f2b18, warm-up + 5 rounds): one protein x the human genome
+//! (`-db`) cycles -3.85 %, the 40 BUSCO proteins -0.46 %, the other cases within the copy's spread.
+//! The candidates, their order, the pairs and `s_range` of every call, the word where a full offset
 //! array stops the call and the resumption of its block are those of the copy before (unit tests
 //! `x_scan_byte_equals_ncbi_scan_on_random_subjects`,
 //! `the_copy_stage_equals_ncbis_statements_at_every_exit`,
@@ -123,12 +126,12 @@
 //! entry's type (`XScanHeldOf<u16>` or `XScanHeldOf<XOff>`), so no held block is moved or copied,
 //! and each entry's scan is code of its own (`XScanHeldRef`, `x_scan_one_range_held`).
 //!
-//! The vector forms (`x_scan_byte_vector.rs`) are one code for two targets: x86-64 with AVX2 and
-//! POPCNT, and little-endian aarch64 with NEON, which every such CPU has. What differs is in the
-//! lane operations (`x_scan_byte_lanes.rs`): the instructions, the bytes left past a cell's hits,
-//! which are no part of the result, and the count of a mask's bits, POPCNT or a table of 256 bytes.
-//! Other targets (WebAssembly, big-endian aarch64) and x86-64 CPUs without both run the plain
-//! loops.
+//! The vector forms (`x_scan_byte_vector.rs`) are one code for three targets: x86-64 with AVX2 and
+//! POPCNT, little-endian aarch64 with NEON, which every such CPU has, and WebAssembly built with
+//! simd128, as every build of this repository is (`.cargo/config.toml`). What differs is in the
+//! lane operations (`x_scan_byte_lanes.rs`): the instructions, and the count of a mask's bits, an
+//! instruction or a table of 256 bytes. Other targets (big-endian aarch64) and x86-64 CPUs without
+//! both run the plain loops.
 //!
 //! The offset array must have `X_SCAN_BYTE_SLACK` entries after `array_size`; the entries past the
 //! returned count are not part of the result. `presence` depends on the lookup table only; the
@@ -155,14 +158,15 @@
 //!
 //! The switch is read once. It is in the strict set (`utils/xswitch.rs`): on unless
 //! `LOSAT_X_TBNSCANBYTE=0`; on, it takes the vector forms of both stages for every table on x86-64
-//! with AVX2 and POPCNT and on little-endian aarch64, and the plain loops for sparse tables on
-//! every other CPU. `LOSAT_X_TBNSCANBYTE=2` takes the plain loops on any CPU for every table, `=3`
-//! the plain loops for sparse tables on any CPU. A table of another shape, and without the vector
-//! forms a table that is not sparse, is scanned as before (the branch-free scan of
-//! `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNSCANBYTE units=
-//! calls= vector= runs= steps= holds=` (the units scanned this way, their scan calls, whether the
-//! vector forms ran, and the calls that wrote chains as runs, LOSAT_X_CHAINRUN, listed by masks,
-//! LOSAT_X_LISTSTEP, and listed subject offsets and copied on held pointers, LOSAT_X_COPYHOLD).
+//! with AVX2 and POPCNT, on little-endian aarch64 and on WebAssembly, and the plain loops for
+//! sparse tables on every other CPU. `LOSAT_X_TBNSCANBYTE=2` takes the plain loops on any CPU for
+//! every table, `=3` the plain loops for sparse tables on any CPU. A table of another shape, and
+//! without the vector forms a table that is not sparse, is scanned as before (the branch-free scan
+//! of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints `[X_STATS] TBNSCANBYTE
+//! units= calls= vector= twos= steps= holds=` (the units scanned this way, their scan calls,
+//! whether the vector forms ran, and the calls that copied in two steps, LOSAT_X_COPYTWO, listed
+//! by masks, LOSAT_X_LISTSTEP, and listed subject offsets and copied on held pointers,
+//! LOSAT_X_COPYHOLD).
 //!
 //! EXPERIMENT (LOSAT_X_BXSCANBYTE): blastx's direct seed loop (`blastx/x_seed_scan.rs`) scans its
 //! standard table (word size 3, 5-bit letters: every one `fits`) with `x_scan_one_range_byte` too,
@@ -181,13 +185,15 @@ use std::sync::Arc;
 
 #[cfg(any(
     target_arch = "x86_64",
-    all(target_arch = "aarch64", target_endian = "little")
+    all(target_arch = "aarch64", target_endian = "little"),
+    all(target_arch = "wasm32", target_feature = "simd128")
 ))]
 #[path = "x_scan_byte_vector.rs"]
 pub(crate) mod vector;
 #[cfg(not(any(
     target_arch = "x86_64",
-    all(target_arch = "aarch64", target_endian = "little")
+    all(target_arch = "aarch64", target_endian = "little"),
+    all(target_arch = "wasm32", target_feature = "simd128")
 )))]
 mod vector {
     /// No vector forms on this target: they need nothing of a list entry.
@@ -202,14 +208,19 @@ const X_BLOCK: usize = 256;
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the index mask of a table of word size 3 and 5-bit letters.
 const X_MASK: usize = (1 << 15) - 1;
 
-/// EXPERIMENT (LOSAT_X_CHAINRUN): the pairs written for a chain before its hit count is read.
+/// The pairs `write_chain_vector` writes for a chain before its hit count is read.
 const X_CHAIN_RUN: usize = 24;
 const _: () = assert!(X_CHAIN_RUN.is_multiple_of(4) && X_CHAIN_RUN > AA_HITS_PER_CELL + 1);
 
+/// LOSAT_X_COPYTWO: the hits of a chain that `copy_two` writes without a branch on its hit count (a
+/// shorter chain's last ones more than once).
+const X_CHAIN_FIXED: usize = 16;
+const _: () = assert!(X_CHAIN_FIXED.is_multiple_of(4) && X_CHAIN_FIXED > AA_HITS_PER_CELL + 1);
+
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): offset-array entries needed after `array_size`. A cell of up
 /// to `AA_HITS_PER_CELL` hits is written as `AA_HITS_PER_CELL + 1` pairs, a chain of `n` hits as
-/// `n` rounded up to four, or as at least `X_CHAIN_RUN` (LOSAT_X_CHAINRUN): a chain is written only
-/// where its `n > AA_HITS_PER_CELL` hits fit, so its run ends at most `X_CHAIN_RUN -
+/// `n` rounded up to four, or as at least `X_CHAIN_RUN` (`write_chain_vector`): a chain is written
+/// only where its `n > AA_HITS_PER_CELL` hits fit, so its run ends at most `X_CHAIN_RUN -
 /// (AA_HITS_PER_CELL + 1)` entries after `array_size`.
 pub(crate) const X_SCAN_BYTE_SLACK: usize = X_CHAIN_RUN - (AA_HITS_PER_CELL + 1);
 const _: () = assert!(X_SCAN_BYTE_SLACK > AA_HITS_PER_CELL);
@@ -220,7 +231,8 @@ const X_SPARSE_TENTHS: usize = 3;
 
 // No NCBI counterpart: the type of a list entry; the candidates and their order are NCBI's.
 /// EXPERIMENT (LOSAT_X_COPYHOLD): a word's subject offset as the entry of a block's candidate list
-/// (module text): the copy that holds its pointers through the block (`copy_block_hold`) reads it.
+/// (module text): the copies that hold their pointers through the block (`copy_two`, and
+/// `copy_block_hold` with `LOSAT_X_COPYTWO=0`) read it.
 /// `repr(transparent)`: a list of them is a list of `u32`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
@@ -321,7 +333,7 @@ pub(crate) fn x_mode(name: &str) -> XScanByte {
 /// Whether this CPU has the vector forms (`x_scan_byte_vector.rs`): on x86-64 AVX2 and POPCNT
 /// (`list_mask` counts a step's candidates with POPCNT; every CPU with AVX2 has it, so a CPU with
 /// AVX2 and without POPCNT takes the forms of one without AVX2), on little-endian aarch64 always
-/// (NEON), on other targets never.
+/// (NEON), on WebAssembly where the build has simd128, on other targets never.
 pub(crate) fn vector_detected() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
@@ -329,7 +341,10 @@ pub(crate) fn vector_detected() -> bool {
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        cfg!(all(target_arch = "aarch64", target_endian = "little"))
+        cfg!(any(
+            all(target_arch = "aarch64", target_endian = "little"),
+            all(target_arch = "wasm32", target_feature = "simd128")
+        ))
     }
 }
 
@@ -519,10 +534,10 @@ pub(crate) fn x_table_presence(mode: XScanByte, lookup: &BlastAaLookupTable) -> 
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
-/// Units scanned by `x_scan_one_range_byte`, their scan calls, the calls whose vector copy wrote
-/// chains as runs (`[0]`, `[1]`, `[2]`; LOSAT_X_CHAINRUN), the calls whose vector candidate stage
-/// listed by masks (`[3]`, `steps=`; LOSAT_X_LISTSTEP), and the calls whose vector forms listed
-/// subject offsets and copied on held pointers (`[4]`, `holds=`; LOSAT_X_COPYHOLD).
+/// Units scanned by `x_scan_one_range_byte`, their scan calls, the calls whose vector copy went
+/// in two steps (`[0]`, `[1]`, `[2]`, `twos=`; LOSAT_X_COPYTWO), the calls whose vector candidate
+/// stage listed by masks (`[3]`, `steps=`; LOSAT_X_LISTSTEP), and the calls whose vector forms
+/// listed subject offsets and copied on held pointers (`[4]`, `holds=`; LOSAT_X_COPYHOLD).
 static COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): counts one unit and its `calls` for the
@@ -531,7 +546,7 @@ pub(crate) fn x_count_unit(calls: u64) {
     if crate::algorithm::tblastx::x_aascan_bf::x_stats() {
         COUNTS[0].fetch_add(1, Ordering::Relaxed);
         COUNTS[1].fetch_add(calls, Ordering::Relaxed);
-        if x_scan_byte() == (XScanByte::On { vector: true }) && x_chain_run() {
+        if x_list_offsets(x_scan_byte()) && x_copy_two() {
             COUNTS[2].fetch_add(calls, Ordering::Relaxed);
         }
         if x_scan_byte() == (XScanByte::On { vector: true }) && x_list_step() {
@@ -551,12 +566,12 @@ pub fn print_summary() {
     if !crate::algorithm::tblastx::x_aascan_bf::x_stats() {
         return;
     }
-    let [units, calls, runs, steps, holds] = COUNTS.each_ref().map(|c| c.load(Ordering::Relaxed));
+    let [units, calls, twos, steps, holds] = COUNTS.each_ref().map(|c| c.load(Ordering::Relaxed));
     let mode = x_scan_byte_if_read();
     if units > 0 {
         let vector = matches!(mode, Some(XScanByte::On { vector: true }));
         crate::report::ostream::diag_line!(
-            "[X_STATS] TBNSCANBYTE units={units} calls={calls} vector={vector} runs={runs} \
+            "[X_STATS] TBNSCANBYTE units={units} calls={calls} vector={vector} twos={twos} \
              steps={steps} holds={holds}"
         );
     }
@@ -675,7 +690,7 @@ fn x_scan_one_range_held_at<B: XScanBase>(
         (XScanByte::Off, _) => unreachable!("x_scan_one_range_byte with the switch off"),
         (_, XScanHeldRef::Positions(held)) => scan::<u16, B>(
             vector,
-            x_chain_run(),
+            x_copy_two(),
             x_list_step(),
             subject,
             offset_pairs,
@@ -686,7 +701,7 @@ fn x_scan_one_range_held_at<B: XScanBase>(
         ),
         (_, XScanHeldRef::Offsets(held)) => scan::<XOff, B>(
             vector,
-            x_chain_run(),
+            x_copy_two(),
             x_list_step(),
             subject,
             offset_pairs,
@@ -775,7 +790,8 @@ pub(crate) struct XScanHeldOf<'a, T> {
 pub(crate) enum XScanHeldRef<'h, 'a> {
     /// The list of the plain loops, and of the vector forms with `LOSAT_X_COPYHOLD=0`.
     Positions(&'h mut XScanHeldOf<'a, u16>),
-    /// The list of the vector forms with LOSAT_X_COPYHOLD (the copy of `copy_block_hold`).
+    /// The list of the vector forms with LOSAT_X_COPYHOLD (the copies of `copy_two` and
+    /// `copy_block_hold`).
     Offsets(&'h mut XScanHeldOf<'a, XOff>),
 }
 
@@ -814,12 +830,12 @@ pub(crate) fn x_scan_resume() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNSCANRESUME"))
 }
 
-// No NCBI counterpart: reads LOSAT_X_CHAINRUN once; it does not change any value NCBI computes.
-/// EXPERIMENT (LOSAT_X_CHAINRUN): whether the vector copy writes a chain as one run of
-/// `X_CHAIN_RUN` pairs (module text). A switch of the strict set, on unless it is `0`.
-fn x_chain_run() -> bool {
+// No NCBI counterpart: reads LOSAT_X_COPYTWO once; it does not change any value NCBI computes.
+/// LOSAT_X_COPYTWO: whether the vector copy of a list of subject offsets goes in two steps
+/// (`copy_two`, module text). A switch of the strict set, on unless it is `0`.
+fn x_copy_two() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_CHAINRUN"))
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_COPYTWO"))
 }
 
 // No NCBI counterpart: reads LOSAT_X_LISTSTEP once; it does not change any value NCBI computes.
@@ -832,24 +848,24 @@ fn x_list_step() -> bool {
 
 // No NCBI counterpart: reads LOSAT_X_COPYHOLD once; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_COPYHOLD): whether the vector forms list subject offsets and copy on
-/// pointers held through the block (`copy_block_hold`, module text). A switch of the strict set,
-/// on unless it is `0`.
+/// pointers held through the block (`copy_two`, or `copy_block_hold` with `LOSAT_X_COPYTWO=0`;
+/// module text). A switch of the strict set, on unless it is `0`.
 fn x_copy_hold() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_COPYHOLD"))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83-127
-/// The scan of one call (module text), with the vector forms when `vector` (and their chain runs
-/// when `run`, LOSAT_X_CHAINRUN; their list by masks when `step`, LOSAT_X_LISTSTEP) on the table and
-/// presence bytes of `held` (`XByteTable`); the block where it stops is kept in `held`, and
-/// copied on from there when this call resumes it. `T` is the list entry (`XCand`;
+/// The scan of one call (module text), with the vector forms when `vector` (and their copy in
+/// two steps when `two`, LOSAT_X_COPYTWO; their list by masks when `step`, LOSAT_X_LISTSTEP) on the
+/// table and presence bytes of `held` (`XByteTable`); the block where it stops is kept in `held`,
+/// and copied on from there when this call resumes it. `T` is the list entry (`XCand`;
 /// LOSAT_X_COPYHOLD). `base` is added once a block to the subject offset of its first word, from
 /// which both stages name the block's words, so no candidate and no hit pays for it.
 #[allow(clippy::too_many_arguments)]
 fn scan<T: XCand, B: XScanBase>(
     vector: bool,
-    run: bool,
+    two: bool,
     step: bool,
     subject: &[u8],
     offset_pairs: &mut [BlastOffsetPair],
@@ -921,7 +937,7 @@ fn scan<T: XCand, B: XScanBase>(
         let (total, stop) = unsafe {
             copy_any(
                 vector,
-                run,
+                two,
                 &table,
                 dest,
                 held,
@@ -984,7 +1000,8 @@ fn candidates_any<T: XCand>(
 ) -> usize {
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if vector {
         // SAFETY: the vector forms only when the caller detected them (`vector_detected`); every
@@ -1002,8 +1019,8 @@ fn candidates_any<T: XCand>(
 }
 
 /// The copy stage of `held`'s block from its candidate `first` (`copy`, or `copy_vector` when
-/// `vector`, `copy_vector_run` when `run` too; for a list of subject offsets the copies that hold
-/// their pointers, `copy_hold` and `copy_hold_run`: `VectorCand::copy_of`, LOSAT_X_COPYHOLD).
+/// `vector`; for a list of subject offsets the copies that hold their pointers, `copy_two` when
+/// `two` and `copy_hold`: `VectorCand::copy_of`, LOSAT_X_COPYHOLD).
 ///
 /// # Safety
 /// As `copy_block`; the CPU has the vector forms when `vector`.
@@ -1011,7 +1028,7 @@ fn candidates_any<T: XCand>(
 #[inline(always)]
 unsafe fn copy_any<T: XCand>(
     vector: bool,
-    run: bool,
+    two: bool,
     table: &Table,
     dest: *mut BlastOffsetPair,
     held: &XScanHeldOf<'_, T>,
@@ -1022,9 +1039,10 @@ unsafe fn copy_any<T: XCand>(
 ) -> (i32, Option<u32>) {
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
-    if vector && run {
+    if vector && two {
         return T::copy_of::<true>(
             table,
             dest,
@@ -1039,7 +1057,8 @@ unsafe fn copy_any<T: XCand>(
     }
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if vector {
         return T::copy_of::<false>(
@@ -1054,7 +1073,7 @@ unsafe fn copy_any<T: XCand>(
             array_size,
         );
     }
-    let _ = (vector, run);
+    let _ = (vector, two);
     copy(
         table,
         dest,
@@ -1189,7 +1208,7 @@ unsafe fn copy<T: XCand>(
     totalhits: i32,
     array_size: i32,
 ) -> (i32, Option<u32>) {
-    copy_block::<T, false, false>(
+    copy_block::<T, false>(
         table,
         dest,
         index,
@@ -1208,9 +1227,9 @@ unsafe fn copy<T: XCand>(
 /// at which the offset array has no room, if one has none. While three hits for every candidate
 /// left fit, a cell of up to `AA_HITS_PER_CELL` hits is written without NCBI's test (after it they
 /// still fit); a larger cell takes the test, and the room is computed again after it. A candidate
-/// met without that room takes the test whatever its size. `VECTOR` = the vector writes (`write`),
-/// `RUN` their chain runs (LOSAT_X_CHAINRUN). `T` is the list entry (`XCand`; with the vector
-/// writes `u16`: a list of `XOff` takes `copy_block_hold`, LOSAT_X_COPYHOLD).
+/// met without that room takes the test whatever its size. `VECTOR` = the vector writes (`write`).
+/// `T` is the list entry (`XCand`; with the vector writes `u16`: a list of `XOff` takes `copy_two`
+/// or `copy_block_hold`, LOSAT_X_COPYHOLD).
 ///
 /// # Safety
 /// `cand[..n]` and the indexes of the words they name are written (the candidate stage), and
@@ -1218,7 +1237,7 @@ unsafe fn copy<T: XCand>(
 /// X_SCAN_BYTE_SLACK` entries; the CPU has the vector forms when `VECTOR`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-unsafe fn copy_block<T: XCand, const VECTOR: bool, const RUN: bool>(
+unsafe fn copy_block<T: XCand, const VECTOR: bool>(
     table: &Table,
     dest: *mut BlastOffsetPair,
     index: &[MaybeUninit<u16>; X_BLOCK],
@@ -1260,7 +1279,7 @@ unsafe fn copy_block<T: XCand, const VECTOR: bool, const RUN: bool>(
                 return (totalhits, Some(s_off));
             }
             let d = dest.add(totalhits as usize);
-            write_chain::<VECTOR, RUN>(table, d, cell, numhits as usize, s_off);
+            write_chain::<VECTOR>(table, d, cell, numhits as usize, s_off);
             totalhits += numhits;
         } else {
             let e = *cand.add(i);
@@ -1273,7 +1292,7 @@ unsafe fn copy_block<T: XCand, const VECTOR: bool, const RUN: bool>(
                 return (totalhits, Some(s_off));
             }
             let d = dest.add(totalhits as usize);
-            write::<VECTOR, RUN>(table, d, cell, numhits as usize, s_off);
+            write::<VECTOR>(table, d, cell, numhits as usize, s_off);
             totalhits += numhits;
         }
         i += 1;
@@ -1299,7 +1318,7 @@ fn pair_bits(q_off: u32, s_off: u32) -> u64 {
 /// # Safety
 /// As `write_chain` for a larger cell, as `write_cell` for the others.
 #[inline(always)]
-unsafe fn write<const VECTOR: bool, const RUN: bool>(
+unsafe fn write<const VECTOR: bool>(
     table: &Table,
     d: *mut BlastOffsetPair,
     cell: *const BackboneCell,
@@ -1309,7 +1328,7 @@ unsafe fn write<const VECTOR: bool, const RUN: bool>(
     if numhits <= AA_HITS_PER_CELL {
         write_cell::<VECTOR>(d, cell, s_off);
     } else {
-        write_chain::<VECTOR, RUN>(table, d, cell, numhits, s_off);
+        write_chain::<VECTOR>(table, d, cell, numhits, s_off);
     }
 }
 
@@ -1329,7 +1348,8 @@ unsafe fn write_cell<const VECTOR: bool>(
 ) {
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if VECTOR {
         return vector::write_cell_vector(d, cell, s_off);
@@ -1344,7 +1364,7 @@ unsafe fn write_cell<const VECTOR: bool>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:103-105,110-114
 /// Writes the `numhits` hits of `cell`, a cell of more than `AA_HITS_PER_CELL` (its `num_used`;
 /// subject offset `s_off`), at `d` from the overflow array, four pairs at a time. The pairs past
-/// the cell's hits are not part of the result; it writes at most three of them (with `RUN` and
+/// the cell's hits are not part of the result; it writes at most three of them (with
 /// `VECTOR`, at most `X_CHAIN_RUN - 4` when it has fewer hits than that), and reads past its query
 /// offsets only while they stay inside the overflow array (else its last pairs are written one by
 /// one).
@@ -1353,7 +1373,7 @@ unsafe fn write_cell<const VECTOR: bool>(
 /// `cell` is a backbone cell of `table` of `numhits > AA_HITS_PER_CELL` hits; `d` has room for
 /// them and `X_SCAN_BYTE_SLACK` entries more; the CPU has the vector forms when `VECTOR`.
 #[inline(always)]
-unsafe fn write_chain<const VECTOR: bool, const RUN: bool>(
+unsafe fn write_chain<const VECTOR: bool>(
     table: &Table,
     d: *mut BlastOffsetPair,
     cell: *const BackboneCell,
@@ -1363,10 +1383,11 @@ unsafe fn write_chain<const VECTOR: bool, const RUN: bool>(
     debug_assert!(numhits == (*cell).num_used as usize && numhits > AA_HITS_PER_CELL);
     #[cfg(any(
         target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
+        all(target_arch = "aarch64", target_endian = "little"),
+        all(target_arch = "wasm32", target_feature = "simd128")
     ))]
     if VECTOR {
-        return vector::write_chain_vector::<RUN>(table, d, cell, numhits, s_off);
+        return vector::write_chain_vector(table, d, cell, numhits, s_off);
     }
     let d = d.cast::<u64>();
     let cursor = (*cell).cursor();

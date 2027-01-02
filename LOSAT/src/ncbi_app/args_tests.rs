@@ -990,7 +990,7 @@ fn display_orders_are_the_tables_sets() {
 // in its order; those refused by name are not listed, the others are.
 #[test]
 fn the_described_arguments_follow_the_usage() {
-    for program in crate::api::Program::ALL {
+    for &program in crate::api::Program::ALL {
         let tool = crate::cli::reader::tool(program.name()).expect("a program on the reader");
         let listed: Vec<Described> = described(tool).collect();
         let positions: Vec<usize> = listed

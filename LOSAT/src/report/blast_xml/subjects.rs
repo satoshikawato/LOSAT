@@ -25,6 +25,10 @@ pub enum XmlSubjects<'a> {
         records: &'a [FastaRecord],
         length: &'a dyn Fn(usize) -> usize,
         protein: bool,
+        /// Whether two records whose ids match are one `Hit`, as NCBI BLAST+ 2.17.0 joins them:
+        /// not in a program that shows every hit as its own sequence
+        /// (`db_subject::ParsedSubject::into_own`).
+        joins_ids: bool,
         /// The queries that NCBI's scopes find for the records, by the subject index as the
         /// ordinal (`XmlSubjects::found`, line RG-XT item X7-6; the default finds none).
         found: FoundHits<'a>,
@@ -535,7 +539,7 @@ impl SubjectNames {
         let mut stop = lineless.map(|at| (at, HitTaxonomy::Unnamed));
         for at in 0..lineless.unwrap_or(descriptions.len()) {
             match taxonomy.get(at) {
-                Some(answer @ HitTaxonomy::NotFound(_)) => {
+                Some(answer @ HitTaxonomy::NotFound) => {
                     stop = Some((at, answer.clone()));
                     break;
                 }
@@ -810,6 +814,9 @@ impl XmlSubjects<'_> {
     /// one, `db_subject::refuse_weak_records`).
     pub fn joins(&self, first: usize, s_idx: usize) -> bool {
         match self {
+            XmlSubjects::Records {
+                joins_ids: false, ..
+            } => false,
             XmlSubjects::Records { records, .. } => {
                 match (
                     records.get(first).and_then(FastaRecord::believed),
@@ -825,6 +832,16 @@ impl XmlSubjects<'_> {
                 crate::report::db_subject::rank_joins_in_hit(parsed, first, s_idx)
             }
         }
+    }
+
+    /// The subject whose names and length the `Hit` of the subjects `hit` shows (in the hit's order,
+    /// at least one; `db_subject::named_in_hit`): the first record's of `-subject`.
+    pub fn naming_subject(&self, hit: impl IntoIterator<Item = usize>) -> usize {
+        let parsed: &[_] = match self {
+            XmlSubjects::Records { .. } => &[],
+            XmlSubjects::Database { parsed, .. } => parsed,
+        };
+        crate::report::db_subject::named_in_hit(parsed, hit).unwrap_or(0)
     }
 }
 

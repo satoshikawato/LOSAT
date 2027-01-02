@@ -5,93 +5,38 @@
 //! docs/evidence/losat_web_e1a/capture_outputs.py.) The entry's own contract (its observer, its
 //! refusals, its errors) is checked in the crate, `LOSAT/src/api/local_blast_tests/blastp.rs`.
 
-mod run_local_support;
-
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-use losat::api::{Error, Outcome, Program};
-use run_local_support::{cli_out_path, read_records, temp_path, Files, TempFasta, Written};
+use crate::support::run_local::{read_records, Files, TempFasta, Written};
+use crate::support::run_local_bodies as bodies;
+use crate::support::{fasta, first_records, losat, scratch, LosatCommand, TempPath};
+use losat::api::{Error, Program};
 
 const CUSTOM: &str =
     "6 qseqid sseqid pident length qstart qend sstart send evalue bitscore qseq sseq btop";
 const FORMATS: [&str; 11] = ["0", "6", "7", CUSTOM, "8", "9", "12", "5", "15", "16", "11"];
 
-/// A temporary FASTA file holding the first `count` records of a fixture, byte for byte.
-fn fixture_prefix(name: &str, count: usize) -> PathBuf {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name);
-    let text = std::fs::read_to_string(source).expect("fixture FASTA");
-    let mut records = 0;
-    let mut kept = String::new();
-    for line in text.split_inclusive('\n') {
-        if line.starts_with('>') {
-            records += 1;
-            if records > count {
-                break;
-            }
-        }
-        kept.push_str(line);
-    }
-    let path = temp_path(&format!("{count}_{name}"));
-    std::fs::write(&path, kept).expect("write fixture prefix");
-    path
-}
-
 struct Inputs {
     query: PathBuf,
     subject: PathBuf,
+    _dir: TempPath,
 }
 
 impl Inputs {
     fn new(records: usize) -> Self {
+        // The first `records` records of a fixture, byte for byte.
+        let dir = scratch("blastp-run-local");
+        let prefix = |name: &str| {
+            let path = dir.join(format!("{records}_{name}"));
+            std::fs::write(&path, first_records(&fasta(name), records))
+                .expect("write fixture prefix");
+            path
+        };
         Self {
-            query: fixture_prefix("SicyWSV.faa", records),
-            subject: fixture_prefix("PajaWSV.faa", records),
+            query: prefix("SicyWSV.faa"),
+            subject: prefix("PajaWSV.faa"),
+            _dir: dir,
         }
-    }
-
-    /// The library's search of `formats` with the options `extra`, with the files' paths as the
-    /// names that the reports show, as the CLI shows them.
-    fn collect(&self, formats: &[&str], extra: &[&str]) -> Outcome {
-        Files::new(Program::Blastp, &self.query, &self.subject).collect(formats, extra)
-    }
-
-    /// `Files::write` (`api::run`, which gives the entry no hit records and no observer, as the
-    /// command line's call) of `formats`.
-    fn write(&self, formats: &[&str], extra: &[&str]) -> Written {
-        Files::new(Program::Blastp, &self.query, &self.subject).write(formats, extra)
-    }
-
-    /// The CLI output file and standard error of one single-format run.
-    fn cli(&self, outfmt: &str, extra: &[&str]) -> (Vec<u8>, Vec<u8>) {
-        let out = cli_out_path(&self.query, outfmt);
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-            .arg("blastp")
-            .arg("-query")
-            .arg(&self.query)
-            .arg("-subject")
-            .arg(&self.subject)
-            .args(extra)
-            .arg("-outfmt")
-            .arg(outfmt)
-            .arg("-out")
-            .arg(&out)
-            .env_remove("LOSAT_TIMING")
-            .output()
-            .expect("run LOSAT CLI");
-        assert!(output.status.success(), "CLI failed: {output:?}");
-        let bytes = std::fs::read(&out).expect("CLI output");
-        let _ = std::fs::remove_file(&out);
-        (bytes, output.stderr)
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.query);
-        let _ = std::fs::remove_file(&self.subject);
     }
 }
 
@@ -100,28 +45,14 @@ impl Drop for Inputs {
 #[test]
 fn every_format_of_one_search_matches_the_cli_run_of_that_format() {
     let inputs = Inputs::new(8);
-    for extra in [&[][..], &["-max_target_seqs", "1"][..]] {
-        let together = inputs.collect(&FORMATS, extra);
-        assert!(!together.hsps.is_empty(), "the fixture must produce hits");
-        for (index, outfmt) in FORMATS.iter().enumerate() {
-            let alone = inputs.collect(&[outfmt], extra);
-            assert_eq!(
-                together.reports[index].bytes, alone.reports[0].bytes,
-                "run_collect outfmt {outfmt} {extra:?}"
-            );
-            let (cli_output, cli_stderr) = inputs.cli(outfmt, extra);
-            assert_eq!(
-                together.reports[index].bytes, cli_output,
-                "CLI outfmt {outfmt} {extra:?}"
-            );
-            assert_eq!(
-                together.diagnostics,
-                cli_stderr,
-                "warnings of {} formats equal those of the single-format CLI run {extra:?}",
-                FORMATS.len()
-            );
-        }
-    }
+    bodies::every_format(
+        Program::Blastp,
+        "blastp",
+        &inputs.query,
+        &inputs.subject,
+        &FORMATS,
+        &[&[], &["-max_target_seqs", "1"]],
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:770-786
@@ -138,42 +69,19 @@ fn custom_tabular_formats_of_one_search_match_the_cli_run_of_that_format() {
         "6 delim=, std",
     ];
     let inputs = Inputs::new(8);
-    for extra in [&[][..], &["-num_threads", "2"][..]] {
-        let together = inputs.collect(&TABULAR, extra);
-        // The CLI's call has neither hit records nor an observer: `run` makes that call.
-        let written = inputs.write(&TABULAR, extra);
-        written.result.as_ref().expect("run");
-        for (index, outfmt) in TABULAR.iter().enumerate() {
-            assert!(
-                !together.reports[index].bytes.is_empty(),
-                "outfmt {outfmt:?}"
-            );
-            let alone = inputs.collect(&[outfmt], extra);
-            assert!(
-                together.reports[index].bytes == alone.reports[0].bytes,
-                "run_collect outfmt {outfmt:?} {extra:?}"
-            );
-            let (cli_output, cli_stderr) = inputs.cli(outfmt, extra);
-            assert!(
-                written.outputs[index] == cli_output,
-                "run outfmt {outfmt:?} {extra:?}"
-            );
-            assert_eq!(written.diagnostics, cli_stderr, "run {outfmt:?} {extra:?}");
-            assert!(
-                together.reports[index].bytes == cli_output,
-                "CLI outfmt {outfmt:?} {extra:?}"
-            );
-            assert_eq!(together.diagnostics, cli_stderr, "{outfmt:?} {extra:?}");
-        }
-    }
+    bodies::custom_tabular(
+        Program::Blastp,
+        "blastp",
+        &inputs.query,
+        &inputs.subject,
+        &TABULAR,
+        &[&[], &["-num_threads", "2"]],
+    );
 }
 
 /// The first `count` protein sequences of a fixture, from `start` residues on.
 fn protein_sequences(name: &str, count: usize) -> Vec<Vec<u8>> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name);
-    read_records(&path)
+    read_records(&fasta(name))
         .into_iter()
         .take(count)
         .map(|record| record.seq().to_vec())
@@ -187,25 +95,7 @@ fn cli_run(
     extra: &[&str],
     env: &[(&str, &str)],
 ) -> (Option<i32>, Vec<u8>, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command
-        .arg("blastp")
-        .arg("-query")
-        .arg(query)
-        .arg("-subject")
-        .arg(subject)
-        .args(extra)
-        .env_remove("LOSAT_TIMING")
-        .env_remove("BATCH_SIZE");
-    for (variable, value) in env {
-        command.env(variable, value);
-    }
-    let output = command.output().expect("run LOSAT CLI");
-    (
-        output.status.code(),
-        output.stdout,
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
+    bodies::cli_run("blastp", query, subject, extra, env)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-640
@@ -297,7 +187,7 @@ fn subjects_without_residues_only_give_reports_without_hits() {
 // reports write nothing).
 #[test]
 fn subjects_of_less_than_one_letter_on_average_stop_the_search_without_the_gumbel_block() {
-    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/psiblast/tk.faa");
+    let query = fasta("psiblast/tk.faa");
     let subject = TempFasta::new(
         "blastp_avg_short_subject.faa",
         &[
@@ -323,29 +213,20 @@ fn subjects_of_less_than_one_letter_on_average_stop_the_search_without_the_gumbe
             (&["-outfmt", "0"][..], Some(("OLD_FSC", "1"))),
             (&["-searchsp", "1000", "-outfmt", "7"][..], None),
         ] {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+            let mut command = losat();
             command
                 .arg(program)
-                .arg("-query")
-                .arg(&query)
-                .arg("-subject")
-                .arg(&subject.0)
-                .args(args)
-                .env_remove("LOSAT_TIMING")
-                .env_remove("BATCH_SIZE")
-                .env_remove("OLD_FSC");
+                .query(&query)
+                .subject(&subject.0)
+                .args(args);
             if let Some((name, value)) = env {
                 command.env(name, value);
             }
-            let output = command.output().expect("run LOSAT CLI");
-            let stdout = String::from_utf8_lossy(&output.stdout);
+            let run = command.run();
+            let stdout = run.text();
+            assert_eq!(run.code, Some(3), "{program} {args:?}: {stdout}");
             assert_eq!(
-                output.status.code(),
-                Some(3),
-                "{program} {args:?}: {stdout}"
-            );
-            assert_eq!(
-                String::from_utf8_lossy(&output.stderr),
+                run.stderr,
                 format!(
                     "Warning: [{program}] Subject_2 s2 empty: Subject sequence contains no data\n\
                      Warning: [{program}] Subject_3 s3 empty: Subject sequence contains no data\n\
@@ -372,28 +253,23 @@ fn subjects_of_less_than_one_letter_on_average_stop_the_search_without_the_gumbe
 // 3; line PS DECISIONS 28).
 #[test]
 fn an_unsearched_first_batch_is_reported_before_the_next_batchs_engine_error() {
-    let query = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fasta/psiblast/ps5c_qx_tk.faa");
+    let query = fasta("psiblast/ps5c_qx_tk.faa");
     let subject = TempFasta::new(
         "blastp_unsearched_first_subject.faa",
         &[("s1 two", b"MK"), ("s2 empty", b""), ("s3 empty", b"")],
     );
     for outfmt in ["0", "7"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        let run = losat()
             .arg("blastp")
-            .arg("-query")
-            .arg(&query)
-            .arg("-subject")
-            .arg(&subject.0)
+            .query(&query)
+            .subject(&subject.0)
             .args(["-searchsp", "1000", "-outfmt", outfmt])
-            .env_remove("LOSAT_TIMING")
-            .env_remove("OLD_FSC")
             .env("BATCH_SIZE", "1")
-            .output()
-            .expect("run LOSAT CLI");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert_eq!(output.status.code(), Some(3), "outfmt {outfmt}: {stdout}");
+            .run();
+        let stdout = run.text();
+        assert_eq!(run.code, Some(3), "outfmt {outfmt}: {stdout}");
         assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
+            run.stderr,
             "Warning: [blastp] Subject_2 s2 empty: Subject sequence contains no data\n\
              Warning: [blastp] Subject_3 s3 empty: Subject sequence contains no data\n\
              Warning: [blastp] Query_1 qx all X: Could not calculate ungapped Karlin-Altschul \
@@ -510,62 +386,12 @@ fn what_ends_the_query_reading_comes_with_its_batch() {
     let s = protein_sequences("PajaWSV.faa", 1);
     let subject = TempFasta::new("blastp_batch_subject.faa", &[("s1", &s[0])]);
     let query = TempFasta::new("blastp_batch_query.faa", &[]);
-    let text = format!(
-        ">q1\n{}\n>q2\n{}\n",
-        String::from_utf8_lossy(&q[0]),
-        String::from_utf8_lossy(&q[1])
-    );
-    let batch = q[0].len().to_string();
-    let mut bad = text.clone().into_bytes();
-    bad.extend_from_slice(b">q3\n$%&()+= <>?@ [] {} ^~\nMKV\n");
-    std::fs::write(&query.0, &bad).expect("write query");
-    let (code, stdout, stderr) = cli_run(
+    bodies::what_ends_the_query_reading(
+        Program::Blastp,
+        "blastp",
         &query.0,
         &subject.0,
-        &["-outfmt", "7"],
-        &[("BATCH_SIZE", &batch)],
+        [&q[0], &q[1]],
+        b">q3\n$%&()+= <>?@ [] {} ^~\nMKV\n",
     );
-    assert_eq!(code, Some(1), "{stderr}");
-    let report = String::from_utf8_lossy(&stdout);
-    assert!(
-        report.contains("# Query: q1\n")
-            && report.contains("# Query: q2\n")
-            && !report.contains("# BLAST processed"),
-        "{report}"
-    );
-    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
-    assert!(
-        stderr.starts_with(&*losat::wording::losat_text(
-            "LOSAT query error: CFastaReader: "
-        )),
-        "{stderr}"
-    );
-    let (code, stdout, stderr) = cli_run(&query.0, &subject.0, &["-outfmt", "7"], &[]);
-    assert_eq!(code, Some(1), "{stderr}");
-    assert!(stdout.is_empty(), "{stderr}");
-    let files = Files::new(Program::Blastp, &query.0, &subject.0);
-    let error = files
-        .try_collect(&["7"], &[])
-        .expect_err("the reader fails");
-    assert!(matches!(error, Error::Input(_)), "{error:?}");
-    assert!(
-        error.message().starts_with(&losat::wording::losat_bytes(
-            b"LOSAT query error: CFastaReader: "
-        )) && stderr.as_bytes().starts_with(error.message()),
-        "{error}"
-    );
-    let mut blank = text.into_bytes();
-    blank.extend_from_slice(b"\n; comment\n\n");
-    std::fs::write(&query.0, &blank).expect("write query");
-    let (code, stdout, stderr) = cli_run(
-        &query.0,
-        &subject.0,
-        &["-outfmt", "7"],
-        &[("BATCH_SIZE", &batch)],
-    );
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(String::from_utf8_lossy(&stdout).ends_with("# BLAST processed 2 queries\n"));
-    let library = Files::new(Program::Blastp, &query.0, &subject.0).collect(&["7"], &[]);
-    assert!(library.reports[0].bytes == stdout, "run_collect outfmt 7");
-    assert_eq!(library.diagnostics, stderr.as_bytes());
 }

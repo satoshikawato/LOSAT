@@ -333,7 +333,7 @@ impl Volume {
     pub(super) fn has_seqid_index(&self) -> bool {
         ["og", "os", "si", "ni"]
             .iter()
-            .any(|ext| with_extension(&self.base, self.index.seqtype, ext).is_file())
+            .any(|ext| super::alias::exists(&with_extension(&self.base, self.index.seqtype, ext)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvolset.hpp:97-101
@@ -476,6 +476,21 @@ impl Volume {
             .and_then(|bytes| bytes.checked_sub(1))
             .and_then(|residues| u32::try_from(residues).ok())
             .ok_or_else(|| self.index.sequence_changed(oid, 2))
+    }
+
+    /// `protein_length` of every sequence of the volume, from one read of their offsets. Offsets that
+    /// one read does not give are read one by one, for the error of the first sequence that has one.
+    pub(crate) fn protein_lengths(&self) -> Result<Vec<u32>, SeqDbError> {
+        let count = self.num_oids();
+        let offsets = self.index.sequence_offsets(0, count).unwrap_or_default();
+        let lengths: Option<Vec<u32>> = offsets
+            .windows(2)
+            .map(|ends| ends[1].checked_sub(ends[0])?.checked_sub(1))
+            .collect();
+        match lengths {
+            Some(lengths) if lengths.len() == count as usize => Ok(lengths),
+            _ => (0..count).map(|oid| self.protein_length(oid)).collect(),
+        }
     }
 
     fn protein_seq_bounds(&self, oid: u32) -> Result<(u64, u64), SeqDbError> {
@@ -857,18 +872,12 @@ impl Volume {
     }
 
     /// EXPERIMENT (LOSAT_X_BNDBSMALL): `block_end` for a list of consecutive blocks
-    /// (`SeqDb::x_next_blocks`): the sequence offsets from `first` on are read `entries` at a time
+    /// (`SeqDb::x_next_blocks`, `BlockLister`): the sequence offsets from `first` on are read `entries` at a time
     /// into `window` and kept for the blocks after it, where `x_read_block_end` reads two entries
     /// and a window of its own for every block. A block that passes the end of a window that
     /// starts at `first` is cut by `x_read_block_end`. The end is the one `block_end` gives
-    /// (the same comparisons on the same entries); a read error leaves `window` empty.
-    #[cfg(any(
-        test,
-        all(
-            feature = "parallel",
-            any(not(target_arch = "wasm32"), feature = "wasm-threads")
-        )
-    ))]
+    /// (the same comparisons on the same entries) where the entries can be read; a read error
+    /// leaves `window` empty.
     pub(super) fn x_listed_block_end(
         &self,
         first: u32,
@@ -1316,9 +1325,8 @@ impl Volume {
     /// The nucleotide `oid` for the traceback (`XListedLetters`), with the checks and errors of
     /// [`Self::read_nucleotide_search_block_mt`] in its order. Where its stored whole bytes hold
     /// `min_bases` bases or more and the function given with it, called for such a sequence only,
-    /// returns true, its packed bytes stay in the file; else, with `None`, for a
-    /// damaged database's irregular offsets and with `LOSAT_X_BNDECODE=0` (whose decode takes the
-    /// packed bytes) it is read whole, with `mapped` into a mapped buffer.
+    /// returns true, its packed bytes stay in the file; else, with `None` and for a damaged
+    /// database's irregular offsets it is read whole, with `mapped` into a mapped buffer.
     pub(super) fn x_read_listed_letters(
         &self,
         oid: u32,
@@ -1336,8 +1344,7 @@ impl Volume {
         let start = u64::from(seq_offsets[0]);
         let amb = u64::from(amb_offsets[0]);
         let next = u64::from(seq_offsets[1]);
-        let in_file = min_bases.is_some_and(|(min, on)| (amb - start - 1) * 4 >= min && on())
-            && x_bn_decode();
+        let in_file = min_bases.is_some_and(|(min, on)| (amb - start - 1) * 4 >= min && on());
         if !in_file {
             let buffer = match mapped {
                 true => BlockBuffer::Mapped,
@@ -2855,37 +2862,6 @@ impl Volume {
         )
     }
 
-    /// `visit_defline_taxids` with the decoder of `defline_set` (`header::decode_full`), which
-    /// reads the definition lines of any Seq-ids, parsed ones too: the taxid of every definition
-    /// line, 0 for none (item T: the check of NCBI's taxonomy cache,
-    /// `algorithm::common::database::TaxdbRun::cache_collision`).
-    pub(super) fn visit_defline_set_taxids(
-        &self,
-        first: u32,
-        end: u32,
-        piece_bytes: u64,
-        visit: &mut dyn FnMut(u32, Result<Vec<i32>, SeqDbError>) -> bool,
-    ) -> bool {
-        let taxids = |set: crate::seqid::DeflineSet| -> Vec<i32> {
-            set.deflines
-                .iter()
-                .map(|defline| defline.taxid.unwrap_or(0))
-                .collect()
-        };
-        self.visit_headers(
-            first,
-            end,
-            piece_bytes,
-            &|oid| {
-                self.read_header_record(oid, &self.hdr, |record, path| {
-                    self.decode_kept_set(oid, record, path).map(taxids)
-                })
-            },
-            &|oid, record, path| self.decode_kept_set(oid, record, path).map(taxids),
-            visit,
-        )
-    }
-
     /// The shared walk of `visit_deflines` and `visit_defline_taxids`: `single(oid)` is the
     /// one-sequence read that gives the result for a sequence that is not read in a piece,
     /// `decode(oid, record, path)` decodes a record read in a piece.
@@ -2956,31 +2932,30 @@ impl Volume {
 }
 
 /// EXPERIMENT (LOSAT_X_BNDBSMALL): sequence offsets of one volume from `first` on, kept by
-/// `SeqDb::x_next_blocks` for `Volume::x_listed_block_end`.
+/// `BlockLister` for `Volume::x_listed_block_end`.
 #[derive(Debug, Default)]
-#[cfg(any(
-    test,
-    all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )
-))]
 pub(super) struct XOffsetWindow {
     first: u32,
     offsets: Vec<u32>,
 }
 
-#[cfg(any(
-    test,
-    all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )
-))]
 impl XOffsetWindow {
     /// Whether the window holds the offset of `oid`.
-    fn holds(&self, oid: u32) -> bool {
+    pub(super) fn holds(&self, oid: u32) -> bool {
         oid >= self.first && ((oid - self.first) as usize) < self.offsets.len()
+    }
+
+    /// The offsets of `first..=end` when the window holds them all.
+    #[cfg(any(
+        test,
+        all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )
+    ))]
+    pub(super) fn held(&self, first: u32, end: u32) -> Option<&[u32]> {
+        (self.holds(first) && self.holds(end))
+            .then(|| &self.offsets[(first - self.first) as usize..=(end - self.first) as usize])
     }
 }
 
@@ -3257,12 +3232,24 @@ impl XListedLetters<'_> {
     pub fn x_blastna_ranges(
         &self,
         ranges: &[(usize, usize)],
+        pieces: &BasePieces,
         slices: bool,
         whole_runs: Option<&[AmbiguityRun]>,
     ) -> Result<Vec<u8>, SeqDbError> {
         debug_assert!(whole_runs.is_none_or(|runs| !na8_runs_descend(runs)));
-        self.block
-            .x_nucleotide_blastna_ranges_in(0, self.packed(), ranges, slices, whole_runs)
+        self.block.x_nucleotide_blastna_ranges_in(
+            0,
+            self.packed(),
+            ranges,
+            pieces,
+            slices,
+            whole_runs,
+        )
+    }
+
+    /// `SequenceBlock::x_stored_letters`, the packed bytes read from the file where they stay there.
+    pub(crate) fn x_stored_letters(&self) -> Result<XStoredLetters<'_>, SeqDbError> {
+        self.block.x_stored_letters_of(0, self.packed())
     }
 
     /// `SequenceBlock::nucleotide_blastna` from the length and runs that
@@ -3275,6 +3262,232 @@ impl XListedLetters<'_> {
         runs: &[AmbiguityRun],
     ) -> Result<Vec<u8>, SeqDbError> {
         x_nucleotide_blastna_of(self.packed(), mapped, base_length, runs)
+    }
+}
+
+/// No NCBI counterpart (NCBI unpacks the whole sequence into one buffer): a stored nucleotide whose
+/// BLASTNA letters its reader takes a range at a time (`blastna_into`), on any thread: its packed
+/// bytes, held or in the file, its length, and its ambiguity runs, decoded once. The `-ungapped`
+/// re-evaluation reads a database's sequence and a packed subject (`PackedNucleotide`) this way.
+pub(crate) struct XStoredLetters<'a> {
+    packed: XPacked<'a>,
+    length: usize,
+    runs: std::borrow::Cow<'a, [AmbiguityRun]>,
+    /// Whether the runs are in order (`runs_in_order`) and no offset is negative as NCBI's `Int4`:
+    /// then a run writes only its own bases, and the runs over a range are found by binary search.
+    ordered: bool,
+}
+
+impl<'a> XStoredLetters<'a> {
+    fn new(packed: XPacked<'a>, length: usize, runs: std::borrow::Cow<'a, [AmbiguityRun]>) -> Self {
+        let last = runs.last().map_or(0, |run| run.offset);
+        let ordered = i32::try_from(last).is_ok() && runs_in_order(&runs);
+        Self {
+            packed,
+            length,
+            runs,
+            ordered,
+        }
+    }
+
+    /// A sequence of `length` bases held as `packed` (four bases per byte from the high bits) with
+    /// its ambiguity `runs` in stored order.
+    pub(crate) fn held(packed: &'a [u8], length: usize, runs: &'a [AmbiguityRun]) -> Self {
+        Self::new(XPacked::Held(packed), length, runs.into())
+    }
+
+    /// The number of bases.
+    pub(crate) fn length(&self) -> usize {
+        self.length
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1707
+    /// The letters of the bases `[from, to)` (`to` at most the length) of NCBI's fetch of the whole
+    /// sequence in BLASTNA into `letters`, one byte each and every one written: the runs are those
+    /// of the whole sequence with its region tests (`x_overlay_runs_in_ranges` without slices), so
+    /// the bytes are the whole decode's (`SequenceBlock::nucleotide_blastna`) without its
+    /// sentinels, and no fence stands beside them. It fails only where a read of the file does.
+    /// Of runs in order only those over the range are walked (a reader of many short ranges would
+    /// walk all of them for each).
+    pub(crate) fn blastna_into(
+        &self,
+        from: usize,
+        to: usize,
+        letters: &mut [u8],
+    ) -> Result<(), SeqDbError> {
+        assert!(from <= to && to <= self.length && letters.len() == to - from);
+        if from == to {
+            return Ok(());
+        }
+        let (length, mut runs, ranges) = (self.length, &*self.runs, [(from, to)]);
+        if self.ordered {
+            let end = |run: &AmbiguityRun| run.offset as usize + run.length as usize;
+            runs = &runs[runs.partition_point(|run| end(run) <= from)..];
+            runs = &runs[..runs.partition_point(|run| (run.offset as usize) < to)];
+        }
+        let place = |at: usize| at - from;
+        match self.packed {
+            XPacked::InFile(packed) => {
+                x_blastna_from_file(packed, length, runs, &ranges, letters, place, false)?;
+            }
+            XPacked::Held(packed) => {
+                x_blastna_by_byte(packed, length, runs, &ranges, letters, place, false);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// No NCBI counterpart (NCBI's partial fetch allocates the whole length and leaves it unwritten
+/// outside the slices): the parts of a sequence that a decode in ranges holds
+/// (`SequenceBlock::x_nucleotide_blastna_ranges`), one after another: sorted, disjoint and not
+/// touching, each of one base or more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BasePieces {
+    /// The bases `[from, to)` of each piece and the place of its first base in the buffer.
+    pieces: Vec<(usize, usize, usize)>,
+}
+
+impl BasePieces {
+    /// The pieces of a sequence of `length` bases that hold every base of `parts` (`[from, to)`,
+    /// in any order, cut at the sequence's end).
+    pub fn new(mut parts: Vec<(usize, usize)>, length: usize) -> Self {
+        parts.sort_unstable_by_key(|part| part.0);
+        let mut pieces: Vec<(usize, usize, usize)> = Vec::new();
+        for (from, to) in parts {
+            let to = to.min(length);
+            if from >= to {
+                continue;
+            }
+            match pieces.last_mut() {
+                Some(last) if from <= last.1 => last.1 = last.1.max(to),
+                last => {
+                    let at = last.map_or(0, |last| last.2 + (last.1 - last.0));
+                    pieces.push((from, to, at));
+                }
+            }
+        }
+        Self { pieces }
+    }
+
+    /// The pieces that hold each of `spans` (`[from, to)`, in any order) and `pad` bases on both
+    /// sides of it, within a sequence of `length` bases: the runs of the blocks of 128 bases that
+    /// these have a base in. The spans are marked in a map of one bit a block, not listed and sorted:
+    /// one thread makes the pieces for every query batch, and of a long sequence there can be
+    /// thousands of spans. Two pieces are a block apart at least, so the tables of the finished
+    /// pieces take no more than the bases that they leave out.
+    pub fn around(
+        spans: impl IntoIterator<Item = (usize, usize)>,
+        pad: usize,
+        length: usize,
+    ) -> Self {
+        const BLOCK: usize = 128;
+        /// The first block from `at` on that is marked in `held` (`marked`) or is not; the end of
+        /// the map where there is none.
+        fn next(held: &[u64], at: usize, marked: bool) -> usize {
+            let mut from = !0u64 << (at % 64);
+            for (word, &bits) in held.iter().enumerate().skip(at / 64) {
+                let found = (if marked { bits } else { !bits }) & from;
+                if found != 0 {
+                    return word * 64 + found.trailing_zeros() as usize;
+                }
+                from = !0;
+            }
+            held.len() * 64
+        }
+        let mut held = vec![0u64; length.div_ceil(64 * BLOCK)];
+        for (from, to) in spans {
+            let (from, to) = (from.saturating_sub(pad), (to + pad).min(length));
+            if from >= to {
+                continue;
+            }
+            let (first, last) = (from / BLOCK, (to - 1) / BLOCK);
+            let (low, high) = (!0u64 << (first % 64), !0u64 >> (63 - last % 64));
+            if first / 64 == last / 64 {
+                held[first / 64] |= low & high;
+            } else {
+                held[first / 64] |= low;
+                held[first / 64 + 1..last / 64].fill(!0);
+                held[last / 64] |= high;
+            }
+        }
+        let mut before = 0;
+        let count = held.iter().map(|&bits| {
+            let starts = bits & !(bits << 1 | before);
+            before = bits >> 63;
+            starts.count_ones() as usize
+        });
+        let mut pieces = Vec::with_capacity(count.sum());
+        let (mut block, mut place) = (next(&held, 0, true), 0);
+        while block < held.len() * 64 {
+            let end = next(&held, block, false);
+            let (from, to) = (block * BLOCK, (end * BLOCK).min(length));
+            pieces.push((from, to, place));
+            place += to - from;
+            block = next(&held, end, true);
+        }
+        Self { pieces }
+    }
+
+    /// The pieces that have a letter at the places `[from, to)` of the buffer: the bases
+    /// `[from, to)` of each and the place of its first one, in order.
+    pub fn at_places(
+        &self,
+        from: usize,
+        to: usize,
+    ) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+        let first = self
+            .pieces
+            .partition_point(|piece| piece.2 + (piece.1 - piece.0) <= from);
+        let pieces = self.pieces[first..].iter().copied();
+        pieces.take_while(move |piece| piece.2 < to)
+    }
+
+    /// The bases `[from, to)` of each piece, in order.
+    pub fn iter(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.pieces.iter().map(|&(from, to, _)| (from, to))
+    }
+
+    /// The whole of a sequence of `length` bases.
+    #[cfg(test)]
+    pub fn whole(length: usize) -> Self {
+        Self::new(vec![(0, length)], length)
+    }
+
+    /// The number of bases that the pieces hold.
+    pub fn bases(&self) -> usize {
+        self.pieces
+            .last()
+            .map_or(0, |last| last.2 + (last.1 - last.0))
+    }
+
+    /// The place in the buffer of base `at`, which a piece holds.
+    pub fn place(&self, at: usize) -> usize {
+        let piece = self.pieces[self.pieces.partition_point(|piece| piece.1 <= at)];
+        debug_assert!(piece.0 <= at);
+        at - piece.0 + piece.2
+    }
+
+    /// The number of the piece that holds the bases `[from, to)`; `None` where no piece holds them
+    /// all. An empty range is held by the piece that it lies in or at an end of (an alignment of no
+    /// letters at the sequence's end).
+    pub fn piece_with(&self, from: usize, to: usize) -> Option<usize> {
+        let piece = self.pieces.partition_point(|piece| piece.1 < to);
+        (self.pieces.get(piece)?.0 <= from).then_some(piece)
+    }
+
+    /// Whether the piece `piece` holds the bases `[from, to)`.
+    #[inline]
+    pub fn covers(&self, piece: usize, from: usize, to: usize) -> bool {
+        let (first, end, _) = self.pieces[piece];
+        first <= from && to <= end
+    }
+
+    /// The letters of the piece `piece` in `buffer`, and the base of its first letter.
+    #[inline]
+    pub fn letters<'b>(&self, buffer: &'b [u8], piece: usize) -> (&'b [u8], usize) {
+        let (first, end, at) = self.pieces[piece];
+        (&buffer[at..at + (end - first)], first)
     }
 }
 
@@ -3416,9 +3629,7 @@ impl NucleotideAmbiguity {
         runs: Vec<AmbiguityRun>,
         reach: Option<AmbiguityReach>,
     ) -> Self {
-        let ordered = runs.windows(2).all(|pair| {
-            u64::from(pair[0].offset) + u64::from(pair[0].length) <= u64::from(pair[1].offset)
-        });
+        let ordered = runs_in_order(&runs);
         let descend = !ordered && na8_runs_descend(&runs);
         Self {
             length,
@@ -3477,8 +3688,17 @@ impl NucleotideAmbiguity {
     /// (`x_overlay_runs_in_ranges`).
     fn loader_overlay(&self, first: usize, end: usize, letters: &mut [u8]) {
         let slices = x_loader_slices_in(first, end);
-        x_overlay_runs_in_ranges(&self.runs, &slices, letters, first, &NCBI4NA_TO_IUPAC, true);
+        let (place, end) = (|at: usize| at - first, first + letters.len());
+        let letter = &NCBI4NA_TO_IUPAC;
+        x_overlay_runs_in_ranges(&self.runs, &slices, letters, place, end, letter, true);
     }
+}
+
+/// Whether `runs` are in increasing order of offset and do not overlap, as NCBI writes them.
+fn runs_in_order(runs: &[AmbiguityRun]) -> bool {
+    runs.windows(2).all(|pair| {
+        u64::from(pair[0].offset) + u64::from(pair[0].length) <= u64::from(pair[1].offset)
+    })
 }
 
 /// Writes the IUPAC letters of `runs` over `letters` (the bases `[from, to)`), a later run over
@@ -3516,25 +3736,26 @@ fn overlay_ambiguity_runs(
 // `end` and the run overlaps the region. One pass over the runs in stored order applies each to
 // the ranges that pass that test (later runs overwrite earlier ones, as in each region's loop).
 /// The ambiguity codes of `runs` (in stored order) over the bases of `ranges` (sorted, disjoint,
-/// non-empty) in `seq` (the whole sequence's bases), with NCBI's region tests: each range is its
+/// non-empty) in `seq` (which holds those bases), with NCBI's region tests: each range is its
 /// own region when `slices` (the slices of NCBI's partial fetch, `GetAmbigPartialSeq`; the chunks
 /// of its formatter's reads), the whole sequence otherwise (NCBI's whole fetch, kept in `ranges`).
 /// When the runs' offsets do not decrease (`na8_runs_descend` false; makeblastdb writes them so),
 /// the highest start is the run's own and both give the same bytes. A run writes
-/// `letter[ncbi4na & 0xF]`: `X_NCBI4NA` (its code) for the decode that maps every byte to
-/// BLASTNA after it, `NCBINA8_TO_BLASTNA8` (its BLASTNA letter) for `x_blastna_by_byte`.
-/// `seq` holds the bases `[origin, origin + seq.len())` of the sequence (`origin` 0: all of them;
-/// the ranges lie inside it, and the whole-sequence test needs all of them).
+/// `letter[ncbi4na & 0xF]`: `X_NCBI4NA` (its code) for `na8_slice_codes`, `NCBINA8_TO_BLASTNA8`
+/// (its BLASTNA letter) for `x_blastna_by_byte` and `x_blastna_from_file`.
+/// `seq` holds the bases of each range together, base `at` of the sequence at `place(at)`;
+/// `region_end` is the end of the bases it may hold: the sequence's length, which the
+/// whole-sequence test needs, or for slices at least the last range's end.
 fn x_overlay_runs_in_ranges(
     runs: &[AmbiguityRun],
     ranges: &[(usize, usize)],
     seq: &mut [u8],
-    origin: usize,
+    place: impl Fn(usize) -> usize,
+    region_end: usize,
     letter: &[u8; 16],
     slices: bool,
 ) {
-    debug_assert!(slices || origin == 0);
-    let region_end = (origin + seq.len()) as i64;
+    let region_end = region_end as i64;
     let last_end = match ranges.last() {
         Some(&(_, to)) if slices => to as i64,
         _ => region_end,
@@ -3563,7 +3784,9 @@ fn x_overlay_runs_in_ranges(
             if from >= run_to {
                 break;
             }
-            seq[from.max(run_from as usize) - origin..to.min(run_to) - origin].fill(letter);
+            let (from, to) = (from.max(run_from as usize), to.min(run_to));
+            let at = place(from);
+            seq[at..at + (to - from)].fill(letter);
         }
     }
 }
@@ -3591,7 +3814,8 @@ pub fn na8_slice_codes(packed: &[u8], runs: &[AmbiguityRun], from: usize, to: us
         .map(|position| 1 << ((packed[position >> 2] >> (6 - 2 * (position & 3))) & 3))
         .collect();
     if from < to {
-        x_overlay_runs_in_ranges(runs, &[(from, to)], &mut codes, from, &X_NCBI4NA, true);
+        let place = |at: usize| at - from;
+        x_overlay_runs_in_ranges(runs, &[(from, to)], &mut codes, place, to, &X_NCBI4NA, true);
     }
     codes
 }
@@ -3599,14 +3823,14 @@ pub fn na8_slice_codes(packed: &[u8], runs: &[AmbiguityRun], from: usize, to: us
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:590-607
 const NCBINA8_TO_BLASTNA8: [u8; 16] = [15, 0, 1, 6, 2, 4, 9, 13, 3, 8, 5, 12, 7, 11, 10, 14];
 
-/// No NCBI counterpart: each NCBI4na code as itself (`x_overlay_runs_in_ranges`'s letters for a
-/// decode that maps every byte to BLASTNA after the runs).
+/// No NCBI counterpart: each NCBI4na code as itself (`x_overlay_runs_in_ranges`'s letters for
+/// `na8_slice_codes`).
 const X_NCBI4NA: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
-/// EXPERIMENT (LOSAT_X_BNDECODE): the four bases of each stored 2-bit byte, from the high bits
-/// down, as the BLASTNA letters NCBI's decode makes of them: `s_SeqDBMapNA2ToNA8` (cited above
-/// `nucleotide_blastna`) turns code `p` into `1 << p`, `s_SeqDBMapNcbiNA8ToBlastNA8` that into
-/// `NCBINA8_TO_BLASTNA8[1 << p]` (which is `p`: BLASTNA's A, C, G and T are 0 to 3).
+/// The four bases of each stored 2-bit byte, from the high bits down, as the BLASTNA letters
+/// NCBI's decode makes of them: `s_SeqDBMapNA2ToNA8` (cited above `nucleotide_blastna`) turns code
+/// `p` into `1 << p`, `s_SeqDBMapNcbiNA8ToBlastNA8` that into `NCBINA8_TO_BLASTNA8[1 << p]` (which
+/// is `p`: BLASTNA's A, C, G and T are 0 to 3).
 const X_PACKED_TO_BLASTNA: [[u8; 4]; 256] = {
     let mut table = [[0u8; 4]; 256];
     let mut byte = 0;
@@ -3621,54 +3845,48 @@ const X_PACKED_TO_BLASTNA: [[u8; 4]; 256] = {
     table
 };
 
-/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNDECODE, in the strict set: on unless it is `0`)
-/// a `-db` sequence's BLASTNA letters (`x_nucleotide_blastna_of` and
-/// `x_nucleotide_blastna_ranges`) are made four bases per stored byte with their BLASTNA letters
-/// (`x_blastna_by_byte`), and each ambiguity run writes its BLASTNA letter; `=0` makes each base's
-/// NCBI8na value from its two bits, writes the runs' NCBI4na codes, then maps every byte to
-/// BLASTNA. The letters are the same.
-fn x_bn_decode() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNDECODE"))
-}
-
-/// EXPERIMENT (LOSAT_X_BNDECODE): the BLASTNA letters of the bases `from .. to` of a stored
-/// sequence (`packed`: four bases per byte, from the high bits down) into `seq[from .. to]`
-/// (`seq` holds one byte per base of the sequence): the letters of each stored byte whose four
-/// bases are all in the range at once, the bases of a byte the range cuts one by one.
-fn x_blastna_bases(packed: &[u8], from: usize, to: usize, seq: &mut [u8]) {
+/// The BLASTNA letters of the bases `from .. to` of a stored sequence (`packed`: four bases per
+/// byte, from the high bits down) into `letters` (one byte per base, `to - from` of them): the
+/// letters of each stored byte whose four bases are all in the range at once, the bases of a byte
+/// the range cuts one by one.
+fn x_blastna_bases(packed: &[u8], from: usize, to: usize, letters: &mut [u8]) {
     let head_end = from.next_multiple_of(4).min(to);
     for at in from..head_end {
-        seq[at] = X_PACKED_TO_BLASTNA[usize::from(packed[at >> 2])][at & 3];
+        letters[at - from] = X_PACKED_TO_BLASTNA[usize::from(packed[at >> 2])][at & 3];
     }
     let body_end = head_end + (to - head_end) / 4 * 4;
     let bytes = &packed[head_end >> 2..body_end >> 2];
-    for (bases, &byte) in seq[head_end..body_end].chunks_exact_mut(4).zip(bytes) {
+    let body = &mut letters[head_end - from..body_end - from];
+    for (bases, &byte) in body.chunks_exact_mut(4).zip(bytes) {
         bases.copy_from_slice(&X_PACKED_TO_BLASTNA[usize::from(byte)]);
     }
     for at in body_end..to {
-        seq[at] = X_PACKED_TO_BLASTNA[usize::from(packed[at >> 2])][at & 3];
+        letters[at - from] = X_PACKED_TO_BLASTNA[usize::from(packed[at >> 2])][at & 3];
     }
 }
 
-/// EXPERIMENT (LOSAT_X_BNDECODE): the BLASTNA letters of the bases of `ranges` (sorted, disjoint,
-/// non-empty, within `seq`, which holds one byte per base) of a stored sequence with its ambiguity
-/// `runs` in stored order: the bases four per stored byte (`x_blastna_bases`), then each run's
-/// BLASTNA letter over the ranges it overlaps, with the whole decode's tests
-/// (`x_overlay_runs_in_ranges`). The bytes of `=0`'s decode, which writes the bases' NCBI8na
-/// values and the runs' NCBI4na codes and then maps each byte with `NCBINA8_TO_BLASTNA8`: that map
-/// is per byte, so mapping each letter where it is written gives the same byte.
+/// The BLASTNA letters of the bases of `ranges` (sorted, disjoint, non-empty) of a stored sequence
+/// of `length` bases in `seq` (`x_overlay_runs_in_ranges`: base `at` at `place(at)`) with its
+/// ambiguity `runs` in stored order: the bases four per stored byte (`x_blastna_bases`), then each
+/// run's BLASTNA letter over the ranges it overlaps (`x_overlay_runs_in_ranges`). NCBI writes the
+/// bases' NCBI8na values and the runs' NCBI4na codes and then maps each byte with
+/// `NCBINA8_TO_BLASTNA8`: that map is per byte, so mapping each letter where it is written gives
+/// the same byte.
 fn x_blastna_by_byte(
     packed: &[u8],
+    length: usize,
     runs: &[AmbiguityRun],
     ranges: &[(usize, usize)],
     seq: &mut [u8],
+    place: impl Fn(usize) -> usize,
     slices: bool,
 ) {
     for &(from, to) in ranges {
-        x_blastna_bases(packed, from, to, seq);
+        let at = place(from);
+        x_blastna_bases(packed, from, to, &mut seq[at..at + (to - from)]);
     }
-    x_overlay_runs_in_ranges(runs, ranges, seq, 0, &NCBINA8_TO_BLASTNA8, slices);
+    let letter = &NCBINA8_TO_BLASTNA8;
+    x_overlay_runs_in_ranges(runs, ranges, seq, place, length, letter, slices);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1574-1589
@@ -3678,27 +3896,41 @@ fn x_blastna_by_byte(
 #[inline(never)]
 fn x_blastna_from_file(
     packed: XPackedInFile<'_>,
+    length: usize,
     runs: &[AmbiguityRun],
     ranges: &[(usize, usize)],
     seq: &mut [u8],
+    place: impl Fn(usize) -> usize,
     slices: bool,
 ) -> Result<(), SeqDbError> {
     // On the stack: a heap buffer of this size makes glibc merge its small free blocks
     // (`malloc_consolidate`).
-    let mut buffer = [0u8; X_PIECE];
+    let mut buffer = [std::mem::MaybeUninit::<u8>::uninit(); X_PIECE];
+    let mut set = 0;
     for (from, to, held) in x_packed_pieces(ranges, X_PIECE) {
         debug_assert!(to <= packed.stored);
+        // Only what the reads fill is set first, once: most runs of HSPs are short.
+        if set < to - from {
+            buffer[set..to - from].fill(std::mem::MaybeUninit::new(0));
+            set = to - from;
+        }
         let bytes = &mut buffer[..to - from];
+        // SAFETY: the first `set` bytes of `buffer` are written, `bytes` are among them, and
+        // `MaybeUninit<u8>` has the layout of `u8`.
+        let bytes = unsafe { &mut *(bytes as *mut [std::mem::MaybeUninit<u8>] as *mut [u8]) };
         packed
             .file
             .read_exact_at(bytes, packed.start + from as u64)?;
         let (first, end) = (from * 4, to * 4);
         for range in held {
-            let (from, to) = (range.0.max(first) - first, range.1.min(end) - first);
-            x_blastna_bases(bytes, from, to, &mut seq[first..]);
+            let (from, to) = (range.0.max(first), range.1.min(end));
+            let at = place(from);
+            let letters = &mut seq[at..at + (to - from)];
+            x_blastna_bases(bytes, from - first, to - first, letters);
         }
     }
-    x_overlay_runs_in_ranges(runs, ranges, seq, 0, &NCBINA8_TO_BLASTNA8, slices);
+    let letter = &NCBINA8_TO_BLASTNA8;
+    x_overlay_runs_in_ranges(runs, ranges, seq, place, length, letter, slices);
     Ok(())
 }
 
@@ -3724,12 +3956,13 @@ fn x_nucleotide_blastna_of(
     let seq = &mut buffer[1..=base_length];
     match packed {
         XPacked::InFile(packed) => {
-            x_blastna_from_file(packed, runs, &[(0, base_length)], seq, false)?;
+            let whole = [(0, base_length)];
+            x_blastna_from_file(packed, base_length, runs, &whole, seq, |at| at, false)?;
         }
-        XPacked::Held(packed) if x_bn_decode() => {
-            x_blastna_by_byte(packed, runs, &[(0, base_length)], seq, false);
+        XPacked::Held(packed) => {
+            let whole = [(0, base_length)];
+            x_blastna_by_byte(packed, base_length, runs, &whole, seq, |at| at, false);
         }
-        XPacked::Held(packed) => x_blastna_by_base(packed, runs, seq),
     }
     buffer[0] = BLASTNA_SENTINEL;
     buffer[base_length + 1] = BLASTNA_SENTINEL;
@@ -3789,40 +4022,6 @@ pub(crate) fn unpack_ambiguities(packed: &[u8], ambig: &[u8]) -> Result<Vec<u8>,
     let mut na8 = vec![0u8; base_length];
     ncbi4na_by_base(packed, &runs, &mut na8);
     Ok(na8)
-}
-
-/// The decode of `nucleotide_blastna` that `LOSAT_X_BNDECODE=0` runs: `ncbi4na_by_base`, then
-/// every byte mapped with `NCBINA8_TO_BLASTNA8` (`seq` holds one byte per base).
-fn x_blastna_by_base(packed: &[u8], runs: &[AmbiguityRun], seq: &mut [u8]) {
-    ncbi4na_by_base(packed, runs, seq);
-    for base in seq.iter_mut() {
-        *base = NCBINA8_TO_BLASTNA8[usize::from(*base & 0xF)];
-    }
-}
-
-/// The decode of `x_nucleotide_blastna_ranges` that `LOSAT_X_BNDECODE=0` runs on `ranges`
-/// (sorted, disjoint, non-empty, within `seq`): `x_blastna_by_base`'s steps on each range, the runs
-/// by `x_overlay_runs_in_ranges`.
-fn x_blastna_by_base_ranges(
-    packed: &[u8],
-    runs: &[AmbiguityRun],
-    ranges: &[(usize, usize)],
-    seq: &mut [u8],
-    slices: bool,
-) {
-    for &(from, to) in ranges {
-        for (position, base) in seq[from..to].iter_mut().enumerate() {
-            let position = from + position;
-            let code = (packed[position >> 2] >> (6 - 2 * (position & 3))) & 3;
-            *base = 1 << code;
-        }
-    }
-    x_overlay_runs_in_ranges(runs, ranges, seq, 0, &X_NCBI4NA, slices);
-    for &(from, to) in ranges {
-        for base in &mut seq[from..to] {
-            *base = NCBINA8_TO_BLASTNA8[usize::from(*base & 0xF)];
-        }
-    }
 }
 
 /// `NCBI4NA_TO_IUPACNA` (c++/src/algo/blast/core/blast_encoding.c:80-83).
@@ -4465,29 +4664,36 @@ impl SequenceBlock {
     // 2-bit code `p` into the NCBI8na value `1 << p`.
     /// Nucleotide `i` in BLASTNA, one byte per base with the ambiguity codes
     /// restored, and the sentinel byte 15 before and after the bases (the
-    /// buffer NCBI's traceback gets): `len + 2` bytes.
+    /// buffer NCBI's traceback gets): `len + 2` bytes. The tests' whole decode, which the readers
+    /// of ranges are compared with (`XStoredLetters`, `x_nucleotide_blastna_ranges`).
+    #[cfg(test)]
     pub fn nucleotide_blastna(&self, i: usize) -> Result<Vec<u8>, SeqDbError> {
-        self.nucleotide_blastna_in(i, false)
-    }
-
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `nucleotide_blastna` in a buffer taken from or sized
-    /// by `utils::x_mapped::X_BYTES.reserve` (a mapped buffer from 1 MiB on, given back with
-    /// `x_mapped::X_BYTES.give`). No NCBI counterpart: only where the bytes are kept.
-    pub fn x_nucleotide_blastna_mapped(&self, i: usize) -> Result<Vec<u8>, SeqDbError> {
-        self.nucleotide_blastna_in(i, true)
-    }
-
-    fn nucleotide_blastna_in(&self, i: usize, mapped: bool) -> Result<Vec<u8>, SeqDbError> {
         let (base_length, runs) = self.nucleotide_stored(i)?;
         let packed = XPacked::Held(self.nucleotide_packed(i));
-        x_nucleotide_blastna_of(packed, mapped, base_length, &runs)
+        x_nucleotide_blastna_of(packed, false, base_length, &runs)
+    }
+
+    /// Nucleotide `i` for a reader of ranges of its BLASTNA letters, with the errors of a whole
+    /// decode of them (`nucleotide_stored`).
+    pub(crate) fn x_stored_letters(&self, i: usize) -> Result<XStoredLetters<'_>, SeqDbError> {
+        self.x_stored_letters_of(i, XPacked::Held(self.nucleotide_packed(i)))
+    }
+
+    /// `x_stored_letters` of nucleotide `i`, whose packed bytes are `packed`.
+    fn x_stored_letters_of<'a>(
+        &self,
+        i: usize,
+        packed: XPacked<'a>,
+    ) -> Result<XStoredLetters<'a>, SeqDbError> {
+        let (length, runs) = self.nucleotide_stored(i)?;
+        Ok(XStoredLetters::new(packed, length, runs.into()))
     }
 
     // No NCBI counterpart: the formatter's letters of a database sequence (`CSeqVector`) as
     // `nucleotide_blastna` gives them, without the BLASTNA buffer in between.
-    /// The IUPAC letters of nucleotide `i`, the letters of [`Self::nucleotide_blastna`] without
-    /// its sentinels (the same runs in the same order, the same errors), made from each stored
-    /// byte's four bases at once.
+    /// The IUPAC letters of nucleotide `i`, the letters of the whole decode in BLASTNA without its
+    /// sentinels (the same runs in the same order, the same errors), made from each stored byte's
+    /// four bases at once.
     pub fn nucleotide_iupac(&self, i: usize) -> Result<Vec<u8>, SeqDbError> {
         let packed = self.nucleotide_packed(i);
         let (base_length, runs) = self.nucleotide_stored(i)?;
@@ -4591,19 +4797,22 @@ impl SequenceBlock {
     /// (`GetAmbigPartialSeq`; the traceback of BLASTN, and EXPERIMENT LOSAT_X_BNTBRANGE)
     /// (`[from, to)`, sorted and disjoint, as NCBI's partial-fetch ranges are; a range past the
     /// end is cut there), with `FENCE_SENTRY` before and after
-    /// each range that does not reach an end of the sequence (`GetAmbigPartialSeq`): `len + 2`
-    /// bytes, zero outside the ranges. The buffer is zeroed by the allocator; from
+    /// each range that does not reach an end of the sequence (`GetAmbigPartialSeq`): the bases of
+    /// `pieces` alone, one byte each (`BasePieces::place`), zero outside the ranges. Each range
+    /// lies in one piece, with the bases of its fences. The buffer is zeroed by the allocator; from
     /// `x_mapped::X_MAPPED_FROM` on its capacity is above glibc's mmap ceiling, so glibc maps it
     /// (unless an arena has a free chunk that large) and writes none of it: the pages outside the
-    /// ranges are not resident. Other allocators may zero the whole buffer (Wasm's dlmalloc does).
+    /// ranges are not resident. Other allocators may zero the whole buffer (Wasm's dlmalloc does),
+    /// so the pieces, not the sequence, are what the buffer holds.
     pub fn x_nucleotide_blastna_ranges(
         &self,
         i: usize,
         ranges: &[(usize, usize)],
+        pieces: &BasePieces,
         slices: bool,
     ) -> Result<Vec<u8>, SeqDbError> {
         let packed = XPacked::Held(self.nucleotide_packed(i));
-        self.x_nucleotide_blastna_ranges_in(i, packed, ranges, slices, None)
+        self.x_nucleotide_blastna_ranges_in(i, packed, ranges, pieces, slices, None)
     }
 
     /// `x_nucleotide_blastna_ranges` of nucleotide `i`, whose packed bytes are `packed`. With
@@ -4619,6 +4828,7 @@ impl SequenceBlock {
         i: usize,
         packed: XPacked<'_>,
         ranges: &[(usize, usize)],
+        pieces: &BasePieces,
         slices: bool,
         whole_runs: Option<&[AmbiguityRun]>,
     ) -> Result<Vec<u8>, SeqDbError> {
@@ -4627,19 +4837,21 @@ impl SequenceBlock {
         if base_length < 1 {
             return Err(self.format(i, "Error: could not get sequence or range."));
         }
-        let mut buffer = vec![0u8; crate::utils::x_mapped::x_mapped_capacity(base_length + 2, 1)];
-        buffer.truncate(base_length + 2);
+        let held = pieces.bases();
+        let mut buffer = vec![0u8; crate::utils::x_mapped::x_mapped_capacity(held, 1)];
+        buffer.truncate(held);
         {
-            let seq = &mut buffer[1..=base_length];
+            let seq = &mut buffer[..];
+            let place = |at: usize| pieces.place(at);
             let ranges = ranges
                 .iter()
                 .map(|&(from, to)| (from.min(base_length), to.min(base_length)));
             for (from, to) in ranges.clone() {
                 if from > 0 {
-                    seq[from - 1] = FENCE_SENTRY;
+                    seq[place(from - 1)] = FENCE_SENTRY;
                 }
                 if to < base_length {
-                    seq[to] = FENCE_SENTRY;
+                    seq[place(to)] = FENCE_SENTRY;
                 }
             }
             // NCBI's slices read the runs up to the last range's end, each range's loop stopping
@@ -4659,18 +4871,13 @@ impl SequenceBlock {
             };
             match packed {
                 XPacked::InFile(packed) => {
-                    x_blastna_from_file(packed, runs, &ranges, seq, slices)?;
-                }
-                XPacked::Held(packed) if x_bn_decode() => {
-                    x_blastna_by_byte(packed, runs, &ranges, seq, slices);
+                    x_blastna_from_file(packed, base_length, runs, &ranges, seq, place, slices)?;
                 }
                 XPacked::Held(packed) => {
-                    x_blastna_by_base_ranges(packed, runs, &ranges, seq, slices);
+                    x_blastna_by_byte(packed, base_length, runs, &ranges, seq, place, slices);
                 }
             }
         }
-        buffer[0] = BLASTNA_SENTINEL;
-        buffer[base_length + 1] = BLASTNA_SENTINEL;
         Ok(buffer)
     }
 }

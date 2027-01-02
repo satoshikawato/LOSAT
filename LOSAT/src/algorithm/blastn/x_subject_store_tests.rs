@@ -77,6 +77,34 @@ fn sets() -> Vec<Vec<FastaRecord>> {
     sets
 }
 
+/// The ranges of a packed subject's letters for the `-ungapped` re-evaluation (`x_stored_letters`,
+/// the database's decoder) are those of the record's letters, for every ncbi4na code.
+#[test]
+fn ranges_of_a_packed_subject_are_its_blastna_letters() {
+    let mut rng = Rng(0x51ed_270b_9f3c_0a47);
+    for len in [1usize, 3, 4, 5, 64, 1_001, 70_000] {
+        for ambiguous in [false, true] {
+            let mut seq = letters(&mut rng, len, ambiguous);
+            if ambiguous && len > 100 {
+                seq[40..56].copy_from_slice(b"-ACMGRSVTWYHKDBN");
+            }
+            let expected = crate::core::blast_encoding::encode_iupac_to_blastna(&seq);
+            let store = PackedNucleotide::from_subject_letters(&seq).unwrap();
+            let stored = x_stored_letters(&store);
+            assert_eq!(stored.length(), len);
+            let random = (0..200).map(|_| {
+                let from = rng.below(len as u64) as usize;
+                (from, from + rng.below((len - from) as u64 + 1) as usize)
+            });
+            for (from, to) in random.chain([(0, len)]) {
+                let mut out = vec![0xee; to - from];
+                stored.blastna_into(from, to, &mut out).unwrap();
+                assert!(out == expected[from..to], "{from}..{to} of {len}");
+            }
+        }
+    }
+}
+
 /// The pieces are all the records once and in order, each with a buffer of its records' packed bytes,
 /// which is not reallocated, and each record's place is where its bytes begin; they are at most
 /// `8 * threads + 1`, and each but the last holds an eighth of a thread's share of the bytes, which
@@ -322,4 +350,74 @@ fn the_word_counts_read_the_packed_records() {
     let want = counts(None);
     assert!(want.iter().any(|&count| count != 0));
     assert!(counts(Some(&packed)) == want);
+}
+
+/// `x_record_blastna_pieces` gives the letters of each piece as the whole decode has them, with a
+/// fence as its first and its last byte within the record, from the packed subject and from the
+/// letters, on one thread and on a pool (pieces of several parts, `WORK_BASES`).
+#[test]
+fn a_record_in_pieces_has_the_whole_records_letters_there() {
+    let mut rng = Rng(0x5eed_4a11);
+    let long = 3 * WORK_BASES + 1_234;
+    // One buffer for every decode: each takes the place of what it held.
+    let mut got = Vec::with_capacity(long);
+    for ambiguous in [false, true] {
+        let seq = letters(&mut rng, long, ambiguous);
+        let store = PackedNucleotide::from_subject_letters(&seq).expect("IUPAC letters");
+        let whole = crate::core::blast_encoding::encode_iupac_to_blastna(&seq);
+        let mut sets = vec![
+            vec![(0, long)],
+            vec![(0, 5), (7, 8), (4_001, 4_002), (long - 3, long)],
+            vec![(3, 2 * WORK_BASES + 9), (2 * WORK_BASES + 30, long - 1)],
+            // With the pad of 16 a part of the work ends at the last byte of a piece, and the next one
+            // starts at the first byte of a piece.
+            vec![
+                (1_000, WORK_BASES + 880),
+                (2 * WORK_BASES, 2 * WORK_BASES + 50),
+            ],
+        ];
+        // short ranges at every remainder of a packed byte
+        let mut at = 1;
+        let mut short = Vec::new();
+        while at + 200 < long {
+            let to = at + 1 + rng.below(90) as usize;
+            short.push((at, to));
+            at = to + 2 + rng.below(3_000) as usize;
+        }
+        sets.push(short);
+        for spans in sets {
+            for pad in [16, 700, long] {
+                let pieces = BasePieces::around(spans.iter().copied(), pad, long);
+                for threads in [1, 4] {
+                    with_search_pool(threads, "blastn", |pool| {
+                        for (store, seq) in [(Some(&store), None), (None, Some(&seq[..]))] {
+                            x_record_blastna_pieces(store, seq, long, &pieces, pool, &mut got);
+                            assert!(got.len() == pieces.bases() && got.capacity() == long);
+                            for &(from, to) in &spans {
+                                let piece = pieces.piece_with(from, to).expect("a held span");
+                                let (got, first) = pieces.letters(&got, piece);
+                                let end = first + got.len();
+                                let mut want = whole[first..end].to_vec();
+                                if first > 0 {
+                                    want[0] = FENCE_SENTRY;
+                                }
+                                if end < long {
+                                    want[end - first - 1] = FENCE_SENTRY;
+                                }
+                                assert!(
+                                    got == want,
+                                    "{from}..{to}, {pad}, {threads} threads, {ambiguous}"
+                                );
+                                // The fences lie in the pad, never in a span.
+                                assert!(first == 0 || first < from);
+                                assert!(end == long || to < end);
+                            }
+                        }
+                        Ok(())
+                    })
+                    .unwrap();
+                }
+            }
+        }
+    }
 }

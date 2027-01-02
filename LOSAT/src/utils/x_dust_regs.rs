@@ -1,57 +1,55 @@
-//! No NCBI counterpart: `x_mask_range` (the symdust loop of `CSymDustMasker::operator()`) with the
-//! scalars of the triplet window in local variables and the triplet ring written twice
-//! (`LOSAT_X_DUSTREG`; `=0` runs `XTripletWindow`).
+//! No NCBI counterpart: the symdust loop of `CSymDustMasker::operator()` with the scalars of the
+//! triplet window in local variables and the ring of triplets written twice. Its port step by step is
+//! `mask_range_reference` with `TripletWindow` in `dust_tests.rs`.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:52-163,229-282
 //!
-//! What changes. `XTripletWindow` holds the window's scalars (`head`, `len`, `start`, `stop`,
-//! `l`, `r_w`, `r_v`, `num_diff`) in the same struct as its arrays, and the struct is handed by
-//! reference to `find_perfect` and `shift_high`, which are not inlined. Its address is therefore
-//! taken inside the loop over the letters, so every scalar is loaded from and stored to the stack
-//! on every letter, and each of them becomes a store-forwarding chain (line FR s1, H1 §1.2: 98.9
-//! instructions and 22.1 cycles per letter on the Sakai query). Here the scalars are a `Copy`
-//! value (`XHot`) that never has its address taken: `find_perfect` receives it by value, and the
-//! rare `shift_high` works on a copy that is written back. Only the three arrays (`XArrays`) stay
+//! Where the values live. The window's scalars (`head`, `len`, `start`, `l`, `r_w`, `r_v`,
+//! `num_diff`) are a `Copy` value (`XHot`) that never has its address taken: `find_perfect`
+//! receives it by value, and `x_run_full` and the rare `shift_high` work on a copy that is written
+//! back. In one struct with the arrays, handed by reference to those functions, every scalar would
+//! be loaded from and stored to the stack on every letter. Only the three arrays (`XArrays`) stay
 //! in memory, as they must (they are indexed by the data). `stop` is not kept: it is always
 //! `start + len` (`XHot::stop`), one register fewer in the loop.
 //!
-//! The ring of triplets is also written twice (`ring[head]` and `ring[head + 64]`), so the deque
-//! index `i` (0 = newest) is `ring[head + i]` for every `i < 64` without the `& 63`, and the part
-//! of the window `find_perfect` reads is one contiguous slice. `find_perfect`'s loop keeps only
-//! the counts, the score, the triplet and its threshold: `cnt > 0` and the score test are one
-//! comparison (`x_gate_limit`, a conditional move, against the thresholds divided by ten),
-//! `count < thresholds.len()` always holds (`count < len <=
-//! window - 2`), and the body of the condition, which holds on few iterations, is a function of
-//! its own (`x_merge_at`) that derives `pos` and `count` from the iteration's index and walks the
-//! perfect list as one slice (`VecDeque::make_contiguous`), copying the intervals it passes in one
-//! piece.
+//! NCBI's deque of triplets is a ring of `X_RING` (64) written twice (`ring[head]` and
+//! `ring[head + 64]`), so the deque index `i` (0 = newest, as after `push_front`) is `ring[head + i]`
+//! for every `i < 64`, and the part of the window `find_perfect` reads is one contiguous slice.
+//! `find_perfect`'s loop keeps only the counts, the score, the triplet and its threshold: `cnt > 0`
+//! and the score test are one comparison (`x_gate_limit`, a conditional move, against the thresholds
+//! divided by ten), `count < thresholds.len()` always holds (`count < len <= window - 2`), and the
+//! body of the condition, which holds on few iterations, is a function of its own (`x_merge_at`) that
+//! derives `pos` and `count` from the iteration's index and walks the perfect list as one slice
+//! (`VecDeque::make_contiguous`), copying the intervals it passes in one piece.
 //!
 //! A full window stays full: each letter pops one triplet and pushes one. While it is full and
 //! holds two or more distinct triplets, `x_run_full` takes the letters with only the scalars that
 //! change (`head`, the suffix length, `r_w`, `r_v`, `num_diff`): `start` rises with `pos`, `L`
 //! follows from the suffix length, and `needs_processing` is one comparison with a table of
 //! thresholds that has `u32::MAX` past its end (`x_tenth_thresholds`). The window's first letters,
-//! the rare `shift_high` branch and the run after a uniform window go through `XHot`, as before.
+//! the rare `shift_high` branch and the run after a uniform window go through `XHot`.
 //!
-//! Why the result is the same. Every method below is the `XTripletWindow` method of the same name
-//! with the same statements in the same order on the same integers; only where the values live
-//! changes. The ring holds the same triplet at `head + i` as `XTripletWindow` holds at
-//! `(head + i) & 63` for every `i` below `len` (each push writes both copies, `head` stays in
-//! `0..64` and `len` is at most `window - 2 <= 62`, so `head + i < 128`). The combined condition
-//! is the C condition: the score exceeds a threshold divided by ten (rounded down) exactly when
-//! ten times the score exceeds the threshold (`x_tenth_thresholds`); where `cnt` is 0 the
-//! threshold is `u32::MAX`, which the score never exceeds (at most 1,891), and otherwise it is the
-//! C threshold divided by ten; the third test is always true. `pos` of iteration `i` is the start value lowered `i` times with
-//! `saturating_sub(1)`, which is `saturating_sub(i)`; `count` rises by one per iteration. The loop in `x_mask_range_regs` is `DustMasker::x_mask_range` statement by
-//! statement. The unit tests compare it with `mask_range_reference` and with `x_mask_range` on
-//! random sequences of every kind the masker distinguishes.
+//! Why the result is NCBI's. Every method below is the `TripletWindow` method of the same name with
+//! the same steps in the same order on the same integers; the `if`s written as arithmetic on the 0/1
+//! value of their condition give the same values. The ring holds at `head + i` the deque's element
+//! `i` for every `i` below `len` (each push writes both copies, `head` stays in `0..64` and `len` is
+//! at most `window - 2 <= 62`, so `head + i < 128`). The combined condition is the C condition: the
+//! score exceeds a threshold divided by ten (rounded down) exactly when ten times the score exceeds
+//! the threshold (`x_tenth_thresholds`); where `cnt` is 0 the threshold is `u32::MAX`, which the score
+//! never exceeds (at most 1,891), and otherwise it is the C threshold divided by ten; the third test
+//! is always true. `pos` of iteration `i` is the start value lowered `i` times with
+//! `saturating_sub(1)`, which is `saturating_sub(i)`; `count` rises by one per iteration. The new
+//! intervals are merged into the list in one pass, as `TripletWindow::find_perfect` argues. The loop
+//! in `x_mask_range_regs` converts the bases in NCBI's order, so the random number of an `N` is drawn
+//! at the same point. The unit tests compare it with `mask_range_reference` on random sequences of
+//! every kind the masker distinguishes.
 
 use super::{DustMasker, MaskedInterval, PerfectInterval, X_BASE_CODE, X_RING};
 use crate::utils::random_gen::NcbiRandom;
 use std::collections::VecDeque;
 
-/// No NCBI counterpart: the scalars of `XTripletWindow` (symdust.cpp:40-48 `triplets`), kept by
-/// value so the loop holds them in registers.
+/// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:40-48
+/// The scalars of NCBI's `triplets`, kept by value so the loop holds them in registers.
 #[derive(Clone, Copy)]
 struct XHot {
     head: usize,
@@ -63,7 +61,8 @@ struct XHot {
     num_diff: u32,
 }
 
-/// No NCBI counterpart: the arrays of `XTripletWindow`, with the ring written twice.
+/// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:40-48
+/// The arrays of NCBI's `triplets`, with its deque as a ring written twice.
 struct XArrays {
     ring: [u8; 2 * X_RING],
     c_w: [u8; 64],
@@ -118,7 +117,7 @@ impl XHot {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:54-55
-    /// Returns the oldest triplet and removes it (`XTripletWindow::pop_back`).
+    /// Returns the oldest triplet and removes it.
     #[inline(always)]
     fn pop_back(&mut self, a: &XArrays) -> u8 {
         self.len -= 1;
@@ -126,7 +125,7 @@ impl XHot {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:60
-    /// Makes `triplet` the newest element (`XTripletWindow::push_front`), in both copies.
+    /// Makes `triplet` the newest element (index 0), in both copies.
     #[inline(always)]
     fn push_front(&mut self, a: &mut XArrays, triplet: u8) {
         self.head = (self.head + X_RING - 1) & (X_RING - 1);
@@ -136,7 +135,8 @@ impl XHot {
     }
 
     /// NCBI reference (598d8ae6): c++/include/algo/dustmask/symdust.hpp:251-256
-    /// `XTripletWindow::needs_processing`.
+    /// `TripletWindow::needs_processing`: its three tests without short-circuit, which is safe because
+    /// the table is read at a clamped index and that value is ignored where the second test fails.
     #[inline(always)]
     fn needs_processing(&self, k: XConst) -> bool {
         let count = self.stop() - self.l;
@@ -147,7 +147,9 @@ impl XHot {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:76-114
-    /// `XTripletWindow::shift_window`.
+    /// `TripletWindow::shift_window`. Whether a count is 0 depends on the sequence in a way a branch
+    /// predictor cannot learn, so that `if`, and here also the one on whether `L` is `start_`, is
+    /// written as arithmetic on the 0/1 value of the condition.
     #[inline(always)]
     fn shift_window(
         &mut self,
@@ -214,7 +216,7 @@ impl XHot {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:52-69
-/// `XTripletWindow::shift_high`.
+/// `TripletWindow::shift_high`.
 #[inline(never)]
 fn shift_high(
     h: &mut XHot,
@@ -245,7 +247,7 @@ fn shift_high(
 }
 
 /// No NCBI counterpart: the state of the merge `find_perfect` makes when the score test of an
-/// iteration holds (the body of that `if` in `XTripletWindow::find_perfect`).
+/// iteration holds (the body of that `if` in `TripletWindow::find_perfect`).
 struct XMerge {
     max_perfect_score: u32,
     max_len: usize,
@@ -261,7 +263,7 @@ struct XMerge {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:123-141,161-163
-/// `XTripletWindow::find_perfect`, reading the window as one slice of the doubled ring. The loop
+/// `TripletWindow::find_perfect`, reading the window as one slice of the doubled ring. The loop
 /// keeps only the counts, the score, the triplet and its threshold; the body of the score test,
 /// which holds on few iterations, is `x_merge_at` (not inlined, so its state does not take the
 /// loop's registers). `tenths` holds the thresholds divided by ten (`x_tenth_thresholds`), so the
@@ -355,7 +357,7 @@ fn x_gate_limit(cnt: u8, limit: u32) -> u32 {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:125-141
-/// The body of the score test of `XTripletWindow::find_perfect` for iteration `i` (its `pos` and
+/// The body of the score test of `TripletWindow::find_perfect` for iteration `i` (its `pos` and
 /// `count` from `i`), in the same order. `list` is the perfect list as one slice; the intervals the
 /// walk passes are copied to `merged` in one piece after the walk, in the order the C code moves
 /// them one by one (it reads them only, so copying them later gives the same list).
@@ -400,7 +402,7 @@ fn x_merge_at(
 }
 
 /// NCBI reference (598d8ae6): c++/include/algo/dustmask/symdust.hpp:75-84
-/// The 2-bit code of `base` (`convert_iupac_to_ncbi2na`), drawing from `rng` where the table says 4.
+/// The 2-bit code of `base` (`convert_iupac_to_ncbi2na` in `dust_tests.rs`), drawing from `rng` where the table says 4.
 #[inline(always)]
 fn x_code(base: u8, rng: &mut NcbiRandom) -> u8 {
     let c = X_BASE_CODE[base as usize];
@@ -450,8 +452,8 @@ enum XFullExit {
 
 impl DustMasker {
     /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:229-262, c++/src/algo/dustmask/symdust.cpp:76-114
-    /// The letters of the loop of `x_mask_range` while the window is full (its length `max_size`)
-    /// and holds two or more distinct triplets before each letter: the loop's save, triplet and
+    /// The letters of the loop of `x_mask_range_regs` while the window is full (its length
+    /// `max_size`) and holds two or more distinct triplets before each letter: the loop's save, triplet and
     /// `pos` steps, then `shift_window`'s branch for a full window (`XHot::shift_window`, the same
     /// statements on the same values), then `needs_processing` and `find_perfect`. A full window
     /// stays full (each letter pops one triplet and pushes one), so the run keeps no length, and
@@ -463,8 +465,13 @@ impl DustMasker {
     /// equals `start`, then `start` and `stop` up by one) leave `sl` the same where `sl == max_size`
     /// and raise it by one otherwise; each step of the suffix trim raises `L`, so it lowers `sl`, and
     /// the trim reads the ring at `sl - 1` (`XHot::shift_window`'s `off`).
+    ///
+    /// Not inlined: a function of its own gives this loop, which takes nearly every letter, all the
+    /// registers. Inside its callers the compiler kept the loop's scalars on the stack or not
+    /// depending on the code around it: in blastn and dustmasker runs, up to 1.9 % more instructions
+    /// when an unused second loop beside it was deleted.
     #[allow(clippy::too_many_arguments)]
-    #[inline(always)]
+    #[inline(never)]
     fn x_run_full(
         &self,
         seq: &[u8],
@@ -576,8 +583,8 @@ impl DustMasker {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:247-262
-    /// The inner loop of `x_mask_range` after a `shift_window` that returned false, statement by
-    /// statement. Returns true where a `shift_window` returned true (the window is done).
+    /// NCBI's inner loop after a `shift_window` that returned false, statement by statement. Returns
+    /// true where a `shift_window` returned true (the window is done).
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
     fn x_run_uniform(
@@ -611,7 +618,8 @@ impl DustMasker {
 
 impl DustMasker {
     /// NCBI reference (598d8ae6): c++/src/algo/dustmask/symdust.cpp:229-282
-    /// `x_mask_range` statement by statement, with the window in `XHot` + `XArrays` (module doc).
+    /// `mask_range_reference` (`dust_tests.rs`) step by step, with the window in `XHot` + `XArrays`
+    /// (module doc).
     #[inline(always)]
     pub(super) fn x_mask_range_regs(
         &self,
@@ -620,6 +628,8 @@ impl DustMasker {
         stop: usize,
         rng: &mut NcbiRandom,
     ) -> Vec<MaskedInterval> {
+        // NCBI's loop test (`GetPos` at most `stop`) as `pos < end` over the letters up to `stop`: the
+        // compiler then knows that each `seq[pos]` is in bounds.
         let seq = &seq[..=stop];
         let end = seq.len();
         let mut result = Vec::new();

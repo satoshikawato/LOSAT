@@ -1,3 +1,5 @@
+<!-- description: Find conserved domains in protein queries against CDD or custom PSSMs with LOSAT rpsblast (RPS-BLAST), composition stats, threading, and rpsbproc archives. -->
+
 # rpsblast
 
 `losat rpsblast` searches protein queries against a profile (PSSM) database such as NCBI's Conserved Domain Database (CDD) to find conserved domains.
@@ -13,7 +15,7 @@ With the NCBI names installed ([Coming from NCBI BLAST+](../from-ncbi-blast.md))
 ## Input
 
 - **Query.** `-query FILE` reads protein FASTA queries (default `-` for stdin); `-query_loc START-STOP` searches a subrange.
-- **Database.** `-db NAME` (no extension) names a single-volume or `.pal` multi-volume profile database from `makeprofiledb` (NCBI's or [LOSAT's](makeprofiledb.md)), reading `.rps`, `.loo`, `.aux`, and `.freq` (volumes are searched in order and merged per query).
+- **Database.** `-db NAME` (no extension) names a single-volume or `.pal` multi-volume profile database from `makeprofiledb` (NCBI's or [LOSAT's](makeprofiledb.md)), reading `.rps`, `.loo`, `.aux`, and `.freq` (volumes are searched in order and merged per query). Databases with different matrices or gap costs can be searched together; each volume uses its own. The report shows Lambda, K, and H of the first volume and the matrix and gap costs of the last, in volume-name order, at every `-num_threads`.
 - **CDD.** Download NCBI's prebuilt `Cdd_LE.tar.gz` (includes `.freq` files) at `ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/`, unpack it, and pass `-db .../Cdd`.
 
 ## Common options
@@ -33,15 +35,16 @@ All options: `losat rpsblast -help`.
 
 ## Output
 
-Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `20`; `delim=` is checked while columns keep tabs or commas; [Output formats](../output-formats.md)). Subjects are profile IDs (`CDD:103`), `positive` and `ppos` count identities, and `-outfmt 18` lists every hit (can exceed `-max_target_seqs` across volumes). Output equals NCBI BLAST+ 2.17.0 `rpsblast -num_threads 1` at every thread count (NCBI multi-thread runs can differ), with `RPSBLAST (LOSAT 0.2.0)`, archive `ident` `LOSAT 0.2.0`, and LOSAT archive message wording. Pipe `-outfmt 11` to [rpsbproc](rpsbproc.md): `losat rpsblast -query proteins.faa -db Cdd -outfmt 11 | losat rpsbproc -d cdd_data`.
+Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `20`; `delim=` is checked while columns keep tabs or commas; [Output formats](../output-formats.md)). Subjects are profile IDs (`CDD:103`), `positive` and `ppos` count identities, and `-outfmt 18` lists every hit (can exceed `-max_target_seqs` across volumes). Apart from the differences below, output equals NCBI BLAST+ 2.17.0 `rpsblast -num_threads 1` at every thread count (NCBI multi-thread runs can differ), with `RPSBLAST (LOSAT 0.2.0)`, archive `ident` `LOSAT 0.2.0`, and LOSAT archive message wording. Pipe `-outfmt 11` to [rpsbproc](rpsbproc.md): `losat rpsblast -query proteins.faa -db Cdd -outfmt 11 | losat rpsbproc -d cdd_data`.
 
 ## Differences from NCBI BLAST+
 
 - Inputs triggering undefined behavior in NCBI are refused ([decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)).
+- **Hit sequence identity and metadata.** LOSAT shows every hit in `rpsblast` with the profile that was hit, in every output format, with `-db`; NCBI BLAST+ looks the hit up again by its ID ([Each hit shows the sequence that was hit](../differences.md#each-hit-shows-the-sequence-that-was-hit)).
 
 ## What LOSAT refuses
 
-Not yet supported: `rpsblast` in the Rust library, `pylosat` and LOSAT Web (command line only). Also refuses `-remote`, `-entrez_query`, `-import_search_strategy`, `-sum_stats true` (at a query keeping a preliminary alignment, after earlier batches' reports; queries keeping none and all-invalid runs write NCBI's report), empty or inconsistent `.rps`/`.loo`/`.freq` files, inconsistent `.aux`, matrix `IDENTITY`, volumes differing in matrix or gap costs, and `-subject` (unknown option); missing or unreadable `.aux`/`.loo`/`.rps` (with composition-based statistics also an unreadable `.freq`, or one missing in a volume after the first), bad magic numbers (including 1–3-byte files), and an `.aux` without a matrix name return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpsblast).
+Not yet supported: `rpsblast` in LOSAT Web and the `losat` npm package (runs on the command line, in the Rust library and in `pylosat`). Also refuses `-remote`, `-entrez_query`, `-import_search_strategy`, `-sum_stats true` (at a query keeping a preliminary alignment, after earlier batches' reports; queries keeping none and all-invalid runs write NCBI's report), empty or inconsistent `.rps`/`.loo`/`.freq` files, inconsistent `.aux`, matrix `IDENTITY`, and `-subject` (unknown option); missing or unreadable `.aux`/`.loo`/`.rps` (with composition-based statistics also an unreadable `.freq`, or one missing in a volume after the first), bad magic numbers (including 1–3-byte files), and an `.aux` without a matrix name return NCBI's errors (exit 3). Full list: [What LOSAT refuses](../refusals.md#rpsblast).
 
 ## Examples
 

@@ -34,8 +34,8 @@
 //! is computed by the reference expressions. In diagnostics mode the reference builder runs (its
 //! prints read the chains).
 //!
-//! TBLASTN's tables (LOSAT_X_TBNLUTLEAN) take the same passes in `x_build_lean`, which keeps no memo
-//! and frees every temporary with the build.
+//! TBLASTN's tables take the same passes in `x_build_lean`, which keeps no memo and frees every
+//! temporary with the build.
 
 use super::*;
 use std::cell::RefCell;
@@ -716,18 +716,7 @@ impl XAaSpares {
         let prepared = if x_bplk16_fits(&prepared) {
             match self.x_on_block_spare::<BackboneCell16>(prepared, threshold, matrix, word_length)
             {
-                Ok(table) => {
-                    x_bplk16_shadow(
-                        queries,
-                        words,
-                        threshold,
-                        check_ideal,
-                        matrix,
-                        word_length,
-                        &table,
-                    );
-                    return (XBpLookup::Narrow(table), contexts);
-                }
+                Ok(table) => return (XBpLookup::Narrow(table), contexts),
                 Err(prepared) => prepared,
             }
         } else {
@@ -944,20 +933,7 @@ impl XAaSpares {
         *x_locked(&self.memo) = memo;
         *x_locked(&self.ahead) = room;
         match built {
-            Ok(Some(table)) => {
-                if let XBpLookup::Narrow(narrow) = &table {
-                    x_bplk16_shadow(
-                        queries,
-                        words,
-                        threshold,
-                        check_ideal,
-                        matrix,
-                        word_length,
-                        narrow,
-                    );
-                }
-                Some((table, contexts))
-            }
+            Ok(Some(table)) => Some((table, contexts)),
             Ok(None) | Err(_) => None,
         }
     }
@@ -983,102 +959,6 @@ fn x_bplk16_fits(prepared: &PreparedLookupQuery) -> bool {
         .map(|ctx| ctx.frame_base + ctx.aa_len as i32)
         .unwrap_or(0);
     (0..=i32::from(u16::MAX)).contains(&query_length)
-}
-
-// No NCBI counterpart: a diagnostic of LOSAT_X_BPLK16; it changes no value NCBI computes.
-/// EXPERIMENT (LOSAT_X_BPLK16SHADOW): with the variable set, the table of `u16` hits just built for
-/// `queries` is compared with the table of `Int4` hits of the reference builder
-/// (`build_lookup_from_prepared`) cell by cell ([`x_assert_narrow_same_as_wide`]); a difference
-/// panics with the cell's index.
-fn x_bplk16_shadow(
-    queries: &[Vec<QueryFrame>],
-    words: TableWords<'_>,
-    threshold: i32,
-    check_ideal: bool,
-    matrix: ScoringMatrix,
-    word_length: usize,
-    narrow: &BlastAaLookupTable<BackboneCell16>,
-) {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("LOSAT_X_BPLK16SHADOW").is_some()) {
-        return;
-    }
-    let (wide, _) = build_lookup_from_prepared(
-        x_bp_prepared_query(queries, words, check_ideal, matrix, word_length),
-        threshold,
-        matrix,
-        word_length,
-    );
-    x_assert_narrow_same_as_wide("LOSAT_X_BPLK16SHADOW:", narrow, &wide);
-}
-
-// No NCBI counterpart: the check of LOSAT_X_BPLK16SHADOW and of the unit tests; it changes no value
-// NCBI computes.
-/// Asserts that a table of `u16` hits holds what the table of `Int4` hits of the same query holds:
-/// for every cell the same `num_used` and the same hit list (in order), the same pv and
-/// `longest_chain` and scalars, and the padding (`XCell::PAD_CELLS` zero cells, `XCell::PAD_HITS`
-/// zero hits) after the cells and the overflow. The first difference panics with a message that
-/// starts with `prefix` and names the cell.
-pub(crate) fn x_assert_narrow_same_as_wide(
-    prefix: &str,
-    narrow: &BlastAaLookupTable<BackboneCell16>,
-    wide: &BlastAaLookupTable,
-) {
-    assert_eq!(
-        narrow.backbone.len(),
-        wide.backbone.len() + BackboneCell16::PAD_CELLS,
-        "{prefix} backbone size differs"
-    );
-    assert_eq!(
-        narrow.overflow.len(),
-        wide.overflow.len() + BackboneCell16::PAD_HITS,
-        "{prefix} overflow size differs"
-    );
-    for (idx, (a, b)) in narrow.backbone.iter().zip(&wide.backbone).enumerate() {
-        let (a_hits, b_hits) = (a.hits(&narrow.overflow), b.hits(&wide.overflow));
-        assert!(
-            a.count() == b.count()
-                && a_hits.len() == b_hits.len()
-                && a_hits.iter().zip(b_hits).all(|(a, b)| a.q() == b.q()),
-            "{prefix} backbone cell {idx} differs ({} {:?} vs {} {:?})",
-            a.count(),
-            a_hits,
-            b.count(),
-            b_hits
-        );
-    }
-    for (idx, cell) in narrow.backbone[wide.backbone.len()..].iter().enumerate() {
-        assert!(
-            cell.num_used == 0 && cell.entries == [0; AA_HITS_PER_CELL],
-            "{prefix} padding cell {idx} is not zero"
-        );
-    }
-    for (idx, (a, b)) in narrow.overflow.iter().zip(&wide.overflow).enumerate() {
-        assert!(
-            a.q() == b.q(),
-            "{prefix} overflow entry {idx} differs ({a} vs {b})"
-        );
-    }
-    assert!(
-        narrow.overflow[wide.overflow.len()..]
-            .iter()
-            .all(|&h| h == 0),
-        "{prefix} overflow padding is not zero"
-    );
-    assert!(narrow.pv == wide.pv, "{prefix} pv differs");
-    assert!(
-        narrow.frame_bases == wide.frame_bases
-            && narrow.num_contexts == wide.num_contexts
-            && narrow.query_length == wide.query_length
-            && narrow.word_length == wide.word_length
-            && narrow.alphabet_size == wide.alphabet_size
-            && narrow.charsize == wide.charsize
-            && narrow.mask == wide.mask
-            && narrow.longest_chain == wide.longest_chain
-            && narrow.threshold == wide.threshold
-            && narrow.row_max == wide.row_max,
-        "{prefix} table fields differ"
-    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:562-563,580-582,600-604
@@ -2780,18 +2660,7 @@ pub(super) fn x_bp_build_lookup_as(
             .map(|table| table.expect("fresh vectors have the room for any table"))
         });
         match built {
-            Ok(table) => {
-                x_bplk16_shadow(
-                    queries,
-                    words,
-                    threshold,
-                    check_ideal,
-                    matrix,
-                    word_length,
-                    &table,
-                );
-                return (XBpLookup::Narrow(table), contexts);
-            }
+            Ok(table) => return (XBpLookup::Narrow(table), contexts),
             Err(prepared) => prepared,
         }
     } else {

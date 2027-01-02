@@ -303,8 +303,8 @@ struct Scripted {
 }
 
 /// How the shared search of `scripted` meets each format: by place, `Diverge` (an error of the
-/// call's model at its check), `Own` (an error of its own writer, `AloneExact`), `Drop` (its bytes
-/// held and dropped, its events given: BLASTX's held formats), `Run` (the run's own error before
+/// call's model at its check), `Own` (an error of its own writer, `AloneExact`), `Drop` (its
+/// events given, its bytes not written yet), `Run` (the run's own error before
 /// any format, given to no check), or `Late` (the run's own error after every format and its last
 /// post: a later batch's crash after the reports of the batches before).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1287,7 +1287,7 @@ fn strategy_batches(
         }];
         let request = RequestInputs {
             queries: RequestQueries::Bioseqs(&queries),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -1595,9 +1595,7 @@ fn a_failed_write_of_a_formats_writer_is_not_searched_again() {
 
 // The run alone of a diverged format gives the call's observer the events of its rows after those
 // that the shared search gave of the format, by their count: also where the shared search gave
-// the events of rows whose bytes it dropped (BLASTX's held formats, whose events come before
-// their bytes, and whose diverged format's bytes the hold drops), no event comes twice and none
-// is lost.
+// the events of rows whose bytes it did not write, no event comes twice and none is lost.
 #[test]
 fn a_diverged_formats_events_come_once() {
     for meets in [Meets::Diverge, Meets::Drop] {
@@ -1710,6 +1708,43 @@ fn the_command_of_a_run_alone_writes_the_pssm_files_of_the_first_format_only() {
             .pssm_target(RunFileOption::OutPssm.flag(), std::ffi::OsStr::new("p.asn"))
             == PssmTarget::Discard
     );
+}
+
+// deltablast's PSSM files too: a run alone of the first format numbers them anew, the archive's
+// rerun keeps none and numbers them in streams of its own.
+#[test]
+fn the_commands_of_deltablast_write_no_pssm_file_twice() {
+    use crate::algorithm::psiblast::pssm::PssmVersions;
+    use crate::report::run_files::RunFiles;
+    let mut argv = vec!["losat", "deltablast", "-query", "q.faa", "-db", "d"];
+    argv.extend([
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        "p.asn",
+        "-save_each_pssm",
+    ]);
+    let call = match crate::cli::try_parse_from(argv).expect("argv").command {
+        Commands::Deltablast(args) => args,
+        other => panic!("{other:?}"),
+    };
+    let options = |args: &crate::algorithm::deltablast::DeltablastArgs| {
+        let args = args.clone().into_blastp_args().expect("the arguments");
+        args.psiblast_pssm.expect("the PSSM options")
+    };
+    take_next_file(&options(&call));
+    assert!(call.pssm_versions != PssmVersions::default());
+    let of = |command| match command {
+        Commands::Deltablast(args) => args,
+        other => panic!("{other:?}"),
+    };
+    let first = of(alone_command(Commands::Deltablast(call.clone()), true));
+    assert!(first.pssm_versions == PssmVersions::default());
+    assert!(matches!(options(&first).run_files, RunFiles::Disk));
+    let rerun = of(rerun_command(Commands::Deltablast(call.clone())));
+    assert!(rerun.pssm_versions == PssmVersions::default());
+    assert!(matches!(call.pssm_run_files, RunFiles::Disk));
+    assert!(!matches!(options(&rerun).run_files, RunFiles::Disk));
 }
 
 /// An observer that keeps the queries whose statistics (`FormatObserver::query_stats`), whose
@@ -1833,10 +1868,11 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
 
 /// An observer that files the start of each HSP's row under its format and the part of its round
 /// (the search's `nth` round, from 0), as the library's records do (`api::run`'s `RangeRecorder`:
-/// `FormatObserver::round_begin` begins the next part, `round_again` the part of a round again).
+/// `FormatObserver::round_begin` begins the next part, `round_again` the part of a round again,
+/// `round_result` the part that began with its values).
 #[derive(Default)]
 struct Rounds {
-    parts: usize,
+    parts: Vec<(usize, u32, usize)>,
     current: usize,
     rows: Vec<(usize, usize, HspIndex)>,
 }
@@ -1848,13 +1884,19 @@ impl FormatObserver for Rounds {
 
     fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
 
-    fn round_begin(&mut self, _query: usize, _round: u32) {
-        self.current = self.parts;
-        self.parts += 1;
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
+        self.current = self.parts.len();
+        self.parts.push((query, round, subject));
     }
 
     fn round_again(&mut self, nth: usize) {
         self.current = nth;
+    }
+
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        let result = (query, round, subject);
+        let part = self.parts.iter().position(|part| *part == result);
+        self.current = part.expect("a result that began");
     }
 }
 
@@ -1864,9 +1906,18 @@ impl FormatObserver for Rounds {
 // after an error of the shared search before any round, where the first format's run alone gives
 // the rounds (the later run alone's rows of round 1 went to round 2 before: the library's call of
 // psiblast `-phi_pattern` [0, 6] with `-line_length`, "HSP 0 was reported twice in one format").
+// deltablast's round 1 begins the results of a batch (by query and `-subject` record) before it
+// reports the first (`FormatObserver::round_result`): the second format diverged in the second.
 #[test]
 fn the_runs_alone_give_their_rows_in_their_rounds() {
-    for run_error in [false, true] {
+    let rounds: &[(usize, u32, usize)] = &[(0, 1, 0), (0, 2, 0)];
+    let batch: &[(usize, u32, usize)] = &[(0, 1, 0), (0, 1, 1), (1, 1, 0), (1, 1, 1)];
+    for (results, batched, run_error) in [
+        (rounds, false, false),
+        (rounds, false, true),
+        (batch, true, false),
+        (batch, true, true),
+    ] {
         let mut sinks = vec![Vec::new(); 2];
         let mut posts = Vec::new();
         let mut rounds = Rounds::default();
@@ -1898,9 +1949,17 @@ fn the_runs_alone_give_their_rows_in_their_rounds() {
                 let ReportOutputs {
                     formats, observer, ..
                 } = &mut *outputs;
-                for round in 1..=2 {
+                if let Some(observer) = observer.as_deref_mut().filter(|_| batched) {
+                    for &(query, round, subject) in results {
+                        observer.round_begin(query, round, subject);
+                    }
+                }
+                for (nth, &(query, round, subject)) in results.iter().enumerate() {
                     if let Some(observer) = observer.as_deref_mut() {
-                        observer.round_begin(0, round);
+                        match batched {
+                            true => observer.round_result(query, round, subject),
+                            false => observer.round_begin(query, round, subject),
+                        }
                     }
                     for (at, format) in formats.iter_mut().enumerate() {
                         if format.refusal.refused() {
@@ -1910,9 +1969,10 @@ fn the_runs_alone_give_their_rows_in_their_rounds() {
                             observer.hsp_begin(at, 0);
                             observer.hsp_end(at, 0);
                         }
-                        let checked = match (place, at, round) {
-                            (None, 1, 1) => Err(anyhow::anyhow!("the call's model of format 1")),
-                            _ => Ok(()),
+                        let diverges = (None, 1, usize::from(batched));
+                        let checked = match (place, at, nth) == diverges {
+                            true => Err(anyhow::anyhow!("the call's model of format 1")),
+                            false => Ok(()),
                         };
                         format.refusal.check(checked)?;
                     }
@@ -1920,13 +1980,30 @@ fn the_runs_alone_give_their_rows_in_their_rounds() {
                 Ok(())
             })
         };
-        assert!(result.is_ok(), "{run_error}: {result:?}");
-        assert_eq!(rounds.parts, 2, "{run_error}: each round's part once");
+        let context = format!("{results:?} {run_error}");
+        assert!(result.is_ok(), "{context}: {result:?}");
+        assert_eq!(rounds.parts, results, "{context}: each round's part once");
         rounds.rows.sort_unstable();
-        assert_eq!(
-            rounds.rows,
-            [(0, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0)],
-            "{run_error}: each row once, in its round"
-        );
+        let rows: Vec<(usize, usize, HspIndex)> = (0..results.len())
+            .flat_map(|part| [(part, 0, 0), (part, 1, 0)])
+            .collect();
+        assert_eq!(rounds.rows, rows, "{context}: each row once, in its round");
     }
+}
+
+/// The observer of formats searched apart (`PlacedObserver`) passes `FormatObserver::round_result`
+/// on: a row goes to its own result, under its format's place in the call.
+#[test]
+fn a_search_apart_gives_its_rows_in_their_results() {
+    let mut rounds = Rounds::default();
+    let mut placed = PlacedObserver {
+        observer: &mut rounds,
+        places: &[1],
+    };
+    placed.round_begin(0, 1, 0);
+    placed.round_begin(1, 1, 0);
+    placed.round_result(0, 1, 0);
+    placed.hsp_begin(0, 0);
+    placed.hsp_end(0, 0);
+    assert_eq!(rounds.rows, [(0, 1, 0)]);
 }

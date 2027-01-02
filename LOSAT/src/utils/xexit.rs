@@ -20,9 +20,7 @@
 pub(crate) const NAMES: &[&str] = &[
     "LOSAT_TIMING",
     "LOSAT_X_BNTBRANGELOG",
-    "LOSAT_X_BXDIAGSHADOW",
     "LOSAT_X_BXSUBJFLOWSHADOW",
-    "LOSAT_X_BXUNGAPSENTSHADOW",
     "LOSAT_X_REACH",
     "LOSAT_X_STATS",
 ];
@@ -42,8 +40,8 @@ fn asked() -> bool {
 
 /// No NCBI counterpart: writes the reports the run asks for, in this order, to the standard error
 /// (`LOSAT_X_REACH`'s to its directory); nothing, and none of their code runs, when it asks for
-/// none (`asked`). Every LOSAT program that ends here (the search programs, `makeblastdb`,
-/// `rpsbproc`) runs it; the others end before.
+/// none (`asked`). Every LOSAT program that ends here (the search programs, `makeblastdb`) runs
+/// it; the others end before.
 pub(crate) fn write() {
     if !asked() {
         return;
@@ -66,7 +64,6 @@ pub(crate) fn write() {
     crate::algorithm::tblastn::x_subject_store_print_summary();
     crate::algorithm::tblastn::x_scan_bf_print_summary();
     crate::algorithm::tblastn::x_scan_byte_print_summary();
-    crate::algorithm::tblastn::x_lut_lean_print_summary();
     crate::algorithm::tblastn::x_link_window_print_summary();
     crate::algorithm::tblastn::x_link_ctx_print_summary();
     crate::algorithm::blastn::x_subject_store_print_summary();
@@ -104,7 +101,6 @@ pub(crate) fn write() {
     crate::algorithm::rps_search::x_pair::x_rpspair_print_summary();
     crate::algorithm::pssm_search::redo1::x_frame_seg::x_rpssegonce_print_summary();
     crate::algorithm::blastn::coordination::x_archive_dust_print_summary();
-    crate::report::archive::bioseq::x_archpack_print_summary();
     // Diagnostic (LOSAT_TIMING): the common line, last (utils/xtiming.rs).
     crate::utils::xtiming::print();
 }

@@ -157,8 +157,8 @@ fn stored_letters_read_as_the_records_letters() {
         restore_displayed_o(Some("*XJ".to_string()), stored, &hit, RowSide::Subject).as_deref(),
         Some("*OJ")
     );
-    // A subject set's records and a database's listed subjects give the same letters and
-    // titles by subject index.
+    // A subject set's records and a database's listed subjects give the same letters by
+    // subject index.
     let records = [FastaRecord::new("gnl|BL_ORD_ID|0", b"p01 first", &ascii)];
     let subjects = [EncodedProtein {
         aa_seq: [0]
@@ -168,14 +168,8 @@ fn stored_letters_read_as_the_records_letters() {
             .collect(),
         aa_len: residues.len(),
     }];
-    let titles: [Arc<[u8]>; 1] = [Arc::from(&b"p01 first"[..])];
-    let listed = ShownSubjects::Listed {
-        subjects: &subjects,
-        titles: &titles,
-    };
+    let listed = ShownSubjects::Listed(&subjects);
     let shown = ShownSubjects::Records(&records);
-    assert_eq!(listed.title(0), shown.title(0));
-    assert_eq!(listed.title(1), None);
     let (Some(a), Some(b)) = (listed.letters(0), shown.letters(0)) else {
         panic!("letters of subject 0");
     };
@@ -2288,8 +2282,6 @@ fn test_rebuild_preliminary_interval_tree_drops_only_retried_query_hsps() {
         subject_offset: 30,
         subject_end: 50,
         score: 50,
-        query_frame: 1,
-        query_length: 100,
         query_context_offset: contexts[0].frame_base,
         subject_frame_sign: 0,
     };
@@ -2299,8 +2291,6 @@ fn test_rebuild_preliminary_interval_tree_drops_only_retried_query_hsps() {
         subject_offset: 40,
         subject_end: 60,
         score: 50,
-        query_frame: 1,
-        query_length: 100,
         query_context_offset: contexts[1].frame_base,
         subject_frame_sign: 0,
     };
@@ -2396,7 +2386,7 @@ fn test_chain_blastp_init_hsps_restores_ncbi_score_order() {
         make_init_hsp(100, 10, 100, 100, 100, 60),
     ];
     let mut keep = Vec::new();
-    let mut nodes = Vec::new();
+    let mut scores = chain_scores::ChainScores::default();
 
     let chained = chain_blastp_init_hsps(
         init_hsps,
@@ -2406,7 +2396,7 @@ fn test_chain_blastp_init_hsps_restores_ncbi_score_order() {
         11,
         1,
         &mut keep,
-        &mut nodes,
+        &mut scores,
     );
 
     assert_eq!(chained.len(), 2);
@@ -2422,7 +2412,7 @@ fn test_chain_blastp_init_hsps_drops_a_lone_hsp_below_the_gapped_cutoff() {
         ..make_query_context(0, 0)
     }];
     let mut keep = Vec::new();
-    let mut nodes = Vec::new();
+    let mut scores = chain_scores::ChainScores::default();
 
     // 20 - 12 + 15 - 1 = 22 < 23: dropped.
     let dropped = chain_blastp_init_hsps(
@@ -2433,7 +2423,7 @@ fn test_chain_blastp_init_hsps_drops_a_lone_hsp_below_the_gapped_cutoff() {
         11,
         1,
         &mut keep,
-        &mut nodes,
+        &mut scores,
     );
     assert!(dropped.is_empty());
 
@@ -2446,7 +2436,7 @@ fn test_chain_blastp_init_hsps_drops_a_lone_hsp_below_the_gapped_cutoff() {
         11,
         1,
         &mut keep,
-        &mut nodes,
+        &mut scores,
     );
     assert_eq!(kept.len(), 1);
 }
@@ -2671,6 +2661,13 @@ fn test_call_table_words_leave_out_split_batches() {
     );
     // A split batch alone: the call's table holds no word.
     assert_eq!(words(&gapped, &split[2..3], false), Some(vec![]));
+    let empty = |batches: &[seq_range::RangedBatch], query_chunk: bool| {
+        CallTableWords::of(&gapped, batches, &lengths, query_chunk)
+            .unwrap()
+            .is_empty()
+    };
+    assert!(empty(&split[2..3], false));
+    assert!(!empty(&split[2..3], true) && !empty(&split, false) && !empty(&unsplit, false));
     // The batches whose words the table holds.
     let split_words = CallTableWords::of(&gapped, &split, &lengths, false).unwrap();
     let held: Vec<bool> = split
@@ -3849,7 +3846,7 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
         };
         let shown_subjects = ShownSubjects::Records(&subjects);
         let engine_counts = report_prep::recounted_call_counts(
-            phi,
+            (phi, false),
             &mut hit_lists,
             (shown_queries, shown_subjects, ScoringMatrix::Blosum62),
             false,
@@ -4039,6 +4036,30 @@ fn the_holders_recount_reads_the_query_letters_of_its_interval() {
     );
     // The Seq-align keeps the search's counts.
     assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 2);
+    // The count is of the holder's letters and another than the hit's own: the custom tables ask for
+    // the pair (`TabularSpec::keeps_engine_count`), also in PHI-BLAST, whose engine counts keep
+    // nothing. A recount on letters that give the count that the hit had notes no pair.
+    assert!(engine_counts.shows_other(0, 0) && !engine_counts.shows_other(0, 1));
+    let mut recounted_from = |num_ident: usize| {
+        let list = hit_lists[0].as_mut().unwrap();
+        list.hsplist_array[0].hsps[0].num_ident = num_ident;
+        let mut engine_counts = super::super::seqalign::EngineCounts::of_call(true);
+        recount_shown_identities::<true, true>(
+            &mut hit_lists,
+            ShownQueries {
+                records: &queries,
+                bioseq: None,
+                phi_shown: &[],
+            },
+            ShownSubjects::Records(&subjects),
+            ScoringMatrix::Blosum62,
+            (false, Some((&held, &query_offsets))),
+            &mut engine_counts,
+        );
+        assert_eq!(engine_counts.num_ident((0, 0, 0), 5), 0);
+        engine_counts.shows_other(0, 0)
+    };
+    assert!(recounted_from(2) && !recounted_from(5));
 }
 
 // The holders' letters reach as far as every reader of an HSP reads them
@@ -4388,11 +4409,35 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
     assert_eq!(held_report_maker(&batches, &searched, 1), Some(2));
     // The id the view shows (the earlier record's best) is the next query's: it would join.
     let shown = searched[1].believed().unwrap().best.clone();
-    assert!(same_held_id(&shown, &held_query_id(&searched[2])));
+    assert!(batches.held_ids_match(&shown, &held_query_id(&searched[2])));
 }
 
-/// The run's batches of `sizes` queries each of `fasta` under `-parse_deflines`, with deltablast's
-/// scopes of the run (each searched query its own input record), and their searched queries.
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
+/// The maker of a held report is the first later query that does not join it, by the one rule of the
+/// run's held reports (`QueryScopes::with_held_by_match`): a query of the report's accession and
+/// version under another name joins it, one of a type that `CSeq_id::Match` tells apart makes it.
+#[test]
+fn a_held_report_is_made_by_the_first_query_that_does_not_join_it() {
+    for (second, third, maker) in [
+        ("gb|X12345.1|B", "lcl|c", Some(2)),
+        ("gb|X12345.1|", "lcl|c", Some(2)),
+        ("gb|X12345.1|a", "lcl|c", Some(2)),
+        // The epilog makes the report.
+        ("gb|X12345.1|B", "gb|X12345.1|A", None),
+        ("ref|X12345.1|A", "lcl|c", Some(1)),
+    ] {
+        let fasta = format!(">gb|X12345.1|A a\nMKVLAW\n>{second} b\nMKVL\n>{third} c\nMKV\n");
+        let (batches, searched) = scoped_batches(fasta.as_bytes(), &[1, 1, 1]);
+        assert_eq!(held_report_maker(&batches, &searched, 0), maker, "{second}");
+        for query in 1..maker.unwrap_or(3) {
+            assert_eq!(batches.held_lead(query), 0, "{second} {third}");
+        }
+    }
+}
+
+/// The run's batches of `sizes` queries each of `fasta` under `-parse_deflines`, with the scopes of a
+/// deltablast run against a database in outfmt 13 to 16 (each searched query its own input record),
+/// and their searched queries.
 fn scoped_batches(
     fasta: &[u8],
     sizes: &[usize],
@@ -4408,7 +4453,7 @@ fn scoped_batches(
         &mut |_| Ok(()),
     )
     .unwrap();
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST").with_held_by_match(true);
     let mut starts = Vec::new();
     let mut start = 0;
     for &size in sizes {
@@ -4753,51 +4798,4 @@ fn a_batchs_one_prefetch_fails_for_every_call_where_one_calls_subject_fails_it()
     assert_eq!(others(&[false, true, false]), [true, false, true]);
     assert_eq!(others(&[true, true]), [true, true]);
     assert_eq!(others(&[false]), [false]);
-}
-
-// Line RG-KB item 12i-d3: blastp's archive listing takes the handles of the input records that the
-// run's first batch reads (`QueryBatches::input_span`), those of a later batch none (NCBI's reader
-// reads one batch at a time); a run that searches no batch, and the other programs, give `Unknown`.
-#[test]
-fn the_archive_queries_are_the_input_records_of_the_first_batch() {
-    use crate::blastinput::query_batch::QueryBatches;
-    use crate::report::db_subject::ArchiveQueries;
-    let records: Vec<FastaRecord> = (0..5)
-        .map(|index| FastaRecord::new(format!("q{index}"), b"", b"MKV"))
-        .collect();
-    let batches = |starts: Vec<(usize, usize)>, input_done: usize| QueryBatches {
-        warnings: vec![Vec::new(); records.len()],
-        input_done,
-        searched_done: starts.last().map_or(0, |&(_, searched)| searched + 1),
-        starts,
-        stop: None,
-        stop_batch: None,
-        query_scopes: None,
-        scope_refusal: false,
-        stop_set_up: None,
-        xml_refusals: Vec::new(),
-    };
-    let first = |app: BlastpApp, batches: &QueryBatches| match RunRecords::archive_queries(
-        app, &records, batches,
-    ) {
-        ArchiveQueries::FirstBatch(read) => {
-            assert!(std::ptr::eq(read.as_ptr(), records.as_ptr()));
-            Some(read.len())
-        }
-        ArchiveQueries::Unknown => None,
-    };
-    // Two batches, the first of the input records 0 to 2 (one of them not searched), and one
-    // batch that ends at the run's last searched record.
-    let two = batches(vec![(0, 0), (3, 2)], 5);
-    assert_eq!(first(BlastpApp::Blastp, &two), Some(3));
-    assert_eq!(first(BlastpApp::Blastp, &batches(vec![(0, 0)], 4)), Some(4));
-    // A run that stops in its first batch.
-    assert_eq!(first(BlastpApp::Blastp, &batches(Vec::new(), 0)), None);
-    for app in [
-        BlastpApp::Psiblast,
-        BlastpApp::Rpsblast,
-        BlastpApp::Deltablast,
-    ] {
-        assert_eq!(first(app, &two), None);
-    }
 }

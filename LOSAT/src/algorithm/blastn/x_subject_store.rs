@@ -4,10 +4,15 @@
 //! that keep their letters, made on the threads of the run's search pool (EXPERIMENT,
 //! `LOSAT_X_BNPACKPAR`).
 
+use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::blastinput::fasta_reader::{FastaInputSource, FastaRecord};
-use crate::core::blast_encoding::{append_subject_ncbi2na_packed, subject_ncbi2na_packed_len};
+use crate::core::blast_encoding::{
+    append_subject_ncbi2na_packed, encode_iupac_to_blastna_into, subject_ncbi2na_packed_len,
+};
+use crate::seqdb::volume::FENCE_SENTRY;
+use crate::seqdb::{BasePieces, XStoredLetters};
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
@@ -198,10 +203,6 @@ pub(crate) struct SubjectLetters<'a> {
     /// The letters of every record, packed (the records keep none): EXPERIMENT (LOSAT_X_BNSTORE)
     /// for a subject set, and a database's reported sequences.
     stores: Option<&'a [PackedNucleotide]>,
-    /// The records whose letters are another sequence's, whose record the writers write for a
-    /// reported database sequence (`database::ReportedSubjects::held`, ascending; line DBID
-    /// hr-2): its ranges may pass that sequence's end (`pairwise::context_rows_into`).
-    held: &'a [u32],
 }
 
 /// Whether the positions `[from, to)` of a record's letters, up to their end, hold the gap character
@@ -220,21 +221,7 @@ impl<'a> SubjectLetters<'a> {
         if let Some(stores) = stores {
             assert_eq!(records.len(), stores.len(), "one packed subject per record");
         }
-        Self {
-            records,
-            stores,
-            held: &[],
-        }
-    }
-
-    /// These letters, where those of the records `held` (ascending) are another sequence's.
-    pub(crate) fn with_held(self, held: &'a [u32]) -> Self {
-        Self { held, ..self }
-    }
-
-    /// Whether the letters of subject `index` are another sequence's (`with_held`).
-    pub(crate) fn held(&self, index: usize) -> bool {
-        u32::try_from(index).is_ok_and(|index| self.held.binary_search(&index).is_ok())
+        Self { records, stores }
     }
 
     /// The records.
@@ -298,15 +285,18 @@ impl<'a> SubjectLetters<'a> {
     }
 }
 
-/// EXPERIMENT (LOSAT_X_BNSTORE): the blastna letters of a packed subject in its traceback
-/// (`encode_iupac_to_blastna` of the record's letters), into `out`.
-pub(crate) fn x_blastna_into(store: &PackedNucleotide, out: &mut Vec<u8>) {
+/// EXPERIMENT (LOSAT_X_BNSTORE): the blastna letters of a packed subject
+/// (`encode_iupac_to_blastna` of the record's letters) for a reader of ranges of them, the
+/// `-ungapped` re-evaluation: its packed bases and runs have the form of a database's, so one
+/// decoder reads both (`seqdb::XStoredLetters`).
+pub(crate) fn x_stored_letters(store: &PackedNucleotide) -> XStoredLetters<'_> {
     BLASTNA_MADE.fetch_add(1, Ordering::Relaxed);
-    store.blastna_into(out);
+    XStoredLetters::held(store.packed(), store.len(), store.ambiguity_runs())
 }
 
-/// EXPERIMENT (LOSAT_X_BNSTORE): `x_blastna_into` decoded on the threads of `pool`
-/// (`PackedNucleotide::blastna_into_par`; on this thread without a pool).
+/// EXPERIMENT (LOSAT_X_BNSTORE): the blastna letters of a packed subject in its traceback
+/// (`encode_iupac_to_blastna` of the record's letters), into `out`, decoded on the threads of
+/// `pool` (`PackedNucleotide::blastna_into_par`; on this thread without a pool).
 pub(crate) fn x_blastna_into_pool(
     store: &PackedNucleotide,
     out: &mut Vec<u8>,
@@ -318,6 +308,88 @@ pub(crate) fn x_blastna_into_pool(
     } else {
         store.blastna_into(out);
     }
+}
+
+// No NCBI counterpart: LOSAT's speed (`x_record_blastna_pieces`).
+/// The letters that `x_record_blastna_pieces` decodes as one part of the work: 128 Ki, those of a
+/// piece of `PackedNucleotide::blastna_into_par`.
+const WORK_BASES: usize = 128 * 1024;
+
+// No NCBI counterpart: NCBI has a `-subject` record whole; the letters inside the pieces are the
+// same.
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): the blastna letters of `pieces` of a subject set's record of
+/// `length` bases, from its packed subject `store` or its `letters`, one byte each and one piece
+/// after another, in place of what `out` held. The first and the last byte of a piece are
+/// `FENCE_SENTRY` where the piece does not reach that end of the record. The work is cut by the
+/// places in `out`, not by the pieces, of which there can be thousands: each byte of `out` is
+/// written only by the thread that decodes its part, on the threads of `pool` when there is more
+/// than one part.
+pub(crate) fn x_record_blastna_pieces(
+    store: Option<&PackedNucleotide>,
+    letters: Option<&[u8]>,
+    length: usize,
+    pieces: &BasePieces,
+    pool: &SearchPool<'_>,
+    out: &mut Vec<u8>,
+) {
+    if store.is_some() {
+        BLASTNA_MADE.fetch_add(1, Ordering::Relaxed);
+    }
+    let bases = pieces.bases();
+    out.clear();
+    out.reserve(bases);
+    let buffer = &mut out.spare_capacity_mut()[..bases];
+    let decode = |(index, part): (usize, &mut [MaybeUninit<u8>])| {
+        part.fill(MaybeUninit::new(0));
+        // SAFETY: the line above wrote every byte of `part`, and `MaybeUninit<u8>` has the layout
+        // of `u8`.
+        let part = unsafe { &mut *(part as *mut [MaybeUninit<u8>] as *mut [u8]) };
+        let first = index * WORK_BASES;
+        let end = first + part.len();
+        for (from, to, place) in pieces.at_places(first, end) {
+            let place_end = place + (to - from);
+            let (low, high) = (place.max(first), place_end.min(end));
+            let held = &mut part[low - first..high - first];
+            let base = from + (low - place);
+            match (store, letters) {
+                (Some(store), _) => store.blastna_range_into(base, held),
+                (None, Some(letters)) => {
+                    encode_iupac_to_blastna_into(&letters[base..base + held.len()], held)
+                }
+                (None, None) => unreachable!("a subject set's record is packed or has its letters"),
+            }
+            if from > 0 && low == place {
+                held[0] = FENCE_SENTRY;
+            }
+            if to < length && high == place_end {
+                held[high - low - 1] = FENCE_SENTRY;
+            }
+        }
+    };
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    {
+        use rayon::prelude::*;
+        if pool.enabled() && bases > WORK_BASES {
+            let parts = buffer.par_chunks_mut(WORK_BASES).enumerate();
+            pool.install(|| parts.for_each(decode));
+        } else {
+            buffer.chunks_mut(WORK_BASES).enumerate().for_each(decode);
+        }
+    }
+    #[cfg(not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )))]
+    {
+        let _ = pool;
+        buffer.chunks_mut(WORK_BASES).enumerate().for_each(decode);
+    }
+    // SAFETY: the parts above are the first `bases` bytes, within the capacity reserved above, and
+    // each was written.
+    unsafe { out.set_len(bases) };
 }
 
 /// EXPERIMENT (LOSAT_X_BNSTORE): the subject records (`read_subjects` without a range), each one's
@@ -367,7 +439,8 @@ pub(crate) fn x_read_subject_stores<R: std::io::Read>(
 /// Subjects read packed, and the bytes their packed forms hold.
 static STORED_SUBJECTS: AtomicU64 = AtomicU64::new(0);
 static STORED_BYTES: AtomicU64 = AtomicU64::new(0);
-/// The times the blastna letters of a packed subject were made (its traceback).
+/// The times the blastna letters of a packed subject were made (its traceback, or the re-evaluation
+/// of its HSPs with `-ungapped`, once for all ranges of it).
 static BLASTNA_MADE: AtomicU64 = AtomicU64::new(0);
 /// The report rows whose subject letters were made from a packed subject (with `-db`, the reported
 /// sequences' stored data).

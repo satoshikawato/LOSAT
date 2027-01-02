@@ -51,15 +51,12 @@ language (Rust examples, commands and output stay). In Markdown and text files o
 paragraph right above a fence is read for its citation (their fences are mostly commands and
 examples), and PIN and REF do not apply (dated records keep the paths they were written with).
 
-`--fix` removes what QUOTE finds and pins what PIN finds (a branch that merges a dev with
-quotes removed runs it; it changes comment lines only), then checks again; REF and statements
-and expressions in backticks are fixed by hand (name the function or member and say in words
-what it does).
+The check changes no file; `ADVICE` says how to correct each kind.
 
 The tables below are the one place that says which sources are NCBI's. There is no
 allowlist of exceptions: cite the file and lines instead of quoting them.
 
-Usage: python3 LOSAT/tests/check_foreign_quotes.py --root . [--fix]
+Usage: python3 LOSAT/tests/check_foreign_quotes.py --root .
        python3 LOSAT/tests/check_foreign_quotes.py --write-table --ncbi-src $NCBI_SRC \\
            --rpsbproc-src <dir holding RpsbProc/>
 """
@@ -71,7 +68,6 @@ import ast
 import io
 import os
 import re
-import sys
 import tokenize
 from dataclasses import dataclass
 from pathlib import Path
@@ -690,19 +686,17 @@ def pin_problem(text: str) -> str | None:
     return None
 
 
-def code_after_citation(text: str) -> int | None:
-    """Where code that follows the last cited path of NCBI's tree starts in `text`, or None."""
+def code_after_citation(text: str) -> bool:
+    """Whether code follows the last cited path of NCBI's tree in `text`."""
     if "c++/" not in text and "RpsbProc/" not in text:
-        return None
+        return False
     last = None
     for last in TREE_PATH_RE.finditer(text):
         pass
     if last is None:
-        return None
+        return False
     tail = CITATION_TAIL_RE.match(text, last.end())
-    if tail is None or not is_cited_code_line(tail.group("tail")):
-        return None
-    return last.end()
+    return tail is not None and is_cited_code_line(tail.group("tail"))
 
 
 # A C or C++ statement in backticks inside prose (an `if` with its condition, body and
@@ -1944,7 +1938,7 @@ def scan_slash_comments(
       (preserving blank lines inside the block as `""`; nested `/* ... */` for Rust, non-nested
       for C/C++/JS/TS; backslash-newline line continuations inside strings count newlines).
     - `comment_spans`: `{1-based line_no: [(start_col, end_col), ...]}` covering trailing `//` and
-      `/* ... */` spans so `--fix` touches only comment text."""
+      `/* ... */` spans."""
     text = "\n".join(lines)
     if "//" not in text and "/*" not in text:
         return {}, [], {}
@@ -2432,7 +2426,7 @@ def check_text(
             prev_enum = _ENUM_ITEM_RE.match(text.strip()) is not None
         else:
             prev_enum = False
-        if source_file and code_after_citation(text) is not None:
+        if source_file and code_after_citation(text):
             findings.append(Finding(rel, number, "QUOTE", CODE_AFTER_CITATION, text))
         if is_label_line(text):
             run_label = (number, text)
@@ -2517,290 +2511,6 @@ def find(root: Path, table: dict[str, int] | None = None) -> list[Finding]:
     return findings
 
 
-# The unpinned forms of a citation of NCBI's tree that `--fix` rewrites to the pinned label.
-CHECKOUT_PREFIX = r"(?:/mnt/c/Users/[^/\s]+/GitHub/|[\w./-]*/)?(?:ncbi-blast[\w.+-]*/)?"
-PIN_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (
-        re.compile(r"\bNCBI reference(?: \((?!598d8ae6\)|RpsbProc)[^)]*\))?:\s*" + CHECKOUT_PREFIX + r"(?=c\+\+/)"),
-        "NCBI reference (598d8ae6): ",
-    ),
-    (re.compile(r"(?<![\w`])References?:\s*" + CHECKOUT_PREFIX + r"(?=c\+\+/)"), "NCBI reference (598d8ae6): "),
-    (re.compile(r"(?<![\w`])(?:/mnt/c/Users/[^/\s]+/GitHub/)?ncbi-blast[\w.+-]*/(?=c\+\+/)"), ""),
-)
-# A label that names a file of NCBI's tree by its base name; `--fix` writes the file's path when
-# the tree has one file of that name.
-BARE_LABEL_RE = re.compile(
-    r"\bNCBI (?P<kind>reference|unit test)(?P<s>s?)(?: \((?!598d8ae6\)|RpsbProc)[^)]*\))?:\s*"
-    r"(?P<name>[\w+-]+\.(?:c|h|cc|cpp|cxx|hpp|inl|asn))\b"
-)
-BLANK_COMMENT_RE = re.compile(r"^\s*(?://[/!]?|#)\s*$")
-
-
-def base_names(table: dict[str, int]) -> dict[str, str]:
-    """The base names that one file of NCBI's tree has, with that file's path."""
-    seen: dict[str, list[str]] = {}
-    for path in table:
-        if path.startswith("c++/"):
-            seen.setdefault(path.rsplit("/", 1)[-1], []).append(path)
-    return {name: paths[0] for name, paths in seen.items() if len(paths) == 1}
-
-
-def _pin_replace(segment: str, names: dict[str, str] | None) -> str:
-    """Apply `PIN_FIXES` and `BARE_LABEL_RE` to a comment slice only."""
-    out = segment
-    for pattern, replacement in PIN_FIXES:
-        out = pattern.sub(replacement, out)
-    if names:
-        out = BARE_LABEL_RE.sub(
-            lambda m: (
-                f"NCBI {m['kind']}{m['s']} (598d8ae6): {names[m['name']]}"
-                if m["name"] in names
-                else m[0]
-            ),
-            out,
-        )
-    return out
-
-
-def fix_lines(
-    lines: list[str],
-    style: str,
-    findings: Sequence[Finding],
-    names: dict[str, str] | None = None,
-    suffix: str = "",
-) -> list[str]:
-    """`lines` without the source text that `findings` name (QUOTE: a fence from its opening to
-    its closing line, or one code line) and with PIN's labels pinned where the label names a
-    path of NCBI's tree, or a base name that one file of the tree has (`names`, from
-    `base_names`). A blank comment line left doubled, or left between a comment and code, goes
-    too. Only comment text changes (never code or string literals before trailing comments). REF
-    is left to the writer: cite the right file and lines."""
-    hash_trailing: dict[int, tuple[int, str]] = {}
-    py_trailing: dict[int, tuple[int, str]] = {}
-    slash_spans: dict[int, list[tuple[int, int]]] = {}
-    if style == "hash":
-        texts, hash_trailing = hash_comments_and_trailing(lines, suffix)
-    elif style == "python":
-        py_res = _python_scan(lines)
-        if py_res is not None:
-            texts, py_trailing = py_res
-        else:
-            texts = comment_texts(style, lines)
-            for number, (raw_line, text) in enumerate(zip(lines, texts), start=1):
-                if text is None and "#" in raw_line:
-                    found = _trailing_hash_comment_pos(raw_line, ".py")
-                    if found is not None:
-                        py_trailing[number] = found
-    elif style == "slash":
-        texts = comment_texts(style, lines)
-        if any(f.kind == "PIN" and texts[f.line - 1] is None for f in findings):
-            _, _, slash_spans = scan_slash_comments(lines, suffix)
-    else:
-        texts = comment_texts(style, lines)
-
-    drop: set[int] = set()
-    for finding in findings:
-        index = finding.line - 1
-        if finding.kind == "QUOTE":
-            text = texts[index] or ""
-            if finding.source in (INLINE_STATEMENT, INLINE_EXPRESSION, UNBACKTICKED_QUOTE):
-                continue  # inside prose or unbackticked comment: the writer says it in words
-            if finding.source == CODE_AFTER_CITATION:
-                if texts[index] is not None:
-                    cut = code_after_citation(lines[index])
-                    if cut is not None:
-                        lines[index] = lines[index][:cut].rstrip()
-                continue
-            if FENCE_RE.match(text):
-                end = index + 1
-                while end < len(lines) and texts[end] is not None and not FENCE_RE.match(texts[end] or ""):
-                    end += 1
-                closed = end < len(lines) and texts[end] is not None
-                if closed or style != "text":
-                    # A fence in a comment ends with the comment; in a Markdown file an
-                    # unclosed one is left to the writer.
-                    drop.update(range(index, end + 1 if closed else end))
-            else:
-                drop.add(index)
-        elif finding.kind == "PIN":
-            line = lines[index]
-            if texts[index] is not None:
-                lines[index] = _pin_replace(line, names)
-            elif style in ("hash", "python"):
-                pos = (hash_trailing if style == "hash" else py_trailing).get(finding.line)
-                if pos is not None:
-                    col = pos[0]
-                    lines[index] = line[:col] + _pin_replace(line[col:], names)
-            elif style == "slash":
-                spans = slash_spans.get(finding.line)
-                if spans:
-                    parts: list[str] = []
-                    cursor = 0
-                    for start_col, end_col in spans:
-                        parts.append(line[cursor:start_col])
-                        parts.append(_pin_replace(line[start_col:end_col], names))
-                        cursor = end_col
-                    parts.append(line[cursor:])
-                    lines[index] = "".join(parts)
-    drop = {index for index in drop if texts[index] is not None}
-    if style == "python":
-        # A docstring's quotes stay: the text before closing quotes goes, and a fence that
-        # shares the opening quotes' line loses only its backticks.
-        for index in [i for i in drop if '"""' in lines[i] or "'''" in lines[i]]:
-            drop.discard(index)
-            closing = re.match(r"^(\s*)\S.*?(\"\"\"|''')\s*$", lines[index])
-            if closing is not None and not lines[index].lstrip().startswith(closing.group(2)):
-                lines[index] = closing.group(1) + closing.group(2)
-            else:
-                lines[index] = lines[index].replace("```", "", 1)
-
-    def blank(line: str) -> bool:
-        if style in ("text", "python"):
-            return not line.strip() or BLANK_COMMENT_RE.match(line) is not None
-        return BLANK_COMMENT_RE.match(line) is not None
-
-    out: list[str] = []
-    index = 0
-    while index < len(lines):
-        if index not in drop:
-            out.append(lines[index])
-            index += 1
-            continue
-        end = index
-        while end in drop:
-            end += 1
-        before = out[-1] if out else None
-        after = lines[end] if end < len(lines) else None
-        blank_before = before is not None and blank(before)
-        blank_after = after is not None and blank(after)
-        # In Markdown and docstrings a blank line is a paragraph break: only a doubled one goes.
-        comment_after = style in ("text", "python") or (
-            after is not None and re.match(r"^\s*(?://|#)", after) is not None
-        )
-        if blank_before and blank_after:
-            end += 1
-        elif blank_before and not comment_after:
-            out.pop()
-        index = end
-    return out
-
-
-def rust_code(text: str) -> str:
-    """The tokens of Rust source without its comments, one space between them where there was
-    space: what a change of comments only leaves the same."""
-    out: list[str] = []
-    i, n = 0, len(text)
-    while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-            continue
-        if text.startswith("/*", i):
-            depth = 0
-            while i < n:
-                if text.startswith("/*", i):
-                    depth, i = depth + 1, i + 2
-                elif text.startswith("*/", i):
-                    depth, i = depth - 1, i + 2
-                else:
-                    i += 1
-                if depth == 0:
-                    break
-            out.append(" ")
-            continue
-        raw = re.match(r'b?r(#*)"', text[i : i + 260])
-        if raw and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            close = '"' + raw.group(1)
-            j = text.find(close, i + raw.end())
-            j = n if j < 0 else j + len(close)
-            out.append(text[i:j])
-            i = j
-            continue
-        if text[i] == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            out.append(text[i : j + 1])
-            i = j + 1
-            continue
-        char = re.match(r"'(?:\\.[^']*|[^'\\])'", text[i : i + 16])
-        if char:
-            out.append(char.group(0))
-            i += char.end()
-            continue
-        out.append(" " if text[i].isspace() else text[i])
-        i += 1
-    return " ".join("".join(out).split())
-
-
-def python_code(text: str) -> str | None:
-    """The AST of Python source without docstrings, or None when it does not parse."""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError):
-        return None
-    for node in ast.walk(tree):
-        body = getattr(node, "body", None)
-        if (
-            isinstance(body, list)
-            and body
-            and isinstance(body[0], ast.Expr)
-            and isinstance(body[0].value, ast.Constant)
-            and isinstance(body[0].value.value, str)
-        ):
-            body[0] = ast.Pass()
-    return ast.dump(tree)
-
-
-def same_code(suffix: str, old: str, new: str) -> bool:
-    """A fix of a Rust or Python file left its code as it was (strings included)."""
-    if suffix == ".rs":
-        return rust_code(old) == rust_code(new)
-    if suffix == ".py":
-        return python_code(old) == python_code(new)
-    return True
-
-
-def fix(root: Path) -> tuple[int, list[str]]:
-    """Rewrite the files with findings (`fix_lines`): the number of files changed, and the files
-    left as they were because the fix would have changed their code (a comment marker inside a
-    string), which the writer fixes by hand. Line endings are kept."""
-    table = load_table()
-    dirs = directories(table)
-    names = base_names(table)
-    changed = 0
-    refused: list[str] = []
-    for path in source_files(root):
-        try:
-            with path.open(encoding="utf-8", newline="") as handle:
-                text = handle.read()
-        except UnicodeDecodeError:
-            continue
-        style = COMMENT_STYLES[path.suffix]
-        lines = text.split("\n")
-        rel = path.relative_to(root).as_posix()
-        # Removing a line can bring the next under a label: fix until nothing changes.
-        new = text
-        for _ in range(5):
-            findings = [
-                f for f in check_text(rel, lines, style, table, dirs) if f.kind in ("QUOTE", "PIN")
-            ]
-            fixed = fix_lines(list(lines), style, findings, names, suffix=path.suffix) if findings else lines
-            if fixed == lines:
-                break
-            lines = fixed
-            new = "\n".join(lines)
-        if new == text:
-            continue
-        if not same_code(path.suffix, text, new):
-            refused.append(rel)
-            continue
-        with path.open("w", encoding="utf-8", newline="") as handle:
-            handle.write(new)
-        changed += 1
-    return changed, refused
-
-
 def write_table(ncbi_src: Path, rpsbproc_src: Path, out: Path = TABLE_PATH) -> int:
     """Write `ncbi_source_lines.tsv` from a checkout of NCBI's tree at 598d8ae6 (its git files)
     and the directory that holds rpsbproc 0.5.1's `RpsbProc/`."""
@@ -2845,9 +2555,6 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=Path("."), help="repository root")
     parser.add_argument("--write-table", action="store_true", help="regenerate the tree table")
-    parser.add_argument(
-        "--fix", action="store_true", help="remove the quoted source text and pin the labels"
-    )
     parser.add_argument("--ncbi-src", type=Path, help="checkout of NCBI's tree at 598d8ae6")
     parser.add_argument("--rpsbproc-src", type=Path, help="directory that holds RpsbProc/")
     return parser.parse_args(argv)
@@ -2873,11 +2580,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"wrote {TABLE_PATH.name}: {count} files")
         return 0
     root = args.root.resolve()
-    if args.fix:
-        changed, refused = fix(root)
-        print(f"fixed {changed} files")
-        for rel in refused:
-            print(f"{rel}: not fixed, the fix would change code; fix it by hand")
     findings = find(root)
     for f in findings:
         print(f"{f.kind}\t{f.path}:{f.line}\t{f.source}\t{ADVICE[f.kind]}\t{f.text}")

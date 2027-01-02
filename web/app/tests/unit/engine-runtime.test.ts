@@ -15,7 +15,6 @@ import {
   ReactorLetterReader,
   ReactorScanner,
   reopening,
-  sha256Hex,
   toProgramDescription,
   ROLE_SUBJECT,
 } from 'losat';
@@ -26,9 +25,7 @@ import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORD
 import { ABI_VERSION, EngineStoppedError, ReactorAbi, stopMessage, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
 import { ABI_EXPORTS, inspectReactor } from '../../../packages/losat/src/infra/reactor/artifact';
 import { EngineDownload } from '../../../packages/losat/src/infra/reactor/download';
-import { DataService } from '../../src/infra/data/data-service';
 import { inflateFile } from '../../src/infra/data/inflate';
-import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { PROGRAMS } from '../../src/domain/programs';
 import {
   AUTO_MANY_THREADS_FROM_BYTES,
@@ -44,6 +41,7 @@ import { inputPieces } from '../../../packages/losat/src/infra/engine-worker/inp
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
 import { warmUp, warmUpInputs } from '../../../packages/losat/src/infra/engine-worker/warm-up';
+import { testData } from './support/services';
 import { settle } from './support/wait';
 
 // The runtime's calls of the warm-up are counted; the warm-up itself runs as it is.
@@ -1206,11 +1204,14 @@ describe.skipIf(reactors === undefined)('the built reactors', () => {
     };
     expect(threaded.memory.maximum).toBe(recorded.artifacts.threads.memory.maximum);
     expect([16_384, 65_535]).toContain(threaded.memory.maximum);
-    // The served threaded module is the artifact with the shared-memory guard.
-    expect(reactors!.threads.sha256).not.toBe(reactors!.threads.artifactSha256);
+    // The served modules are the artifacts without their function names, the threaded one with the shared-memory guard.
     const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
-    expect(sha256(`${reactors!.dir}/losat-web-serial.wasm`)).toBe(reactors!.serial.sha256);
-    expect(sha256(`${reactors!.dir}/losat-web-threads.wasm`)).toBe(reactors!.threads.artifactSha256);
+    for (const kind of ['serial', 'threads'] as const) {
+      expect(sha256(`${reactors!.dir}/losat-web-${kind}.wasm`)).toBe(reactors![kind].artifactSha256);
+      expect(reactors![kind].sha256).not.toBe(reactors![kind].artifactSha256);
+      expect(reactors![kind].transform).toMatch(/function names left out$/);
+      expect(WebAssembly.Module.customSections(new WebAssembly.Module(reactors![kind].bytes as BufferSource), 'name')).toEqual([]);
+    }
   });
 });
 
@@ -1445,12 +1446,14 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
       grown.push(() => abi.memoryBytes());
       return abi;
     });
+    const letters = 8_000_000;
     const reader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
-    expect(await checker.check(reader, new TextEncoder().encode(`>a\n${'ACGT'.repeat(2_000_000)}\n`))).toMatchObject({ ok: true });
+    expect(await checker.check(reader, new TextEncoder().encode(`>a\n${'ACGT'.repeat(letters / 4)}\n`))).toMatchObject({ ok: true });
     expect(await checker.check(reader, new TextEncoder().encode('>a\nACGT\n'))).toMatchObject({ ok: true });
     expect(grown).toHaveLength(2);
-    expect(grown[0]!()).toBeGreaterThan(16_000_000);
-    expect(grown[1]!()).toBeLessThan(8_000_000);
+    // The memory that held the first input's letters stays with the first instance.
+    expect(grown[0]!()).toBeGreaterThan(letters);
+    expect(grown[1]!()).toBeLessThan(letters);
   });
 
   // In steps of a few pages it grew 25,000 times for 2 GB, and WebKit's check took a third longer (line WPUB-BIGFA, 2026-12-30).
@@ -1695,15 +1698,11 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
     const reader = { program: 'blastn', role: 'subject', dataLoaders: false, parseDeflines: false } as const;
     const many = Array.from({ length: 30_000 }, (_, i) => `>r${i} title ${i * 7919}\n${'ACGTTGCAAGTC'.repeat(1 + (i % 20))}\n`).join('');
     const read = async (file: File, onePass: boolean) => {
-      let token = 0;
-      const data = new DataService({
-        session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
+      const data = testData({
         scanner: new ReactorScanner(instantiate),
         inflater,
         checker: new ReactorInputChecker(instantiate),
         letters: new ReactorLetterReader(instantiate),
-        digest: sha256Hex,
-        newToken: () => `token-${++token}`,
       });
       const shares: number[] = [];
       try {

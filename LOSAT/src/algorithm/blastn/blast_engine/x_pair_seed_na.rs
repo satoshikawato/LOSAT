@@ -463,11 +463,10 @@ fn fold_na_t<const PT: bool, const TRACK: bool, const HISTORY: bool, const SEVER
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:833-836
         // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same decisions without the walk
-        // of a bucket below the bound (`s_off_pos` below). (A one-hit table keeps no memo,
-        // LOSAT_X_DIAGLV2.)
+        // of a bucket below the bound (`s_off_pos` below).
         let (last_hit, _hit_saved) = {
             let (level, _hit_len, hit_saved) = if x_lv {
-                diag_hash.retrieve_below::<false>(
+                diag_hash.retrieve_below(
                     diag as i32,
                     &x_lv_seeds,
                     kmer_start + diag_offset as usize,
@@ -505,7 +504,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool, const HISTORY: bool, const SEVER
         // context's cutoff gets the insert of a failed extension, without the walk.
         let Some(context_idx) = context_left::<SEVERAL>(x, batch, &mut word, seed) else {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-            part::insert_t::<PT, false, false, TRACK, HISTORY>(
+            part::insert_t::<PT, false, TRACK, HISTORY>(
                 diag_hash,
                 out,
                 x_key,
@@ -559,7 +558,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool, const HISTORY: bool, const SEVER
         if !(off_found || ungapped_score >= cutoff_score) {
             let hit_ready = false;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-            part::insert_t::<PT, false, false, TRACK, HISTORY>(
+            part::insert_t::<PT, false, TRACK, HISTORY>(
                 diag_hash,
                 out,
                 x_key,
@@ -596,7 +595,7 @@ fn fold_na_t<const PT: bool, const TRACK: bool, const HISTORY: bool, const SEVER
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-        part::insert_t::<PT, false, false, TRACK, HISTORY>(
+        part::insert_t::<PT, false, TRACK, HISTORY>(
             diag_hash,
             out,
             x_key,

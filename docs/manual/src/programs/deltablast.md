@@ -1,3 +1,5 @@
+<!-- description: Find distant protein homologs with LOSAT deltablast (DELTA-BLAST) using cdd_delta (-rpsdb) domain PSSMs, -num_iterations rounds, and -show_domain_hits. -->
+
 # deltablast
 
 `losat deltablast` searches a conserved-domain database with a protein query, builds a round-1 PSSM from matching domains, and searches a protein database or FASTA file with that PSSM. Later rounds run as in [psiblast](psiblast.md).
@@ -35,7 +37,7 @@ Round 1 builds a PSSM from `-rpsdb` domains below `-domain_inclusion_ethresh` (d
 | `-num_iterations N` | `1` | Maximum rounds (`0` until convergence) |
 | `-domain_inclusion_ethresh E`, `-inclusion_ethresh E` | `0.05`, `0.002` | Domain cutoff (round 1) and hit cutoff (round 2+) |
 | `-comp_based_stats MODE` | `1` | Composition-based statistics (values above) |
-| `-show_domain_hits` | off | Prepend domain-search hits per query |
+| `-show_domain_hits` | off | Prepend domain-search hits per query (with `-db` only) |
 | `-out_pssm FILE`, `-out_ascii_pssm FILE` | | Write ASN.1 text or ASCII PSSM |
 | `-save_pssm_after_last_round`, `-save_each_pssm` | off | Save post-final PSSM or numbered `FILE.1`, `FILE.2`, ... |
 | `-pseudocount N`, `-evalue E`, `-max_target_seqs N` | `0`, `10`, `500` | PSSM pseudocount, report E-value cutoff, kept subjects |
@@ -51,7 +53,7 @@ The other options that `psiblast` also has (such as `-word_size`, `-threshold`, 
 
 Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `20`; `-html` on `0`–`4` and `18`), matching NCBI BLAST+ 2.17.0 `deltablast -num_threads 1` across stdout, stderr, exit status, strategies, and PSSM files at every thread count (apart from tied domain hits and thread-dependent DB errors), with `DELTABLAST (LOSAT 0.2.0)`, `ident` `LOSAT 0.2.0` in `-outfmt 11` and `-export_search_strategy`, and `LOSAT ...` error prefixes; see [Output formats](../output-formats.md).
 
-- Per-round layout follows [psiblast](psiblast.md#output) (`8`, `9`, `11`, `12`, `18` per round; `-outfmt 11` honors `ARCHIVE_FORMAT` for ASN.1 text/binary/XML and round-trips through [blast_formatter](blast_formatter.md)). In `13`–`16` (`13`/`14` need `-out` and write one file per report beside it), with `-num_iterations 0` and several queries read together, the batch's first query gets two reports: its round 1 among the others' and its later rounds last (where its Seq-id matches that of the first query of the batch's trailing run of matching Seq-ids, its later rounds join that run's report).
+- Per-round layout follows [psiblast](psiblast.md#output) (`8`, `9`, `11`, `12`, `18` per round; `-outfmt 11` honors `ARCHIVE_FORMAT` for ASN.1 text/binary/XML and round-trips through [blast_formatter](blast_formatter.md), except with `-show_domain_hits` and `-num_iterations` other than `1`). In `13`–`16` (`13`/`14` need `-out` and write one file per report beside it), with `-num_iterations 0` and several queries read together, the batch's first query gets two reports: its round 1 among the others' and its later rounds last (where its Seq-id matches that of the first query of the batch's trailing run of matching Seq-ids, its later rounds join that run's report).
 - `-show_domain_hits` prepends `rpsblast`-style domain hits (`Results from domain search` in `0`–`4`, an earlier `Iteration` in `5` and `13`–`16`, before protein rows in tabular/Seq-annot outputs; omitted from `11` at `-num_iterations 1`, while pairwise domain hits precede archives when `-num_iterations != 1`; all batch queries' domain hits come first at `-num_iterations 0`) and names `Conserved Domain Database:` in header and footer. With `-num_iterations` other than 1, an error of the first round's prefetch (a failed load from `-db` or a `PRE_FETCH_SEQS_LIMIT` that is not a number) comes after the batch's domain reports, as in NCBI BLAST+; `13`–`16`, which write a query's report only when the next query's results come, leave out the domain hits of the batch's last query (and of any queries right before it with a matching ID, which share its report).
 - `-query_loc START-STOP` reports subrange coordinates with full record length (range length in `-outfmt 5`), stores the whole record with `RequiredStart`/`RequiredEnd` in archives and strategies, and prints domain hits in record coordinates.
 
@@ -59,11 +61,10 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `2
 
 - **Tied domain hits**: stable sorting keeps equal-E-value hits of one domain in domain-search order, whereas NCBI's unstable sort can trim overlaps differently and change the PSSM and results ([Differences from NCBI BLAST+](../differences.md#deltablast-domain-hits-that-tie)).
 - **`-query_loc` with domain hits past the subrange length**: completes the search of the part, where NCBI writes outside its memory and usually crashes ([Differences from NCBI BLAST+](../differences.md#deltablast-a--query_loc-part-that-ncbi-crashes-on)).
-- Command line only: not in LOSAT Web (refused in the browser), the Rust library API, or `pylosat`.
 
 ## What LOSAT refuses
 
-`-outfmt` `17`, `19`, `21`, and `13`/`14` without `-out` give NCBI's errors. Refused inputs (full list on [What LOSAT refuses](../refusals.md#deltablast)):
+Not yet supported: `deltablast` in LOSAT Web and the `losat` npm package (runs on the command line, in the Rust library and in `pylosat`). `-outfmt` `17`, `19`, `21`, and `13`/`14` without `-out` give NCBI's errors. Refused inputs (full list on [What LOSAT refuses](../refusals.md#deltablast)):
 
 - `-remote`, `-entrez_query`, `-import_search_strategy`, and multi-volume `-rpsdb` domain databases.
 - `-use_sw_tback` non-terminating pairs or crashing queries/rounds, including a failed last alignment after keeping one (prior batches/rounds written; [Rare and pathological inputs](../refusals-edge-cases.md#deltablast)).
@@ -71,7 +72,7 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `2
 - **`-outfmt` `13`–`16` with `-db`**, for a query whose report NCBI makes after it drops the query: the ID-collision and scope cases of [psiblast](psiblast.md#what-losat-refuses) across single/multiple query batches and batch-ending reports (the trailing matching-Seq-id run; for `-num_iterations 0`, see [What LOSAT refuses](../refusals.md#deltablast)), plus:
   - under `-show_domain_hits`:
     - `-rpsdb` ID collisions: refused after the domain search, before round 1's reports (only the prolog is written), when `-db` holds an unserved matching or equivalent ID; at batch end in one-batch runs only when the batch's domain loads hold another `-rpsdb` sequence (other than the one `-rpsdb`'s lookup gives) with a matching or equivalent ID; before round 1 in multi-batch runs; or in a batch-ending report when a hit ID may be served by `-rpsdb` and matches a batch query (first lookup hit holding it, or unreadable lookup; where another `-rpsdb` sequence has the ID, one-batch runs are refused only at batch end and only when the batch's domain loads hold that other sequence, else the hit is written; multi-batch runs are refused before round 1), except where `-rpsdb`'s and `-db`'s loads both fail. Other `-rpsdb`-held hits write the domain sequence.
-    - damaged taxonomy DBs logging messages on `-rpsdb` (or `-db` with rounds).
+    - damaged taxonomy DBs logging messages on `-rpsdb` (or `-db` with rounds), except when [the last entry begins past the end of a non-empty `taxdb.btd`](../differences.md#a-taxonomy-database-whose-taxdbbtd-is-too-short), where the report is written.
     - failed `-rpsdb` loads in deferred reports: written where `-db`'s own load fails alike, and still refused where `-db`'s load succeeds.
   - in a batch-ending report showing the query as a `-db` sequence: a reported `-db` hit matching a next-batch query ID;
   - with rounds and `-parse_deflines`: a batch whose first query shares the ID of the prior batch's first query or trailing matching-Seq-id run when either batch holds multiple queries.

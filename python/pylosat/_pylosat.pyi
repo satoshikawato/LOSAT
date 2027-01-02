@@ -1,12 +1,29 @@
-"""The native module. `pylosat` is its public face; only `Hsp`, `HspTable`, `TableRow`,
-`TableRowText` and the exceptions show."""
+"""The native module. `pylosat` is its public face; only `Hsp`, `HspTable`, `Record`, `Records`,
+`TableRow`, `TableRowText` and the exceptions show."""
 
 from collections.abc import Iterator
-from typing import Any, overload
+from typing import Literal, overload
+
+from typing_extensions import TypeAlias
 
 from ._api import QueryMessage
 
 ENGINE_VERSION: str
+
+_Query: TypeAlias = tuple[bytes | str, str] | Records | str | dict[str, str]
+"""A FASTA input and its name, records that were read, a PSSM file, or `{"alignment": path}`."""
+_Subject: TypeAlias = tuple[bytes | str | None, str] | Records
+"""A FASTA input and its name, or `None` and a database's name, or records that were read."""
+_OutcomeRow: TypeAlias = tuple[
+    list[tuple[str, bytes, list[slice | None], list[slice | None]]],
+    HspTable,
+    list[tuple[int, int, float, float, float] | None],
+    list[tuple[list[tuple[int, int, float, float, float] | None], bool]],
+    list[QueryMessage],
+    bytes,
+]
+"""The reports, the HSPs, the statistics and the rounds of the queries, their messages, and the
+diagnostics."""
 
 class LosatError(Exception):
     """A failure that LOSAT reports. `str(error)` is the command line's message for the same
@@ -26,26 +43,25 @@ class LosatError(Exception):
     writes something or fails first (a malformed line of `.ncbirc`, a `-conffile` that does not
     load, an `-outfmt` value that it refuses, a `-db` taxid or seqid list, the reader's warnings
     of the subject records, a subject record that it refuses for the format under
-    `-parse_deflines`; a `-logfile` file, which it opens first and where tblastx writes the
-    error): there the exception is not the command line's. A tool writes its refusal of an option
-    to its diagnostics (`diagnostics_bytes`). What they hold depends on the call, not on the class
-    of the exception."""
+    `-parse_deflines`; a `-logfile` file, which it opens first and where tblastx, rpsblast
+    and rpstblastn write the error): there the exception is not the command line's. A tool writes
+    its refusal of an option to its diagnostics (`diagnostics_bytes`). What they hold depends on
+    the call, not on the class of the exception."""
 
     message_bytes: bytes
     diagnostics_bytes: bytes
     """What the call wrote to its diagnostics before the failure: what the command line writes to
     its standard error up to its error (with `-logfile`, a post that the command line writes to
     that file is not in it, as it is not on its standard error). Of `Search.run` without reports,
-    the whole call's, those of the batches before included; of a step of `Search.batches`, what
+    the whole call's, those of the batches before included; of a step of a `Batches`, what
     its own batch wrote, the batches before having given theirs: the whole call's is
-    `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`. Of both, the error
-    of a taxonomy database's last entry (`Offset error at end of taxdb file.`) comes with every
-    batch that looks that entry up, so it can come more often than from the command line, and an
+    `b"".join(b.diagnostics_bytes for b in seen) + error.diagnostics_bytes`. Of both, an
     error of the query batch size from the environment (`BATCH_SIZE`; blastn's `CHUNK_SIZE`)
     comes without the run's warnings that the command line writes before it. A search's error is
     not in it: the command line writes the error after it,
     a message of NCBI's as `message_bytes` holds it (`diagnostics_bytes + message_bytes` is then
-    the command line's standard error; tblastx with `-logfile` writes the error to that file),
+    the command line's standard error; tblastx, rpsblast and rpstblastn with `-logfile` write the
+    error to that file),
     LOSAT's own refusal after `Error: ` and with a newline (one with causes in Rust's
     `Caused by:` form), the other errors with their last newlines. A tool writes its error
     to its diagnostics: `diagnostics_bytes` is the command line's whole standard error, and
@@ -60,23 +76,38 @@ class LosatError(Exception):
     order, the bytes written to that report before the failure: of a format whose search ran,
     what the command line's run of that format writes to its standard output up to its end, and
     `b""` of one whose search did not start. `[]` for the other calls; the report of
-    `Search.run_to_file` is in its file."""
+    `Search.run_to_file` is in its file, that of `Search.run_into` in the caller's object."""
     query_messages: list[QueryMessage]
     """The search messages of the queries that the call's search (with reports its first search)
     had given before the failure, as `Outcome.query_messages` holds them: of `Search.run`, those of
     the query batches before the failure included; of a step of `Search.batches`, those of its own
     batch, the batches before having given theirs (`Batch.query_messages`). `[]` where the search
-    had not come to its queries' results, and for every other call: `Search.run_to_file` and the
-    tools give no messages as values."""
+    had not come to its queries' results, and for every other call: `Search.run_to_file`,
+    `Search.run_into` and the tools give no messages as values."""
+    bytes_written: int | None
+    """Of `Search.run_into`, how many bytes the caller's object took: the whole report up to the
+    failure. `None` for every other call. An exception of that object itself has the attribute
+    too, with the bytes that it had taken by then."""
 
 class ArgumentError(LosatError): ...
 class InputError(LosatError): ...
 class SearchError(LosatError): ...
 
+class TableColumns:
+    """The names of a `columns=`, checked for a call that writes the reports `formats`."""
+
+    def __new__(cls, names: list[str], formats: list[str]) -> TableColumns: ...
+
 class Hsp:
-    """One HSP: a row of its table, with the field names of LOSAT's `HspRecord`."""
+    """One HSP: a row of its table, with the field names of LOSAT's `HspRecord`. A field whose
+    column the table was not asked for (`columns=` of `Search.run`) raises `AttributeError`.
+
+    `hsp["stitle"]` is the row's value of a column, by the column's name (`HspTable.columns`): the
+    way to the columns that no field has."""
 
     def __new__(cls, table: HspTable, row: int) -> Hsp: ...
+    def __getitem__(self, name: str) -> str | int | float | None:
+        """The value of the column `name`; `KeyError` for one that the table does not have."""
     @property
     def index(self) -> int:
         """0-based position in the final, sorted hit list: the key of `Report.spans`."""
@@ -91,7 +122,8 @@ class Hsp:
         """0-based position among the HSPs of its query in its round."""
     @property
     def round(self) -> int:
-        """psiblast's round that found the HSP (1-based); 1 in a search without rounds."""
+        """The round of psiblast or deltablast that found the HSP (1-based); 1 in a search without
+        rounds."""
     @property
     def occurrence(self) -> int | None:
         """psiblast's PHI-BLAST round (`phi_pattern`): the pattern occurrence in the query whose
@@ -173,10 +205,16 @@ class Hsp:
         """The composition-based statistics method, where the program has one."""
     @property
     def query_aligned(self) -> str | None:
-        """`qseq`: the aligned query row, `-` for gaps."""
+        """`qseq`: the aligned query row, `-` for gaps. Its masked letters are in lower case where
+        outfmt 0 shows them so: in every program but psiblast and deltablast, whose rounds show
+        none of the query (psiblast's PHI-BLAST round does), and tblastn with a PSSM. The `qseq` of
+        a report has upper case. To compare the letters of the two rows, compare them in one
+        case."""
     @property
     def subject_aligned(self) -> str | None:
-        """`sseq`: the aligned subject row, `-` for gaps."""
+        """`sseq`: the aligned subject row, `-` for gaps. Its masked letters are in lower case where
+        outfmt 0 shows them so (tblastn, tblastx and psiblast's PHI-BLAST round show none of the
+        subjects' masks); the `sseq` of a report has upper case."""
     @property
     def query_range(self) -> slice:
         """The query interval as a 0-based slice on the record's plus strand."""
@@ -189,11 +227,12 @@ class HspTable:
 
     Any Arrow consumer reads a table without a copy: `pyarrow.table(hsps)`,
     `polars.DataFrame(hsps)`, `pandas.DataFrame.from_arrow(hsps)`. The columns have the names of
-    `-outfmt`, the default report's first.
+    `-outfmt`, the default report's first; `columns=` of `Search.run` chooses them.
 
     The ids (`qaccver`, `saccver`) are text, with one U+FFFD per maximal ill-formed subpart of
     their bytes, as `bytes.decode("utf-8", "replace")` gives; the exact bytes are those of the
-    HSP's row in a report, `report.bytes[report.spans[hsp.index]]`.
+    HSP's row in a report, `report.bytes[report.spans[hsp.index]]`. The text columns that only
+    `columns=` gives (titles, names, other forms of the ids) follow the same rule.
     """
 
     def __new__(
@@ -281,15 +320,71 @@ class TableRowText:
         """Per. Ident as NCBI's Web table writes it: two decimals and `%` (`-outfmt 0 -sorthits`
         writes it as Max Ident, rounded to a whole number)."""
 
+class Records:
+    """The query records or the subject records of a `Search.read`, in the order of the input: a
+    sequence of `Record`, and what a search takes in place of the `Sequences`. A slice is a list.
+
+    The records of one `Search.read` stay in memory together, for as long as one of its `Records`
+    or a `Record` of them lives; the searches share them. They cannot be pickled: give another
+    process the `Sequences`.
+    """
+
+    @property
+    def role(self) -> Literal["query", "subject"]:
+        """Which input of a search they are."""
+    @property
+    def name(self) -> str:
+        """What the reports show as the file's name, as `Sequences.name`."""
+    def __len__(self) -> int: ...
+    @overload
+    def __getitem__(self, key: int) -> Record: ...
+    @overload
+    def __getitem__(self, key: slice) -> list[Record]: ...
+    def __iter__(self) -> Iterator[Record]: ...
+
+class Record:
+    """One record of `Records`. The texts have one U+FFFD per maximal ill-formed subpart of their
+    bytes, as `bytes.decode("utf-8", "replace")` gives. Two are equal if they are the same record of
+    one `Search.read`."""
+
+    @property
+    def index(self) -> int:
+        """Its number in the input from 0: `Hsp.q_idx` or `Hsp.s_idx`."""
+    @property
+    def id(self) -> str:
+        """The id that the reports of the search write for it, `qaccver` or `saccver`
+        (`Hsp.query_id`, `Hsp.subject_id`). With `parse_deflines` the reports can write another
+        for a query whose ids repeat an earlier query's (that query's id), and for a
+        subject with the id of a query and other contents (the query's id; not with `blastn`,
+        `blastp`, `blastx`, `tblastn` and `tblastx`, which show every record as itself)."""
+    @property
+    def id_bytes(self) -> bytes: ...
+    @property
+    def title(self) -> str:
+        """The defline after `>`, without white space at its ends, up to the first control character
+        (a tab is one); with `parse_deflines` without the ids. Empty without a title."""
+    @property
+    def title_bytes(self) -> bytes: ...
+    @property
+    def length(self) -> int:
+        """How many letters it has."""
+    @property
+    def warnings(self) -> str:
+        """The reader's messages about it, which a search writes to its diagnostics; empty for
+        most records."""
+    @property
+    def warnings_bytes(self) -> bytes: ...
+
 class Batches:
     def __new__(
         cls,
         program: str,
         argv: list[str],
-        query: tuple[bytes | str, str] | str | dict[str, str],
-        subject: tuple[bytes | str | None, str],
+        query: _Query,
+        subject: _Subject,
         phi_pattern: bytes | None = None,
         subject_rows: bool = False,
+        columns: TableColumns | None = None,
     ) -> Batches: ...
     @property
     def query_count(self) -> int: ...
@@ -306,36 +401,77 @@ class Batches:
         bytes,
     ]: ...
 
+class Session:
+    def __new__(cls, program: str, argv: list[str], database: str) -> Session: ...
+    @property
+    def diagnostics(self) -> bytes: ...
+    def run(
+        self,
+        query: _Query,
+        formats: list[str],
+        phi_pattern: bytes | None = None,
+        subject_rows: bool = False,
+        columns: TableColumns | None = None,
+    ) -> _OutcomeRow: ...
+    def run_to_file(
+        self, query: _Query, outfmt: str, path: str, phi_pattern: bytes | None = None
+    ) -> bytes: ...
+    def run_into(
+        self, query: _Query, outfmt: str, output: object, phi_pattern: bytes | None = None
+    ) -> bytes: ...
+    def batches(
+        self,
+        query: _Query,
+        phi_pattern: bytes | None = None,
+        subject_rows: bool = False,
+        columns: TableColumns | None = None,
+    ) -> Batches: ...
+    def close(self) -> None: ...
+
 def describe(
     program: str,
 ) -> tuple[list[tuple[str, str, bool, str, str | None, list[str]]], list[int], list[int]]: ...
 def validate(program: str, argv: list[str]) -> None: ...
 def dry_run(program: str, argv: list[str]) -> bool: ...
+def read(
+    program: str,
+    argv: list[str],
+    query: tuple[bytes | str, str] | None,
+    subject: tuple[bytes | str, str] | None,
+) -> tuple[Records | None, Records | None, SearchError | None, bytes]: ...
 def run(
     program: str,
     argv: list[str],
-    query: tuple[bytes | str, str] | str | dict[str, str],
-    subject: tuple[bytes | str | None, str],
+    query: _Query,
+    subject: _Subject,
     formats: list[str],
     phi_pattern: bytes | None = None,
     subject_rows: bool = False,
-) -> tuple[
-    list[tuple[str, bytes, list[slice | None], list[slice | None]]],
-    HspTable,
-    list[tuple[int, int, float, float, float] | None],
-    list[tuple[list[tuple[int, int, float, float, float] | None], bool]],
-    list[QueryMessage],
-    bytes,
-]: ...
+    columns: TableColumns | None = None,
+) -> _OutcomeRow: ...
 def run_to_file(
     program: str,
     argv: list[str],
-    query: tuple[bytes | str, str] | str | dict[str, str],
-    subject: tuple[bytes | str | None, str],
+    query: _Query,
+    subject: _Subject,
     outfmt: str,
     path: str,
     phi_pattern: bytes | None = None,
 ) -> bytes: ...
+def run_into(
+    program: str,
+    argv: list[str],
+    query: _Query,
+    subject: _Subject,
+    outfmt: str,
+    output: object,
+    phi_pattern: bytes | None = None,
+) -> bytes: ...
+def resolve(
+    program: str, argv: list[str], database: str
+) -> tuple[
+    str, str, Literal["Nucleotide", "Protein"], list[str], list[str], list[str], bytes
+]: ...
 def makeblastdb(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def blastdbcmd(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def dustmasker(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
@@ -343,4 +479,8 @@ def segmasker(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def windowmasker(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def convert2blastmask(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def makembindex(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def makeprofiledb(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def blastdb_aliastool(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def blastdbcheck(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
 def blast_formatter(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...
+def rpsbproc(argv: list[str], input: bytes) -> tuple[bytes, bytes]: ...

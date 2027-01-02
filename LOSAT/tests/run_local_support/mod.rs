@@ -6,8 +6,7 @@
 //! (`LOSAT/src/api/local_blast_tests/`).
 #![allow(
     dead_code,
-    clippy::duplicate_mod,
-    reason = "each test file that declares this module uses a different subset of it, and the blastp and tblastn suites load it through several #[path] files"
+    reason = "each test binary, through `support`, uses a different subset of this module"
 )]
 
 use std::ops::Range;

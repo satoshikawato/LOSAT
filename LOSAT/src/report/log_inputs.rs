@@ -35,10 +35,11 @@ use crate::report::archive::read::import::{
     imports_strategies, kept_input, strategy_reads, KeptDatabase, MbIndexRequest, StrategyReads,
 };
 use crate::report::run_files::OpenFiles;
+use crate::seqdb::alias::split_quoted;
 use crate::seqdb::find::{find, Found};
 use crate::seqdb::{DbUse, EntryReach, SearchPath, SeqDb, SeqType, TaxonomyRead};
 use crate::utils::os_bytes::{os_str_bytes, path_of_bytes};
-use crate::utils::same_file::LogTarget;
+use crate::utils::same_file::{folder_identity, LogTarget};
 use crate::writedb::alias_file;
 
 /// Data files that `rpsbproc` reads from its `-d` directory (default `data`).
@@ -104,11 +105,10 @@ pub(crate) struct DirWalk {
     dbtype: String,
     recursive: bool,
     remove_redundant: bool,
-    /// The files other than those of `-logfile` that the run creates before its walk:
-    /// blastdbcmd's `-out`, blastdbcheck's report (the raw name of its `-logfile`). The check's
-    /// walk finds them for the run's walk (`Found::run_walk`), and leaves them out of its own
-    /// decision (`Found::walk`).
-    run_made: Vec<PathBuf>,
+    /// The file other than those of `-logfile` that the run creates before its walk: blastdbcmd's
+    /// `-out`. The check's walk finds it for the run's walk (`Found::run_walk`), and leaves it out
+    /// of its own decision (`Found::walk`).
+    run_made: Option<PathBuf>,
 }
 
 /// A database that the run reads with a sequence type and a use of its own: BLASTN's
@@ -413,8 +413,10 @@ pub(crate) enum MbIndexNames {
 /// with the walk of the run's directory that it made: `Reading::with_walk`), which the run then
 /// opens in place of a reading of its own (`ncbi_app::read`); `None` where the check read none.
 ///
-/// Fast path: when `log_name` is `None` or a special target (`-`, `""`, `/dev/null`), returns
-/// `Ok(None)` immediately without scanning `words` or touching the filesystem.
+/// Fast path: when `log_name` is `None` or a special target (`-`, `""`, `/dev/null`) and the
+/// program opens no file of `-logfile` itself ([`log_as_written`], which scans `words` for the
+/// three programs that can), returns `Ok(None)` without reading the arguments or touching the
+/// filesystem.
 pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
@@ -423,11 +425,14 @@ pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
     files: &OpenFiles,
     log_name: Option<&OsStr>,
 ) -> Result<Option<Reading>, String> {
-    let Some(raw_name) = disk_log_name(log_name) else {
+    let name = disk_log_name(log_name);
+    let written = log_as_written(program, words);
+    let written = written.as_deref();
+    let Some(shown) = written.or(name) else {
         return Ok(None);
     };
     // Each file is read once for all the inputs that it is compared with (`LogTarget`).
-    let candidates: Vec<LogTarget> = disk_log_candidates(program, raw_name)
+    let candidates: Vec<LogTarget> = disk_log_candidates(name, written)
         .into_iter()
         .map(LogTarget::new)
         .collect();
@@ -440,7 +445,7 @@ pub(crate) fn check_disk_logfile_with<S: AsRef<OsStr>>(
         return Err(format!(
             "a -logfile file '{}' that is also an input file read by this run (appending \
              diagnostics to an input file corrupts it and can cause an endless read loop)",
-            raw_name.display()
+            shown.display()
         ));
     }
     Ok(inputs
@@ -455,20 +460,49 @@ pub(crate) fn disk_log_name(log_name: Option<&OsStr>) -> Option<&OsStr> {
     log_name.filter(|_| special_log_target(log_name).is_none())
 }
 
-/// The filesystem paths that opening `-logfile raw_name` on `Disk` would open or create for
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:490-491
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1388
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:2229-2235
+/// The name, as written, of the file that the run of `program` with `words` opens itself for
+/// `-logfile`: the value that its argument reader gives the key (`OpenFiles::log_output`,
+/// `Args::output_file`, `Args::output_device`). The application's scan
+/// (`ncbi_environment::log_file`) can find another name or none (`-title -logfile -logfile X`,
+/// `-logfile-file X`). `None` for the programs that open no log themselves, which the argument
+/// tables cannot tell (every program has the key), and for a special name ([`disk_log_name`]).
+fn log_as_written<S: AsRef<OsStr>>(program: &str, words: &[S]) -> Option<OsString> {
+    if !matches!(program, "makeblastdb" | "makeprofiledb" | "blastdbcheck") {
+        return None;
+    }
+    let words: Vec<&OsStr> = words.iter().map(AsRef::as_ref).collect();
+    let Preparsed::Words { words: read, .. } = preparse(&words) else {
+        return None;
+    };
+    let mut written = None;
+    scan_argv_kinds(program, &read, |name, _, value| {
+        if name == "logfile" {
+            written = value;
+        }
+    });
+    disk_log_name(written).map(OsStr::to_os_string)
+}
+
+/// The filesystem paths that a run's openings of `-logfile` on `Disk` would open or create for
 /// writing:
-/// - NCBI's `log_file_name` path (when its checked directory exists and the path is not a
-///   directory, matching `ncbi_environment::open_log_file`);
-/// - for `makeblastdb`, also the raw `raw_name` path of its log (`OpenFiles::log_output`, which opens
-///   the raw OS path directly in addition to `diag_target`).
-fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
+/// - of `name`, the application's ([`disk_log_name`]): NCBI's `log_file_name` path (when its
+///   checked directory exists and the path is not a directory, matching
+///   `ncbi_environment::open_log_file`);
+/// - of `written`, the program's own ([`log_as_written`]): the raw path.
+fn disk_log_candidates(name: Option<&OsStr>, written: Option<&OsStr>) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     let cwd = ncbi_cwd();
-    if let Some(file) = log_file_name(
-        PathRules::HOST,
-        raw_name.as_encoded_bytes(),
-        cwd.as_deref().map(OsStr::as_encoded_bytes),
-    ) {
+    if let Some(file) = name.and_then(|name| {
+        log_file_name(
+            PathRules::HOST,
+            name.as_encoded_bytes(),
+            cwd.as_deref().map(OsStr::as_encoded_bytes),
+        )
+    }) {
         let dir_ok = file
             .directory
             .as_ref()
@@ -480,12 +514,22 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
             }
         }
     }
-    if program == "makeblastdb" && !raw_name.is_empty() && raw_name != "-" {
-        let raw = PathBuf::from(raw_name);
+    if let Some(raw) = written.map(PathBuf::from) {
         let parent_ok = raw
             .parent()
             .is_none_or(|dir| dir.as_os_str().is_empty() || dir.is_dir());
-        if parent_ok && !raw.is_dir() && !candidates.contains(&raw) {
+        // An ordinary name is the application's file by a relative path: one file, compared once.
+        // Not where the working directory's path does not lead to it (a folder above it that the
+        // user may not search): the application's name opens nothing there, this one the file.
+        let leads_here = |cwd: &&OsStr| {
+            let folder = folder_identity(Path::new(cwd));
+            folder.is_some() && folder == folder_identity(Path::new("."))
+        };
+        let full = cwd
+            .as_deref()
+            .filter(leads_here)
+            .map_or_else(|| raw.clone(), |cwd| Path::new(cwd).join(&raw));
+        if parent_ok && !raw.is_dir() && !candidates.contains(&full) {
             candidates.push(raw);
         }
     }
@@ -593,7 +637,7 @@ pub(crate) fn windowmasker_read_parts<S: AsRef<OsStr>>(
     let mut convert = false;
     let mut fa_list = false;
     let mut infmt_blastdb = false;
-    let mut input: Option<OsString> = None;
+    let mut input = OsString::from("-"); // the default
     let mut ustat: Option<OsString> = None;
     let mut ids: Option<OsString> = None;
     let mut exclude_ids: Option<OsString> = None;
@@ -603,7 +647,7 @@ pub(crate) fn windowmasker_read_parts<S: AsRef<OsStr>>(
             ("convert", None) => convert = true,
             ("fa_list", Some(v)) => fa_list = parse_ncbi_bool(v),
             ("infmt", Some(v)) => infmt_blastdb = v == "blastdb",
-            ("in", Some(v)) => input = Some(v.to_os_string()),
+            ("in", Some(v)) => input = v.to_os_string(),
             ("ustat", Some(v)) => ustat = Some(v.to_os_string()),
             ("ids", Some(v)) => ids = Some(v.to_os_string()),
             ("exclude_ids", Some(v)) => exclude_ids = Some(v.to_os_string()),
@@ -614,25 +658,26 @@ pub(crate) fn windowmasker_read_parts<S: AsRef<OsStr>>(
     let mut for_out = Vec::new();
     let mut databases = Vec::new();
     let databases_for_out = mk_counts && !convert;
-    if let Some(ref raw_in) = input {
-        if mk_counts && !convert {
-            if fa_list {
-                push_non_stdin_file(&mut for_log, raw_in);
-            }
-            for entry in crate::windowmasker::counts::file_list(raw_in, fa_list) {
-                let entry_os = crate::utils::os_bytes::os_string_from_bytes(entry);
-                if infmt_blastdb {
-                    push_db_list(&mut databases, &entry_os);
-                } else {
-                    push_non_stdin_file(&mut for_log, &entry_os);
-                    push_non_stdin_file(&mut for_out, &entry_os);
-                }
-            }
-        } else if infmt_blastdb && !convert {
-            push_db_list(&mut databases, raw_in);
-        } else {
-            push_non_stdin_file(&mut for_log, raw_in);
+    if mk_counts && !convert {
+        // NCBI reference (598d8ae6): c++/src/algo/winmask/win_mask_gen_counts.cpp:228-237
+        // NCBI reference (598d8ae6): c++/src/algo/winmask/win_mask_util.cpp:175-177
+        // The counts open each name themselves: `-` is a file here, not the standard input.
+        if fa_list {
+            push_non_empty_file(&mut for_log, &input);
         }
+        for entry in crate::windowmasker::counts::file_list(&input, fa_list) {
+            let entry_os = crate::utils::os_bytes::os_string_from_bytes(entry);
+            if infmt_blastdb {
+                push_db_list(&mut databases, &entry_os);
+            } else {
+                push_non_empty_file(&mut for_log, &entry_os);
+                push_non_empty_file(&mut for_out, &entry_os);
+            }
+        }
+    } else if infmt_blastdb && !convert {
+        push_db_list(&mut databases, &input);
+    } else {
+        push_non_stdin_file(&mut for_log, &input);
     }
     if !mk_counts && !convert {
         if let Some(ref u) = ustat {
@@ -678,21 +723,32 @@ fn collect_makeblastdb_inputs<S: AsRef<OsStr>>(words: &[S], inputs: &mut RunInpu
             "out" => out_val = Some(value.to_os_string()),
             "taxid_map" => push_non_stdin_file(&mut inputs.files, value),
             "mask_data" => {
-                for part in split_os_byte(value, b',') {
-                    let trimmed = trim_ascii_spaces(&part);
-                    push_non_empty_file(&mut inputs.files, &trimmed);
+                // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:891
+                // The value is trimmed, not the names in it: a space beside a comma is part of a name.
+                for name in split_os_byte(&trim_ascii_spaces(value), b',') {
+                    push_non_empty_file(&mut inputs.files, &name);
                 }
             }
             _ => {}
         }
     });
+    if raw_in.is_empty() {
+        raw_in.push("-".into()); // the default
+    }
     let last_in = raw_in.last().cloned();
     for val in raw_in {
         if input_type_blastdb {
             inputs.add_db(&val);
         } else {
-            for part in split_quoted_os(&val) {
-                inputs.add_non_stdin(&part);
+            // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1019-1034
+            // `-` as the first name is the standard input, and the names after it are not read; `-`
+            // after another name is a file.
+            let value = os_str_bytes(&val);
+            let names = split_quoted(&value, false);
+            if names.first() != Some(&b"-".as_slice()) {
+                for name in names {
+                    inputs.add_file(path_of_bytes(name).as_os_str());
+                }
             }
         }
     }
@@ -818,6 +874,9 @@ pub(crate) fn masker_read_parts<S: AsRef<OsStr>>(
             _ => {}
         }
     });
+    if masker_inputs.is_empty() {
+        masker_inputs.push("-".into()); // the default
+    }
     let out_first = program == "dustmasker";
     let (mut for_log, mut for_out, mut databases) = (Vec::new(), Vec::new(), Vec::new());
     for val in masker_inputs {
@@ -940,7 +999,7 @@ pub(crate) fn outputs_read_back<S: AsRef<OsStr> + Clone>(
             .collect()
     };
     let for_log = log.map_or_else(Vec::new, |name| {
-        read(&inputs, name, disk_log_candidates(program, name))
+        read(&inputs, name, disk_log_candidates(Some(name), None))
     });
     let registry = start.registry_inputs();
     inputs.files.retain(|file| !registry.contains(file));
@@ -1252,12 +1311,7 @@ fn dir_walk(program: &str, args: &Args) -> Option<DirWalk> {
     let (dir, made) = match program {
         // `-out` is opened before the walk, as NCBI's `Run` opens it first (`blastdbcmd::run_body`).
         "blastdbcmd" => (args.bytes("list")?, args.os_value("out")),
-        // The report's stream, the file of `-logfile` by its raw name, is opened before the
-        // walk (`blastdbcheck::work::run`).
-        "blastdbcheck" => (
-            args.bytes("dir").filter(|dir| !dir.is_empty())?,
-            args.os_value("logfile").filter(|_| args.given("logfile")),
-        ),
+        "blastdbcheck" => (args.bytes("dir").filter(|dir| !dir.is_empty())?, None),
         _ => return None,
     };
     Some(DirWalk {
@@ -1267,9 +1321,7 @@ fn dir_walk(program: &str, args: &Args) -> Option<DirWalk> {
         remove_redundant: args.given("remove_redundant_dbs"),
         run_made: made
             .filter(|name| !name.is_empty() && *name != "-")
-            .map(PathBuf::from)
-            .into_iter()
-            .collect(),
+            .map(PathBuf::from),
     })
 }
 
@@ -1335,14 +1387,14 @@ fn seqtype_slice(seqtype: SeqType) -> &'static [SeqType] {
     }
 }
 
-/// Adds the database `name` (not empty, not `-`) of `seqtypes` and `db_use` to `out`.
+/// Adds the database `name` (not empty) of `seqtypes` and `db_use` to `out`.
 fn push_named_database(
     out: &mut Vec<NamedDatabase>,
     name: &OsStr,
     seqtypes: &'static [SeqType],
     db_use: DbUse,
 ) {
-    if !name.is_empty() && name != "-" {
+    if !name.is_empty() {
         let entry = NamedDatabase {
             name: name.to_os_string(),
             seqtypes,
@@ -1803,10 +1855,9 @@ fn matches_any_input(
     ) {
         return true;
     }
-    inputs
-        .mb_index
-        .as_ref()
-        .is_some_and(|index| matches_mb_index(candidates, index, &volumes_of, &search_path))
+    inputs.mb_index.as_ref().is_some_and(|index| {
+        matches_mb_index(candidates, index, &volumes_of, &search_path, inputs.db_use)
+    })
 }
 
 /// The sequence types tried when resolving a BLAST database for `program` (`SeqDb::open_in` /
@@ -2016,18 +2067,19 @@ fn matches_mb_index(
     index: &MbIndexNames,
     volumes_of: &[(&OsStr, Vec<Vec<u8>>)],
     search_path: &SearchPath,
+    db_use: DbUse,
 ) -> bool {
     match index {
         MbIndexNames::OldStyle(names) => names
             .iter()
-            .any(|name| matches_old_style_index(candidates, name, search_path)),
+            .any(|name| matches_old_style_index(candidates, name, search_path, db_use)),
         MbIndexNames::NewStyle(dbs) => dbs.iter().any(|db| {
             let volumes = volumes_of
                 .iter()
                 .find(|(name, _)| *name == db.as_os_str())
                 .map_or(&[][..], |(_, volumes)| volumes.as_slice());
             matches_new_style_index(candidates, volumes, search_path, files::LineEnds::HOST)
-                || matches_old_style_index(candidates, db, search_path)
+                || matches_old_style_index(candidates, db, search_path, db_use)
         }),
     }
 }
@@ -2073,11 +2125,13 @@ fn matches_new_style_index(
 /// Whether any candidate `-logfile` path matches an old-style MegaBLAST index volume that the
 /// loader looks for along `search_path` for the value `index_name` (`old_style_names`: every
 /// volume of each name's range, `<base>.NN.idx`, 00 to 99 by default); the loader refuses a range
-/// that it never finishes before it looks for that name's volumes.
+/// that it never finishes before it looks for that name's volumes. Also the files that finding the
+/// database of each name checks or reads (`BlastnDatabase::volumes_of_name`).
 fn matches_old_style_index(
     candidates: &[LogTarget],
     index_name: &OsStr,
     search_path: &SearchPath,
+    db_use: DbUse,
 ) -> bool {
     let bytes = crate::utils::os_bytes::os_str_bytes(index_name);
     for name in old_style_names(&bytes) {
@@ -2089,6 +2143,11 @@ fn matches_old_style_index(
             if matches_bytes_path(candidates, &target) {
                 return true;
             }
+        }
+        let read = SeqDb::read_paths(name.base(), SeqType::Nucleotide, search_path, db_use);
+        let mut looked_up = read.files.iter().take(read.looked_up);
+        if looked_up.any(|file| matches_bytes_path(candidates, file)) {
+            return true;
         }
     }
     false
@@ -2229,8 +2288,10 @@ fn push_non_stdin_file(out: &mut Vec<PathBuf>, value: &OsStr) {
     }
 }
 
+/// Adds the database names `value`. `-` is not the standard input here: the look-up of a database
+/// named `-` finds `./-.pin` or `./-.nin`, though no program then opens it.
 fn push_db_list(out: &mut Vec<OsString>, value: &OsStr) {
-    if !value.is_empty() && value != "-" {
+    if !value.is_empty() {
         let os = value.to_os_string();
         if !out.contains(&os) {
             out.push(os);
@@ -2256,38 +2317,6 @@ fn trim_ascii_spaces(value: &OsStr) -> OsString {
     let bytes = crate::ncbi_str::truncate_spaces(value.as_encoded_bytes());
     // SAFETY: `truncate_spaces` trims only ASCII whitespace bytes from the ends of `value`.
     unsafe { OsStr::from_encoded_bytes_unchecked(bytes) }.to_os_string()
-}
-
-/// Splits space-separated tokens with optional double quotes (as NCBI splits `-db` and
-/// `makeblastdb -in`), preserving non-UTF-8 bytes.
-fn split_quoted_os(value: &OsStr) -> Vec<OsString> {
-    let bytes = value.as_encoded_bytes();
-    let mut parts = Vec::new();
-    let mut current: Vec<u8> = Vec::new();
-    let mut in_quotes = false;
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'"' => in_quotes = !in_quotes,
-            b' ' | b'\t' if !in_quotes => {
-                if !current.is_empty() {
-                    // SAFETY: `current` contains verbatim slices from `bytes` split only at ASCII
-                    // `"` / `' '` / `'\t'`.
-                    let os = unsafe {
-                        OsString::from_encoded_bytes_unchecked(std::mem::take(&mut current))
-                    };
-                    parts.push(os);
-                }
-            }
-            b => current.push(b),
-        }
-        at += 1;
-    }
-    if !current.is_empty() {
-        // SAFETY: as above.
-        parts.push(unsafe { OsString::from_encoded_bytes_unchecked(current) });
-    }
-    parts
 }
 
 #[cfg(test)]

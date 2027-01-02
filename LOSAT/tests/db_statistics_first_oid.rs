@@ -24,10 +24,9 @@
 //!   probe c7 of line D35-E1). Before line D35-E1, LOSAT's open made the read: its refusal.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
 
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
+use crate::support::{losat, scratch, test_file, LosatCommand, Run, TempPath};
 
 const NUCLEOTIDE_QUERY: &str =
     ">q\nGATGGCCAGCTTTTGACATTTAATTTCACCCATAAACCAGCGTAAAGCTGCAAGTGGCTCCATGAAC\
@@ -35,25 +34,13 @@ TTAGCTGCTAGTGTCAGACTCGCCTCGGATCCTTACTACACTAACTTGAACGCCTAGTGGTCAAAGAGTACTGGTAATCG
 
 const PROTEIN_QUERY: &str = ">p\nMKVLAAGIVGLLLAACSSHKEEAPKPVEQKA\n";
 
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db")
-}
-
 /// `losat <words>` in `dir` without LOSAT, NCBI or BLAST variables.
-fn losat(dir: &Path, words: &[&str]) -> Output {
-    let mut command = Command::new(BIN);
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text.starts_with("BLAST") {
-            command.env_remove(&name);
-        }
-    }
-    command
+fn run_in(dir: &Path, words: &[&str]) -> Run {
+    losat()
         .env("NCBI_CONFIG_PATH", dir)
         .current_dir(dir)
         .args(words)
-        .output()
-        .unwrap()
+        .run()
 }
 
 /// The big-endian 32-bit word at `at` of `bytes`.
@@ -84,13 +71,8 @@ fn cut_at_the_page_end(index: &Path, inside: impl Fn(usize) -> usize) -> usize {
 /// missing `OIDLIST` over `v`, the volume `nucl_v4`), `v0` (over `v`), `e0` (over `e`, `nucl_v4`
 /// with a sequence file of no bytes), `pp0` (over `pp`, `prot_v4` with the end of OID 0 past the
 /// index file's page) and `p0` (over `p`, `prot_v4`); one per test `label`.
-fn databases(label: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "statistics-first-oid-{label}-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
+fn databases(label: &str) -> TempPath {
+    let dir = scratch(&format!("statistics-first-oid-{label}"));
     for (from, to, exts) in [
         ("nucl_v4", "v", &["nin", "nhr", "nsq"][..]),
         ("nucl_v4", "e", &["nin", "nhr"][..]),
@@ -99,7 +81,7 @@ fn databases(label: &str) -> PathBuf {
     ] {
         for ext in exts {
             fs::copy(
-                fixtures().join(format!("{from}.{ext}")),
+                test_file("seqdb/db").join(format!("{from}.{ext}")),
                 dir.join(format!("{to}.{ext}")),
             )
             .unwrap();
@@ -136,14 +118,14 @@ fn the_statistics_read_oid_0_where_the_searches_make_their_formatter() {
         ("tblastn", "q.faa"),
         ("tblastx", "q.fna"),
     ] {
-        let output = losat(
+        let output = run_in(
             &dir,
             &[program, "-query", query, "-db", "ol0", "-outfmt", "0"],
         );
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = output.text();
+        let stderr = &output.stderr;
         let case = format!("{program} ol0: {stdout}{stderr}");
-        assert_eq!(output.status.code(), Some(3), "{case}");
+        assert_eq!(output.code, Some(3), "{case}");
         assert_eq!(
             stderr, "LOSAT engine error: Database memory map file error\n",
             "{case}"
@@ -169,10 +151,10 @@ fn the_statistics_read_oid_0_where_the_searches_make_their_formatter() {
         ("blastp", "q.faa", "pp0", &past),
         ("blastx", "q.fna", "pp0", &past),
     ] {
-        let output = losat(&dir, &[program, "-query", query, "-db", db, "-outfmt", "0"]);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let output = run_in(&dir, &[program, "-query", query, "-db", db, "-outfmt", "0"]);
+        let stderr = &output.stderr;
         let case = format!("{program} {db}: {stderr}");
-        assert_eq!(output.status.code(), Some(1), "{case}");
+        assert_eq!(output.code, Some(1), "{case}");
         assert!(output.stdout.is_empty(), "{case}");
         assert!(
             stderr.contains(reason)
@@ -183,7 +165,6 @@ fn the_statistics_read_oid_0_where_the_searches_make_their_formatter() {
             "{case}"
         );
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `-outfmt 13` and `14` without `-out`: NCBI's XInclude error, before the read of OID 0's
@@ -200,13 +181,13 @@ fn the_xinclude_error_comes_before_the_read_of_oid_0() {
     ] {
         for outfmt in ["13", "14"] {
             let words = |db| [program, "-query", query, "-db", db, "-outfmt", outfmt];
-            let output = losat(&dir, &words(refused));
-            let other = losat(&dir, &words(read));
-            let stderr = String::from_utf8_lossy(&output.stderr);
+            let output = run_in(&dir, &words(refused));
+            let other = run_in(&dir, &words(read));
+            let stderr = &output.stderr;
             let case = format!("{program} {refused} -outfmt {outfmt}: {stderr}");
             assert_eq!(
-                (output.status.code(), stderr.as_ref()),
-                (Some(1), String::from_utf8_lossy(&other.stderr).as_ref()),
+                (output.code, stderr.as_str()),
+                (Some(1), other.stderr.as_str()),
                 "{case}"
             );
             assert!(
@@ -219,7 +200,6 @@ fn the_xinclude_error_comes_before_the_read_of_oid_0() {
             );
         }
     }
-    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// RPSBLAST and RPSTBLASTN over `pp0`, whose read of OID 0's length LOSAT refuses, as over `p0`:
@@ -279,13 +259,12 @@ fn the_rps_searches_read_oid_0_after_query_is_empty_and_the_xinclude_error() {
             ] {
                 let mut line = vec![program, "-db", db, "-query"];
                 line.extend_from_slice(words);
-                let output = losat(&dir, &line);
+                let output = run_in(&dir, &line);
                 let case = format!("{}: {output:?}", line.join(" "));
-                assert_eq!(output.status.code(), Some(status), "{case}");
-                assert_eq!(String::from_utf8_lossy(&output.stderr), stderr, "{case}");
+                assert_eq!(output.code, Some(status), "{case}");
+                assert_eq!(output.stderr, stderr, "{case}");
                 assert!(output.stdout.is_empty(), "{case}");
             }
         }
     }
-    fs::remove_dir_all(&dir).unwrap();
 }

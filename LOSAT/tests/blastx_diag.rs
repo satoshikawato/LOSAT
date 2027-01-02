@@ -5,8 +5,7 @@
 //! The switch is in the strict set (on unless `LOSAT_X_BXDIAG=0`; not set, it acts only with
 //! `LOSAT_X_BXCROSS`'s cell test or `LOSAT_X_BXCROSS128`'s), and the reference runs here set it to
 //! `0`; its value `per-hit`
-//! or `scalar` forces a cell test, and `LOSAT_X_BXDIAGSHADOW` runs the reference beside it for
-//! every subject and stops at a difference. `LOSAT_X_BXDIAGMIN` sends the query batches with few
+//! or `scalar` forces a cell test. `LOSAT_X_BXDIAGMIN` sends the query batches with few
 //! hits per lookup cell to the other loop (`0`: none; built-in 670 for every cell test).
 //! `LOSAT_X_BXCROSS` (strict set) makes the AVX2 cell test, where the CPU also has POPCNT, the
 //! batches cut across the cells' borders on every fused table; the timing line then ends with
@@ -23,190 +22,44 @@
 //! properties under test are that the report, standard error without the diagnostic lines and the exit status equal those of the
 //! search with the switch off, with the default and every cell test, with `-subject` and `-db`, outfmt 6 and 7,
 //! one and three threads and a two-hit window other than the default, and with every batch, some
-//! or none fused; that the shadow compared subjects; that the timing line names the cell test that
-//! ran; and that it counts the batches each loop took. That the bytes equal NCBI's is the
+//! or none fused; that the fused loop scanned every subject where every batch is fused; that the
+//! timing line names the cell test that ran; and that it counts the batches each loop took. That the bytes equal NCBI's is the
 //! business of the BLASTX fixtures.
 //!
 //! The queries are 12 pieces of AP027131 of 1,500 to 3,900 letters each; the subjects are the
 //! first 150 proteins of AP027131, so the pieces have many hits and the lookup cells many
 //! entries.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-mod temp_support;
-use temp_support::TempPath;
+use crate::support::{fasta, losat, records, Inputs, LosatCommand, Record, Run};
 
 /// The switch off: the reference seed loop (the switch is in the strict set).
 const OFF: (&str, &str) = ("LOSAT_X_BXDIAG", "0");
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
+/// The inputs of the searches: twelve pieces of the AP027131 genome and its first 150 proteins.
+fn inputs() -> Inputs {
+    let genome = &records(&fasta("AP027131.fasta"))[0].1;
+    let queries: Vec<Record> = (0..12)
+        .map(|index| {
+            let start = index * 40_000;
+            let length = 1_500 + (index * 373) % 2_400;
+            let title = format!("q{index} piece {start}");
+            (title, genome[start..start + length].to_vec())
+        })
+        .collect();
+    let proteins = &records(&fasta("AP027131.faa"))[..150];
+    Inputs::new("blastx-diag", &queries, proteins, "prot")
 }
 
-/// A path in the temporary directory that no other test of this process uses.
-fn temp_path(tag: &str) -> PathBuf {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    std::env::temp_dir().join(format!(
-        "losat_blastx_diag_{}_{}_{tag}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ))
-}
-
-/// The records of a FASTA file as (title, letters).
-fn records(name: &str) -> Vec<(String, Vec<u8>)> {
-    let text = std::fs::read_to_string(fixture(name)).expect("read fixture");
-    let mut records: Vec<(String, Vec<u8>)> = Vec::new();
-    for line in text.lines() {
-        if let Some(title) = line.strip_prefix('>') {
-            records.push((title.to_string(), Vec::new()));
-        } else if let Some(record) = records.last_mut() {
-            record.1.extend_from_slice(line.trim().as_bytes());
-        }
-    }
-    records
-}
-
-fn write_fasta(path: &Path, records: &[(String, Vec<u8>)]) {
-    let mut text = Vec::new();
-    for (title, letters) in records {
-        text.extend_from_slice(format!(">{title}\n").as_bytes());
-        for line in letters.chunks(70) {
-            text.extend_from_slice(line);
-            text.push(b'\n');
-        }
-    }
-    std::fs::write(path, text).expect("write FASTA");
-}
-
-/// The inputs of the searches, removed when dropped.
-struct Inputs {
-    dir: PathBuf,
-    query: PathBuf,
-    subject: PathBuf,
-    db: PathBuf,
-}
-
-impl Inputs {
-    fn new() -> Self {
-        let dir = temp_path("inputs");
-        std::fs::create_dir_all(&dir).unwrap();
-        let genome = &records("AP027131.fasta")[0].1;
-        let queries: Vec<(String, Vec<u8>)> = (0..12)
-            .map(|index| {
-                let start = index * 40_000;
-                let length = 1_500 + (index * 373) % 2_400;
-                (
-                    format!("q{index} piece {start}"),
-                    genome[start..start + length].to_vec(),
-                )
-            })
-            .collect();
-        let mut proteins = records("AP027131.faa");
-        proteins.truncate(150);
-        let query = dir.join("query.fna");
-        let subject = dir.join("subject.faa");
-        write_fasta(&query, &queries);
-        write_fasta(&subject, &proteins);
-        let db = dir.join("db");
-        let (mut command, _log) = losat(&[]);
-        let made = command
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&subject)
-            .args(["-dbtype", "prot", "-out"])
-            .arg(&db)
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            made.status.success(),
-            "makeblastdb: {}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-        Inputs {
-            dir,
-            query,
-            subject,
-            db,
-        }
-    }
-}
-
-impl Drop for Inputs {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-/// The binary with `env` as its only variables that choose a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// names a file of its own: a binary built with the `blastx-worker-probe` feature (`cargo test
-/// --all-features`, as in CI) needs that file name as soon as a search has more than one thread,
-/// and it selects nothing.
-fn losat(env: &[(&str, &str)]) -> (Command, TempPath) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    let log = TempPath::keep_on_failure(temp_path("worker.log"));
-    command
-        .env("LOSAT_BLASTX_WORKER_LOG", &log)
-        .envs(env.iter().copied());
-    (command, log)
-}
-
-struct Run {
-    /// The worker log of the search: kept when the test panics, removed with the run otherwise.
-    _log: TempPath,
-    stdout: Vec<u8>,
-    stderr: String,
-    code: Option<i32>,
-}
-
-impl Run {
-    /// Standard error without the diagnostic lines (`[TIMING]`, `[X_SHADOW]`).
-    fn messages(&self) -> String {
-        self.stderr
-            .lines()
-            .filter(|line| !line.starts_with("[TIMING]") && !line.starts_with("[X_SHADOW]"))
-            .map(|line| format!("{line}\n"))
-            .collect()
-    }
-}
-
+/// One run with `env` as its only variables that choose a code path.
 fn blastx(args: &[&str], env: &[(&str, &str)]) -> Run {
-    let (mut command, log) = losat(env);
-    let output = command
-        .arg("blastx")
-        .args(args)
-        .output()
-        .expect("run LOSAT");
-    Run {
-        _log: log,
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        code: output.status.code(),
-    }
+    losat().arg("blastx").args(args).vars(env).run()
 }
 
 /// The searches of the test: (`-subject` or `-db`, outfmt, threads, window).
 fn searches(inputs: &Inputs) -> Vec<Vec<String>> {
     let mut searches = Vec::new();
-    for target in [
-        ["-subject", inputs.subject.to_str().unwrap()],
-        ["-db", inputs.db.to_str().unwrap()],
-    ] {
+    for db in [false, true] {
+        let target = inputs.target(db);
         for (outfmt, threads, window) in [("6", "1", "40"), ("7", "3", "40"), ("6", "1", "200")] {
             searches.push(
                 [
@@ -231,7 +84,7 @@ fn searches(inputs: &Inputs) -> Vec<Vec<String>> {
 
 #[test]
 fn the_fused_seed_loop_gives_the_reports_of_the_reference() {
-    let inputs = Inputs::new();
+    let inputs = inputs();
     for args in searches(&inputs) {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let reference = blastx(&args, &[OFF]);
@@ -275,45 +128,30 @@ fn the_fused_seed_loop_gives_the_reports_of_the_reference() {
 }
 
 #[test]
-fn the_shadow_compares_every_subject_and_the_timing_line_names_the_cell_test() {
-    let inputs = Inputs::new();
+fn every_cell_test_scans_every_subject_and_the_timing_line_names_it() {
+    let inputs = inputs();
     let args = searches(&inputs).remove(0);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reference = blastx(&args, &[OFF]);
-    // The shadow compares every table: with LOSAT_X_BXCROSS=0 blastp's AVX2 batches (the default
-    // takes LOSAT_X_BXCROSS's cell test).
-    // (an empty LOSAT_X_BXDIAG is not set: the shadow alone, with LOSAT_X_BXCROSS=0, also runs
-    // blastp's batches).
-    for (value, cross) in [
-        ("1", ""),
-        ("1", "0"),
-        ("", "0"),
-        ("per-hit", ""),
-        ("scalar", ""),
-    ] {
+    // Every table fused (LOSAT_X_BXDIAGMIN=0): with LOSAT_X_BXCROSS=0 by blastp's AVX2 batches (the
+    // default takes LOSAT_X_BXCROSS's cell test).
+    for (value, cross) in [("1", ""), ("1", "0"), ("per-hit", ""), ("scalar", "")] {
         let what = format!("{value} LOSAT_X_BXCROSS={cross}");
         let run = blastx(
             &args,
             &[
                 ("LOSAT_X_BXDIAG", value),
                 ("LOSAT_X_BXCROSS", cross),
-                ("LOSAT_X_BXDIAGSHADOW", "1"),
+                ("LOSAT_X_BXDIAGMIN", "0"),
                 ("LOSAT_TIMING", "1"),
             ],
         );
         assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
         assert!(run.stdout == reference.stdout, "{what}: report differs");
-        // Every query batch scans every subject; the shadow compares each scan.
-        let compared = run
-            .stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("[X_SHADOW] BXDIAG subjects_compared="))
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|n| n.parse::<u64>().ok())
-            .unwrap_or_else(|| panic!("{what}: no shadow line: {}", run.stderr));
-        assert!(compared >= 150, "{what}: {compared} subjects compared");
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
+        // Every query batch scans every subject.
+        assert!(field(line, "subjects") >= 150, "{what}: {line}");
         let mode = line
             .split_whitespace()
             .find_map(|field| field.strip_prefix("mode="))
@@ -328,6 +166,9 @@ fn the_shadow_compares_every_subject_and_the_timing_line_names_the_cell_test() {
         if mode != "per-hit" {
             assert!(!line.contains(" cells=0 "), "{what}: {line}");
         }
+        if cross == "0" {
+            assert!(!line.contains("cross_splits="), "{what}: {line}");
+        }
     }
 }
 
@@ -341,7 +182,7 @@ fn field(line: &str, name: &str) -> u64 {
 
 #[test]
 fn the_batches_with_few_hits_per_cell_take_the_other_loop() {
-    let inputs = Inputs::new();
+    let inputs = inputs();
     let args = searches(&inputs).remove(0);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reference = blastx(&args, &[OFF]);
@@ -539,7 +380,7 @@ fn diag_line(run: &Run) -> Option<&str> {
 // two-hit pairs of these related sequences).
 #[test]
 fn the_cross_cell_batches_give_the_reports_of_the_reference() {
-    let inputs = Inputs::new();
+    let inputs = inputs();
     for args in searches(&inputs) {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let reference = blastx(&args, &[OFF]);
@@ -595,7 +436,7 @@ fn the_cross_cell_batches_give_the_reports_of_the_reference() {
 
 // EXPERIMENT (LOSAT_X_BXCROSS128): LOSAT_X_BXCROSS's batches in 128-bit vectors give the reports
 // of the reference with every search, with the built-in LOSAT_X_BXDIAGMIN (670) and with every
-// table fused, and the shadow compares them with the reference for every subject. `=2` runs them in
+// table fused, also with a value of LOSAT_X_BXDIAG. `=2` runs them in
 // place of the AVX2 batches on an x86-64 CPU with SSSE3, SSE4.1 and POPCNT, so that they run here
 // as they do in the WebAssembly build; the timing line names `w128-cross` and counts the windows
 // with a repeated entry (which these batches test hit by hit). `=0` leaves the choice before the
@@ -607,7 +448,7 @@ fn the_128_bit_cross_cell_batches_give_the_reports_of_the_reference() {
         eprintln!("no SSSE3, SSE4.1 and POPCNT on this CPU: the 128-bit batches are not compared");
         return;
     }
-    let inputs = Inputs::new();
+    let inputs = inputs();
     for (k, args) in searches(&inputs).into_iter().enumerate() {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let reference = blastx(&args, &[OFF]);
@@ -650,29 +491,22 @@ fn the_128_bit_cross_cell_batches_give_the_reports_of_the_reference() {
         if k > 0 {
             continue;
         }
-        // The shadow: the 128-bit batches against the reference on a copy of the table.
-        let what = format!("{args:?} shadow LOSAT_X_BXCROSS128=2");
+        // A value of LOSAT_X_BXDIAG leaves the 128-bit batches the cell test.
+        let what = format!("{args:?} LOSAT_X_BXCROSS128=2 LOSAT_X_BXDIAG=1");
         let run = blastx(
             &args,
             &[
                 ("LOSAT_X_BXCROSS128", "2"),
                 ("LOSAT_X_BXDIAG", "1"),
-                ("LOSAT_X_BXDIAGSHADOW", "1"),
+                ("LOSAT_X_BXDIAGMIN", "0"),
                 ("LOSAT_TIMING", "1"),
             ],
         );
         assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
         assert!(run.stdout == reference.stdout, "{what}: report differs");
-        let compared = run
-            .stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("[X_SHADOW] BXDIAG subjects_compared="))
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|n| n.parse::<u64>().ok())
-            .unwrap_or_else(|| panic!("{what}: no shadow line: {}", run.stderr));
-        assert!(compared >= 150, "{what}: {compared} subjects compared");
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
+        assert!(field(line, "subjects") >= 150, "{what}: {line}");
         assert!(
             line.contains(&format!("mode={CROSS128} ")),
             "{what}: {line}"
@@ -680,64 +514,91 @@ fn the_128_bit_cross_cell_batches_give_the_reports_of_the_reference() {
     }
 }
 
-// EXPERIMENT (LOSAT_X_BXCROSS): the shadow compares the batches across the cells' borders with the
-// reference for every subject, and `0` (white space around it ignored) leaves blastp's AVX2
-// batches with a value of `LOSAT_X_BXDIAG`; an empty value is the default.
+// EXPERIMENT (LOSAT_X_BXCROSS): the batches across the cells' borders scan every subject with a value
+// of `LOSAT_X_BXDIAG` too, and `0` with white space around it leaves blastp's AVX2 batches. (The empty
+// value and a plain `0`: `every_cell_test_scans_every_subject_and_the_timing_line_names_it`.)
 #[test]
-fn the_shadow_compares_the_cross_cell_batches_and_zero_turns_them_off() {
-    let inputs = Inputs::new();
+fn a_named_switch_takes_the_cross_cell_batches_and_zero_turns_them_off() {
+    let inputs = inputs();
     let args = searches(&inputs).remove(0);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let reference = blastx(&args, &[OFF]);
-    for value in ["", "1"] {
-        let what = format!("shadow LOSAT_X_BXCROSS={value:?}");
+    for (value, mode) in [("1", cross_mode("")), (" 0 ", blastp_mode())] {
+        let what = format!("LOSAT_X_BXDIAG=1 LOSAT_X_BXCROSS={value:?}");
         let run = blastx(
             &args,
             &[
                 ("LOSAT_X_BXCROSS", value),
                 ("LOSAT_X_BXDIAG", "1"),
-                ("LOSAT_X_BXDIAGSHADOW", "1"),
+                ("LOSAT_X_BXDIAGMIN", "0"),
                 ("LOSAT_TIMING", "1"),
             ],
         );
         assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
         assert!(run.stdout == reference.stdout, "{what}: report differs");
-        let compared = run
-            .stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("[X_SHADOW] BXDIAG subjects_compared="))
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|n| n.parse::<u64>().ok())
-            .unwrap_or_else(|| panic!("{what}: no shadow line: {}", run.stderr));
-        assert!(compared >= 150, "{what}: {compared} subjects compared");
         let line =
             diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
-        assert!(
-            line.contains(&format!("mode={} ", cross_mode(""))),
-            "{line}"
-        );
+        assert!(field(line, "subjects") >= 150, "{what}: {line}");
+        assert!(line.contains(&format!("mode={mode} ")), "{what}: {line}");
+        if value == " 0 " {
+            assert!(!line.contains("cross_splits="), "{what}: {line}");
+        }
     }
-    // Off: blastp's AVX2 batches (on every table with LOSAT_X_BXDIAGMIN=0).
-    for env in [
-        &[("LOSAT_X_BXCROSS", "0")][..],
-        &[("LOSAT_X_BXCROSS", " 0 ")][..],
+}
+
+/// A `-window_size` whose sum with the letters of the query batch is over 2^30, for which NCBI's
+/// diagonal table never gets a length (`blastinput::app::check_diag_table_window`), is refused
+/// after the report of the batch before (`n`, which makes no table: no letter of it can match).
+#[test]
+fn a_window_without_a_diagonal_table_is_refused_after_the_reports_before() {
+    let n = format!(">n\n{}\n", "N".repeat(90));
+    let q = format!(
+        "{n}>q\n{}\n",
+        "ATGAAAGAACTGCTGCGTAGCGCGTTTCAGGATATTTATGAAAAATGC"
+    );
+    let inputs = Inputs::of_texts("blastx-window", &q, ">p\nMKELLRSAFQDIYEKC\n", "prot");
+    let first = inputs.dir.join("first.fa");
+    std::fs::write(&first, n).expect("input file");
+    for (db, outfmt, end, threads) in [
+        (false, "0", "\n\n  Database: ", "1"),
+        (false, "7", "# BLAST processed", "4"),
+        (true, "7", "# BLAST processed", "1"),
     ] {
-        let what = format!("{env:?}");
-        let mut env = env.to_vec();
-        env.extend([
-            ("LOSAT_X_BXDIAG", "1"),
-            ("LOSAT_X_BXDIAGMIN", "0"),
-            ("LOSAT_TIMING", "1"),
-        ]);
-        let run = blastx(&args, &env);
-        assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
-        assert!(run.stdout == reference.stdout, "{what}: report differs");
-        let line =
-            diag_line(&run).unwrap_or_else(|| panic!("{what}: no timing line: {}", run.stderr));
+        let run = |query: &std::path::Path| {
+            let target = inputs.target(db);
+            let query = query.to_str().unwrap();
+            let args = [
+                "-query",
+                query,
+                target[0],
+                target[1],
+                "-window_size",
+                "1073741824",
+            ];
+            losat()
+                .arg("blastx")
+                .args(args)
+                .args(["-outfmt", outfmt, "-num_threads", threads])
+                .vars(&[("BATCH_SIZE", "1")])
+                .run()
+        };
+        let what = format!("db {db} outfmt {outfmt} threads {threads}");
+        let alone = run(&first);
+        assert_eq!(alone.code, Some(0), "{what}: {}", alone.stderr);
+        let report = alone.text();
+        let report = &report[..report.rfind(end).expect("the end of the report")];
+        let refused = run(&inputs.query);
+        assert_eq!(refused.code, Some(1), "{what}: {}", refused.stderr);
+        assert_eq!(refused.text(), report, "{what}");
         assert!(
-            line.contains(&format!("mode={} ", blastp_mode())),
-            "{what}: {line}"
+            refused
+                .stderr
+                .contains("Error: a -window_size of 1073741824 with a query of ")
+                && refused
+                    .stderr
+                    .ends_with(" is not supported by LOSAT's BLASTX\n"),
+            "{what}: {}",
+            refused.stderr
         );
-        assert!(!line.contains("cross_splits="), "{what}: {line}");
     }
 }

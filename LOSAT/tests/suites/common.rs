@@ -39,8 +39,8 @@ mod blastdbcmd_several_names;
 mod blastdbcmd_taxonomy_damaged;
 #[path = "../blastn_mb_index_fixtures.rs"]
 mod blastn_mb_index_fixtures;
-#[path = "../blastx_library_db_hold.rs"]
-mod blastx_library_db_hold;
+#[path = "../blastx_library_db_stop.rs"]
+mod blastx_library_db_stop;
 #[path = "../cleanup_blastdb_volumes_fixtures.rs"]
 mod cleanup_blastdb_volumes_fixtures;
 #[path = "../cli_smoke.rs"]
@@ -95,12 +95,20 @@ mod index_count_2p31;
 mod index_count_2p31_mixed;
 #[path = "../library_api.rs"]
 mod library_api;
+#[path = "../library_delta.rs"]
+mod library_delta;
 #[path = "../library_examples.rs"]
 mod library_examples;
 #[path = "../library_html_posts.rs"]
 mod library_html_posts;
 #[path = "../library_out_taxdb.rs"]
 mod library_out_taxdb;
+#[path = "../library_record_rows.rs"]
+mod library_record_rows;
+#[path = "../library_resolve.rs"]
+mod library_resolve;
+#[path = "../library_rps.rs"]
+mod library_rps;
 #[path = "../library_search_read.rs"]
 mod library_search_read;
 #[path = "../library_strategy.rs"]
@@ -219,10 +227,16 @@ mod redo_contain_idx;
 mod redo_sw_inc;
 #[path = "../report_counts_cli.rs"]
 mod report_counts_cli;
+#[path = "../rps_cell_check.rs"]
+mod rps_cell_check;
 #[path = "../rps_pair.rs"]
 mod rps_pair;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
+#[path = "../rps_ranges.rs"]
+mod rps_ranges;
+#[path = "../rps_score_check.rs"]
+mod rps_score_check;
 #[path = "../rps_seg_once.rs"]
 mod rps_seg_once;
 #[path = "../rpsblast_long_query.rs"]
@@ -251,6 +265,8 @@ mod serial_verify_read;
 mod strategy_stream_f1c1;
 #[path = "../suite_layout.rs"]
 mod suite_layout;
+#[path = "../support/mod.rs"]
+mod support;
 #[path = "../syntax_cases_cli.rs"]
 mod syntax_cases_cli;
 #[path = "../tax_report_streams.rs"]

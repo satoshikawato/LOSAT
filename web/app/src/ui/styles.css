@@ -603,6 +603,11 @@ input[type='radio'] {
   margin: 8px 0;
 }
 
+/* What index.html says to a visitor without JavaScript: lines of a readable length. */
+.page-part.intro {
+  max-width: 46rem;
+}
+
 /* Not flush with the window's edge when it is scrolled into view. */
 .self-test-controls {
   scroll-margin-bottom: 10px;
@@ -680,7 +685,7 @@ input[type='radio'] {
 }
 
 .option-lead {
-  white-space: nowrap;
+  white-space: pre;
 }
 
 /* Search screen */
@@ -1761,6 +1766,11 @@ details > summary {
   gap: 6px 8px;
 }
 
+/* "Load settings…" while it reads (FileWait). */
+.parameters-body > .format-progress {
+  margin: 6px 0 0;
+}
+
 /* What "Load settings…" and "Edit Search" say (SettingsMessage). */
 .settings-message {
   margin: 8px 0 0;
@@ -2825,6 +2835,11 @@ pre.range-text > .output-chunk {
 .details-list dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* A name, a command or a value as it is typed (CommandText, Run details): two spaces in a row are two, a tab is a tab. */
+.as-typed {
+  white-space: pre-wrap;
 }
 
 .command-line {

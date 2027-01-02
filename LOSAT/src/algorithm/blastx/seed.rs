@@ -11,8 +11,8 @@ use crate::algorithm::tblastx::blast_aascan::x_blast_aa_scan_subject_cells;
 use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair as OffsetPair;
 use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
-    x_bx_build_compressed_lookup, x_bx_clut_pool, x_give_back_flat, x_give_back_wide_flat,
-    XBxCompressedLookup, X_BLASTX,
+    x_bx_build_compressed_lookup, x_give_back_flat, x_give_back_wide_flat, XBxCompressedLookup,
+    X_BLASTX,
 };
 use crate::algorithm::tblastx::lookup::compressed::x_compressed_scaled_threshold;
 use crate::algorithm::tblastx::lookup::{
@@ -212,22 +212,15 @@ impl Diagonals {
             x_ungapped: None,
         })
     }
-    /// `diag_array_length` above: the power of two just at least `qlen + window_size`. A negative
-    /// window (a search strategy's) makes it shorter than the query, down to one entry: NCBI's
-    /// loop starts at 1 and never doubles for a sum of 1 or less.
+    /// `diag_array_length` above: the power of two just at least `qlen + window_size`; a sum over
+    /// 2^30, for which NCBI's loop finds none, is refused, after the reports of the batches before.
+    /// A negative window (a search strategy's) makes it shorter than the query, down to one entry:
+    /// NCBI's loop starts at 1 and never doubles for a sum of 1 or less.
     fn array_length(query_length: usize, window: i32) -> Result<usize> {
-        let wanted = match usize::try_from(window) {
-            Ok(window) => query_length.checked_add(window),
-            Err(_) => Some(query_length.saturating_sub(window.unsigned_abs() as usize)),
-        };
-        let n = wanted
-            .and_then(|n| n.max(1).checked_next_power_of_two())
-            .ok_or_else(|| anyhow::anyhow!("BLASTX diagonal length exceeds Int4"))?;
-        ensure!(
-            n <= i32::MAX as usize,
-            "BLASTX diagonal length exceeds Int4"
-        );
-        Ok(n)
+        let query_length = i32::try_from(query_length).unwrap_or(i32::MAX);
+        crate::blastinput::app::check_diag_table_window(query_length, window, "BLASTX")?;
+        let wanted = (i64::from(query_length) + i64::from(window)).max(1);
+        Ok(usize::try_from(wanted)?.next_power_of_two())
     }
     // No NCBI counterpart: `new`'s check of the length without its table. The flow across query
     // chunks (blastx/x_subject_flow.rs) checks a chunk's length where the serial loop makes its
@@ -513,13 +506,13 @@ impl NarrowLookup {
     }
 }
 
-// No NCBI counterpart: buffer reuse only (LOSAT_X_BXCLUTPOOL, tblastx/lookup/x_clut_direct.rs): a
+// No NCBI counterpart: buffer reuse only (`XFlatPool`, tblastx/lookup/x_clut_direct.rs): a
 // dropped flat table's vectors are kept for the next build. Not inlined, so that a standard table's
 // drop keeps its code.
 #[cold]
 #[inline(never)]
 fn x_give_back_compressed(table: &mut XBxCompressedLookup) {
-    if !x_bx_clut_pool() || std::thread::panicking() {
+    if std::thread::panicking() {
         return;
     }
     match table {
@@ -531,11 +524,10 @@ fn x_give_back_compressed(table: &mut XBxCompressedLookup) {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1352-1354
 /// EXPERIMENT (LOSAT_X_BPCLUT): the compressed table of a query batch (`-word_size` 5 to 7), flat as
 /// TBLASTN's with `u16` query offsets (`i32` past `X_U16_LETTERS` letters;
-/// `x_bx_build_compressed_lookup`, on vectors kept between builds with `LOSAT_X_BXCLUTPOOL`), on one
-/// thread, or in `parts` above 1 (`LOSAT_X_BXBUILDPAR`, the same table). One table for the batch,
-/// with as many overflow banks as its words need (approved exception Q-BANK,
-/// `compressed_list_get_new_cell`). Cold and not inlined, so that the standard table's build keeps
-/// its code.
+/// `x_bx_build_compressed_lookup`, on vectors kept between builds), on one thread, or in `parts`
+/// above 1 (`LOSAT_X_BXBUILDPAR`, the same table). One table for the batch, with as many overflow
+/// banks as its words need (approved exception Q-BANK, `compressed_list_get_new_cell`). Cold and not
+/// inlined, so that the standard table's build keeps its code.
 #[cold]
 #[inline(never)]
 fn x_compressed_lookup(
@@ -585,7 +577,7 @@ pub(super) fn x_compressed_scan(
         XBxCompressedLookup::Reference(table) => {
             table.scan_subject(subject, seq_ranges, offset_pairs, array_size, s_range)
         }
-        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with AVX2 and POPCNT, the same pairs.
+        // EXPERIMENT (LOSAT_X_CLUTBLOCK): by blocks on CPUs with vector forms, the same pairs.
         XBxCompressedLookup::Flat(table) => table.x_scan_by_blocks::<X_BLASTX>(
             subject,
             seq_ranges,
@@ -889,8 +881,8 @@ pub(crate) fn x_scan_bytes<'a>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:774-800
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:500-515
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-606
-// word_finder is the original port of this loop for one subject; LOSAT_X_BXDIAGSHADOW and the
-// unit tests of the faster loops compare them with it.
+// word_finder is the original port of this loop for one subject; the unit tests of the
+// faster loops compare them with it.
 /// The reference word finder (the loop of NCBI's BlastAaWordFinder_TwoHit /
 /// _OneHit for one subject), kept verbatim.
 pub(crate) fn word_finder(
@@ -950,7 +942,7 @@ pub(super) fn word_finder_bx_of<S: BxScoring>(
 /// [`word_finder`] with the matrix of `scoring`: BLOSUM62's is `word_finder` itself.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn word_finder_any<S: BxScoring>(
+fn word_finder_any<S: BxScoring>(
     scoring: S,
     batch: &PreparedQueryBatch,
     parameters: &[ContextParameters],

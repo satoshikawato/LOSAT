@@ -1,4 +1,11 @@
 use super::{OutBuffer, Piece, Stream};
+use crate::utils::random_tests::Random;
+
+/// An OCTET STRING of one part.
+const OCTETS: Piece = Piece::Octets {
+    first: true,
+    last: true,
+};
 
 /// What NCBI had written at each post of `bytes` (one `piece`) after `before` bytes of the
 /// same kind of call.
@@ -29,7 +36,7 @@ fn a_full_buffer_keeps_its_back_limit() {
     );
     for (stream, written) in [(Stream::Xml, 4095), (Stream::AsnBinary, 4096)] {
         let mut buffer = OutBuffer::new(stream);
-        buffer.put(Piece::Octets, &chars[..4097], None, &[], &mut Vec::new());
+        buffer.put(OCTETS, &chars[..4097], None, &[], &mut Vec::new());
         assert_eq!(buffer.written(), written);
     }
     // The next flush comes when the buffer is full again.
@@ -120,7 +127,7 @@ fn asn_text_octets_wrap_with_one_byte_calls() {
     octets.push(b'\n');
     octets.extend(b"CD".repeat(10));
     octets.extend(b"'H");
-    let buffer = after(Stream::AsnText, 4000, Piece::Octets, &octets);
+    let buffer = after(Stream::AsnText, 4000, OCTETS, &octets);
     assert_eq!((buffer.written(), buffer.used), (4016, 80 + 4 + 2));
 }
 
@@ -222,8 +229,8 @@ fn sample_calls(stream: Stream) -> Vec<(Piece, Vec<u8>)> {
             (Piece::Real, b"{ 0, 10, 0 }".to_vec()),
             (Piece::Str, b"\"a \"\"b\"\" c\"".to_vec()),
             (Piece::Str, [&b"\""[..], &long, b"\""].concat()),
-            (Piece::Octets, b"'0A1B2C3D'H".to_vec()),
-            (Piece::Octets, b"'0A'H".to_vec()),
+            (OCTETS, b"'0A1B2C3D'H".to_vec()),
+            (OCTETS, b"'0A'H".to_vec()),
             (Piece::Raw, b"{\n  id local str \"q\"\n}".to_vec()),
             (Piece::Raw, long.clone()),
         ],
@@ -236,7 +243,7 @@ fn sample_calls(stream: Stream) -> Vec<(Piece, Vec<u8>)> {
             (Piece::Real, vec![0x09, 0x04, 0x00, b'1', b'2', b'3']),
             (Piece::Str, vec![0x1a, 0x03, b'a', b'b', b'c']),
             (Piece::Str, [&[0x1a, 0x82, 0x05, 0xdc][..], &long].concat()),
-            (Piece::Octets, [&[0x04, 0x81, 0x80][..], &[7; 128]].concat()),
+            (OCTETS, [&[0x04, 0x81, 0x80][..], &[7; 128]].concat()),
             (Piece::Raw, long.clone()),
         ],
         Stream::Xml => vec![
@@ -251,7 +258,7 @@ fn sample_calls(stream: Stream) -> Vec<(Piece, Vec<u8>)> {
             (Piece::Real, b"\n<T_r>1.5e-3".to_vec()),
             (Piece::Str, b"\n<T_s>a&amp;b&#x1;c&lt;".to_vec()),
             (Piece::Str, [&b"<T_s>"[..], &long].concat()),
-            (Piece::Octets, b"\n<T_o>0A1B".to_vec()),
+            (OCTETS, b"\n<T_o>0A1B".to_vec()),
         ],
         Stream::Json => vec![
             (Piece::Header, b"{\n".to_vec()),
@@ -400,23 +407,15 @@ fn a_document_fed_in_parts_after_its_hits_gives_the_writes_of_one_feed() {
     assert_eq!(parts.lines(), lines);
 }
 
-/// The numbers of the tests that draw their cases (xorshift64*, no crate).
-struct Draw(u64);
-
-impl Draw {
-    /// A number below `n` (0 where `n` is 0).
-    fn below(&mut self, n: usize) -> usize {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        ((self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) as usize) % n.max(1)
-    }
+/// A number below `n` (0 where `n` is 0), from the upper half of the next number.
+fn below(random: &mut Random, n: usize) -> usize {
+    (random.next() >> 32) as usize % n.max(1)
 }
 
 /// `bytes` in writes of drawn sizes.
-fn write_drawn(sink: &mut dyn super::PassSink, mut bytes: &[u8], draw: &mut Draw) {
+fn write_drawn(sink: &mut dyn super::PassSink, mut bytes: &[u8], draw: &mut Random) {
     while !bytes.is_empty() {
-        let n = 1 + draw.below(bytes.len());
+        let n = 1 + below(draw, bytes.len());
         std::io::Write::write_all(sink, &bytes[..n]).unwrap();
         bytes = &bytes[n..];
     }
@@ -431,11 +430,11 @@ fn drawn_pass(
     pieces: &[super::BufferPiece],
     object: &[u8],
     cut: Option<u64>,
-    draw: &mut Draw,
+    draw: &mut Random,
 ) {
     let (mut given, mut end, mut written) = (0, 0, 0);
     while given < pieces.len() {
-        let step = 1 + draw.below(pieces.len() - given);
+        let step = 1 + below(draw, pieces.len() - given);
         for piece in &pieces[given..given + step] {
             sink.piece(piece);
             end += piece.size;
@@ -459,19 +458,19 @@ fn drawn_pass(
 #[test]
 fn a_failed_window_keeps_what_the_held_object_gave() {
     use super::{BufferPiece, FailedWindow, HeldPass};
-    let mut draw = Draw(0x9e37_79b9_7f4a_7c15);
+    let mut draw = Random::xorshift_star(0x9e37_79b9_7f4a_7c15);
     for case in 0..4000 {
-        let pieces: Vec<BufferPiece> = (0..draw.below(9))
-            .map(|_| BufferPiece::new(draw.below(24), draw.below(6)))
+        let pieces: Vec<BufferPiece> = (0..below(&mut draw, 9))
+            .map(|_| BufferPiece::new(below(&mut draw, 24), below(&mut draw, 6)))
             .collect();
-        let len = pieces.iter().map(|piece| piece.size).sum::<usize>() + draw.below(12);
-        let object: Vec<u8> = (0..len).map(|_| draw.below(256) as u8).collect();
-        let cut = (draw.below(3) == 0).then(|| draw.below(len + 1) as u64);
+        let len = pieces.iter().map(|piece| piece.size).sum::<usize>() + below(&mut draw, 12);
+        let object: Vec<u8> = (0..len).map(|_| below(&mut draw, 256) as u8).collect();
+        let cut = (below(&mut draw, 3) == 0).then(|| below(&mut draw, len + 1) as u64);
         let mut held = HeldPass::default();
         drawn_pass(&mut held, &pieces, &object, cut, &mut draw);
         let sizes: Vec<usize> = pieces.iter().map(|piece| piece.size).collect();
 
-        let failing = draw.below(pieces.len() + 1);
+        let failing = below(&mut draw, pieces.len() + 1);
         let mut asked = Vec::new();
         let mut fails = |size: usize| {
             asked.push(size);
@@ -692,4 +691,52 @@ fn a_handed_indentation_other_than_the_spaces_fails_the_guard() {
         &[],
         &mut Vec::new(),
     );
+}
+
+/// The parts of an OCTET STRING (`Encoder::octets_part`) make the writes of the string put whole,
+/// with the same writes inside its byte block, at every fill of the buffer: ASN.1 text (`'`, the
+/// digits, `'H`), binary (the tag, the length, the bytes) and XML (the open tag, the digits).
+#[test]
+fn the_parts_of_an_octet_string_make_the_writes_of_the_string() {
+    const DIGITS: usize = 9000;
+    let string = |head: &[u8], tail: &[u8]| [head, &[b'7'; DIGITS], tail].concat();
+    for (stream, bytes) in [
+        (Stream::AsnText, string(b"'", b"'H")),
+        (
+            Stream::AsnBinary,
+            string(&[0x04, 0x82, (DIGITS >> 8) as u8, DIGITS as u8], b""),
+        ),
+        (Stream::Xml, string(b"\n    <NCBI2na>", b"")),
+    ] {
+        for cuts in [&[4100][..], &[1100, 1101, 5197, 8900]] {
+            for fill in 0..=4096 {
+                let whole = after(stream, fill, OCTETS, &bytes);
+                let mut in_block = whole.byte_block_from()..whole.pieces().len();
+                if in_block.is_empty() {
+                    in_block = 0..0;
+                }
+                let mut parts = OutBuffer::new(stream);
+                parts.put(Piece::Number, &vec![b'1'; fill], None, &[], &mut Vec::new());
+                let mut parts_in_block = Vec::new();
+                let mut from = 0;
+                for &to in cuts.iter().chain([&bytes.len()]) {
+                    let piece = Piece::Octets {
+                        first: from == 0,
+                        last: to == bytes.len(),
+                    };
+                    parts.put(piece, &bytes[from..to], None, &[], &mut Vec::new());
+                    parts_in_block.extend(parts.byte_block_from()..parts.pieces().len());
+                    from = to;
+                }
+                let case = format!("{stream:?} fill {fill} cuts {cuts:?}");
+                assert_eq!(parts.pieces(), whole.pieces(), "{case}");
+                assert_eq!(parts_in_block, in_block.collect::<Vec<_>>(), "{case}");
+                assert_eq!(
+                    (parts.used, parts.capacity, parts.written, parts.first_write),
+                    (whole.used, whole.capacity, whole.written, whole.first_write),
+                    "{case}"
+                );
+            }
+        }
+    }
 }

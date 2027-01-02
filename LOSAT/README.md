@@ -39,10 +39,12 @@ Options that need NCBI's servers (`-remote`, `-entrez_query`) or GI lists (`-gil
 
 ## Installing the command line
 
-LOSAT v0.2.0 is published on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64, WASI serial and threads, and this source crate) and on [crates.io](https://crates.io/crates/losat). [Bioconda](https://anaconda.org/bioconda/losat) (Linux and macOS) updates after GitHub Releases and can lag; check your version with `losat --version`.
+LOSAT v0.2.0 is published on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases) (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64, WASI serial and threads, and this source crate), on [PyPI](https://pypi.org/project/losat/) (Linux x86_64 and aarch64, macOS arm64 and x86_64, Windows x86_64), and on [crates.io](https://crates.io/crates/losat). [Bioconda](https://anaconda.org/bioconda/losat) (Linux and macOS) updates after GitHub Releases and can lag; check your version with `losat --version`.
 
 ```bash
 conda install -c bioconda -c conda-forge losat
+# or, from PyPI (Linux, macOS, Windows):
+pip install losat
 # or, with Rust 1.92 or later (not 1.97.0):
 cargo install --locked losat
 ```
@@ -101,7 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - `validate(program, &argv)` checks the options and returns a reusable `Search`; `describe(program)` lists the options.
 - `Inputs::database(&query, "swissprot")` searches a BLAST database, found as the command line finds `-db`. `Inputs::packed` takes nucleotide records held at about 2 bits per base (`PackedRecords`, `blastn`), which lowers the memory of a program that holds large inputs. `Inputs::pssm` and `Inputs::pssm_database` take the PSSM of `-in_pssm` (`psiblast`, `tblastn`). `Inputs::msa` and `Inputs::msa_database` take a multiple sequence alignment for `psiblast` (`-in_msa`).
 - `run_collect` returns the reports, the HSP records, the statistics and the diagnostics. `run_batches` gives them one of NCBI's query batches at a time. `run` writes the reports to your writers, and `run_to_file` is `-out` (and the way to `-outfmt 13` and `14`).
-- `run_makeblastdb`, `run_blastdbcmd`, `run_dustmasker`, `run_segmasker`, `run_windowmasker`, `run_convert2blastmask`, `run_makembindex` and `run_blast_formatter` run the tools with your reader and writers as their standard streams.
+- `run_makeblastdb`, `run_blastdbcmd`, `run_dustmasker`, `run_segmasker`, `run_windowmasker`, `run_convert2blastmask`, `run_makembindex`, `run_makeprofiledb`, `run_blastdb_aliastool`, `run_blastdbcheck`, `run_blast_formatter` and `run_rpsbproc` run the tools with your reader and writers as their standard streams.
 - The library writes nothing to standard output or standard error, and its errors carry the command line's messages.
 
 `cargo doc --no-deps --open` in `LOSAT/` shows the API. The [Rust library page](https://satoshikawato.github.io/LOSAT/libraries/rust.html) of the user manual has more.

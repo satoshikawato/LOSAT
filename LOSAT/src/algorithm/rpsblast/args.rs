@@ -95,6 +95,13 @@ pub struct RpsblastArgs {
     /// `-mt_mode` is read and has no effect: LOSAT searches the queries in parallel and writes
     /// NCBI's `-num_threads 1` output at every value.
     pub mt_mode: Option<u8>,
+    // No NCBI counterpart: NCBI's application searches all its queries in one run.
+    /// `BlastpArgs::first_query_ordinal`: the number of the first query of the records of a call
+    /// (`run_batches`, whose later batches start above 0); 0 on the command line.
+    pub first_query_ordinal: usize,
+    /// `BlastpArgs::one_query_batch`: whether these records are one query batch of a run
+    /// (`api::run_batches`). No argument of the command line sets this.
+    pub(crate) one_query_batch: bool,
 }
 
 impl RpsblastArgs {
@@ -138,6 +145,8 @@ impl RpsblastArgs {
             parse_deflines: args.flag("parse_deflines"),
             num_threads: args.option_or_default("num_threads")?,
             mt_mode: args.given_option("mt_mode")?,
+            first_query_ordinal: 0,
+            one_query_batch: false,
         })
     }
 }
@@ -239,8 +248,8 @@ impl RpsblastArgs {
             inclusion_ethresh: None,
             gap_trigger: None,
             sum_stats: false,
-            first_query_ordinal: 0,
-            one_query_batch: false,
+            first_query_ordinal: self.first_query_ordinal,
+            one_query_batch: self.one_query_batch,
             batch_scope: None,
             psiblast_pssm: None,
             formatting: self.formatting,
@@ -256,6 +265,7 @@ impl RpsblastArgs {
                 use_sw_tback: self.use_sw_tback,
                 domain_search: false,
                 matrix_search: Default::default(),
+                shown: Default::default(),
             }),
             delta: None,
         })

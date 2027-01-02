@@ -448,8 +448,10 @@ pub trait StructuredXml {
     /// reports that the call writes after it (`None` for a call that writes none, a run without
     /// a query): its database counts that the reports would print where NCBI's sums overflow,
     /// which NCBI sums when it formats the first query's report (after its own errors of the
-    /// search), are refused here, before the first byte (`common::database::check_sums_of`;
-    /// BLASTX, which writes the start with the prolog, holds it, `blastx::blast_xml::HeldOutput`).
+    /// search), are refused here, before the first byte (`common::database::check_sums_of`; but
+    /// the start that BLASTX made with the prolog waits in the stream's buffer,
+    /// `ostream::NcbiOstream::begin`, and stands where a warning, a read of standard input
+    /// or a terminal flushed it).
     fn start(&mut self, reported: Option<&XmlRun<'_>>, out: &mut Vec<u8>) -> Result<()>;
 
     /// Whether the document holds each query's report back until the next query's arrives, so
@@ -466,14 +468,6 @@ pub trait StructuredXml {
     /// alignments' rows (`HspSink::reads_alignment`). BLAST XML writes each report at once, with
     /// the query in the scope.
     fn drops_queries(&self) -> bool {
-        false
-    }
-
-    /// Whether the document of a database search reads the finds of the run's query scope
-    /// (`QueryScopeSpan::of`, `query_bioseq::FoundFrom::in_scope`; decision KB-65-PERFMT):
-    /// BLAST XML (outfmt 5), whose document NCBI writes after the last batch. The XML2 and JSON
-    /// documents read one batch's.
-    fn reads_run_scope(&self) -> bool {
         false
     }
 
@@ -700,11 +694,6 @@ impl BlastXmlWriter {
 }
 
 impl StructuredXml for BlastXmlWriter {
-    /// BLAST XML reads the run's scope (`StructuredXml::reads_run_scope`).
-    fn reads_run_scope(&self) -> bool {
-        true
-    }
-
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-760
     /// BLAST XML's message: NCBI formats one query per call (blast_format.cpp:708-740), so the
     /// label is always `Q(0/1` (without its `)`), then `what()`. The `Iteration` stays open after

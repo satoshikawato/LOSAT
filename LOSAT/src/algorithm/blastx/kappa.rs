@@ -28,7 +28,7 @@ use crate::{
     },
 };
 use anyhow::{bail, ensure, Context, Result};
-use std::{cell::Cell, ffi::c_void, ptr::NonNull};
+use std::{cell::Cell, ffi::c_void, ptr::NonNull, sync::OnceLock};
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2309-2336
 /// Each context's letters are the batch's own buffer, shared: the run's pooled redo workers keep
 /// this information (`KappaState::x_rebind`) and outlive the batch.
@@ -47,9 +47,11 @@ pub fn query_infos(
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
                 composition: BlastAminoAcidComposition::empty(),
                 eff_search_space: p.search_space as f64,
-                // EXPERIMENT (LOSAT_X_BXENDMEM): no table; `get_range` reads the context's words.
-                words: (!x_end_mem()).then(|| build_query_word_hashes(seq.data())),
+                // No table of the words (8 bytes per letter of six frames): `get_range` reads the
+                // context's own.
+                words: None,
                 seq,
+                without_selenocysteine: OnceLock::new(),
             }
         })
         .collect()
@@ -186,37 +188,30 @@ struct RedoContext<'a> {
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1677-1709
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1626-1646
-fn get_range<'a>(
+fn get_range<'a, 'q>(
     matching: &BlastCompoMatchingSequence<'a>,
     subject_range: &BlastCompoSequenceRange,
-    orig_query: &BlastCompoQuerySequence,
+    query_info: &'q BlastCompoQueryInfo,
     query_range: &BlastCompoSequenceRange,
-    words: Option<&[u64]>,
     align: &BlastCompoAlignment,
     should_test: bool,
     biased: bool,
     params: &BlastRedoAlignParams,
-) -> Result<BlastRedoRangeResult> {
-    let query =
-        BlastCompoSequenceData::copy_query_range_with_selenocysteine_fix(orig_query, query_range);
+) -> Result<BlastRedoRangeResult<'q>> {
+    let query = query_info.redo_range(query_range);
     let mut subject = BlastCompoSequenceData::from_ncbistdaa(matching.data);
     let mut biased = biased;
     if params.uses_composition_based_stats()
         && biased
         && (!should_test
-            || !match words {
-                Some(_) => {
-                    test_near_identical(&subject, 0, &query, query_range.begin, words, align)
-                }
-                None => x_test_near_identical_on_residues(
-                    &subject,
-                    0,
-                    &query,
-                    query_range.begin,
-                    orig_query.data(),
-                    align,
-                ),
-            })
+            || !x_test_near_identical_on_residues(
+                &subject,
+                0,
+                &query,
+                query_range.begin,
+                query_info.seq.data(),
+                align,
+            ))
     {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1635-1636
         // The intervals come from a per-thread memo of the last subject's SEG (byte-equal input,
@@ -244,7 +239,7 @@ fn redo_alignment(
     incoming: &BlastCompoAlignment,
     rule: EMatrixAdjustRule,
     adjusted: Option<&AdjustedProteinMatrix>,
-    query: &BlastCompoSequenceData,
+    query: &BlastCompoQueryRange<'_>,
     qrange: &BlastCompoSequenceRange,
     _full_query: i32,
     subject: &BlastCompoSequenceData,
@@ -925,16 +920,6 @@ impl KappaState {
             Ok(output)
         }
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:248-260,266-276
-// No NCBI counterpart: reads the switch; it changes no value NCBI computes (`x_bx_mem.rs`, whose
-// module is compiled only with threads, has the switch's comment).
-/// EXPERIMENT (LOSAT_X_BXENDMEM): whether a batch's end makes no word-hash table and no copy of the
-/// residues.
-pub(crate) fn x_end_mem() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXENDMEM"))
 }
 
 #[cfg(test)]

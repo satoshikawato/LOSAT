@@ -114,15 +114,16 @@ pub(super) fn end_subject_seed_stage(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1098-1101 (in
 /// `BLAST_GetAllTranslations`, :1045).
-pub(super) fn subject_frame_bases(s_frames_listed: &[OwnedFrame]) -> Vec<i32> {
+pub(super) fn subject_frame_bases(s_frames_listed: &[OwnedFrame]) -> [i32; 6] {
     // Build NCBI-style subject frame base offsets for sum-statistics linking.
     // In NCBI, HSP coords live in a concatenated translation buffer with sentinels.
     // LOSAT uses per-frame sequences; for linking we emulate absolute offsets by
     // concatenating frames in the same order as `generate_frames()`.
-    let mut subject_frame_bases: Vec<i32> = Vec::with_capacity(s_frames_listed.len());
+    // A subject has at most six frames; the places after its last one are not read.
+    let mut subject_frame_bases = [0; 6];
     let mut base: i32 = 0;
-    for f in s_frames_listed {
-        subject_frame_bases.push(base);
+    for (frame_base, f) in subject_frame_bases.iter_mut().zip(s_frames_listed) {
+        *frame_base = base;
         // NCBI concatenation shares the trailing NULLB sentinel between frames:
         // where `length` is the number of residues (excluding sentinels).
         // Source: c++/src/algo/blast/core/blast_util.c:1098-1101
@@ -146,6 +147,8 @@ pub(super) struct SubjectLinkArgs<'a> {
     pub(super) length_adj_per_context: &'a [i64],
     /// See `length_adj_per_context`.
     pub(super) eff_searchsp_per_context: &'a [i64],
+    /// `ContextCutoffs::log_k_by_ctx`.
+    pub(super) log_k_by_ctx: &'a [f64],
     pub(super) x_link_on_pool: bool,
 }
 
@@ -166,6 +169,7 @@ pub(super) fn link_subject_hits(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         x_link_on_pool,
     } = link;
     let Some(linking_params) = linking_params else {
@@ -179,6 +183,7 @@ pub(super) fn link_subject_hits(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         x_link_on_pool,
     )
 }
@@ -273,6 +278,7 @@ fn link_subject_hits_int4(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         x_link_on_pool,
     } = link;
     link_one_hit_with_int4_ends(
@@ -283,6 +289,7 @@ fn link_subject_hits_int4(
         subject_frame_bases,
         length_adj_per_context,
         eff_searchsp_per_context,
+        log_k_by_ctx,
         x_link_on_pool,
     )
 }

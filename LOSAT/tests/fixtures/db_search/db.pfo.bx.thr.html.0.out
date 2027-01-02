@@ -46,3 +46,152 @@ Length=165
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
+PIG:abc two                                                           <a href=#PIG:abc>112</a>     7e-40
+<a title="Show report for NP_7001.1" href="https://www.ncbi.nlm.nih.gov/protein/NP_7001.1?report=genbank&log$=prottop&blast_rank=2&RID=" >NP_7001.1 </a>one                                                         <a href=#7001>105</a>     3e-37
+
+
+>PIG:abc<a name=PIG:abc></a> two
+Length=55
+
+ Score = 112 bits (280),  Expect = 7e-40, Method: Compositional matrix adjust.
+ Identities = 55/55 (100%), Positives = 55/55 (100%), Gaps = 0/55 (0%)
+ Frame = +1
+
+Query  1    MKTAYIAKQEQISFVKSHFSRQLEEKLGLIEVQAPILSRVEDGTQDNLSGSEKAV  165
+            MKTAYIAKQEQISFVKSHFSRQLEEKLGLIEVQAPILSRVEDGTQDNLSGSEKAV
+Sbjct  1    MKTAYIAKQEQISFVKSHFSRQLEEKLGLIEVQAPILSRVEDGTQDNLSGSEKAV  55
+
+
+><a title="Show report for NP_7001.1" href="https://www.ncbi.nlm.nih.gov/protein/NP_7001.1?report=genbank&log$=protalign&blast_rank=2&RID=0" >NP_7001.1</a><a name=7001></a> one
+Length=55
+
+ Score = 105 bits (263),  Expect = 3e-37, Method: Compositional matrix adjust.
+ Identities = 51/55 (93%), Positives = 53/55 (96%), Gaps = 0/55 (0%)
+ Frame = +1
+
+Query  1    MKTAYIAKQEQISFVKSHFSRQLEEKLGLIEVQAPILSRVEDGTQDNLSGSEKAV  165
+            MKTAYIAKQ QISFVKSHFSRQLEE+LGLIEVQAPILSRV DGTQDNLSG+EKAV
+Sbjct  1    MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAV  55
+
+
+
+Lambda      K        H        a         alpha
+   0.311    0.127    0.324    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 9196
+
+
+<b>Query=</b> qB
+
+Length=165
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for xyz" href="https://www.ncbi.nlm.nih.gov/Traces/trace.cgi?cmd=retrieve&dopt=fasta&val=xyz&RID=">ti:xyz </a>three                                                          <a href=#ti:xyz>116</a>     2e-41
+
+
+><a title="Show report for xyz" href="https://www.ncbi.nlm.nih.gov/Traces/trace.cgi?cmd=retrieve&dopt=fasta&val=xyz&RID=0">ti:xyz</a><a name=ti:xyz></a> three
+Length=55
+
+ Score = 116 bits (290),  Expect = 2e-41, Method: Compositional matrix adjust.
+ Identities = 55/55 (100%), Positives = 55/55 (100%), Gaps = 0/55 (0%)
+ Frame = +1
+
+Query  1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQ  165
+            MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQ
+Sbjct  1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQ  55
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.130    0.400    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 9196
+
+
+<b>Query=</b> qC
+
+Length=165
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+four                                                                  <a href=#BL_ORD_ID:zz>71.2</a>    2e-23
+
+
+><a name=BL_ORD_ID:zz></a> four
+Length=55
+
+ Score = 71.2 bits (173),  Expect = 2e-23, Method: Compositional matrix adjust.
+ Identities = 55/55 (100%), Positives = 55/55 (100%), Gaps = 0/55 (0%)
+ Frame = +1
+
+Query  1    MSTNPKPQRKTKRNTNRRPQDVKFPGGGQIV<font color="#000000">ggvyllprrgprlgvr</font>ATRKTSER  165
+            MSTNPKPQRKTKRNTNRRPQDVKFPGGGQIVGGVYLLPRRGPRLGVRATRKTSER
+Sbjct  1    MSTNPKPQRKTKRNTNRRPQDVKFPGGGQIVGGVYLLPRRGPRLGVRATRKTSER  55
+
+
+
+Lambda      K        H        a         alpha
+   0.310    0.126    0.358    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 9196
+
+
+<b>Query=</b> qD
+
+Length=132
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+xyz:77 five                                                           <a href=#xyz:77>61.2</a>    6e-20
+
+
+>xyz:77<a name=xyz:77></a> five
+Length=44
+
+ Score = 61.2 bits (147),  Expect = 6e-20, Method: Compositional matrix adjust.
+ Identities = 30/30 (100%), Positives = 30/30 (100%), Gaps = 0/30 (0%)
+ Frame = +1
+
+Query  43   QSTWAEPVTQEQKDALLKGVSEKLQAALDG  132
+            QSTWAEPVTQEQKDALLKGVSEKLQAALDG
+Sbjct  15   QSTWAEPVTQEQKDALLKGVSEKLQAALDG  44
+
+
+
+Lambda      K        H        a         alpha
+   0.304    0.120    0.325    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 7276
+
+
+  Database: pw
+    Posted date:  Nov 24, 2026  11:51 PM
+  Number of letters in database: 264
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

@@ -4,7 +4,12 @@
 //! BLAST-defined value and writes no report (`PD-LOSAT-PYTHON-BINDING-BOUNDARY`); what NCBI does
 //! not have, Arrow and pickle, stays here and out of `LOSAT/`.
 
+mod columns;
+mod records;
+mod resolve;
 mod search;
+mod session;
+mod sink;
 mod table;
 mod table_row;
 
@@ -22,7 +27,8 @@ pyo3::create_exception!(
      `diagnostics_bytes`, `output_bytes` and `reports` hold what the call wrote before the \
      failure: its diagnostics, a tool's standard output, and the reports of `Search.run`. \
      `query_messages` holds the search messages of the queries that `Search.run`, or the failing \
-     step of `Search.batches`, had given before it."
+     step of `Search.batches`, had given before it, and `bytes_written` how many bytes of the \
+     report the object of `Search.run_into` had taken."
 );
 pyo3::create_exception!(
     pylosat,
@@ -48,26 +54,39 @@ pyo3::create_exception!(
 /// reports of `run` with reports, one `(outfmt, bytes)` per requested format; and the search
 /// messages of the queries that `run`, or the failing step of `Batches`, had given before it. Empty
 /// where the call wrote nothing: an error before the call ran (a search's argv, an input that is
-/// not read).
+/// not read). `bytes_written`: of `run_into`, the bytes of the report that the caller's object took.
 #[derive(Default)]
 pub(crate) struct Written {
     pub(crate) diagnostics: Vec<u8>,
     pub(crate) output: Vec<u8>,
     pub(crate) reports: Vec<(String, Vec<u8>)>,
     pub(crate) query_messages: Vec<api::QueryMessage>,
+    pub(crate) bytes_written: Option<u64>,
 }
 
-/// An API error and what its call wrote before it (`Written`).
+impl Written {
+    /// What a call has written before its search: an empty report per requested format.
+    pub(crate) fn nothing(formats: Vec<String>) -> Self {
+        let reports = formats.into_iter().map(|outfmt| (outfmt, Vec::new()));
+        Written {
+            reports: reports.collect(),
+            ..Written::default()
+        }
+    }
+}
+
+/// An API error and what its call wrote before it (`Written`, boxed: a `Result` of a call that
+/// succeeds is not larger for it).
 pub(crate) struct Failure {
     pub(crate) error: api::Error,
-    pub(crate) written: Written,
+    pub(crate) written: Box<Written>,
 }
 
 impl From<api::Error> for Failure {
     fn from(error: api::Error) -> Self {
         Failure {
             error,
-            written: Written::default(),
+            written: Box::default(),
         }
     }
 }
@@ -83,12 +102,13 @@ impl From<api::Failed> for Failure {
             .collect();
         Failure {
             error: failed.error,
-            written: Written {
+            written: Box::new(Written {
                 diagnostics: failed.diagnostics,
                 output: Vec::new(),
                 reports,
                 query_messages: failed.query_messages,
-            },
+                bytes_written: None,
+            }),
         }
     }
 }
@@ -117,8 +137,8 @@ pub(crate) fn message_list<'py>(
 /// per maximal ill-formed subpart), its attribute `message_bytes` the error's bytes
 /// (`Error::message`, made from what the command line writes by the rules of `api::Error`), and
 /// `diagnostics_bytes`, `output_bytes` and `reports` what the call wrote before the error
-/// (`Written`), the bytes of the engine's writers, and `query_messages` the queries' messages
-/// before it.
+/// (`Written`), the bytes of the engine's writers, `query_messages` the queries' messages before
+/// it, and `bytes_written` the count of `run_into`, `None` for every other call.
 pub(crate) fn exception(failure: impl Into<Failure>) -> PyErr {
     let Failure { error, written } = failure.into();
     let text = error.to_string();
@@ -139,6 +159,7 @@ pub(crate) fn exception(failure: impl Into<Failure>) -> PyErr {
             value.setattr("diagnostics_bytes", PyBytes::new(py, &written.diagnostics))?;
             value.setattr("output_bytes", PyBytes::new(py, &written.output))?;
             value.setattr("query_messages", message_list(py, &written.query_messages)?)?;
+            value.setattr("bytes_written", written.bytes_written)?;
             value.setattr("reports", reports)
         });
         match set {
@@ -219,16 +240,23 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("InputError", py.get_type::<InputError>())?;
     module.add("SearchError", py.get_type::<SearchError>())?;
     module.add("ENGINE_VERSION", api::VERSION)?;
+    module.add_class::<columns::TableColumns>()?;
     module.add_class::<table::Hsp>()?;
     module.add_class::<table::HspTable>()?;
     module.add_class::<table_row::TableRow>()?;
     module.add_class::<table_row::TableRowText>()?;
+    module.add_class::<records::Records>()?;
+    module.add_class::<records::Record>()?;
     module.add_class::<search::Batches>()?;
+    module.add_class::<session::Session>()?;
     module.add_function(wrap_pyfunction!(describe, module)?)?;
     module.add_function(wrap_pyfunction!(validate, module)?)?;
     module.add_function(wrap_pyfunction!(dry_run, module)?)?;
+    module.add_function(wrap_pyfunction!(records::read, module)?)?;
     module.add_function(wrap_pyfunction!(search::run, module)?)?;
     module.add_function(wrap_pyfunction!(search::run_to_file, module)?)?;
+    module.add_function(wrap_pyfunction!(search::run_into, module)?)?;
+    module.add_function(wrap_pyfunction!(resolve::resolve, module)?)?;
     module.add_function(wrap_pyfunction!(search::makeblastdb, module)?)?;
     module.add_function(wrap_pyfunction!(search::blastdbcmd, module)?)?;
     module.add_function(wrap_pyfunction!(search::dustmasker, module)?)?;
@@ -236,6 +264,10 @@ fn _pylosat(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(search::windowmasker, module)?)?;
     module.add_function(wrap_pyfunction!(search::convert2blastmask, module)?)?;
     module.add_function(wrap_pyfunction!(search::makembindex, module)?)?;
+    module.add_function(wrap_pyfunction!(search::makeprofiledb, module)?)?;
+    module.add_function(wrap_pyfunction!(search::blastdb_aliastool, module)?)?;
+    module.add_function(wrap_pyfunction!(search::blastdbcheck, module)?)?;
     module.add_function(wrap_pyfunction!(search::blast_formatter, module)?)?;
+    module.add_function(wrap_pyfunction!(search::rpsbproc, module)?)?;
     Ok(())
 }

@@ -48,6 +48,17 @@ fn options(outfmt: &str) -> super::args::ResolvedOptions {
 /// requested writer (`"5"`, `"16"`, or `"7 qseqid sseqid qcovs"`) on a single gapped HSP with edit
 /// script `ops`.
 pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectReportOutcome {
+    run_report(ops, outfmt, 10, None)
+}
+
+/// `run_subject_report` of an HSP whose engine's count of the identities is `identity`, or its
+/// report as a database's sequence (`database`).
+fn run_report(
+    ops: Vec<GapEditOp>,
+    outfmt: &str,
+    identity: usize,
+    database: Option<&super::database::ReportedSubjects>,
+) -> SubjectReportOutcome {
     let [q_len, s_len] = ops.iter().fold([0i32, 0i32], |[q, s], op| match *op {
         Sub(n) => [q + n as i32, s + n as i32],
         Ins(n) => [q + n as i32, s],
@@ -87,7 +98,7 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
         num: 1,
         evalue: 1e-6,
         bit_score: 35.0,
-        identity: 10,
+        identity,
         positive: 10,
         edit_script: ops,
         composition_method: 0,
@@ -137,10 +148,17 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
     batch.put_in_report_order(SubjectLoc::Interval);
 
     let no_parsed = super::report::RecordsParsed::default();
-    let shown = ShownSubjects::Fasta {
-        path: Path::new("subject.faa"),
-        parsed: &no_parsed,
-        seen: Default::default(),
+    let pairwise = crate::report::pairwise::PairwiseDatabase::new(Vec::new());
+    let shown = match database {
+        None => ShownSubjects::Fasta {
+            path: Path::new("subject.faa"),
+            parsed: &no_parsed,
+        },
+        Some(reported) => ShownSubjects::Database {
+            name: b"db",
+            pairwise: &pairwise,
+            reported,
+        },
     };
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
@@ -231,5 +249,25 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
         stdout: String::from_utf8(stdout).unwrap(),
         stderr: String::from_utf8(stderr).unwrap(),
         error,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
+// `nident` alone with an engine's count of 0 (ten identical columns): the row shows the count of
+// the hit's own letters and its frames, a `-subject` record's and a database sequence's alike.
+#[test]
+fn nident_alone_counts_the_letters_of_the_hit() {
+    use super::database::ReportedSubjects;
+    let row = |fields: &str, identity: usize, database: Option<&ReportedSubjects>| {
+        let report = run_report(vec![Sub(10)], fields, identity, database);
+        assert!(report.error.is_none(), "{fields}: {:?}", report.error);
+        report.stdout
+    };
+    let reported = ReportedSubjects::of_one();
+    for database in [None, Some(&reported)] {
+        for identity in [0, 3] {
+            assert_eq!(row("6 nident frames", identity, database), "10\t1/0\n");
+        }
+        assert_eq!(row("6 nident length", 0, database), "10\t10\n");
     }
 }

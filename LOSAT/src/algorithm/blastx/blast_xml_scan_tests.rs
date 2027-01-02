@@ -1,19 +1,15 @@
-//! The read of the queries before the search (`scan_queries`): a title the documents cannot
-//! write is refused where a report that they write holds it, and a `-subject` XML2 or JSON
-//! document never writes the last query before a batch that stops the run.
+//! The read of the queries before the search (`scan_queries`): where a run stops at a batch, before
+//! which a `-subject` XML2 or JSON document never writes the last query, and the scopes of the
+//! queries.
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// A record of `letters` pseudo-random nucleotides (valid contexts, as `reader_batch`'s tests
 /// make them) with the title `title`.
 fn record(title: &str, letters: usize) -> FastaRecord {
-    let mut state = letters as u64 + 12345;
+    let mut random = Random::lcg(letters as u64 + 12345);
     let sequence = (0..letters)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            b"ACGT"[(state >> 60) as usize & 3]
-        })
+        .map(|_| b"ACGT"[(random.next() >> 27) as usize & 3])
         .collect();
     FastaRecord {
         internal_id: String::new(),
@@ -28,76 +24,42 @@ fn record(title: &str, letters: usize) -> FastaRecord {
 
 /// Scans the reader batches `batches`, then ends the read with an error (`stops`: a reader
 /// error) or at the end of the queries.
-fn scan(batches: &[Vec<FastaRecord>], stops: bool, holds_back: bool) -> Result<QueryScan> {
+fn scan(batches: &[Vec<FastaRecord>], stops: bool) -> QueryScan {
     let options = super::super::stage_c_tests::options();
-    scan_queries(
-        &options,
-        holds_back,
-        true,
-        None,
-        (None, None),
-        &mut |deliver| {
-            for batch in batches {
-                deliver(batch)?;
-            }
-            if stops {
-                anyhow::bail!("a reader error");
-            }
-            Ok(())
-        },
-    )
+    scan_queries(&options, None, &mut |deliver| {
+        for batch in batches {
+            deliver(batch)?;
+        }
+        if stops {
+            anyhow::bail!("a reader error");
+        }
+        Ok(())
+    })
 }
 
 #[test]
-fn the_last_query_before_a_stop_is_checked_only_where_its_report_is_written() {
+fn the_read_finds_the_batch_that_stops_the_run() {
     let plain = || record("plain", 300);
-    let bad = || record(", ,", 300);
-    let refused =
-        |scanned: Result<QueryScan>| scanned.err().is_some_and(|error| error.is::<XmlRefusal>());
-    // The last query of the batch before a reader error: held back and never written.
-    let held = [vec![plain(), bad()]];
-    let found = scan(&held, true, true).unwrap();
-    assert_eq!(found.stops_after, Some(2));
-    // BLAST XML and `-db` write it.
-    assert!(refused(scan(&held, true, false)));
-    // At the end of the queries the epilog writes it.
-    assert!(refused(scan(&held, false, true)));
-    // A later batch that NCBI writes: written when its first query arrives.
-    assert!(refused(scan(
-        &[vec![plain(), bad()], vec![plain()]],
-        true,
-        true
-    )));
+    let held = [vec![plain(), plain()]];
+    // A reader error after the batch.
+    assert_eq!(scan(&held, true).stops_after, Some(2));
+    // The end of the queries.
+    assert_eq!(scan(&held, false).stops_after, None);
     // A later batch that NCBI fails at its set-up (no valid context, a query without
     // letters) stops the run before it, as a reader error does; its records are not read.
-    let empty = [vec![plain(), bad()], vec![record(", ,", 0)]];
-    let found = scan(&empty, false, true).unwrap();
-    assert_eq!(found.stops_after, Some(2));
-    assert!(refused(scan(&empty, false, false)));
-    // A title before the last of its batch is written when the next query arrives.
-    assert!(refused(scan(&[vec![bad(), plain()]], true, true)));
+    let empty = [vec![plain(), plain()], vec![record("plain", 0)]];
+    assert_eq!(scan(&empty, false).stops_after, Some(2));
     // A run that stops at its first batch writes nothing.
-    let found = scan(&[], true, true).unwrap();
-    assert_eq!(found.stops_after, None);
-    // A run whose XML format fails for its matrix name writes no report and no title
-    // (`xml_matrix_failure`, probe K4f of line RG): its batches are read, no title is checked.
-    let options = super::super::stage_c_tests::options();
-    let found = scan_queries(&options, false, false, None, (None, None), &mut |deliver| {
-        deliver(&[bad(), plain()])?;
-        deliver(&[bad()])
-    })
-    .unwrap();
-    assert_eq!(found.stops_after, None);
+    assert_eq!(scan(&[], true).stops_after, None);
 }
 
 // Under `-parse_deflines` the read adds each batch that NCBI does not fail to the scopes of the
 // queries, and LOSAT's refusal of two queries with one id stops it at the batch of the second
-// (line WQA D10 round 4, 2026-11-20): the batch before is written, the refused batch's titles
-// are not checked, and the search's add of that batch gives the refusal. A batch that NCBI fails
+// (line WQA D10 round 4, 2026-11-20): the batch before is written, and the search's add of that
+// batch gives the refusal. A batch that NCBI fails
 // at its set-up adds nothing (review M3, 2026-11-20). A record with every id of an earlier one
-// is a repeat that LOSAT follows (`RepeatQuery`, line RG-KB item 7d): its batch is not refused,
-// and its own title is not checked (its result shows the earlier record's); the refusal stays
-// for a record with a new id and an earlier one (`>gi|5|lcl|q1` after `>q1`).
+// is a repeat that LOSAT follows (`RepeatQuery`, line RG-KB item 7d): its batch is not refused;
+// the refusal stays for a record with a new id and an earlier one (`>gi|5|lcl|q1` after `>q1`).
 #[test]
 fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
@@ -131,37 +93,27 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
     let options = super::super::stage_c_tests::options();
     let letters = record("x", 300).sequence.clone();
     let first = parsed(&["q1", "q2"], &letters);
-    // The second `q1`, with a title that the documents refuse: a repeat, read on.
-    let mut repeat = parsed(&["q1"], &letters);
-    repeat[0].title = b", ,".to_vec();
+    // The second `q1`: a repeat, read on.
+    let repeat = parsed(&["q1"], &letters);
     let found = scan_queries(
         &options,
-        false,
-        true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
-        (None, None),
         &mut |deliver| {
             deliver(&first)?;
             deliver(&repeat)
         },
-    )
-    .unwrap();
+    );
     assert_eq!(found.stops_after, None);
-    // `lcl|q1` with a new id, with a title that the documents refuse.
-    let mut second = parsed(&["gi|5|lcl|q1"], &letters);
-    second[0].title = b", ,".to_vec();
+    // `lcl|q1` with a new id.
+    let second = parsed(&["gi|5|lcl|q1"], &letters);
     let found = scan_queries(
         &options,
-        false,
-        true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
-        (None, None),
         &mut |deliver| {
             deliver(&first)?;
             deliver(&second)
         },
-    )
-    .unwrap();
+    );
     assert_eq!(found.stops_after, Some(2));
     let mut scopes = found.query_scopes.expect("the scopes read ahead");
     let ids = |batch: &[FastaRecord]| -> Vec<_> {
@@ -184,16 +136,12 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
     let empty = parsed(&["q1"], &[]);
     let found = scan_queries(
         &options,
-        false,
-        true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
-        (None, None),
         &mut |deliver| {
             deliver(&first)?;
             deliver(&empty)
         },
-    )
-    .unwrap();
+    );
     assert_eq!(found.stops_after, Some(2));
     let mut scopes = found.query_scopes.expect("the scopes read ahead");
     add(&mut scopes, &first, 0).unwrap();
@@ -275,7 +223,7 @@ fn the_read_before_the_search_gives_the_open_file_back_where_it_was() {
             #[cfg(unix)]
             let descriptor = std::os::fd::AsRawFd::as_raw_fd(&*file);
             let (scan, mut file) = prescan_queries(
-                file, &path, &settings, &options, false, batch_size, None, false, true, None, None,
+                file, &path, &settings, &options, false, batch_size, None, None,
             )
             .unwrap();
             assert_eq!(scan.stops_after, None);
@@ -344,10 +292,7 @@ fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
                 false,
                 100,
                 None,
-                false,
-                true,
                 Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
-                None,
             )
             .unwrap()
         };
@@ -355,7 +300,7 @@ fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
     // 1. Distinct queries across batches (`-db -outfmt 5`).
     let distinct = write_fasta("distinct.fna", &[("q1 a", &seq_a), ("q2 b", &seq_b)]);
     let (scan, mut file) = run_prescan(&distinct, &make_settings(None));
-    assert_eq!((scan.stops_after, scan.queries), (None, 2));
+    assert_eq!(scan.stops_after, None);
     assert_eq!(file.stream_position().unwrap(), 0);
 
     // 2. Cross-batch exact repeat (`-db -outfmt 5`): accepted in one pass and rewound.
@@ -364,14 +309,14 @@ fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
         &[("q1 a", &seq_a), ("q2 b", &seq_b), ("q1 a", &seq_a)],
     );
     let (scan, mut file) = run_prescan(&repeat, &make_settings(None));
-    assert_eq!((scan.stops_after, scan.queries), (None, 3));
+    assert_eq!(scan.stops_after, None);
     assert_eq!(file.stream_position().unwrap(), 0);
 
     // 3. Cross-batch differing-letter full-id repeat (`-db -outfmt 5`): accepted; partial-id
     // match (`gi|5|lcl|q1`) stops at batch 1.
     let diff = write_fasta("diff.fna", &[("q1 a", &seq_a), ("q1 a", &seq_b)]);
     let (scan, mut file) = run_prescan(&diff, &make_settings(None));
-    assert_eq!((scan.stops_after, scan.queries), (None, 2));
+    assert_eq!(scan.stops_after, None);
     assert_eq!(file.stream_position().unwrap(), 0);
     let partial = write_fasta(
         "partial.fna",
@@ -385,7 +330,7 @@ fn prescan_queries_handles_cross_batch_repeats_and_isolates_subject_id_scope() {
     let orig_scope = std::sync::Arc::new(crate::seqid::id_scope::IdScope::default());
     let settings = make_settings(Some(orig_scope.clone()));
     let (scan, file) = run_prescan(&repeat, &settings);
-    assert_eq!((scan.stops_after, scan.queries), (None, 3));
+    assert_eq!(scan.stops_after, None);
     let other_subject = |scope: &crate::seqid::id_scope::IdScope| {
         scope.add_record(
             &[crate::seqid::model::ParsedSeqId::Local(

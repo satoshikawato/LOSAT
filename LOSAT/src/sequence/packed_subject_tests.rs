@@ -1,27 +1,22 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// Every byte the reader can give a nucleotide record: IUPAC letters and `-`, both cases.
 const LETTERS: &[u8] = b"ACGTMRSVWYHKDBN-acgtmrsvwyhkdbn";
 
 fn random_letters(length: usize, seed: u64, ambiguous_share: u64) -> Vec<u8> {
-    let mut state = seed
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    let mut next = || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        state >> 33
-    };
+    let mut random = Random::lcg(seed);
+    // the first number of the seed is left out
+    random.next();
     let mut out = Vec::with_capacity(length);
     while out.len() < length {
-        let letter = if next() % 100 < ambiguous_share {
-            LETTERS[(next() % LETTERS.len() as u64) as usize]
+        let letter = if random.below(100) < ambiguous_share {
+            random.pick(LETTERS)
         } else {
-            b"ACGTacgt"[(next() % 8) as usize]
+            random.pick(b"ACGTacgt")
         };
         // runs of one letter, so that the runs and intervals are longer than one base
-        let repeat = 1 + (next() % 5) as usize;
+        let repeat = 1 + random.below(5_usize);
         for _ in 0..repeat.min(length - out.len()) {
             out.push(letter);
         }
@@ -31,15 +26,7 @@ fn random_letters(length: usize, seed: u64, ambiguous_share: u64) -> Vec<u8> {
 
 /// `length` upper-case bases A, C, G, T.
 fn random_bases(length: usize, seed: u64) -> Vec<u8> {
-    let mut state = seed;
-    (0..length)
-        .map(|_| {
-            state = state
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            b"ACGT"[(state >> 33) as usize % 4]
-        })
-        .collect()
+    Random::lcg(seed).picks(b"ACGT", length)
 }
 
 fn cases() -> Vec<Vec<u8>> {
@@ -550,13 +537,8 @@ fn the_loader_store_reads_each_slice_as_its_own_rebuild() {
 /// (no run is left).
 #[test]
 fn a_view_of_stored_bytes_reads_as_their_store() {
-    let mut state = 5u64;
-    let mut next = |below: u64| {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) % below
-    };
+    let mut random = Random::lcg(5);
+    let mut next = |below: u64| random.below(below);
     let mut left_none = 0;
     for case in 0..600 {
         let length = 1 + next(300) as usize;
@@ -641,46 +623,4 @@ fn a_view_of_stored_bytes_reads_as_their_store() {
         }
     }
     assert!(left_none > 100, "{left_none}");
-}
-
-#[test]
-fn a_placed_store_holds_its_letters_cut_or_n_after_its_end() {
-    for letters in cases() {
-        let Some(store) = PackedNucleotide::from_subject_letters(&letters) else {
-            continue;
-        };
-        let whole = letters.len();
-        for length in [
-            0,
-            whole / 2,
-            whole.saturating_sub(1),
-            whole,
-            whole + 1,
-            whole + 5,
-        ] {
-            let placed = store.placed(length);
-            let kept = whole.min(length);
-            let mut expected = letters[..kept].to_vec();
-            expected.resize(length, b'N');
-            let mut ascii = Vec::new();
-            placed.ascii_into(&mut ascii);
-            assert_eq!(ascii, expected, "letters of {whole} placed at {length}");
-            let (mut own, mut bases) = (vec![0; kept], vec![0; kept]);
-            store.bases_into(0, &mut own);
-            placed.bases_into(0, &mut bases);
-            assert_eq!(bases, own, "bases of {whole} placed at {length}");
-            assert_eq!(
-                placed.packed().len(),
-                if length == 0 { 0 } else { length / 4 + 1 }
-            );
-            assert_eq!(
-                placed.packed().last().map(|byte| byte & 3),
-                (length > 0).then_some((length % 4) as u8)
-            );
-            // The runs are in order and apart, as a stored sequence's runs are kept.
-            let stored =
-                PackedNucleotide::from_stored(placed.packed(), length, placed.ambiguity_runs());
-            assert_eq!(stored.ambiguity_runs(), placed.ambiguity_runs());
-        }
-    }
 }

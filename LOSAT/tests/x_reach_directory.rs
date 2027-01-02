@@ -4,25 +4,15 @@
 //! #715). A run given such a value writes no reach file, says why once on standard error, and
 //! reports what it reports without the variable.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::Path;
+use std::process::Output;
 
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
+use crate::support::{fasta, losat, scratch};
 
 /// A blastn search of LC738874 against LC738868 (`-outfmt 6`, two threads, so the decision
-/// points also run on pool threads) in `cwd`, with `reach` as its only `LOSAT_*` variable besides
-/// `LOSAT_BLASTX_WORKER_LOG` (which a `--all-features` binary needs and which selects nothing).
+/// points also run on pool threads) in `cwd`, with `reach` as its `LOSAT_X_REACH`.
 fn search(cwd: &Path, reach: Option<&str>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
+    let mut command = losat();
     if let Some(value) = reach {
         command.env("LOSAT_X_REACH", value);
     }
@@ -40,9 +30,7 @@ fn search(cwd: &Path, reach: Option<&str>) -> Output {
 
 #[test]
 fn a_relative_reach_directory_is_refused_once_and_writes_nothing() {
-    let cwd = std::env::temp_dir().join(format!("losat-x-reach-relative-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&cwd);
-    std::fs::create_dir_all(&cwd).expect("working directory");
+    let cwd = scratch("losat-x-reach-relative");
     let plain = search(&cwd, None);
     assert!(
         plain.status.success(),
@@ -79,5 +67,4 @@ fn a_relative_reach_directory_is_refused_once_and_writes_nothing() {
         "the runs left {left:?} in {}",
         cwd.display()
     );
-    let _ = std::fs::remove_dir_all(&cwd);
 }

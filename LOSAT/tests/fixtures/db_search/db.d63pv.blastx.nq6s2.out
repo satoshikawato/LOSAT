@@ -20,7 +20,8 @@ Length=960
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 JHT00002.1 record two                                                 216      389    65%    2e-72  82%       
-1ABC record one again                                                 216      534    52%    2e-72  82%       
+1ABC record one again                                                 216      267    52%    2e-72  82%       
+1ABC_A record one                                                     216      267    52%    2e-72  82%       
 
 
 >JHT00002.1 record two
@@ -138,6 +139,9 @@ Query  326  TSKP---TKISVCRSTSKMI  376
             +SKP   TKI+VC    K +
 Sbjct  71   SSKPQLTTKINVCWLWYKYM  90
 
+
+>1ABC_A record one
+Length=320
 
  Score = 216 bits (549),  Expect = 2e-72, Method: Compositional matrix adjust.
  Identities = 106/129 (82%), Positives = 111/129 (86%), Gaps = 7/129 (5%)

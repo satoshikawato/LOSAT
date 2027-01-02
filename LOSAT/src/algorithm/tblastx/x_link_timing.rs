@@ -66,13 +66,14 @@ const CALLS: [(LinkCall, &str); 2] = [(LinkCall::First, "x_link1"), (LinkCall::S
 /// The stages of one linking call in `x_hsp_inplace::link_in_place`, in the order they run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum LinkStage {
-    /// The link ids and `num = 1` of every HSP, the per-context `ln K`.
+    /// The link ids and `num = 1` of every HSP.
     Reset,
     /// The sort of the list by reverse position (`sort_in_place`, `rev_compare_hsps_tbx`).
     Sort,
-    /// The cut of the sorted list into its groups as sub-slices (`group_starts`, `group_slices`).
+    /// The sorted list at its final size, and the count of its groups (`same_group`).
     Groups,
-    /// The per-group linking, serial or on the pool, with the results back in group order.
+    /// The cut of the list into its groups (`group_slices`) and the linking of each, serial or on the
+    /// pool.
     Kernels,
     /// The assembly: empty, the linked groups already lie in group order inside the one list.
     Assemble,

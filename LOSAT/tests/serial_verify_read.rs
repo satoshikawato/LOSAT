@@ -6,8 +6,10 @@
 use std::ffi::OsStr;
 use std::fmt::Debug;
 use std::io::Read;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
+use std::process::{Output, Stdio};
+
+use crate::support::{crate_dir, scratch};
 
 const READ: &str = "SERIAL_VERIFY_DATA_READ";
 const GET: &str = "SERIAL_VERIFY_DATA_GET";
@@ -17,34 +19,13 @@ const WRITE: &str = "SERIAL_VERIFY_DATA_WRITE";
 /// `ALWAYS`) alongside keeping/unknown values (`YES`, `""`).
 const IGNORED_VALUES: [&str; 6] = ["NO", "never", "DefValue_Always", "ALWAYS", "YES", ""];
 
-/// A directory of its own for one test.
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-serial-verify-read-{tag}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// One run of `losat <args>` from `LOSAT/` without the variables that change a run, plus
-/// `variable`; the registry is the empty directory `dir`.
+/// One run of `losat <args>` from `LOSAT/`, plus `variable`; the registry is the empty directory
+/// `dir`.
 fn losat<S: AsRef<OsStr>>(dir: &Path, args: &[S], variable: Option<(&str, &str)>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || text.starts_with("NCBI_")
-            || text.starts_with("SERIAL_")
-            || text == "BLASTDB"
-        {
-            command.env_remove(&name);
-        }
-    }
+    let mut command = crate::support::losat();
     command
         .env("NCBI_CONFIG_PATH", dir)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .current_dir(crate_dir())
         .args(args)
         .stdin(Stdio::null());
     if let Some((name, value)) = variable {
@@ -118,7 +99,7 @@ fn assert_ignored<S: AsRef<OsStr> + Debug>(
 /// `SERIAL_VERIFY_DATA_WRITE` is set or unset.
 #[test]
 fn pssm_runs_ignore_serial_verify_data_variables() {
-    let dir = temp_dir("pssm");
+    let dir = scratch("losat-serial-verify-read-pssm");
     let valid = std::fs::read_to_string("tests/fixtures/db_search/db.ps.asn.rnd.6.asn").unwrap();
     assert_eq!(valid.matches("    numRows 28,\n").count(), 1);
     let norows = dir.join("norows.asn");
@@ -234,14 +215,13 @@ fn pssm_runs_ignore_serial_verify_data_variables() {
         true,
         &|| {},
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Profile (`makeprofiledb`) and mask data (`makeblastdb -mask_data`) runs ignore
 /// `SERIAL_VERIFY_DATA_READ` at any value.
 #[test]
 fn profiles_and_mask_data_ignore_serial_verify_data_read() {
-    let dir = temp_dir("profiles");
+    let dir = scratch("losat-serial-verify-read-profiles");
     let profile = std::fs::read_to_string("tests/fixtures/makeprofiledb/in/pc.smp").unwrap();
     assert_eq!(profile.matches("    numRows 28,\n").count(), 1);
     let smp = dir.join("norows.smp");
@@ -291,7 +271,6 @@ fn profiles_and_mask_data_ignore_serial_verify_data_read() {
         true,
         &reset_built,
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const PROTEINS: &str = ">seqC protein C of test
@@ -358,7 +337,7 @@ fn database(dir: &Path, name: &str, fasta: &str, dbtype: &str, cut: bool) -> Str
 /// `SERIAL_VERIFY_DATA_READ`.
 #[test]
 fn header_records_ignore_serial_verify_data_read() {
-    let dir = temp_dir("headers");
+    let dir = scratch("losat-serial-verify-read-headers");
     let cut = database(&dir, "pc", PROTEINS, "prot", true);
     let whole = database(&dir, "pw", PROTEINS, "prot", false);
     let nucl = database(&dir, "nc", BASES, "nucl", true);
@@ -495,14 +474,13 @@ fn header_records_ignore_serial_verify_data_read() {
     let unset_whole = losat(&dir, &check_whole, None);
     let pairs: Vec<(&str, &str)> = IGNORED_VALUES.iter().map(|&value| (READ, value)).collect();
     assert_same_as_unset(&dir, &check_whole, &unset_whole, &pairs, &|| {});
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// ASN.1 text and binary inputs for `makeblastdb -input_type asn1_txt|asn1_bin` ignore
 /// `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` and produce NCBI's default error.
 #[test]
 fn asn1_inputs_ignore_serial_verify_data_read_and_get() {
-    let dir = temp_dir("asn1");
+    let dir = scratch("losat-serial-verify-read-asn1");
     let txt = std::fs::read_to_string("tests/fixtures/asn1/e1.asn").unwrap();
     let bin = std::fs::read("tests/fixtures/asn1/e1.asnb").unwrap();
     assert_eq!(txt.matches("repr raw, ").count(), 1);
@@ -596,5 +574,4 @@ fn asn1_inputs_ignore_serial_verify_data_read_and_get() {
         true,
         &reset_built,
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

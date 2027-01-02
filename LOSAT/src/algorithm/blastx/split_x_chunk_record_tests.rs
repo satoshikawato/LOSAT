@@ -1,6 +1,5 @@
 use super::{
-    prepare_queries, split_queries, x_chunk_masks, x_chunk_record, x_chunk_record_from_copy,
-    FastaRecord, DEFAULT_SIZES,
+    prepare_queries, split_queries, x_chunk_masks, x_chunk_record, FastaRecord, DEFAULT_SIZES,
 };
 use crate::blastinput::fasta_reader::RecordSource;
 
@@ -22,8 +21,17 @@ fn whole() -> FastaRecord {
     }
 }
 
-// LOSAT_X_BXCHUNKSLICE: the record without the copy equals the one from the copy in every
-// field, at ranges that hold, cross and miss the masks.
+/// The reference of `x_chunk_record`: the chunk's record cut from a copy of the whole one.
+fn x_chunk_record_from_copy(whole: &FastaRecord, start: usize, end: usize) -> FastaRecord {
+    let mut record = whole.clone();
+    record.sequence = record.sequence[start..end].to_vec();
+    record.lowercase_masks = x_chunk_masks(whole, start, end);
+    record.source = whole.source.as_deref().map(RecordSource::without_uncut);
+    record
+}
+
+// The chunk's record equals the one from the copy in every field, at ranges that hold, cross
+// and miss the masks.
 #[test]
 fn a_chunks_record_equals_the_one_cut_from_a_copy() {
     let whole = whole();
@@ -42,7 +50,7 @@ fn a_chunks_record_equals_the_one_cut_from_a_copy() {
     }
 }
 
-// LOSAT_X_BXCHUNKSLICE: `split_queries` does split this query, and each chunk holds what a
+// `split_queries` does split this query, and each chunk holds what a
 // record cut from a copy prepares, masks included.
 #[test]
 fn a_split_querys_chunks_are_prepared_as_from_a_copy() {

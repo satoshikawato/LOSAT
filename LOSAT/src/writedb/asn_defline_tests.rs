@@ -3,6 +3,7 @@
 //! feature lookups walk sequence maps.
 
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// Two Local Seq-ids whose FxHashes are equal (rustc-hash 2.1.3): the interner keeps each once and
 /// finds both again through the chain of entries with that hash.
@@ -66,7 +67,7 @@ fn picks_follow_the_scope_match_loop() {
         ParsedSeqId::Pdb(PdbSeqId {
             mol: b"1ABC".to_vec(),
             chain: Some(i32::from(b'A')),
-            rel,
+            rel: rel.map(Box::new),
             chain_id: None,
         })
     };
@@ -1728,13 +1729,8 @@ fn one_walk_reads_a_location_and_its_reverse_complement_as_two_walks() {
             _ => "feat local id 3".to_string(),
         }
     }
-    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
-    let mut next = |n: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed % n
-    };
+    let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
+    let mut next = |n: u64| random.below(n);
     let mut nested = 0;
     for _ in 0..3000 {
         let text = format!("Seq-loc ::= {}", gen(3, &mut next));

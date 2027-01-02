@@ -5,7 +5,7 @@
   <BlastOutput_version>BLASTP 2.17.0+</BlastOutput_version>
   <BlastOutput_reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</BlastOutput_reference>
   <BlastOutput_db>tests/db_search/arch_sprot</BlastOutput_db>
-  <BlastOutput_query-ID>NP_000001.1</BlastOutput_query-ID>
+  <BlastOutput_query-ID>NP_000001.2</BlastOutput_query-ID>
   <BlastOutput_query-def>first</BlastOutput_query-def>
   <BlastOutput_query-len>50</BlastOutput_query-len>
   <BlastOutput_param>
@@ -20,7 +20,7 @@
 <BlastOutput_iterations>
 <Iteration>
   <Iteration_iter-num>1</Iteration_iter-num>
-  <Iteration_query-ID>NP_000001.1</Iteration_query-ID>
+  <Iteration_query-ID>NP_000001.2</Iteration_query-ID>
   <Iteration_query-def>first</Iteration_query-def>
   <Iteration_query-len>50</Iteration_query-len>
 <Iteration_hits>
@@ -68,8 +68,8 @@
 <Iteration>
   <Iteration_iter-num>2</Iteration_iter-num>
   <Iteration_query-ID>NP_000001.1</Iteration_query-ID>
-  <Iteration_query-def>first</Iteration_query-def>
-  <Iteration_query-len>50</Iteration_query-len>
+  <Iteration_query-def>second</Iteration_query-def>
+  <Iteration_query-len>60</Iteration_query-len>
 <Iteration_hits>
 <Hit>
   <Hit_num>1</Hit_num>
@@ -114,7 +114,7 @@
 </Iteration>
 <Iteration>
   <Iteration_iter-num>3</Iteration_iter-num>
-  <Iteration_query-ID>NP_000001</Iteration_query-ID>
+  <Iteration_query-ID>NP_000001.1</Iteration_query-ID>
   <Iteration_query-def>second</Iteration_query-def>
   <Iteration_query-len>60</Iteration_query-len>
 <Iteration_hits>

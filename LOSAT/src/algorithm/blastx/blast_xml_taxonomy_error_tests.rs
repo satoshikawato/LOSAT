@@ -1,5 +1,5 @@
-//! `XmlRefusal::of_taxonomy`: only a refusal of the taxonomy lookups drops a held document;
-//! a read error passes through, and the run writes what it holds (`HeldState::drop`).
+//! `XmlRefusal::of_taxonomy`: only a refusal of the taxonomy lookups is a refusal of the reports
+//! (`refuses_report`); a read error passes through, after which the document's start stands.
 use super::*;
 use crate::cli::NativeError;
 use crate::seqdb::SeqDbError;

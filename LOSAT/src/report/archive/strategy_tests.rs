@@ -54,7 +54,7 @@ fn searched(space: i64) -> Option<crate::report::archive::SearchedContext0> {
 fn request<'a>(queries: &'a [BioseqInput<'a>], lcase_masks: &'a [MaskEntry]) -> RequestInputs<'a> {
     RequestInputs {
         queries: crate::report::archive::writer::RequestQueries::Bioseqs(queries),
-        subjects: &[],
+        subjects: None,
         listed_subjects: crate::report::db_subject::ArchiveListing::own(),
         found_subjects: &[],
         required: None,
@@ -208,7 +208,10 @@ fn a_big_integer_of_minus_two_to_the_63_is_written_as_its_digits() {
     rps.options()
         .set_search_sets(
             Vec::new(),
-            crate::algorithm::rps_search::volumes::search_sets(Some(i64::MIN), None),
+            crate::algorithm::rps_search::volumes::search_sets(
+                Some(i64::MIN),
+                &crate::algorithm::rps_search::scoring::RpsScoring::default(),
+            ),
             Vec::new(),
         )
         .unwrap();
@@ -484,7 +487,7 @@ fn a_pssm_query_is_the_pssm_as_read() {
         );
         let request = RequestInputs {
             queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -575,7 +578,7 @@ fn the_posts_of_a_request_that_ncbis_stream_threw_in_go_before_the_runs_error() 
         );
         let request = RequestInputs {
             queries: crate::report::archive::writer::RequestQueries::Pssm(&pssm),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,

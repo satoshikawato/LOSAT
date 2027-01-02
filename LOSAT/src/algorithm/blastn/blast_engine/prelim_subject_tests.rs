@@ -4,6 +4,11 @@
 ))]
 use super::super::SeqRanges;
 use super::*;
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+use crate::utils::random_tests::Random;
 
 #[cfg(all(
     feature = "parallel",
@@ -110,13 +115,8 @@ fn chunk_batches_hold_jobs_of_at_most_ncbi_s_chunk_length() {
     );
     // Random lengths: the jobs are the greedy runs (a chunk opens a new job only when the job
     // before cannot take it), every batch but the last is full.
-    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-    let mut next = |bound: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed % bound) as usize
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15u64);
+    let mut next = |bound: u64| random.below(bound) as usize;
     for _ in 0..2000 {
         let lengths: Vec<usize> = (0..next(30))
             .map(|_| match next(4) {
@@ -189,13 +189,8 @@ fn the_rest_cut_at_once_makes_the_jobs_of_the_batches() {
             vec![7]
         ]
     );
-    let mut seed = 0x2545_F491_4F6C_DD1Du64;
-    let mut next = |bound: u64| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed % bound) as usize
-    };
+    let mut random = Random::xorshift(0x2545_F491_4F6C_DD1Du64);
+    let mut next = |bound: u64| random.below(bound) as usize;
     for _ in 0..2000 {
         let lengths: Vec<usize> = (0..1 + next(30))
             .map(|_| match next(4) {

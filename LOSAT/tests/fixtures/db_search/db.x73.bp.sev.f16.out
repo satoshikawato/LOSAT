@@ -38,10 +38,11 @@
                   <description>
                     <HitDescr>
                       <id>kco1</id>
-                      <title>q own_lcl pos1</title>
+                      <accession>kco1</accession>
+                      <title>kc12c own_lcl subject</title>
                     </HitDescr>
                   </description>
-                  <len>160</len>
+                  <len>120</len>
                   <hsps>
                     <Hsp>
                       <num>1</num>

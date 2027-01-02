@@ -19,19 +19,19 @@ Length=30
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-gi|4504347 hemoglobin subunit alpha [Homo sapiens]                    56.9    2e-17
+NM_000558.5 a nucleotide subject with the PSSM query gi               56.9    2e-17
 
 
->gi|4504347 hemoglobin subunit alpha [Homo sapiens]
-Length=30
+>NM_000558.5 a nucleotide subject with the PSSM query gi
+Length=577
 
  Score = 56.9 bits (136),  Expect = 2e-17
- Identities = 0/30 (0%), Positives = 0/30 (0%), Gaps = 0/30 (0%)
+ Identities = 30/30 (100%), Positives = 30/30 (100%), Gaps = 0/30 (0%)
  Frame = +2
 
 Query  1    MVLSPADKTNVKAAWGKVGAHAGEYGAEAL  30
-                                          
-Sbjct  38   ------------------------------  127
+            MVLSPADKTNVKAAWGKVGAHAGEYGAEAL
+Sbjct  38   MVLSPADKTNVKAAWGKVGAHAGEYGAEAL  127
 
 
 

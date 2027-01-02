@@ -26,12 +26,10 @@ type HashState = (
     u32,
     i32,
     Vec<i32>,
-    Vec<super::super::super::x_diag_lv::LvLast>,
 );
 
 /// Everything of a table a later seed can read: the heads, the cells up to
-/// the occupancy, the occupancy, the capacity, the offset, the level bounds and the memo
-/// (LOSAT_X_DIAGLV2).
+/// the occupancy, the occupancy, the capacity, the offset and the level bounds.
 fn hash_state(h: &DiagHashTable) -> HashState {
     assert_eq!(
         h.chain.len(),
@@ -48,7 +46,6 @@ fn hash_state(h: &DiagHashTable) -> HashState {
         h.capacity,
         h.offset,
         h.max_level.clone(),
-        h.x_last.clone(),
     )
 }
 
@@ -75,48 +72,27 @@ fn seed_of(index: usize, op: &Op) -> Seed {
     }
 }
 
-fn last_hit<const MEMO: bool>(hash: &DiagHashTable, op: &Op) -> i32 {
+fn last_hit(hash: &DiagHashTable, op: &Op) -> i32 {
     let found = if hash.x_lv_on() {
-        hash.retrieve_below::<MEMO>(op.diag, &LvSeeds::new(false, 11, 0), op.s_off_pos as usize)
+        hash.retrieve_below(op.diag, &LvSeeds::new(false, 11, 0), op.s_off_pos as usize)
     } else {
         hash.retrieve(op.diag)
     };
     found.map_or(0, |(level, _, _)| level)
 }
 
-/// The reference: op after op on one table; the hits are op indices. With `MEMO` it reads
-/// and keeps the table's memo (LOSAT_X_DIAGLV2) as the folds of a strips stage do, without it
-/// neither, as the reference fold.
-fn reference<const MEMO: bool>(
-    hash: &mut DiagHashTable,
-    ops: &[Op],
-    first: usize,
-    window: i32,
-) -> Vec<usize> {
-    let insert = if MEMO {
-        DiagHashTable::insert_memo
-    } else {
-        DiagHashTable::insert_plain
-    };
+/// The reference: op after op on one table; the hits are op indices.
+fn reference(hash: &mut DiagHashTable, ops: &[Op], first: usize, window: i32) -> Vec<usize> {
     let mut hits = Vec::new();
     for (k, op) in ops.iter().enumerate() {
-        if op.s_off_pos < last_hit::<MEMO>(hash, op) {
+        if op.s_off_pos < last_hit(hash, op) {
             continue;
         }
         if op.pass {
             hits.push(first + k);
-            insert(
-                hash,
-                op.diag,
-                op.ungapped_end,
-                0,
-                true,
-                op.s_off_pos,
-                window,
-            );
+            hash.insert_history(op.diag, op.ungapped_end, 0, true, op.s_off_pos, window);
         } else {
-            insert(
-                hash,
+            hash.insert_history(
                 op.diag,
                 op.s_end_pos,
                 op.s_end_pos - op.s_off_pos,
@@ -895,11 +871,11 @@ fn partitioned_in(
             window: i32,
         ) {
             if lists {
-                insert_t::<true, false, true, false, true>(
+                insert_t::<true, false, false, true>(
                     hash, out, key, diag, level, hit_len, hit_saved, s_off, window,
                 );
             } else {
-                insert::<true, false, true>(
+                insert::<true, false>(
                     hash, out, key, diag, level, hit_len, hit_saved, s_off, window,
                 );
             }
@@ -930,7 +906,7 @@ fn partitioned_in(
                 let op = &ops[index - first];
                 let key = st.out.key(pos, k);
                 st.counts.seeds += 1;
-                if op.s_off_pos < last_hit::<true>(&st.hash, op) {
+                if op.s_off_pos < last_hit(&st.hash, op) {
                     st.counts.skipped += 1;
                     continue;
                 }
@@ -1111,14 +1087,11 @@ fn seed_stage_part_equals_the_reference_fold() {
             for levels in [false, true] {
                 case += 1;
                 let window = [12, 40, 5000][case % 3];
-                // the bounds (LOSAT_X_DIAGLV) and the memo (LOSAT_X_DIAGLV2) as `levels` says,
-                // whatever the environment says
+                // the bounds (LOSAT_X_DIAGLV) as `levels` says, whatever the environment says
                 let mut reference_hash = DiagHashTable::new(16);
                 reference_hash.max_level = Vec::new();
-                reference_hash.x_last = Vec::new();
                 if levels {
                     reference_hash.x_lv_start();
-                    reference_hash.x_lv2_start();
                 }
                 let mut hash = copy_hash(&reference_hash);
                 let mut scratch = PartScratch::default();
@@ -1159,26 +1132,11 @@ fn seed_stage_part_equals_the_reference_fold() {
                         60 + rng.below(600) as usize
                     };
                     let ops = random_ops(&mut rng, n, &mut s, diagonals);
-                    // as the search: the strips stages keep the memo (LOSAT_X_DIAGLV2) from stage
-                    // to stage; the reference fold (stage 3) neither reads nor keeps it, and
-                    // the stage after it makes it again (`seed_stage`)
-                    let expected = if stage == 3 {
-                        reference_hash.x_memo_left = true;
-                        reference::<false>(&mut reference_hash, &ops, first, window)
-                    } else {
-                        if !reference_hash.x_last.is_empty() {
-                            reference_hash.x_lv2_begin();
-                        }
-                        reference::<true>(&mut reference_hash, &ops, first, window)
-                    };
+                    let expected = reference(&mut reference_hash, &ops, first, window);
                     if stage == 3 {
                         // a chunk folded by the reference (the partition tables do not see it)
-                        let _ = reference::<false>(&mut hash, &ops, first, window);
-                        hash.x_memo_left = true;
+                        let _ = reference(&mut hash, &ops, first, window);
                     } else {
-                        if !hash.x_last.is_empty() {
-                            hash.x_lv2_begin();
-                        }
                         let stage_parts = if stage == 6 { parts + 1 } else { parts };
                         let cuts = if n == 0 {
                             vec![0]
@@ -1308,7 +1266,7 @@ fn a_nested_parallel_call_in_every_participant_does_not_hang() {
         for stage in 0..4 {
             let n = 2000 + rng.below(2000) as usize;
             let ops = random_ops(&mut rng, n, &mut s, 400);
-            let expected = reference::<true>(&mut reference_hash, &ops, first, 40);
+            let expected = reference(&mut reference_hash, &ops, first, 40);
             let cuts = random_cuts(&mut rng, n);
             // stages 2 and 3 in pieces (LOSAT_X_SEEDPIECE) of a few seeds and of hundreds
             scratch.x_pieces = match stage {
@@ -1471,7 +1429,7 @@ fn a_panicking_participant_ends_the_stage() {
             let n = 3000;
             let mut ops = random_ops(&mut rng, n, &mut s, 300);
             let cuts = cuts_with_every_partition(&mut rng, &mut ops, threads);
-            let expected = reference::<true>(&mut reference_hash, &ops, 0, 40);
+            let expected = reference(&mut reference_hash, &ops, 0, 40);
             let strips = cuts.len() - 1;
             let folded = Signal::<Folded>::default();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1572,7 +1530,7 @@ fn a_panicking_participant_ends_the_stage_in_pieces() {
             let n = 3000;
             let mut ops = random_ops(&mut rng, n, &mut s, 300);
             let cuts = cuts_with_every_partition(&mut rng, &mut ops, threads);
-            let expected = reference::<true>(&mut reference_hash, &ops, 0, 40);
+            let expected = reference(&mut reference_hash, &ops, 0, 40);
             let strips = cuts.len() - 1;
             // ("scan": the first strip from the middle on with a second piece)
             let panics = (strips / 2..strips)
@@ -1689,7 +1647,7 @@ fn home_partitions_are_folded_away_from_home() {
             let at = format!("pool {pool_threads} threads {threads} slow {slow:?} stage {stage}");
             let n = 3000;
             let ops = random_ops(&mut rng, n, &mut s, 400);
-            let expected = reference::<true>(&mut reference_hash, &ops, first, 40);
+            let expected = reference(&mut reference_hash, &ops, first, 40);
             let cuts: Vec<usize> = (0..=60).map(|k| k * n / 60).collect();
             let (got, stats, _) = partitioned_on(
                 &pool,
@@ -1762,7 +1720,7 @@ fn a_stalled_stage_lets_the_helpers_leave() {
             let mut s = 50i32;
             let n = 2000;
             let ops = random_ops(&mut rng, n, &mut s, 300);
-            let expected = reference::<true>(&mut reference_hash, &ops, 0, 40);
+            let expected = reference(&mut reference_hash, &ops, 0, 40);
             let cuts: Vec<usize> = (0..=40).map(|k| k * n / 40).collect();
             let started = std::time::Instant::now();
             let (got, stats, _) = partitioned_on(
@@ -1797,6 +1755,50 @@ fn a_stalled_stage_lets_the_helpers_leave() {
             }
         }
     }
+}
+
+// A stage in pieces holds slots for the participants in it, not for its seats: 8 seats on a pool
+// of 2 threads are at most 2 participants at a time. The owner holds strip 0 until every helper
+// has left (`Slow::OwnerFirstScan`), so no piece can go back meanwhile, and the helpers scan as
+// many strips ahead as they may: 6 slots with 3 per participant, all 16 of the window with 3 per
+// seat.
+#[test]
+fn a_stage_in_pieces_holds_slots_for_its_participants() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let mut reference_hash = DiagHashTable::new(16);
+    let mut hash = copy_hash(&reference_hash);
+    let mut scratch = PartScratch {
+        // (every strip is one piece)
+        x_pieces: Some(4_000),
+        ..PartScratch::default()
+    };
+    let (n, mut s) = (2_000, 50i32);
+    let ops = random_ops(&mut Lcg(0x5107_5EA7), n, &mut s, 300);
+    let expected = reference(&mut reference_hash, &ops, 0, 40);
+    let cuts: Vec<usize> = (0..=40).map(|k| k * n / 40).collect();
+    let (got, _, _) = partitioned_on(
+        &pool,
+        8,
+        Some(Slow::OwnerFirstScan),
+        &mut hash,
+        &mut scratch,
+        &ops,
+        0,
+        &cuts,
+        8,
+        16,
+        40,
+        false,
+        false,
+        true,
+    );
+    assert_eq!(got, expected, "hits");
+    assert_eq!(hash_state(&hash), hash_state(&reference_hash), "table");
+    let used = scratch.arenas.iter().filter(|a| a.allocated()).count();
+    assert!(used <= piece::PIECES_PER_THREAD * 2, "{used} arenas");
 }
 
 // A helper looks at the stage on every turn without work after the spinning ones (`Stall`),
@@ -1858,7 +1860,7 @@ fn a_table_changed_between_stages_is_seen() {
     let mut scratch = PartScratch::default();
     let mut s = 50i32;
     let ops = random_ops(&mut rng, 2000, &mut s, 300);
-    let expected = reference::<true>(&mut reference_hash, &ops, 0, 40);
+    let expected = reference(&mut reference_hash, &ops, 0, 40);
     let cuts = random_cuts(&mut rng, ops.len());
     let (got, _, _) = partitioned(
         &pool,
@@ -1890,23 +1892,19 @@ fn a_table_changed_between_stages_is_seen() {
             ..*op
         })
         .collect();
-    let unchanged = reference::<true>(&mut copy_hash(&reference_hash), &more, 2000, 40);
+    let unchanged = reference(&mut copy_hash(&reference_hash), &more, 2000, 40);
     let occupancy = hash.occupancy;
     for h in [&mut hash, &mut reference_hash] {
         for cell in &mut h.chain[1..occupancy as usize] {
             cell.level = i32::MAX / 2;
         }
-        // the bounds (LOSAT_X_DIAGLV) and the memo (LOSAT_X_DIAGLV2) describe the cells the
-        // inserts wrote; made again from the changed cells
+        // the bounds (LOSAT_X_DIAGLV) describe the cells the inserts wrote; made again from the
+        // changed cells
         if h.x_lv_on() {
-            let memo = !h.x_last.is_empty();
             h.x_lv_start();
-            if memo {
-                h.x_lv2_start();
-            }
         }
     }
-    let expected = reference::<true>(&mut reference_hash, &more, 2000, 40);
+    let expected = reference(&mut reference_hash, &more, 2000, 40);
     assert_ne!(expected, unchanged, "the change does not matter");
     let cuts = random_cuts(&mut rng, more.len());
     let (got, _, _) = partitioned(
@@ -1955,7 +1953,7 @@ fn the_stages_of_a_batch_share_its_scratches() {
         let mut reference_hash = DiagHashTable::new(16);
         let mut hash = copy_hash(&reference_hash);
         let ops = random_ops(&mut rng, 2000, &mut s, diagonals);
-        let expected = reference::<true>(&mut reference_hash, &ops, 0, 40);
+        let expected = reference(&mut reference_hash, &ops, 0, 40);
         let cuts = random_cuts(&mut rng, ops.len());
         let mut scratch = FoldScratch {
             own,

@@ -7646,6 +7646,19 @@ Scheduling (each value computed by one thread with the original function; order 
   fewer than half of its cells was compacted and scanned by the branch-free loop (`LOSAT_X_TBXSCANBF`) on every CPU,
   and aarch64 kept NCBI's loop for the others. A table of this scan is not compacted: a word's cell is found by its
   index, not by the rank of its presence bit, and the empty cells are not read.
+  Measured 2027-01-02 on GitHub's runners (16abfca69a against dev e99cbf1ed5; one core, or four threads on four; 5 to 21
+  paired rounds, arms rotated, a second dev arm x0.98 to 1.01; two runners per search; arm64: Neoverse N2 and V3; x86-64:
+  EPYC 7763, 9V45 and 9V74, Xeon 8370C, 8573C, 6973P-C and 6975P-C; same output), wall time against dev, arm64 then x86-64.
+  One query by `-db`: 300 bases x0.89 to 0.90 and x0.80 against E. coli EDL933, x0.80 to 0.81 and x0.73 to 0.76 against the
+  fly genome; 1,500 bases x0.91 and x0.86 to 0.89, x0.88 and x0.83 to 0.86; 10,000 bases against EDL933 x0.91 and x0.99 to
+  1.00, 30,000 bases x0.97 and x0.99 to 1.00. Several queries: 5 of 1,500 bases x0.95 to 0.96 and x0.88 to 0.91; 10 and 50 of
+  1,000 bases and 200 of 300 bases against EDL933 x0.90 to 0.92 and x0.98 to 1.00. Long ones: AP027131 x AP027133 x0.99 to
+  1.00 and x1.00, with gencode 4 x0.99 to 1.00 and x0.99 to 1.00, AP027131 x EDL933 x0.95 to 0.96 and x0.99 to 1.00; 0.9 to 5.5 Mb
+  against 0.5 or 1 Mb of E. coli x0.97 to 0.99 and x0.99 to 1.01. Max RSS x0.996 to 1.010, in tblastx's pooled rounds a smaller
+  rise than the gain in time wherever the time changes. On arm64 tblastx takes 3 to 4 % more instructions with genome-long
+  queries in that shorter time; tblastn and blastx take dev's (x1.0000 to 1.0007). WebAssembly
+  (`wasm32-wasip1-threads`, Node.js 24, one thread, 18 rounds, `-subject`, same output, a second dev arm x0.99 to 1.00): 300
+  and 1,500 bases against EDL933 x0.98, 5 of 1,500 bases x0.96, 200,000 bases against 500,000 x0.99.
   The arm64 measurement that had kept NCBI's loop (Neoverse-N2, 2026-12-31: x1.02-1.03 of its time on AP027131 x
   AP027133, x1.02 with gencode 4, x1.01-1.02 on AP027131 x EDL933) is from before the two-step copy
   (`LOSAT_X_COPYTWO`). On WebAssembly

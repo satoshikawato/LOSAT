@@ -516,7 +516,7 @@ fn blastp_writes_the_record_that_was_hit_where_a_query_has_its_id() {
 /// (`na_bn_nq_ns1.out`, `na_bx_nq_s1.out`, `na_tx_nq_ns1.out`, `na_ps_q_s1.out`, `na_dl_q_s1.out`)
 /// list the first record in both places; where the second one has the name
 /// `ZZ12`, which matches no other, NCBI lists it after the first as the subject file
-/// (`tests/fasta/outfmt11/na_s1.faa`, `na_ns1.fna`) holds it (2026-12-31 to 2027-01-03), and nothing
+/// (`tests/fasta/outfmt11/na_s1.faa`, `na_ns1.fna`) holds it (BLASTN, BLASTX and TBLASTX: 2026-12-31, 2027-01-01), and nothing
 /// else of the archive differs.
 #[test]
 fn the_programs_but_tblastn_list_a_name_alone_record_as_itself() {

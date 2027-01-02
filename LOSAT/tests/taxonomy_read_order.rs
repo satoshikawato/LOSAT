@@ -1138,7 +1138,7 @@ const PTAX_LETTERS: &str =
 // scope, and posts its offset error there where that taxid is the last of a `taxdb.bti` past the
 // end of `taxdb.btd`. LOSAT takes the query's title from the query, so it loads nothing and writes
 // no warning. Where the sequence is a hit, its own load meets the damaged file: LOSAT writes its one
-// warning (NCBI: an error each for the prefetch and that title; 2027-01-03).
+// warning.
 #[test]
 fn a_dropped_query_loads_no_sequence_of_its_id_with_a_short_btd() {
     let tests = crate_dir().join("tests");

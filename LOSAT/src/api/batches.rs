@@ -831,9 +831,12 @@ impl Batches<'_> {
             None if !scope_repeats.is_empty() => Some(BatchScope::Repeats(scope_repeats)),
             None => None,
         };
+        // A size of 0, which reads no record (`next_range`), is the program's to read: it fails as
+        // its run does.
+        let one_query_batch = self.sizes.current() != 0;
         match &mut command {
             Commands::Blastn(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }
@@ -847,7 +850,7 @@ impl Batches<'_> {
                 args.batch_scope = batch_scope;
             }
             Commands::Tblastx(args) => {
-                args.one_query_batch = true;
+                args.one_query_batch = one_query_batch;
                 args.first_query_ordinal = range.start;
                 args.batch_scope = batch_scope;
             }

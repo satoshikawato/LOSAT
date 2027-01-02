@@ -195,33 +195,25 @@ fn traceback_order_inserts_by_oid_then_keeps_the_heap() {
     assert_eq!(hit_list.hsplist_array[0].oid, 3);
 }
 
-// LOSAT_X_BNHLGROW (on unless `0`): the array doubles from 4 as lists come and never holds
-// more room than NCBI's array (`hsplist_current`: 100, 200, then `hsplist_max`); without the
-// switch it is reserved to that size when a list comes.
+// The array doubles from 4 as lists come and never holds more room than NCBI's array
+// (`hsplist_current`: 100, 200, then `hsplist_max`).
 #[test]
 fn hit_list_array_grows_as_lists_come_within_ncbi_array_size() {
-    let grows = x_bnhlgrow();
     let mut hit_list = BlastnHitList::new(250);
     let mut rooms = Vec::new();
     for oid in 0..600 {
         hit_list.update(make_list(oid, &[(1e-10, 100 + (oid % 13) as i32)]));
         let room = hit_list.hsplist_array.capacity();
         assert!(room >= hit_list.hsplist_count, "list {oid}");
-        if grows {
-            assert!(room <= hit_list.hsplist_current, "list {oid}: {room}");
-        }
+        assert!(room <= hit_list.hsplist_current, "list {oid}: {room}");
         rooms.push(room);
     }
     assert!(hit_list.heapified);
     assert_eq!(hit_list.hsplist_count, 250);
-    if grows {
-        assert_eq!(
-            [rooms[0], rooms[3], rooms[4], rooms[64], rooms[99], rooms[100], rooms[200]],
-            [4, 4, 8, 100, 100, 200, 250]
-        );
-    } else {
-        assert_eq!([rooms[0], rooms[100]], [100, 200]);
-    }
+    assert_eq!(
+        [rooms[0], rooms[3], rooms[4], rooms[64], rooms[99], rooms[100], rooms[200]],
+        [4, 4, 8, 100, 100, 200, 250]
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1392-1395

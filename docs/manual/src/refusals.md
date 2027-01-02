@@ -66,8 +66,9 @@ Applies to `blastn`, `blastp`, `blastx`, `tblastn`, and `tblastx`.
 | Option or value | What happens |
 | :--- | :--- |
 | `-db` volume with an empty (0-byte) `.nsq` or `.psq` file | Refused `[crash]` when reading letters from that file. Single-threaded runs skip proteins with index length <= 0 and nucleotides starting at offset 0 (length `-1`); at `-num_threads` > 1 when splitting the database (not `tblastn` `-mt_mode 1` or automatic query splitting), `blastn`, `blastp`, `blastx`, `tblastn`, and `tblastx` stop scanning at a negative-length sequence without reading later volumes (even if missing), matching NCBI. |
-| `-import_search_strategy` in binary or XML form | Refused `[pending]`. Text strategy files (as written by `-export_search_strategy`) run. |
+| `-import_search_strategy` in binary or XML form | Refused `[pending]`. Text strategy files (as written by `-export_search_strategy`) run, including files of a `-subject` search with `-parse_deflines`, whose subjects keep their own IDs. |
 | `-import_search_strategy` with location-list queries, GI lists, PHI-BLAST patterns, or PSI-BLAST / RPS-BLAST / PSSM searches | Refused `[pending]`. |
+| `-import_search_strategy` with two subjects sharing one ID | Refused (exit status `1`), as with `-subject` and `-parse_deflines` (`two subject records have the Seq-id ...`). `a` and `A` count as the same ID. NCBI BLAST+ runs such a file and may show one record in the other's place. |
 | `-import_search_strategy` with an option the program lacks or refuses on the CLI | Refused (e.g., CBS in `blastn`). Supported CLI options in the strategy (database masks, `-subject_besthit`, `-filtering_db`, MegaBLAST index) run. |
 | `-import_search_strategy` with `-use_index true` (in strategy or CLI) outside `blastn -db` | Refused `[pending]`. |
 | `-import_search_strategy` from another program | Refused (NCBI stops with an error or reads the query as the wrong molecule), except `blastn` and `blastx` running a `tblastx` strategy and `tblastx` running a `blastn` or `blastx` strategy, which run as in NCBI. |

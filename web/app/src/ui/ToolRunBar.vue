@@ -20,7 +20,7 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{ run: []; cancel: [] }>();
-const run = ref<HTMLButtonElement>();
+const run = ref<HTMLButtonElement | null>(null);
 </script>
 
 <template>

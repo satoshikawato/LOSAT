@@ -314,6 +314,9 @@ fn resolved_options_request_kind_matches_rpstblastn_presence() {
         fn handle_sets(&self) -> Vec<crate::report::archive::options::Param> {
             Vec::new()
         }
+        fn shown(&self) -> (&str, (i32, i32)) {
+            unreachable!()
+        }
         fn merges_volumes(&self) -> bool {
             false
         }

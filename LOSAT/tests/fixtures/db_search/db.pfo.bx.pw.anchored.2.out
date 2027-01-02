@@ -50,17 +50,96 @@ Length=997
 Sequences producing significant alignments:                          (Bits)  Value
 
 qp1 query protein one                                                 293     1e-104
-P69905.2 Unknown                                                      286     4e-102
-P01923.1 Unknown                                                      282     1e-100
-Q9TS35.2 Unknown                                                      281     3e-100
-P63107.2 Unknown                                                      278     5e-99 
-P67818.1 Unknown                                                      275     1e-97 
-P01935.1 Unknown                                                      265     5e-94 
-P01942.2 Unknown                                                      253     5e-89 
-P01966.2 Unknown                                                      252     9e-89 
-P07405.1 Unknown                                                      250     4e-88 
-P60529.1 Unknown                                                      242     7e-85 
-P01946.3 Unknown                                                      209     1e-71 
-P01994.2 Unknown                                                      208     2e-71 
+P69905.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  286     4e-102
+P01923.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  282     1e-100
+Q9TS35.2 RecName: Full=Hemoglobin subunit alpha-1; AltName: Full=...  281     3e-100
+P63107.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  278     5e-99 
+P67818.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  275     1e-97 
+P01935.1 RecName: Full=Hemoglobin subunit alpha-3; AltName: Full=...  265     5e-94 
+P01942.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  253     5e-89 
+P01966.2 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  252     9e-89 
+P07405.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  250     4e-88 
+P60529.1 RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  242     7e-85 
+P01946.3 RecName: Full=Hemoglobin subunit alpha-1/2; AltName: Ful...  209     1e-71 
+P01994.2 RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=...  208     2e-71 
 
 
+
+Query_2   38   MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  217
+P69905.2  1    MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+P01923.1  1     VLSPADKTNVKAAWGKVGAHAGDYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  59
+Q9TS35.2  1    MVLSPADKTNVKAAWGKVGAHAGDYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+P63107.2  1    MVLSPADKSNVKAAWGKVGGHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+P67818.1  1     VLSPADKSNVKAAWGKVGGHAGDYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  59
+P01935.1  1     VLSPADKTNVKAAWGKVGAHAGZYGAEALERMFLSFPTTKTYFPHFDLSHGSAZVKGHG  59
+P01942.2  1    MVLSGEDKSNIKAAWGKIGGHGAEYGAEALERMFASFPTTKTYFPHFDVSHGSAQVKGHG  60
+P01966.2  1    MVLSAADKGNVKAAWGKVGGHAAEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHG  60
+P07405.1  1     VLSAADKSNVKACWGKIGSHAGEYGAEALERTFCSFPTTKTYFPHFDLSHGSAQVKAHG  59
+P60529.1  1     VLSPADKTNIKSTWDKIGGHAGDYGGEALDRTFQSFPTTKTYFPHFDLSPGSAQVKAHG  59
+P01946.3  1    MVLSADDKTNIKNCWGKIGGHGGEYGEEALQRMFAAFPTTKTYFSHIDVSPGSAQVKAHG  60
+P01994.2  1    MVLSAADKNNVKGIFTKIAGHAEEYGAETLERMFTTYPPTKTYFPHFDLSHGSAQIKGHG  60
+
+Query_2   218  KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  397
+P69905.2  61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+P01923.1  60   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  119
+Q9TS35.2  61   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHHPAEFTP  120
+P63107.2  61   KKVADALTLAVGHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTP  120
+P67818.1  60   KKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHHPADFTP  119
+P01935.1  60   KKVAKALSBAVZHLDDMPNALSALSBLHAHKLRVBPVBFKLLNHCLLVTLAABFPSZFTP  119
+P01942.2  61   KKVADALASAAGHLDDLPGALSALSDLHAHKLRVDPVNFKLLSHCLLVTLASHHPADFTP  120
+P01966.2  61   AKVAAALTKAVEHLDDLPGALSELSDLHAHKLRVDPVNFKLLSHSLLVTLASHLPSDFTP  120
+P07405.1  60   QKVADALTQAVAHMDDLPTAMSALSDLHAYKLRVDPVNFKFLSHCLLVTLACHHPAEFTP  119
+P60529.1  60   KKVADALTTAVAHLDDLPGALSALSDLHAYKLRVDPVNFKLLSHCLLVTLACHHPTEFTP  119
+P01946.3  61   KKVADALAKAADHVEDLPGALSTLSDLHAHKLRVDPVNFKFLSHCLLVTLACHHPGDFTP  120
+P01994.2  61   KKVVAALIEAANHIDDIAGTLSKLSDLHAHKLRVDPVNFKLLGQCFLVVVAIHHPAALTP  120
+
+Query_2   398  AVHASLDKFLASVSTVLTSKYR*AGASVAMLLAPWASPQPLLPFLHPYPRGL*IKSEWAA  577
+P69905.2  121  AVHASLDKFLASVSTVLTSKYR                                        142
+P01923.1  120  AVHASLDKFLASVSTVLTSKYR                                        141
+Q9TS35.2  121  AVHASLDKFLASVSTVLTSKYR                                        142
+P63107.2  121  AVHASLDKFLASVSTVLTSKYR                                        142
+P67818.1  120  AVHASLDKFLASVSTVLTSKYR                                        141
+P01935.1  120  AVHASVDKFLASVSTVLTSKYR                                        141
+P01942.2  121  AVHASLDKFLASVSTVLTSKYR                                        142
+P01966.2  121  AVHASLDKFLANVSTVLTSKYR                                        142
+P07405.1  120  AVHASLDKFFSAVSTVLTSKYR                                        141
+P60529.1  120  AVHASLDKFFAAVSTVLTSKYR                                        141
+P01946.3  121  AMHASLDKFLASVSTVLTSKYR                                        142
+P01994.2  121  EVHASLDKFLCAVGTVLTAKYR                                        142
+
+Query_2   578  MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP  757
+0         1    MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP  60
+
+Query_2   758  CNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDAN  937
+0         61   CNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDAN  120
+
+Query_2   938  FEKLKIFHYMVGHGRTASEG  997
+0         121  FEKLKIFHYMVGHGRTASEG  140
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 396900
+
+
+  Database: multidb pa
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 1,699
+  Number of sequences in database:  12
+
+  Database: noacc_v5 (no parsed Seq-ids)
+    Posted date:  Oct 30, 2026  11:50 PM
+  Number of letters in database: 221
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

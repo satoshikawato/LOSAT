@@ -3179,7 +3179,8 @@ impl SeqDb {
     /// use and takes the same lists). A run that opens no database ([`DbUse::opens_database`])
     /// reads none of them. The id lists of the alias files (`GILIST`, `TILIST`, `SEQIDLIST`,
     /// `TAXIDLIST`) add the files that look their ids up
-    /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
+    /// ([`DbUse::note_list`]), for every volume of the tree, and a filter of theirs the lookups of
+    /// the profiles that it leaves out ([`DbUse::note_alias_filters`], of a search alone). The LMDB file of a version 5 volume is
     /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
     /// a version 4 volume has none; where the index does not read, the run stops at it and the
     /// names beside the volume are counted. With them, whether `volumes` are some and none of
@@ -3203,6 +3204,9 @@ impl SeqDb {
                 use_v4.note_list(kind);
             }
         });
+        if alias::has_filters(&tree.root) {
+            db_use.note_alias_filters();
+        }
         let (columns, gi_mask_files, gi_of_oids) = db_use.masks().files(tree.gi_masks.is_some());
         let mut alias_files = std::collections::BTreeSet::new();
         alias::collect_alias_files(&tree.root, &mut alias_files);

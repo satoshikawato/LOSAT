@@ -208,7 +208,10 @@ fn a_big_integer_of_minus_two_to_the_63_is_written_as_its_digits() {
     rps.options()
         .set_search_sets(
             Vec::new(),
-            crate::algorithm::rps_search::volumes::search_sets(Some(i64::MIN), None),
+            crate::algorithm::rps_search::volumes::search_sets(
+                Some(i64::MIN),
+                &crate::algorithm::rps_search::scoring::RpsScoring::default(),
+            ),
             Vec::new(),
         )
         .unwrap();

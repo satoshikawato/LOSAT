@@ -972,107 +972,6 @@ fn a_subject_record_with_the_querys_display_id_is_shown_as_itself() {
     assert_pairwise_title(&argv, "\nkcd8 kc12c disp subject ");
 }
 
-/// The outfmt 0 to 4 reports of the search `argv` of the query file `query` are those of the same
-/// search whose query has the id `other` in place of `id`, a subject's: that id apart, byte for
-/// byte. Gives the outfmt 0 report.
-fn assert_pairwise_reports_as_of_another_id(
-    argv: &[&str],
-    query: &str,
-    (id, other): (&str, &str),
-) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(query);
-    let records = std::fs::read_to_string(path).expect(query);
-    assert_eq!(id.len(), other.len());
-    let reports = [id, other].map(|shown| {
-        let file = TempFasta(super::support::temp_path("another_id.fna"));
-        std::fs::write(&file.0, records.replace(id, shown)).expect("write the query");
-        let mut argv = argv.to_vec();
-        argv.extend(["-parse_deflines", "-query", file.0.to_str().unwrap()]);
-        let formats = ["0", "1", "2", "3", "4"].map(|outfmt| (outfmt, false));
-        let (result, sinks, _) = super::support::search_refusing(&argv, &formats);
-        assert_eq!(result, Ok(()), "{argv:?}");
-        (sinks.into_iter())
-            .map(|sink| {
-                String::from_utf8(sink)
-                    .expect("UTF-8 report")
-                    .replace(other, id)
-            })
-            .collect::<Vec<_>>()
-    });
-    for (outfmt, (report, expected)) in reports[0].iter().zip(&reports[1]).enumerate() {
-        assert_eq!(report, expected, "{argv:?}: outfmt {outfmt}");
-    }
-    reports[0][0].clone()
-}
-
-/// The reports `formats` of `ids/ndup_q.fna` against three databases, listed in this order: `ndup.fna`,
-/// `ndupe.fna` (the same letters, another id and no title) and `ndup.fna` again, each with its taxid of
-/// `taxids`. The last one's hit is written first, that of `ndupe.fna` between the two copies. The
-/// reports are those of the same search in which the last copy has the id `gb|EEN00015.1|`, that id
-/// apart, byte for byte.
-fn reports_of_copies_around_another_hit(
-    taxids: [Option<&str>; 3],
-    formats: &[&str],
-) -> Vec<String> {
-    let folder = super::support::temp_path("copies_around");
-    std::fs::create_dir_all(&folder).expect("database folder");
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
-    let (id, other) = ("EEN00005", "EEN00015");
-    let reports = [id, other].map(|last| {
-        let databases: Vec<String> = ["ndup.fna", "ndupe.fna", "ndup.fna"]
-            .iter()
-            .zip(taxids)
-            .enumerate()
-            .map(|(index, (file, taxid))| {
-                let mut records = std::fs::read_to_string(directory.join(file)).expect(file);
-                if index == 2 {
-                    records = records.replace(id, last);
-                }
-                let path = |name: &str| folder.join(name).display().to_string();
-                let (fasta, database) = (path("records.fna"), path(&format!("{last}_{index}")));
-                std::fs::write(&fasta, records).expect("write the records");
-                let title = index.to_string();
-                let mut argv = vec!["-in", &fasta, "-dbtype", "nucl", "-parse_seqids"];
-                argv.extend(["-title", &title, "-out", &database]);
-                argv.extend(taxid.iter().flat_map(|&taxid| ["-taxid", taxid]));
-                let (mut out, mut err) = (Vec::new(), Vec::new());
-                crate::api::run_makeblastdb(&argv, &mut std::io::empty(), &mut out, &mut err)
-                    .unwrap_or_else(|error| panic!("makeblastdb: {error}"));
-                database
-            })
-            .collect();
-        let databases = databases.join(" ");
-        let argv = [
-            "losat",
-            "tblastx",
-            "-query",
-            "tests/db_search/ids/ndup_q.fna",
-            "-db",
-            &databases,
-            "-evalue",
-            "1e-10",
-            "-max_hsps",
-            "1",
-        ];
-        let formats: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
-        let (result, sinks, _) = super::support::search_refusing(&argv, &formats);
-        assert_eq!(result, Ok(()), "{argv:?}");
-        (sinks.into_iter())
-            .map(|sink| {
-                String::from_utf8(sink)
-                    .expect("UTF-8 report")
-                    .replace(other, id)
-            })
-            .collect::<Vec<_>>()
-    });
-    let _ = std::fs::remove_dir_all(&folder);
-    let [reports, expected] = reports;
-    for ((outfmt, report), expected) in formats.iter().zip(&reports).zip(&expected) {
-        assert_eq!(report, expected, "{taxids:?}: outfmt {outfmt}");
-    }
-    reports
-}
-
 /// NCBI BLAST+ 2.17.0's `-outfmt 18` of `a_copy_after_a_hit_without_an_organism_stays_in_the_organism_report`.
 const ORGANISMS_OF_TWO_COPIES: &str = concat!(
     "\n",
@@ -1111,7 +1010,7 @@ fn a_copy_after_a_hit_without_an_organism_stays_in_the_organism_report() {
     // Outfmt 1 to 4 keep the rows of the copies together, so they are not among these.
     let formats = ["18", "0", "5", "15", "16"];
     let taxids = [Some("9606"), None, Some("99990")];
-    let reports = reports_of_copies_around_another_hit(taxids, &formats);
+    let reports = super::support::reports_of_copies_around_another_hit("tblastx", taxids, &formats);
     assert_eq!(reports[0], ORGANISMS_OF_TWO_COPIES);
 }
 
@@ -1136,7 +1035,7 @@ fn a_querys_masks_are_not_read_in_a_subject_with_its_seq_id() {
             "-lcase_masking",
         ];
         let ids = ("KCW92025", "KCW92095");
-        let report = assert_pairwise_reports_as_of_another_id(&argv, query, ids);
+        let report = super::support::assert_pairwise_reports_as_of_another_id(&argv, query, ids);
         let row = "Query  1    PYATHKSWSAFFTRFSVCSCKMQDNDHHNVPAPHNINGFVMTSKNRRAEPPLCIFRAALC  180";
         assert!(report.contains(row), "{option}: {report}");
     }
@@ -1154,7 +1053,8 @@ fn a_subject_that_repeats_the_query_has_its_own_query_anchored_rows() {
         "tests/db_search/of1/txgapq2.fa",
     ];
     let query = "tests/db_search/of1/txgapq.fa";
-    let report = assert_pairwise_reports_as_of_another_id(&argv, query, ("gap1", "gap2"));
+    let report =
+        super::support::assert_pairwise_reports_as_of_another_id(&argv, query, ("gap1", "gap2"));
     assert!(report.contains("\nSbjct  1  "), "{report}");
 }
 

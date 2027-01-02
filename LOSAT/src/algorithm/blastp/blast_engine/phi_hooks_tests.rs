@@ -276,7 +276,7 @@ fn the_first_result_of_a_phi_query_carries_its_messages() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2068-2084
-// Line WUX's WUX-PHI-QIDX (decision D-78-Q1): each row of the library's hit list is reported in a
+// Each row of the library's hit list is reported in a
 // result of the query that was searched, also after a query without letters (NCBI names the
 // batch's first query, `PD-LOSAT-NCBI-DEFECTS`), with the length that the tables' `qlen` writes for
 // it (with `-query_loc` that of the interval as given: NCBI writes 99900 for `-query_loc

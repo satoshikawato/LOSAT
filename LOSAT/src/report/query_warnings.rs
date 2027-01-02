@@ -1686,15 +1686,15 @@ impl<'a> QueryWarnings<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
-    /// These warnings for the report of a PHI-BLAST batch (`PhiBatch` of blastp's engine): the
-    /// posts of each of its `queries` are written here, in turn (`before_query`), after the report
-    /// written so far (`report`); then, until the guard returned is dropped, the batch's writers
-    /// place no query's posts (`before_query`, `after_last_query` write nothing), and every report
-    /// of the batch (one for each occurrence of the pattern, numbered as results, not as queries)
-    /// reads the subjects that `searched` reads (`ReadCursor::batch`): the batch is one search
-    /// of its query with letters, whose hits each result shows, so a subject's text is written
-    /// where the first of the batch's reports reads it. This is the one place of a PHI-BLAST
-    /// batch's query posts and the one key of its reads, for every format. `None` without warnings.
+    /// These warnings for the report of a PHI-BLAST query (`PhiBatch` of blastp's engine, here "the
+    /// batch": `queries` is the query as a range, `searched` its index): its posts are written here
+    /// (`before_query`), after the report written so far (`report`); then, until the guard returned
+    /// is dropped, the batch's writers place no query's posts (`before_query`, `after_last_query`
+    /// write nothing), and each of its results (one for each occurrence of the pattern, numbered as
+    /// results, not as queries) reads the subjects that the query reads (`ReadCursor::batch`), so a
+    /// subject's text is written where the first of the results reads it. This is the one place of
+    /// a PHI-BLAST query's posts and the one key of its reads, for every format. `None` without
+    /// warnings.
     pub fn phi_batch<'w>(
         warnings: Option<&'w mut Self>,
         queries: std::ops::Range<usize>,

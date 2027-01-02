@@ -2844,8 +2844,8 @@ fn batch_holder_ids(
 /// (`tabular::TabularSubjects::values_for`); one for which the rows' query's batch only loads a
 /// holder (`held`, `report_prep::HeldLetters::batch_holder`, line DBID hlb) shows the holder's.
 /// The throws (`loads`) and the holders are those of the rows' query, or of `rows_query` where
-/// that is given (psiblast `-phi_pattern`'s batch whose rows are its first query's, the subjects
-/// its query's with letters; line DBID hlb 2c, review rv2c S1).
+/// that is given (psiblast `-phi_pattern`: the query of the report, whose occurrence's rows these
+/// are; line DBID hlb 2c, review rv2c S1).
 fn write_blastp_tabular_hit_lists(
     hit_lists: &[Option<BlastpHitList>],
     outfmt: OutputFormat,

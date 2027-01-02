@@ -258,8 +258,8 @@ fn a_table_of_an_occurrence_is_the_result_s_query_s_without_a_cover_at_length_0(
         .map(|s| (s.q_idx, s.occurrence, s.s_idx))
         .collect();
     assert_eq!(keys, [(0, Some(1), 7), (0, Some(1), 3), (0, Some(2), 3)]);
-    // The values of the HSPs, without a cover: NCBI's tabular writes `qcovs` of the subjects of a
-    // query without letters as `N/A` (decision D-78-Q2).
+    // The values of the HSPs, without a cover: a query of length 0 has none, and its text is `N/A`,
+    // as NCBI's tabular writes `qcovs` there (no search gives such a query a hit).
     let searched: Vec<SubjectScores> = [(&hits[..2], 1), (&hits[2..], 2)]
         .into_iter()
         .flat_map(|(table, occurrence)| {

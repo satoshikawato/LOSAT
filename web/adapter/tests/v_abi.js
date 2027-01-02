@@ -990,8 +990,8 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
   // records, in the order of their first records. In psiblast's PHI-BLAST search (`phi`, the argv's `-phi_pattern`), the
   // records of its first round, PHI-BLAST's (round 1, or no `round` in a search of one round), name the pattern occurrence
   // of their HSP (`occurrence`), and the objects are one for each occurrence and subject, with the occurrence
-  // (`checkPhiTables`); the records of the later rounds, and of every other search, name none (abi_v2.md §8). A PHI-BLAST
-  // batch's records name the query that its reports name, the batch's first (decision D-78-Q1); `argv`, the run's words.
+  // (`checkPhiTables`); the records of the later rounds, and of every other search, name none (abi_v2.md §8). A record of
+  // PHI-BLAST's round names the query that was searched, as the reports do; `argv`, the run's words.
   const phiRound = ({ round }) => Boolean(phi) && (round === undefined || round === 1);
   for (const record of records) {
     if (phiRound(record)) {

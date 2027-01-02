@@ -8,7 +8,7 @@
 
 ## Subject 一覧（選んだ query の subject ごとに 1 行）
 
-列と並びは NCBI Web BLAST の説明表のもの（「#」と「Subject ID」のほか）：#、Description、Max Score、Total Score、Query Cover、E value、Per. Ident、Length、Subject ID。値の文字はエンジンが書いた `text` のまま示す。`text` が null の subject（NCBI の表に行が無いもの）は空の欄で、どちら向きの並べ替えでも最後に置く。長さ 0 の query の subject（psiblast の PHI-BLAST で、文字の無い query 記録の下に出る結果）は Query Cover だけ数が無く（null）、`text` の `N/A`（`-query_loc` が無いときに NCBI の tabular が `qcovs` に書くもの）を示し、Query Cover の並べ替えではどちら向きでも数のある subject の後に、エンジンの順のまま置く。HSP の数の列は無い（保守者 2026-12-22）。数は Alignments の「Number of Matches」にあり、`-max_hsps` の数に達した subject にはそこに「max」の印が付く。
+列と並びは NCBI Web BLAST の説明表のもの（「#」と「Subject ID」のほか）：#、Description、Max Score、Total Score、Query Cover、E value、Per. Ident、Length、Subject ID。値の文字はエンジンが書いた `text` のまま示す。`text` が null の subject（NCBI の表に行が無いもの）は空の欄で、どちら向きの並べ替えでも最後に置く。Query Cover だけ数が無い（null）subject は、`text` の `N/A` を示し、Query Cover の並べ替えではどちら向きでも数のある subject の後に、エンジンの順のまま置く（文字の無い query の subject の値だが、どの検索もそのような query にヒットを与えないので、今のエンジンからは来ない）。HSP の数の列は無い（保守者 2026-12-22）。数は Alignments の「Number of Matches」にあり、`-max_hsps` の数に達した subject にはそこに「max」の印が付く。
 
 | 列 | 単位 | program | 値の出どころ | 集約の単位 | 並べ替え | 状態 |
 |---|---|---|---|---|---|---|

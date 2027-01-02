@@ -66,8 +66,6 @@ mod tblastx_resolve;
 mod tblastx_run_engine;
 #[path = "../tblastx_search_timing.rs"]
 mod tblastx_search_timing;
-#[path = "../tblastx_seed_bucket.rs"]
-mod tblastx_seed_bucket;
 #[path = "../tblastx_seed_compact.rs"]
 mod tblastx_seed_compact;
 #[path = "../tblastx_seed_release.rs"]

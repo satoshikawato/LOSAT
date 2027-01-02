@@ -1,0 +1,1 @@
+- `tblastx` with `-lcase_masking`, `-db_soft_mask` or `-db_hard_mask` searches masked subjects on the same path as unmasked ones. Reports do not change. The variables `LOSAT_X_SEEDBUCKET_MIN_CELLS`, `LOSAT_X_SEEDBUCKET_CELLS` and `LOSAT_X_SEEDBUCKET_BUDGET`, which tuned a second form of the older loop, no longer do anything.

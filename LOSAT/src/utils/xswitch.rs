@@ -41,11 +41,7 @@ use std::ops::RangeInclusive;
 /// The switches that joined after the set became the default, until this rule (2026-10-17):
 /// `LOSAT_X_PAIRLUT` and
 /// `LOSAT_X_HSPINPLACE` were added after the change as switches that are off unless set and
-/// joined the set once they were verified with it on. `LOSAT_X_SEEDBUCKET` was left out at the
-/// change: it numbered the lookup hits of a chunk scan in a `u32`, exact only up to 2^32 hits
-/// per scan. It now numbers them per flush (`tblastx/x_seed_bucket.rs`) and joined the set once
-/// it was timed on the searches it acts on with the set on (the TBLASTX searches that
-/// `LOSAT_X_PAIRPAR` leaves to the scan loop). `LOSAT_X_TBNOIDCHUNK` (one entry into the TBLASTN
+/// joined the set once they were verified with it on. `LOSAT_X_TBNOIDCHUNK` (one entry into the TBLASTN
 /// search pool takes four chunks of subjects per thread, cut by residues as NCBI's database
 /// reader cuts them for its search threads, `tblastn/stage_d_pipeline.rs`),
 /// `LOSAT_X_SEEDRELEASE` (when TBLASTX frees the tables of its seed stage,
@@ -533,7 +529,6 @@ pub(crate) const GRADUATED: &[&str] = &[
     "LOSAT_X_NEWTONLANES8",
     "LOSAT_X_PAIRLUT",
     "LOSAT_X_PAIRPAR",
-    "LOSAT_X_SEEDBUCKET",
     "LOSAT_X_SEGSHARE",
     "LOSAT_X_TBNBATCH",
     "LOSAT_X_TBNOIDCHUNK",

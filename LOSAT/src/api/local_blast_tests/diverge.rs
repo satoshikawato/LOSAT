@@ -1309,8 +1309,8 @@ fn formats_beside_one_that_refuses_a_title_alone_have_their_own_title_posts() {
 /// which are refused alone (finding L5 of round 5 of PR #2426's review). NCBI BLAST+ 2.17.0, on the
 /// inputs of the tests below: outfmt 6 with `qseqid evalue bitscore` writes "Error pre-fetching
 /// sequence data" and its rows; 6 and 7 write that line and stop with a null pointer (exit status
-/// 255; LOSAT refuses them); 8 and 11 write no such line. BLASTN, BLASTP, BLASTX and TBLASTX, which show
-/// each hit's own record and look no sequence up, have no such line in any format and refuse none.
+/// 255; LOSAT refuses them); 8 and 11 write no such line. Every program but TBLASTN shows each hit's
+/// own record, looks no sequence up, has no such line in any format and refuses none.
 fn assert_archive_without_prefetch_lines(argv: &[&str]) {
     let throws = !super::support::shows_own_records(argv[1]);
     let served = "6 qseqid evalue bitscore";
@@ -1767,8 +1767,8 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
         argv.push("-parse_deflines");
         // The counts of NCBI BLAST+ 2.17.0: its outfmt 6 ends in the second query's batch, the
-        // others read the four queries, as the outfmt 6 of BLASTN, BLASTP, BLASTX and TBLASTX does,
-        // which look no sequence up.
+        // others read the four queries, as the outfmt 6 of every program but TBLASTN does, which
+        // looks no sequence up.
         let read = if shows_own_records(program) { 4 } else { 2 };
         for (outfmt, count) in [("5", 4), ("6", read), ("8", 4)] {
             let posts = alone(&argv, &[outfmt]).remove(0).1;

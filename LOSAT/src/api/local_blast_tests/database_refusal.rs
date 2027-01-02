@@ -235,8 +235,8 @@ impl DisplayIdSearch {
 // title (line RG item X7-2h, review RV2H-1 B2-1). One call of both, in every program:
 // - of a later batch's query: each format as its command line alone;
 // - of an earlier batch's query: outfmt 0 refuses it (kept case 2 of that item) with words that
-//   say so, not those of a query of the batch that reports it (BLASTN, BLASTP, BLASTX and TBLASTX
-//   write it as alone);
+//   say so, not those of a query of the batch that reports it (every program but TBLASTN writes it
+//   as alone);
 // - of several queries of one earlier batch, whose batches the run's scope does not tell: each
 //   format as its command line alone, outfmt 0 writing the sequence, as NCBI's description lines
 //   do: they ask the scope of the reporting batch, which holds none of them (LOSAT looks the id
@@ -595,7 +595,7 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
 
 // A database sequence whose Seq-align id, `gb|AAQ00001|`, NCBI BLAST+'s scope matches weakly to
 // the ids of several queries read with `-parse_deflines` (two versions of it), in every program.
-// BLASTN, BLASTP, BLASTX and TBLASTX write the sequence itself in every format. In TBLASTN outfmt 5
+// Every other program than TBLASTN writes the sequence itself in every format. In TBLASTN outfmt 5
 // alone keeps the run's scope, which holds them all; the other formats alone keep one batch's scope
 // and write or refuse as that batch alone finds it (line RG item X7-2h, review RV2H-2 N2): both
 // versions in the reporting batch, one in it and one in an earlier batch (its one query), none

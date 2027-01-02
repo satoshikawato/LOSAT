@@ -264,10 +264,8 @@ fn a_subject_with_a_querys_id_shows_its_own_id() {
             assert_eq!(hsp.subject_id, own, "{program}");
         }
         assert!(
-            query_ids
-                .iter()
-                .any(|id| id.as_bytes() == b"gb|KCW91004.1|")
-                && (outcome.hsps.iter()).any(|hsp| hsp.subject_id.as_bytes() == b"gb|KCW91004|"),
+            query_ids.iter().any(|id| id.as_bytes() == b"KCW91004.1")
+                && (outcome.hsps.iter()).any(|hsp| hsp.subject_id.as_bytes() == b"KCW91004"),
             "{program}: a hit of the subject that NCBI finds as a query: {:?}",
             outcome.hsps
         );

@@ -820,39 +820,50 @@ fn the_length_of_a_hit_whose_load_throws_is_written_in_blocks() {
     }
 }
 
-// Two sequences that are no copies of one record follow each other in the hits of the second query
-// alone (`psort_hs`, rows `db.sortjoin.<program>.hs.*.reject`): LOSAT's refusal numbers the run's
-// query, in a block of its own as in the search of all queries, and in psiblast's rounds (#2201,
-// L2). BLASTP (#2709) writes each of them as the record that it is, and has no such refusal: its
-// rows are those of `db.sortjoin.blastp.*`.
+/// Sequences that are no copies of one record follow each other in the hits of the second query alone
+/// (`psort_hs`, rows `db.sortjoin.<program>.hs.*.reject`): each is written as the record that it is,
+/// in a block of its own as in the search of all queries, and in psiblast's rounds. The rows are
+/// those of NCBI BLAST+ 2.17.0 for the same sequences under ids that do not meet.
 #[test]
-fn the_refusal_of_joined_hits_numbers_the_query_of_the_run() {
+fn hits_that_only_an_id_joins_are_written_apart_in_every_block() {
     let ids = test_file("db_search/ids");
-    let query = TempFile::new("losat-bpprelim-number", "two.faa");
+    let query = TempFile::new("losat-bpprelim-apart", "two.faa");
     let second = std::fs::read_to_string(ids.join("psort_q.faa")).unwrap();
     std::fs::write(&query, format!(">none\n{}\n{second}", "GSTNQ".repeat(12))).unwrap();
     let subject = [
         OsStr::new("-db"),
         OsStr::new("tests/db_search/ids/psort_hs"),
     ];
-    let rounds: &[&str] = &["-outfmt", "5", "-num_iterations", "2"];
-    let cut: &[&str] = &["-outfmt", "6", "-max_target_seqs", "1"];
-    for (program, extra) in [
-        ("psiblast", &["-outfmt", "5"][..]),
-        ("psiblast", rounds),
-        ("psiblast", cut),
+    let first = "psq1\tgb|JHT00001|\t160\trecord one again\t91\n";
+    let others = "psq1\tgb|JHT00001.1|\t160\trecord one\t61\n\
+                  psq1\tgb|JHT00001.2|\t160\trecord one, new\t40\n";
+    let round_2 = format!(
+        "{first}{others}{}{others}\nSearch has CONVERGED!\n",
+        first.replace("\t91", "\t92")
+    );
+    for (program, extra, ncbi) in [
+        ("blastp", &[][..], format!("{first}{others}")),
+        ("blastp", &["-max_target_seqs", "1"][..], first.to_string()),
+        ("psiblast", &[][..], format!("{first}{others}")),
+        ("psiblast", &["-num_iterations", "2"][..], round_2),
+        (
+            "psiblast",
+            &["-max_target_seqs", "1"][..],
+            first.to_string(),
+        ),
     ] {
         for block in ["0", "1"] {
             let vars = [("BATCH_SIZE", "1"), ("LOSAT_X_BPQBLOCK", block)];
-            let mut args = vec!["-evalue", "1e-10"];
+            let outfmt = "6 qseqid sseqid slen stitle nident";
+            let mut args = vec!["-evalue", "1e-10", "-outfmt", outfmt];
             args.extend(extra);
             let run = program_args(program, &query, &subject, 1, &vars, &args);
             let what = format!(
                 "{program} {extra:?} LOSAT_X_BPQBLOCK={block}: {}",
                 run.stderr
             );
-            assert_eq!(run.code, Some(1), "{what}");
-            assert!(run.stderr.contains("the hits of query 2 "), "{what}");
+            assert_eq!((run.code, run.text().as_str()), (Some(0), &*ncbi), "{what}");
+            assert!(!run.stderr.contains("rror: "), "{what}");
         }
     }
 }
@@ -1269,8 +1280,8 @@ fn blocks_write_the_texts_of_their_first_block_once() {
     let queries = input.dir.join("refused.faa");
     std::fs::write(&queries, format!(">q0\n{lead}\n>q1\n{second}\n")).unwrap();
     let (records, punctuation) = (input.dir.join("punct.faa"), input.dir.join("punct"));
-    std::fs::write(&records, format!(">, ,\n{second}\n")).unwrap();
-    makeblastdb(&records, "prot", &punctuation, &[]);
+    std::fs::write(&records, format!(">gb|TIT00001.1| , ,\n{second}\n")).unwrap();
+    makeblastdb(&records, "prot", &punctuation, &["-parse_seqids"]);
     let databases = format!(
         "{} {}",
         input.dir.join("al").display(),

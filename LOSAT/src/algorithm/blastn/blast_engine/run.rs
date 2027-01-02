@@ -11053,25 +11053,25 @@ fn run_in_pool(
                     );
                 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                 // A batch without Seq-aligns prefetches no sequence.
-                let prefetch =
-                    if crate::algorithm::common::database::prefetch_off(format, seq_aligns)
-                        || seq_aligns == 0
-                    {
-                        Ok(Posts::new())
-                    } else {
-                        let loaded =
-                            fetches.prefetched_oids(&batch_hit_lists, batch_placements_first);
-                        database.batch_prefetch(
-                            &titles,
-                            &batch_hit_lists,
-                            loaded.as_ref(),
-                            &prefetch_queries,
-                        )
-                    };
+                let prefetches = seq_aligns != 0
+                    && !crate::algorithm::common::database::prefetch_off(format, seq_aligns);
+                let loaded = if prefetches || !read.one_by_one {
+                    fetches.prefetched_oids(&batch_hit_lists, batch_placements_first)
+                } else {
+                    None
+                };
+                let prefetch = if !prefetches {
+                    Ok(Posts::new())
+                } else {
+                    database.batch_prefetch(
+                        &titles,
+                        &batch_hit_lists,
+                        loaded.as_ref(),
+                        &prefetch_queries,
+                    )
+                };
                 let prefetch = prefetch.and_then(|posts| {
                     if !read.one_by_one {
-                        let loaded =
-                            fetches.prefetched_oids(&batch_hit_lists, batch_placements_first);
                         fetches.rows_open(&batch_hit_lists, loaded.as_ref())?;
                     } else if taxdb_found || database.db.scope_utf8_seen() {
                         // Else the reports' fetches look nothing up nor post a warning.

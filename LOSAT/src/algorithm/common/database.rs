@@ -4087,7 +4087,7 @@ impl BatchPrefetch {
     /// [`BatchPrefetch::loads_one_by_one`], `ReportRead::prefetch_fails`), in agreement with its
     /// warning ([`BatchPrefetch::warns_among`]): line DBID dlz-thr-f0, where the failure without
     /// the finds had made the reports load one by one and throw where NCBI writes the query's
-    /// record. BLASTP, PSIBLAST, DELTABLAST, BLASTN and TBLASTX, which note every query that a
+    /// record. BLASTP, PSIBLAST and DELTABLAST, which note every query that a
     /// scope finds for a reported subject, pass those finds ([`PrefetchQueries::of_finds`]);
     /// BLASTX and RPSTBLASTN, which note theirs after this answer
     /// (`blastx::database::ReportedSubjects::refuse_ids_of_queries`), pass the batch's scope itself
@@ -7198,7 +7198,7 @@ impl<'d> ShownHolders<'d> {
     /// id (`finds.every`, `ScopeFinds`): NCBI's scope then gives that query's Bioseq before its
     /// data loader is asked, so the writers write the query's record or LOSAT refuses it as for
     /// any subject
-    /// (`report::query_bioseq`; BLASTP, BLASTN, TBLASTN and TBLASTX, probe L-a of line DBID
+    /// (`report::query_bioseq`; BLASTP, probe L-a of line DBID
     /// hr-2a, by a `-parse_deflines` id or a generated id). BLASTX passes none: it notes its
     /// scopes' queries after its holders (`blastx::database::ReportedSubjects::refuse_ids_of_queries`),
     /// its writers then write the query's record for each query whose scope finds the subject
@@ -7268,7 +7268,7 @@ impl<'d> ShownHolders<'d> {
         // prefetch (`PrefetchSubject::own_load`; BLASTX gives the prefetch the record itself), so
         // no text of the sequence that the lookup gives is written there; the subject for whose id
         // it was loaded is checked with this record as its holder. In a batch without the prefetch,
-        // BLASTP, psiblast, BLASTN, TBLASTN and TBLASTX still read by the lookup and can write a
+        // BLASTP and psiblast still read by the lookup and can write a
         // text of that sequence, which NCBI does not (over a damaged taxonomy database, or the
         // warning 803.10 where the title of that sequence is a UTF8String; open).
         let own = holder.ordinal() == ordinal;

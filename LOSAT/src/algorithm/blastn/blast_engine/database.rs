@@ -1271,7 +1271,7 @@ impl BlastnDatabase {
     /// [`Self::prefetch_messages`] by subject (`shared::subject_read_texts`): the text of the first read of each subject that writes one, with its ordinal id, where a query's report
     /// reads its subjects one by one: in the order of the hit lists, or, for the pairwise report
     /// (`pairwise`: how it reads them), those that it shows in the order that it reads them
-    /// (`pairwise_read_order`, `PairwiseReads::subjects`).
+    /// (`pairwise_read_order`, `PairwiseReads::named_subjects`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn subject_read_texts(
         &self,
@@ -2845,7 +2845,7 @@ fn shown_lists(hit_list: &Option<BlastnHitList>) -> &[BlastnHspList] {
     })
 }
 
-/// Whether the prefetch loads the subject of the ordinal id `oid` (`QueryFetches::loaded`;
+/// Whether the prefetch loads the subject of the ordinal id `oid` (`QueryFetches::prefetched_oids`;
 /// `None`: every reported one).
 fn is_loaded(loaded: Option<&BTreeSet<usize>>, oid: u32) -> bool {
     loaded.is_none_or(|loaded| loaded.contains(&(oid as usize)))

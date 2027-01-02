@@ -8,7 +8,7 @@
 //! The database lists (`tests/db_search/t5`, `make_t5.py --dup-only`) hold `gb|DUP00001.1|` twice:
 //! at OID 0 (`pdo_none`, `ndo_none`) with a UTF8String title, at OID 1 (`pds`, `nds`). The first
 //! query hits OID 1, whose Seq-align id the first format's prefetch looks up (the lookup gives
-//! OID 0 first and reads its header); the second hits OID 0, whose Seq-aligns read its header.
+//! OID 0 first and reads its header; BLASTX and TBLASTX read OID 1's own); the second hits OID 0, whose Seq-aligns read its header.
 //! With one query batch both reads are of the first query's batch; under `BATCH_SIZE=1` the
 //! archive's own run makes its read at the second query. psiblast searches one query at a time
 //! (`tests/psiblast_archive_join.rs` `UTF8_LATER` holds its cases of rounds). The searches of
@@ -118,7 +118,8 @@ const FAILING: [(Program, &str, [&str; 2]); 3] = [
 
 /// The formats written before the archive: tables that read no subject (`6` and `7` with a field
 /// list of the query and the scores), and the default table, which LOSAT refuses alone on these
-/// database lists (it writes the record of OID 0 for OID 1's id). The calls whose first format is
+/// database lists where NCBI writes the record of OID 0 for OID 1's id (BLASTX and TBLASTX write
+/// OID 1's own record). The calls whose first format is
 /// the pairwise report (`0`) are `api/local_blast_tests/archive_after_refused.rs`'s.
 const FIRST_FORMATS: [&str; 3] = ["6 qseqid evalue bitscore", "7 qseqid evalue bitscore", "6"];
 

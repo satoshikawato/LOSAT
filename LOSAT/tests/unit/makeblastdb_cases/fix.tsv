@@ -8,8 +8,9 @@
 # edit by hand. `<D>` is the output directory, `<T>` the build time and `<S>` the seconds of the
 # timed line; the input is `<D>/in.fa`.
 #
-# The format, and what each field is: LOSAT/src/writedb/tests/case_files.rs. The generator wrote a
-# Rust table, which moved to this file on 2027-01-02 with every value as it was.
+# The format: LOSAT/src/utils/case_file_tests.rs; what each field is:
+# LOSAT/src/writedb/tests/case_files.rs. The generator wrote a Rust table, which moved to this file
+# on 2027-01-02 with every value as it was.
 # Test protein: the first residues of E. coli AsnA (RefSeq NP_418200.1).
 case	L_bytes_prot
 input	>a\x02b t1\nMKTAYIAKQRQISFVKSHFSRQ\n>c\x1fd t2\nMKTAYIAKQRQISFVKSHFSRQ\n>ab\xc3\xa9 t3\nMKTAYIAKQRQISFVKSHFSRQ\n>abc\xe9def title\nMKTAYIAKQRQISFVKSHFSRQ\n>MW\xc3\xa9_1 t5\nMKTAYIAKQRQISFVKSHFSRQ\n>e\x7ff t6\nMKTAYIAKQRQISFVKSHFSRQ\n>lcl|x t\x01g\x03h u\nMKTAYIAKQRQISFVKSHFSRQ\n>lcl|q\x02r z\nMKTAYIAKQRQISFVKSHFSRQ\n>sp|P12345|ABC_HUMAN h\xe9llo\nMKTAYIAKQRQISFVKSHFSRQ\n>ref|NP_000001.1| ok\x01i\x05j s\nMKTAYIAKQRQISFVKSHFSRQ\n>XP_011520000.1\x80 raw high\nMKTAYIAKQRQISFVKSHFSRQ\n>lcl|abcdefghij\x02! k1\nMKTAYIAKQRQISFVKSHFSRQ\n>lcl|abcdefghij k2\nMKTAYIAKQRQISFVKSHFSRQ\n>lcl|abcdefghij\x02z k3\nMKTAYIAKQRQISFVKSHFSRQ\n>plain_ok t\nMKTAYIAKQRQISFVKSHFSRQ\n>k\xff w\nMKTAYIAKQRQISFVKSHFSRQ\n

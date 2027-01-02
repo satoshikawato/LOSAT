@@ -2653,8 +2653,8 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
     let skipping = scopes_of(QueryScopeSpan::Run, true);
     assert_eq!(found(&skipping, 0), ([true, false, false], true));
     assert_eq!(found(&skipping, 1), ([true, true, false], true));
-    // The call's queries from 2 on (`numbered_from`).
-    let from_2 = run.numbered_from(2).at_prefetch().unwrap();
+    // The batch of query 2.
+    let from_2 = run.at_prefetch(2).unwrap();
     assert!(from_2.surely_finds(&local_keys("c")));
     assert!(!from_2.finds(&local_keys("d")));
     // No batch added, and a library call whose records hold the views of repeats already: the
@@ -3746,35 +3746,6 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
     let range = Some(SequenceRange { from: 2, to: 3 });
     assert!(!meets(skipping, fixed(6), range));
     assert!(meets(skipping, fixed(6), None));
-}
-
-// The finds of a run that resolves them at each batch once it is added (blastn, blastx, tblastx):
-// two queries of the last batch are judged there together, two of the batches before it were
-// judged at their own batch, and one of each are apart.
-#[test]
-fn two_queries_are_judged_together_in_the_last_batch_or_before_it() {
-    let records = parsed_records(b">q0\nMKV\n>q1\nMKV\n>q2\nMKV\n>q3\nMKV\n>q4\nMKV\n");
-    let mut scopes = super::QueryScopes::new(super::QueryScopeSpan::Run, "BLASTN");
-    let mut add = |batch: std::ops::Range<usize>, pairs: &[(usize, usize, bool)]| {
-        let start = batch.start;
-        let chunk = &records[batch];
-        scopes
-            .add_batch(chunk, &vec![false; chunk.len()], start)
-            .unwrap();
-        for &(first, second, together) in pairs {
-            assert_eq!(
-                scopes.judged_together(first, second),
-                together,
-                "queries {first} and {second} at the batch from {start}"
-            );
-        }
-    };
-    add(0..2, &[(0, 1, true)]);
-    add(2..3, &[(0, 1, true), (0, 2, false), (1, 2, false)]);
-    add(
-        3..5,
-        &[(3, 4, true), (0, 2, true), (2, 3, false), (0, 4, false)],
-    );
 }
 
 /// The batches of `batch` letters of the queries `queries` (FASTA texts) after the finds of the

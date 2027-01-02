@@ -354,8 +354,9 @@ class Record:
     def id(self) -> str:
         """The id that the reports of the search write for it, `qaccver` or `saccver`
         (`Hsp.query_id`, `Hsp.subject_id`). With `parse_deflines` the reports can write another
-        for a query whose ids repeat an earlier query's (that query's id), and, outside blastn and
-        tblastx, for a subject with the id of a query and other contents (the query's id)."""
+        for a query whose ids repeat an earlier query's (that query's id), and for a
+        subject with the id of a query and other contents (the query's id; not with `blastn`,
+        `blastx` and `tblastx`, which show every record as itself)."""
     @property
     def id_bytes(self) -> bytes: ...
     @property

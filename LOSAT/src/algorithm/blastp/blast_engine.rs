@@ -11950,7 +11950,7 @@ fn archive_found<'a>(
     };
     super::archive::FoundQueries {
         archived: finds.archived(),
-        records: super::archive::FoundRecords::From(records, first),
+        records: super::archive::FoundRecords(records, first),
     }
 }
 

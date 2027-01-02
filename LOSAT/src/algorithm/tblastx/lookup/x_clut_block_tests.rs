@@ -4,19 +4,7 @@
 ))]
 use super::super::tests::x_refusing;
 use super::*;
-
-struct XorShift(u64);
-
-impl XorShift {
-    fn below(&mut self, n: usize) -> usize {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        (x % n as u64) as usize
-    }
-}
+use crate::utils::random_tests::Random;
 
 const LETTERS: [u8; 20] = [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
@@ -211,7 +199,7 @@ fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: us
 }
 
 fn make_query_and_batches(seed: u64, batch_lens: &[usize]) -> (Vec<u8>, Vec<(i32, i32)>, Vec<i32>) {
-    let mut rng = XorShift(seed);
+    let mut rng = Random::xorshift(seed);
     let mut query = vec![0u8];
     let mut locs = Vec::new();
     let mut batch_ends = Vec::with_capacity(batch_lens.len());
@@ -672,7 +660,7 @@ fn a_carried_record_of_several_runs_keeps_their_slots() {
 // No NCBI counterpart: a query of batches, each a list of segment lengths (letters between
 // sentinels), with the batch ends `x_split_locations_by_batch` takes.
 fn make_query_of_segments(seed: u64, batches: &[&[usize]]) -> (Vec<u8>, Vec<(i32, i32)>, Vec<i32>) {
-    let mut rng = XorShift(seed);
+    let mut rng = Random::xorshift(seed);
     let mut query = vec![0u8];
     let mut locs = Vec::new();
     let mut batch_ends = Vec::with_capacity(batches.len());
@@ -1126,7 +1114,7 @@ fn no_s_t_batches() -> (Vec<u8>, Vec<Vec<(i32, i32)>>) {
     const NO_S_T: [u8; 18] = [
         1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 20, 22,
     ];
-    let mut rng = XorShift(0x7c7c_3456_2f2f_9999);
+    let mut rng = Random::xorshift(0x7c7c_3456_2f2f_9999);
     let mut query = vec![0u8];
     let mut locs = Vec::new();
     let mut batch_ends = Vec::new();
@@ -1538,7 +1526,7 @@ fn offset_words_are_the_walks_cells_over_every_letter() {
         (7, ScoringMatrix::Blosum62, &[1100, 1600, 2100], 40),
         (7, ScoringMatrix::Pam30, &[1200, 2025], 40),
     ];
-    let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
+    let mut rng = Random::xorshift(0x3c6e_f372_fe94_f82b);
     let mut scratch = XWordsScratch::default();
     // Offsets with the word's own cell (below the threshold), without it (the word reaches the
     // threshold), with more than 100 cells, and with their own cell and neighbours.
@@ -2576,7 +2564,7 @@ fn x_capped_fits_block(
     thresholds: &[i32],
     (n0, n1, most): (usize, usize, usize),
 ) -> (i32, Vec<u8>, Vec<Vec<(i32, i32)>>, [usize; 2]) {
-    let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let random: Vec<Vec<u8>> = (0..20_000)
         .map(|_| {
             (0..word_size)
@@ -2754,7 +2742,7 @@ fn a_refused_wave_0_hits_of_a_block_without_later_words_ends_it_out_of_memory() 
     let header = XHeader::new(6).expect("word size 6");
     let mut best: Option<(i64, i32, Vec<Vec<u8>>, usize)> = None;
     for threshold in (900..=2100).step_by(300) {
-        let mut rng = XorShift(0x6c62_272e_07bb_0142);
+        let mut rng = Random::xorshift(0x6c62_272e_07bb_0142);
         let random: Vec<Vec<u8>> = (0..20_000)
             .map(|_| {
                 let mut word: Vec<u8> = (0..6).map(|_| LETTERS[rng.below(LETTERS.len())]).collect();

@@ -8,6 +8,7 @@
 use super::tests_recorded::{check, code, recorded, Probe, Row};
 use super::*;
 use crate::ncbi_exception::NcbiException;
+use crate::utils::random_tests::Random;
 
 #[test]
 fn tblastx_self_record_folds_into_the_query_row() {
@@ -224,13 +225,8 @@ pub(super) fn random_self_sections(count: u32, mut check: impl FnMut(&Hsps, &[Ro
     let subjects = ["rep2", "a", "b"].map(|label| ("rep2/rep2", label));
     let mut probe = self_probe(("rep2/rep2", "rep2"), &subjects, 0);
     let length = probe.query.0.len() as u32;
-    let mut seed = 0x5eed_d63a_2027_0001u64;
-    let mut below = |n: u32| {
-        seed ^= seed >> 12;
-        seed ^= seed << 25;
-        seed ^= seed >> 27;
-        ((seed.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 33) % u64::from(n)) as u32
-    };
+    let mut random = Random::xorshift_star(0x5eed_d63a_2027_0001);
+    let mut below = |n: u32| (random.next() >> 33) as u32 % n;
     // The first and the last position of `len` codons from codon `codon` of `frame` on.
     let place = |frame: i8, codon: u32, len: u32| {
         let before = u32::from(frame.unsigned_abs()) - 1 + 3 * codon;

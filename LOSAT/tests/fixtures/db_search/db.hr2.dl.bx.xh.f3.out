@@ -19,27 +19,27 @@ Length=240
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XX_000001.1 X copy in Y                                               169     6e-62
+XX_000001.1 X protein                                                 169     6e-62
 
 
 
 For reading frame +1 of query sequence:
 
 Query_1      1    RVRRTWHGTSYGERLFDVCYPRYGYATDCCHIYARMRWHTILSADRKQVDKMITLADWEP  180
-XX_000001.1  1    SKTNFPANSKRYIVAYFRNGMHCWHD.MPDACTIDQ.EQFVMYVGCVGT.PYQYSSYPVA  60
+XX_000001.1  1    ............................................................  60
 
 Query_1      181  ELPDAAHHCSPPQDWHKMDL  240
-XX_000001.1  61   DHKNNPLEKIMNNT.TGAPQ  80
+XX_000001.1  61   ....................  80
 
 For reading frame -2 of query sequence:
 
 Query_1      155  ILSTCLRSADRMV  117
-XX_000001.1  41   VMYVGCVGT.PYQ  53
+XX_000001.1  41   ...ADRKQV.K.I  53
 
 For reading frame -3 of query sequence:
 
 Query_1      34  RKRYHA  17
-XX_000001.1  35  DQ.EQF  40
+XX_000001.1  35  .M.W.T  40
 
 
 Lambda      K        H        a         alpha
@@ -59,7 +59,7 @@ Length=240
 Sequences producing significant alignments:                          (Bits)  Value
 
 HB_000001.1 H protein                                                 167     8e-61
-XX_000001.1 X copy in Y                                               11.2    8.0  
+XX_000001.1 X protein                                                 11.2    8.0  
 
 
 
@@ -74,7 +74,7 @@ HB_000001.1  61   ....................  80
 For reading frame +3 of query sequence:
 
 Query_2      180  VCY  188
-XX_000001.1  18   RNG  20
+XX_000001.1  18   ...  20
 
 For reading frame -3 of query sequence:
 

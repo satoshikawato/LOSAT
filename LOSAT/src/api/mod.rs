@@ -291,7 +291,7 @@ pub use batches::{run_batches, run_batches_written, Batch, Batches};
 pub use columns::{Column, ColumnData, ColumnValues, Columns, TextColumn};
 pub(crate) use describe::parameters as described_parameters;
 pub use describe::{describe, Description, Parameter, ValueKind};
-pub use error::Error;
+pub use error::{Error, ErrorMessage};
 pub use id::Id;
 pub use input::{
     read_fasta, read_input_file, read_input_records, read_inputs, InputRecords, Inputs, QueryEnd,

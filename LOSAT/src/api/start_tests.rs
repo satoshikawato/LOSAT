@@ -1248,7 +1248,7 @@ fn an_argument_error_posts_to_the_calls_logfile() {
             None,
             &mut diagnostics,
         ) {
-            Err(Error::Argv(bytes)) => String::from_utf8(bytes).unwrap(),
+            Err(Error::Argv(bytes)) => String::from_utf8(bytes.into()).unwrap(),
             Err(other) => panic!("{name}: {other:?}"),
             Ok(_) => panic!("{name}: the call started"),
         };

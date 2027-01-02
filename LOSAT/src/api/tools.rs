@@ -76,7 +76,7 @@ fn outcome(status: i32, diagnostics: Vec<u8>) -> Result<(), Error> {
     if status == 0 {
         return Ok(());
     }
-    Err(Error::written(diagnostics))
+    Err(Error::written(diagnostics, status))
 }
 
 /// A tool's run of one command line: the words after the program name, its standard input, output
@@ -118,7 +118,7 @@ fn refused(mut recorded: Recorded<'_>, reason: &[u8]) -> Error {
 /// kind (`Error::Argv`), as the searches' refusals of an argument.
 fn refused_argument(mut recorded: Recorded<'_>, reason: String) -> Error {
     let _ = recorded.write_all(format!("Error: {reason}\n").as_bytes());
-    Error::Argv(reason.into_bytes())
+    Error::Argv(reason.into())
 }
 
 /// Runs `blastdbcmd` with the words after the program name, as on the command line. `input` is what
@@ -638,7 +638,7 @@ fn makeblastdb_started(
             return (status, outcome(status, recorded.bytes))
         }
         Err(crate::ncbi_app::ReadEnd::Exit(status)) => {
-            return (status, Err(Error::written_argv(recorded.bytes)))
+            return (status, Err(Error::written_argv(recorded.bytes, status)))
         }
         Err(crate::ncbi_app::ReadEnd::Refused(reason)) => {
             return (1, Err(refused_argument(recorded, reason)))

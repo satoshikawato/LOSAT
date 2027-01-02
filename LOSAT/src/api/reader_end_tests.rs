@@ -303,7 +303,7 @@ fn a_reader_error_ends_the_search_in_its_batch_as_on_the_command_line() {
             // `read_inputs` fails before any report.
             let search = validate(case.program, options).unwrap();
             let early = read_inputs(&search, &query, &subject).unwrap_err();
-            assert_eq!(early, Error::Input(cli_error.into_bytes()), "{name}");
+            assert_eq!(early, Error::Input(cli_error.into()), "{name}");
         }
     }
 }
@@ -1114,7 +1114,7 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
             refused.to_string().contains("lcl|kfound"),
             "{name}: {refused}"
         );
-        let refusal = Error::Search(refused.message().to_vec());
+        let refusal = Error::Search(refused.message().to_vec().into());
         let (cli_report, cli_error) = command_line_with(
             case.program,
             &with_bad_record(records),
@@ -1264,7 +1264,7 @@ fn a_query_errors_search_error_and_warnings_are_the_searchs() {
         // `read_inputs` fails before any search, with the reader's message.
         assert_eq!(
             read_inputs(&search, &query, &subject),
-            Err(Error::Input(error.message().to_vec())),
+            Err(Error::Input(error.message().to_vec().into())),
             "{name}: read_inputs"
         );
     }

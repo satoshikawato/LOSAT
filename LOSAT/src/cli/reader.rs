@@ -230,6 +230,17 @@ pub enum ArgvError {
     Refused(String),
 }
 
+impl ArgvError {
+    /// The exit status with which the command line ends for the error (`main_entry`).
+    pub(crate) fn exit_status(&self) -> i32 {
+        match self {
+            ArgvError::Printed(_) => 0,
+            ArgvError::Report(_) => 1,
+            ArgvError::Refused(_) => super::REFUSAL_STATUS,
+        }
+    }
+}
+
 impl std::fmt::Display for ArgvError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

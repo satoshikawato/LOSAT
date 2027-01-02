@@ -63,6 +63,7 @@ impl Failed {
             error: ImportError {
                 lines: Vec::new(),
                 error,
+                status: crate::cli::REFUSAL_STATUS,
             },
             archive: Vec::new(),
             native: None,
@@ -90,6 +91,8 @@ pub struct ImportError {
     pub lines: Vec<u8>,
     /// The error's text, as a run's error has it.
     pub error: Vec<u8>,
+    /// The exit status with which the command line ends for the error (`cli::exit_status`).
+    pub(crate) status: i32,
 }
 
 impl ImportError {
@@ -103,7 +106,7 @@ impl ImportError {
     /// The library's error of the failed import (`Error::Input`): its text without its last line
     /// end, as every `Error::Input` (`input_after_lines`).
     pub(crate) fn into_error(self) -> Error {
-        input_after_lines(&self.lines, self.error)
+        input_after_lines(&self.lines, self.error, self.status)
     }
 }
 
@@ -165,6 +168,7 @@ pub fn apply(command: Commands, bytes: Option<&[u8]>) -> Result<Applied, Failed>
         error: ImportError {
             lines: posted,
             error: chain_bytes(&error),
+            status: crate::cli::exit_status(&error),
         },
         archive,
     })?;
@@ -415,7 +419,11 @@ impl Search {
             // The command line's run checks the thread count and `-query_loc` before it reads the
             // sequences.
             Some(run) => match checks_before_query(&applied.command) {
-                Err(earlier) => input_after_lines(&run.warning_lines(), chain_bytes(&earlier)),
+                Err(earlier) => input_after_lines(
+                    &run.warning_lines(),
+                    chain_bytes(&earlier),
+                    crate::cli::exit_status(&earlier),
+                ),
                 Ok(()) => error.after(&run.warning_lines()),
             },
             None => error.into(),

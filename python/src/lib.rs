@@ -23,8 +23,8 @@ pyo3::create_exception!(
     LosatError,
     pyo3::exceptions::PyException,
     "A failure that LOSAT reports. The message is the command line's text for the same failure, \
-     with one U+FFFD per maximal ill-formed subpart of its bytes; `message_bytes` holds the bytes. \
-     `diagnostics_bytes`, `output_bytes` and `reports` hold what the call wrote before the \
+     with one U+FFFD per maximal ill-formed subpart of its bytes; `message_bytes` holds the bytes \
+     and `exit_status` the command line's exit status. `diagnostics_bytes`, `output_bytes` and `reports` hold what the call wrote before the \
      failure: its diagnostics, a tool's standard output, and the reports of `Search.run`. \
      `query_messages` holds the search messages of the queries that `Search.run`, or the failing \
      step of `Search.batches`, had given before it, and `bytes_written` how many bytes of the \
@@ -135,7 +135,8 @@ pub(crate) fn message_list<'py>(
 
 /// The Python exception of an API error: its message is the error's text (`Display`: one U+FFFD
 /// per maximal ill-formed subpart), its attribute `message_bytes` the error's bytes
-/// (`Error::message`, made from what the command line writes by the rules of `api::Error`), and
+/// (`Error::message`, made from what the command line writes by the rules of `api::Error`),
+/// `exit_status` the command line's exit status for the failure (`Error::exit_status`), and
 /// `diagnostics_bytes`, `output_bytes` and `reports` what the call wrote before the error
 /// (`Written`), the bytes of the engine's writers, `query_messages` the queries' messages before
 /// it, and `bytes_written` the count of `run_into`, `None` for every other call.
@@ -156,6 +157,7 @@ pub(crate) fn exception(failure: impl Into<Failure>) -> PyErr {
             .map(|(outfmt, bytes)| (outfmt.as_str(), PyBytes::new(py, bytes)));
         let set = PyList::new(py, reports).and_then(|reports| {
             value.setattr("message_bytes", PyBytes::new(py, error.message()))?;
+            value.setattr("exit_status", error.exit_status())?;
             value.setattr("diagnostics_bytes", PyBytes::new(py, &written.diagnostics))?;
             value.setattr("output_bytes", PyBytes::new(py, &written.output))?;
             value.setattr("query_messages", message_list(py, &written.query_messages)?)?;

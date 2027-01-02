@@ -239,7 +239,7 @@ impl<'a> Case<'a> {
                         "{context} -outfmt {outfmt}"
                     );
                     assert!(
-                        failure_rule(&cli.stderr, &failed.diagnostics, &failed.error).is_some(),
+                        failure_rule(&cli, &failed.diagnostics, &failed.error).is_some(),
                         "{context} -outfmt {outfmt}: {:?} against {}",
                         failed.error,
                         String::from_utf8_lossy(&cli.stderr)
@@ -343,7 +343,7 @@ impl<'a> Case<'a> {
             .unwrap_or_else(|| panic!("{context}: the call runs"));
         assert!(failed.reports[0].bytes == cli.stdout, "{context}");
         assert!(
-            failure_rule(&cli.stderr, &failed.diagnostics, &failed.error).is_some(),
+            failure_rule(&cli, &failed.diagnostics, &failed.error).is_some(),
             "{context}: {:?} against {}",
             failed.error,
             String::from_utf8_lossy(&cli.stderr)

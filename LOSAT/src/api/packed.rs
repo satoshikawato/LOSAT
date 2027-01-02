@@ -7,7 +7,7 @@
 
 #![warn(missing_docs, unused)]
 
-use super::error::{input_bytes, Error};
+use super::error::{input_message, Error};
 use super::input::{reader_config, Inputs, Role};
 use super::program::Program;
 use super::search::Search;
@@ -54,7 +54,7 @@ impl PackedRecords {
         let config = reader_config(program, Role::Subject, None, true);
         PackedRecordSet::read(bytes, config)
             .map(|set| Self { set })
-            .map_err(|error| Error::Input(input_bytes(&error)))
+            .map_err(|error| Error::Input(input_message(&error)))
     }
 
     /// Adds `record` at the end and packs its letters. The record keeps its local ID in both

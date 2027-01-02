@@ -246,7 +246,7 @@ def failure(call: Callable[..., object], *inputs: object, **asked: object) -> tu
         call(*inputs, **asked)
     error = raised.value
     written = error.diagnostics_bytes, error.output_bytes, error.reports, error.query_messages
-    return type(error), error.message_bytes, *written
+    return type(error), error.message_bytes, error.exit_status, *written
 
 
 def test_a_failing_call_leaves_the_session_open(small, tmp_path):

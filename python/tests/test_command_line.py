@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pylosat
 import pytest
 from conftest import CASES, fasta
-from pylosat import InputError, Search, SearchError, Sequences
+from pylosat import ArgumentError, Database, InputError, Search, SearchError, Sequences
 
 COLUMNS = (
     "qaccver saccver length mismatch gapopen qstart qend sstart send score nident positive "
@@ -276,8 +277,9 @@ def test_an_error_after_the_first_reports_carries_them_and_the_diagnostics(later
         search.run(*inputs, outfmt=["6", "7"])
     error = raised.value
     assert error.reports == [(outfmt, stdout) for outfmt, (_, stdout, _) in written.items()]
-    for _, _, stderr in written.values():
+    for status, _, stderr in written.values():
         assert error.diagnostics_bytes + error.message_bytes == stderr
+        assert error.exit_status == status
     assert error.output_bytes == b""
 
 
@@ -293,7 +295,7 @@ def test_an_error_of_a_report_in_a_file_carries_the_diagnostics(
     assert (tmp_path / "library.tsv").read_bytes() == out.read_bytes()
     error = raised.value
     assert error.diagnostics_bytes + error.message_bytes == stderr
-    assert (error.output_bytes, error.reports) == (b"", [])
+    assert (error.exit_status, error.output_bytes, error.reports) == (status, b"", [])
 
 
 def test_an_error_of_a_later_batch_carries_what_its_batch_wrote(later_batch_error):
@@ -301,7 +303,7 @@ def test_an_error_of_a_later_batch_carries_what_its_batch_wrote(later_batch_erro
     # and together they are the command line's standard error before its error. `Search.run`
     # without reports holds the whole call's.
     search, inputs, _, written = later_batch_error
-    _, _, stderr = written["6"]
+    status, _, stderr = written["6"]
     seen = []
     with pytest.raises(SearchError) as raised:
         for batch in search.batches(*inputs):
@@ -311,7 +313,7 @@ def test_an_error_of_a_later_batch_carries_what_its_batch_wrote(later_batch_erro
     before = b"".join(batch.diagnostics_bytes for batch in seen)
     assert before.startswith(WARNING)
     assert before + error.diagnostics_bytes + error.message_bytes == stderr
-    assert (error.output_bytes, error.reports) == (b"", [])
+    assert (error.exit_status, error.output_bytes, error.reports) == (status, b"", [])
     with pytest.raises(SearchError) as typed:
         search.run(*inputs)
     assert typed.value.diagnostics_bytes + typed.value.message_bytes == stderr
@@ -341,7 +343,7 @@ def test_an_error_before_any_output_carries_empty_bytes(losat_exit, tmp_path):
     for raised in (reported, typed, in_file, batches):
         error = raised.value
         assert (error.diagnostics_bytes, error.output_bytes) == (b"", b"")
-        assert error.message_bytes == stderr
+        assert (error.message_bytes, error.exit_status) == (stderr, status)
     for raised in (typed, in_file, batches):
         assert raised.value.reports == []
     # An input that is not read fails before the search: nothing written, and each requested
@@ -376,6 +378,51 @@ def test_an_input_that_is_not_read_fails_as_the_command_line(losat_exit, tmp_pat
         error = raised.value
         assert (error.diagnostics_bytes, error.output_bytes) == (b"", b"")
         assert error.message_bytes == stderr.rstrip(b"\n")
+        assert error.exit_status == status
+
+
+def test_an_exception_has_the_command_lines_exit_status(losat_exit, tmp_path):
+    # The class of an exception does not tell it: of three `SearchError`s and two `ArgumentError`s
+    # each has its own. A refusal that only the library makes has the 1 of LOSAT's refusals.
+    query = subject = fasta("outfmt0/e2e_many_subject.faa")
+    missing = str(tmp_path / "missing")
+    inputs = (Sequences.from_fasta(query), Sequences.from_fasta(subject))
+    files = ("-query", query, "-subject", subject)
+
+    def no_database():
+        Search("blastp").run(inputs[0], Database(missing), outfmt="6")
+
+    def no_range():
+        Search("blastp", query_loc="5-3").run(*inputs, outfmt="6")
+
+    def no_configuration():
+        Search("blastp", conffile=missing).run(*inputs, outfmt="6")
+
+    def no_format():
+        Search("blastp").run(*inputs, outfmt="99")
+
+    def no_number():
+        Search("blastp", evalue="abc")
+
+    def no_tool_database():
+        pylosat.blastdbcmd("-db", missing, "-info")
+
+    for call, kind, status, words in (
+        (no_database, SearchError, 2, ("blastp", "-query", query, "-db", missing)),
+        (no_range, SearchError, 3, ("blastp", *files, "-query_loc", "5-3")),
+        (no_configuration, SearchError, 255, ("blastp", *files, "-conffile", missing)),
+        (no_format, ArgumentError, 255, ("blastp", *files, "-outfmt", "99")),
+        (no_number, ArgumentError, 1, ("blastp", *files, "-evalue", "abc")),
+        (no_tool_database, SearchError, 2, ("blastdbcmd", "-db", missing, "-info")),
+    ):
+        assert losat_exit(*words)[0] == status, words
+        with pytest.raises(kind) as raised:
+            call()
+        assert type(raised.value) is kind
+        assert raised.value.exit_status == status, words
+    with pytest.raises(ArgumentError) as refused:
+        Search("blastp").run(*inputs, columns=["nosuch"])
+    assert refused.value.exit_status == 1
 
 
 def test_a_query_of_comment_lines_only_fails_as_the_command_line(losat_fails, tmp_path):

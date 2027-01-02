@@ -1284,7 +1284,7 @@ pub(super) fn check_inputs(
         (inputs.subject_read, Role::Subject),
     ] {
         if let Some(refusal) = read.and_then(|read| read.refusal(&options, role)) {
-            return Err(Error::Argv(refusal));
+            return Err(Error::Argv(refusal.into()));
         }
     }
     let parse_deflines = options.parse_deflines();
@@ -1639,7 +1639,7 @@ fn searches(
     diagnostics: &mut (dyn Write + Send),
     open: impl FnOnce() -> anyhow::Result<()>,
 ) -> Result<(Vec<Vec<usize>>, usize, Vec<i32>, CallQueries), Error> {
-    use super::error::chain_bytes;
+    use super::error::{chain_bytes, ErrorMessage};
     use crate::blastinput::app::parse_formatting_string;
     if formats.is_empty() {
         return Err(Error::Argv("no output format was requested".into()));
@@ -1661,7 +1661,10 @@ fn searches(
                 // The value's own, which the import's run gives too.
                 Ok(()) | Err(_) => {
                     log.post(&refusal);
-                    Error::Argv(chain_bytes(&refusal))
+                    Error::Argv(ErrorMessage::of_run(
+                        chain_bytes(&refusal),
+                        crate::cli::exit_status(&refusal),
+                    ))
                 }
             });
         }

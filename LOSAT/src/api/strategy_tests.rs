@@ -320,7 +320,7 @@ fn an_error_of_a_strategys_sequences_comes_after_the_imports_warnings() {
     let error_of = |argv: &[&str]| {
         let search = validate(Program::Blastn, argv).unwrap();
         match search.read_strategy(&strategy) {
-            Err(Error::Input(message)) => String::from_utf8(message).unwrap(),
+            Err(Error::Input(message)) => String::from_utf8(message.into()).unwrap(),
             Err(error) => panic!("{error:?}"),
             Ok(_) => panic!("the strategy was read"),
         }
@@ -343,7 +343,7 @@ fn a_refusal_of_a_strategy_comes_after_the_imports_warnings_as_the_command_line_
     let error_of = |argv: &[&str], strategy: &[u8]| {
         let search = validate(Program::Blastn, argv).unwrap();
         match search.read_strategy(strategy) {
-            Err(Error::Input(message)) => String::from_utf8(message).unwrap(),
+            Err(Error::Input(message)) => String::from_utf8(message.into()).unwrap(),
             Err(error) => panic!("{error:?}"),
             Ok(_) => panic!("the strategy was read"),
         }

@@ -142,12 +142,12 @@ impl Opened {
                 let _ = diagnostics.write_all(&stderr);
                 Ok(())
             }
-            Ok(Some(_status)) => {
+            Ok(Some(status)) => {
                 let mut text = Vec::new();
                 let _ = self
                     .start
                     .write_config_load(&mut DiagTarget::Stderr, &mut text);
-                Err(Error::written(text))
+                Err(Error::written(text, status))
             }
             Err(reason) => Err(Error::Search(reason.into())),
         }

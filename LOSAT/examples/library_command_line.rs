@@ -66,7 +66,8 @@ fn main() -> ExitCode {
             if !error.message().is_empty() && !error.message().ends_with(b"\n") {
                 let _ = stderr.write_all(b"\n");
             }
-            ExitCode::FAILURE
+            // The command line's exit status, as an exit status holds it (8 bits).
+            ExitCode::from(error.exit_status() as u8)
         }
     }
 }

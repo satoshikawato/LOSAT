@@ -117,7 +117,7 @@ for (const shared of [false, true]) {
       expect(t.store.keptBytes).toBe(pages * P);
     });
 
-    it('keeps more where its reads of what went take a larger share of the threads\' time than it adds to the browser\'s memory', () => {
+    it('keeps more where its reads of what went take a larger share of the threads\' time than the memory is of 8 GiB', () => {
       let now = 0;
       vi.spyOn(performance, 'now').mockImplementation(() => now);
       // A file of 64 MiB, read `passes` times by a run of `threads` threads: each read takes 1 ms, and `rest` ms follow.
@@ -133,13 +133,13 @@ for (const shared of [false, true]) {
         }
         return t.store.keptBytes / KEEP_BYTES;
       };
-      // One thread begins with 8 MiB: the other 56 are 4.4 % of 1.25 GiB.
-      expect(keptAfter(1, 1, 15)).toBe(1);
-      expect(keptAfter(1, 20, 23)).toBe(1);
-      expect(keptAfter(1, 20, 18)).toBe(8);
-      // Four begin with 32 MiB: the other 32 are 1.6 % of 2 GiB, and the same reads are a quarter of the share.
-      expect(keptAfter(4, 20, 16)).toBe(4);
-      expect(keptAfter(4, 20, 12)).toBe(8);
+      // One thread begins with 8 MiB: the other 56 are 0.7 % of 8 GiB.
+      expect(keptAfter(1, 1, 100)).toBe(1);
+      expect(keptAfter(1, 20, 150)).toBe(1);
+      expect(keptAfter(1, 20, 120)).toBe(8);
+      // Four begin with 32 MiB: the other 32 are 0.4 % of 8 GiB, and the same reads are a quarter of the share.
+      expect(keptAfter(4, 20, 68)).toBe(4);
+      expect(keptAfter(4, 20, 52)).toBe(8);
     });
 
     it('does not count the reads of what it never kept', () => {
@@ -148,8 +148,8 @@ for (const shared of [false, true]) {
       const sizes = [200 * P];
       const t = threadOf(makeStore(sizes, 1, shared), sizes, () => (now += 1));
       t.touch(0, 0, 200);
-      now += 5000;
-      // One read of 1 ms in 5 s is less than the 72 pages are of 1.25 GiB; with those of the first pass it is more.
+      now += 30_000;
+      // One read of 1 ms in 30 s is less than the 72 pages are of 8 GiB; with those of the first pass it is more.
       t.touch(0, 0, 1);
       t.touch(0, 199, 200);
       expect(t.store.keptBytes).toBe(KEEP_BYTES);

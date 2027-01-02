@@ -59,10 +59,8 @@ fn assert_strips(x: &Inputs<'_>, disc: &DiscTemplates, threads: usize, strips: u
     }
 }
 
-/// `seed_stage_of` in the instance of `lean` (LOSAT_X_FOLDLEAN) and of the table's memo
-/// (LOSAT_X_DIAGLV2), with LOSAT_X_DCSEEDLEAN's stage or not (`lists`), whatever the
-/// environment says (`seed_stage` reads the switches), after the memo is made again where
-/// the reference fold left the mark, as `seed_stage` does.
+/// `seed_stage_of` in the instance of `lean` (LOSAT_X_FOLDLEAN), with LOSAT_X_DCSEEDLEAN's
+/// stage or not (`lists`), whatever the environment says (`seed_stage` reads the switches).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -77,27 +75,18 @@ fn stage_of(
     hits: &mut Vec<UngappedHit>,
     fold_part: Option<part::FoldPart<'_>>,
 ) -> StageStats {
-    if !hash.x_last.is_empty() {
-        hash.x_lv2_begin();
-    }
-    match (lean, !hash.x_last.is_empty()) {
-        (false, false) => seed_stage_of::<false, false, false>(
+    if lean {
+        seed_stage_of::<true, false>(
             x, disc, threads, hash, hits, None, false, fold_part, lists, None,
-        ),
-        (false, true) => seed_stage_of::<false, true, false>(
+        )
+    } else {
+        seed_stage_of::<false, false>(
             x, disc, threads, hash, hits, None, false, fold_part, lists, None,
-        ),
-        (true, false) => seed_stage_of::<true, false, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
-        ),
-        (true, true) => seed_stage_of::<true, true, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
-        ),
+        )
     }
 }
 
-/// `fold_two_hit` without partitions in the instance of `lean` (LOSAT_X_FOLDLEAN) and of
-/// the table's memo (LOSAT_X_DIAGLV2), as `seed_stage` picks it.
+/// `fold_two_hit` without partitions in the instance of `lean` (LOSAT_X_FOLDLEAN).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -113,19 +102,10 @@ fn fold_serial(
     counts: &mut FoldCounts,
 ) {
     let out = &mut part::PartOut::default();
-    match (lean, !hash.x_last.is_empty()) {
-        (false, false) => {
-            fold_two_hit::<false, false, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
-        (false, true) => {
-            fold_two_hit::<false, false, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
-        (true, false) => {
-            fold_two_hit::<false, true, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
-        (true, true) => {
-            fold_two_hit::<false, true, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
+    if lean {
+        fold_two_hit::<false, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
+    } else {
+        fold_two_hit::<false, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
     }
 }
 
@@ -513,13 +493,11 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                     assert_eq!(state, hash_state(&serial_hash), "{at}");
                     assert_eq!(max_level, lv_hash.max_level, "{at}");
                 }
-                // LOSAT_X_DIAGLV2 (`x_diag_lv.rs`) and LOSAT_X_FOLDLEAN: on a table with
-                // level bounds, with and without the memo, the serial fold's four instances
-                // (`LEAN` x `MEMO`) give the hits and the table of the fold on a table with
-                // neither; with the memo it answers retrieves, without it never.
+                // LOSAT_X_FOLDLEAN: on a table with level bounds the serial fold's two
+                // instances (`LEAN`) give the hits and the table of the fold without it on a
+                // table without bounds.
                 let mut plain_hash = new_hash();
                 plain_hash.max_level = Vec::new();
-                plain_hash.x_last = Vec::new();
                 let mut plain_hits = Vec::new();
                 fold_serial(
                     false,
@@ -532,16 +510,10 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                 );
                 assert_eq!(plain_hits.iter().map(key).collect::<Vec<_>>(), serial_keys);
                 assert_eq!(hash_state(&plain_hash), hash_state(&serial_hash));
-                for (lean, memo) in (0..4).map(|k| (k & 2 != 0, k & 1 != 0)) {
+                for lean in [false, true] {
                     let mut h = new_hash();
                     h.x_lv_start();
-                    if memo {
-                        h.x_lv2_start();
-                    } else {
-                        h.x_last = Vec::new();
-                    }
                     let mut hits = Vec::new();
-                    let before = super::super::super::x_diag_lv::test_memos();
                     fold_serial(
                         lean,
                         &x,
@@ -551,9 +523,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                         &mut pause,
                         &mut FoldCounts::default(),
                     );
-                    let memos = super::super::super::x_diag_lv::test_memos() - before;
-                    let at = format!("case {case_no} lean {lean} memo {memo}");
-                    assert_eq!(memos > 0, memo, "{at}: memo answers {memos}");
+                    let at = format!("case {case_no} lean {lean}");
                     assert_eq!(
                         hits.iter().map(key).collect::<Vec<_>>(),
                         serial_keys,
@@ -563,17 +533,14 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                 }
                 // LOSAT_X_PAIRPARFOLD (`x_pair_seed_part.rs`): the two-hit fold split into
                 // 2, 3, 7, 8 and 16 partitions on 1..8 threads (and two configurations
-                // without partitions), on tables without level bounds, with bounds, and with
-                // bounds and the memo (LOSAT_X_DIAGLV2), in the stage's instances with and
-                // without LOSAT_X_FOLDLEAN (alternating over the configurations), for two
-                // stages on one scratch with a chunk that the fold without the memo folds
-                // between them (as the reference fold does where a subject takes it: the memo
-                // is not kept there, and the next stage makes it again), each with the hash
-                // offset moved on: the hits and the table of the serial fold, and with every
-                // configuration those of the table without bounds. Where the environment's
-                // LOSAT_X_FOLDLEAN is the configuration's, the stage is `seed_stage` itself, so
-                // that its reset of the memo after the fold without it is the one tested (a
-                // debug build panics on a stale memo); elsewhere `stage_of`.
+                // without partitions), on tables without level bounds and with them, in the
+                // stage's instances with and without LOSAT_X_FOLDLEAN (alternating over the
+                // configurations), for two stages on one scratch with a chunk that the serial
+                // fold folds between them (as the reference fold does where a subject takes
+                // it), each with the hash offset moved on: the hits and the table of the serial
+                // fold, and with every configuration those of the table without bounds. Where
+                // the environment's switches are the configuration's, the stage is `seed_stage`
+                // itself, elsewhere `stage_of`.
                 let x2 = Inputs {
                     diag_offset: diag_offset + c.s_len as isize + window_size as isize,
                     ..x
@@ -582,66 +549,34 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                     diag_offset: x2.diag_offset + c.s_len as isize + window_size as isize,
                     ..x
                 };
-                // the chunks: (inputs, folded by a stage, else by the fold without the memo)
+                // the chunks: (inputs, folded by a stage, else by the serial fold)
                 let chunks = [(&x, true), (&x2, false), (&x3, true)];
-                let fold_memo_free =
+                let fold_alone =
                     |xc: &Inputs<'_>, hash: &mut DiagHashTable, hits: &mut Vec<UngappedHit>| {
-                        let mut pause = 0u64;
-                        fold_two_hit::<false, false, false>(
-                            xc,
-                            &seeds,
-                            hash,
-                            hits,
-                            None,
-                            &mut pause,
-                            &mut FoldCounts::default(),
-                            &mut part::PartOut::default(),
-                            &[],
-                        );
+                        let counts = &mut FoldCounts::default();
+                        fold_serial(false, xc, &seeds, hash, hits, &mut 0, counts);
                     };
                 let mut plain_expected: Vec<(Vec<_>, HashState)> = Vec::new();
-                for (levels, memo) in [(false, false), (true, false), (true, true)] {
+                for levels in [false, true] {
                     // whatever the environment says
                     let new_table = || {
                         let mut h = new_hash();
                         h.max_level = Vec::new();
-                        h.x_last = Vec::new();
                         if levels {
                             h.x_lv_start();
-                        }
-                        if memo {
-                            h.x_lv2_start();
                         }
                         h
                     };
                     let mut expected_hash = new_table();
                     let mut expected = Vec::new();
-                    for (k, &(xc, stage)) in chunks.iter().enumerate() {
+                    for (k, &(xc, _)) in chunks.iter().enumerate() {
                         expected_hash.offset = xc.diag_offset as i32;
                         let mut hits = Vec::new();
-                        if stage {
-                            // as `seed_stage`: the memo made again after the reference fold
-                            if memo {
-                                expected_hash.x_lv2_begin();
-                            }
-                            fold_serial(
-                                false,
-                                xc,
-                                &seeds,
-                                &mut expected_hash,
-                                &mut hits,
-                                &mut pause,
-                                &mut FoldCounts::default(),
-                            );
-                        } else {
-                            fold_memo_free(xc, &mut expected_hash, &mut hits);
-                            expected_hash.x_memo_left = true;
-                        }
+                        fold_alone(xc, &mut expected_hash, &mut hits);
                         let keys = hits.iter().map(key).collect::<Vec<_>>();
                         if levels {
                             let (plain_keys, plain_state) = &plain_expected[k];
-                            let at =
-                                format!("case {case_no} levels {levels} memo {memo} chunk {k}");
+                            let at = format!("case {case_no} levels {levels} chunk {k}");
                             assert_eq!(&keys, plain_keys, "{at}");
                             assert_eq!(&hash_state(&expected_hash), plain_state, "{at}");
                         } else {
@@ -651,7 +586,6 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                             hits.iter().map(key).collect::<Vec<_>>(),
                             hash_state(&expected_hash),
                             expected_hash.max_level.clone(),
-                            expected_hash.x_last.clone(),
                         ));
                     }
                     for (k, (threads, parts)) in [
@@ -685,11 +619,10 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                 // stages of a configuration alternating (the real kernels
                                 // stop inside words' runs and restart at many offsets)
                                 let pieces = [1usize, 3 + case_no % 11, 0, 250 + 37 * k]
-                                    [(k + chunk + 2 * usize::from(levels) + usize::from(memo))
-                                        % 4];
+                                    [(k + chunk + usize::from(levels)) % 4];
                                 scratch.x_pieces = Some(pieces);
                                 let at = format!(
-                                    "case {case_no} threads {threads} parts {parts} levels {levels} memo {memo} lean {lean} lists {lists} pieces {pieces} chunk {chunk}"
+                                    "case {case_no} threads {threads} parts {parts} levels {levels} lean {lean} lists {lists} pieces {pieces} chunk {chunk}"
                                 );
                                 hash.offset = xc.diag_offset as i32;
                                 let mut hits = Vec::new();
@@ -714,10 +647,9 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                         };
                                     assert_eq!(stats.counts.seeds, seeds.len() as u64, "{at}");
                                 } else {
-                                    fold_memo_free(xc, &mut hash, &mut hits);
-                                    hash.x_memo_left = true;
+                                    fold_alone(xc, &mut hash, &mut hits);
                                 }
-                                let (keys, state, max_level, x_last) = &expected[chunk];
+                                let (keys, state, max_level) = &expected[chunk];
                                 assert_eq!(
                                     &hits.iter().map(key).collect::<Vec<_>>(),
                                     keys,
@@ -725,7 +657,6 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                 );
                                 assert_eq!(&hash_state(&hash), state, "{at}");
                                 assert_eq!(&hash.max_level, max_level, "{at}");
-                                assert_eq!(&hash.x_last, x_last, "{at}");
                             }
                         });
                     }
@@ -1147,7 +1078,7 @@ fn latest_windows(wl: usize) -> Vec<usize> {
     w
 }
 
-/// A diagonal hash without level bounds or memo (whatever the environment says).
+/// A diagonal hash without level bounds (whatever the environment says).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1155,19 +1086,18 @@ fn latest_windows(wl: usize) -> Vec<usize> {
 fn plain_table(window: usize, offset: i32) -> DiagHashTable {
     let mut h = DiagHashTable::new(window as i32);
     h.max_level = Vec::new();
-    h.x_last = Vec::new();
     h.offset = offset;
     h
 }
 
-/// `fold_two_hit_t::<PT, LEAN, MEMO, TRACK>` (the chains' own fold) against `fold_two_hit_on` on
-/// `Chains` of the same constants, from equal tables: the hits, the table (with its level bounds
-/// and memo), the counts, and what a partition's fold writes to `out`.
+/// `fold_two_hit_t::<PT, LEAN, TRACK>` (the chains' own fold) against `fold_two_hit_on` on
+/// `Chains` of the same constants, from equal tables: the hits, the table (with its level
+/// bounds), the counts, and what a partition's fold writes to `out`.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRACK: bool>(
+fn copies_agree_in<const PT: bool, const LEAN: bool, const TRACK: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     w: usize,
@@ -1180,17 +1110,14 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
         if levels {
             h.x_lv_start();
         }
-        if MEMO {
-            h.x_lv2_start();
-        }
         h
     };
     let pos: Vec<u32> = (0..seeds.len() as u32).collect();
-    let at = format!("{at}: PT {PT} LEAN {LEAN} MEMO {MEMO} TRACK {TRACK} levels {levels}");
+    let at = format!("{at}: PT {PT} LEAN {LEAN} TRACK {TRACK} levels {levels}");
     let (mut own, mut own_hits, mut own_out) =
         (table(), Vec::new(), part::PartOut::of_test_strip(TRACK));
     let mut own_counts = FoldCounts::default();
-    fold_two_hit_t::<PT, LEAN, MEMO, TRACK>(
+    fold_two_hit_t::<PT, LEAN, TRACK>(
         x,
         seeds,
         &mut own,
@@ -1206,7 +1133,7 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
     fold_two_hit_on::<PT, LEAN, _>(
         x,
         seeds,
-        &mut Chains::<PT, LEAN, MEMO, TRACK>::new(x, &mut hash),
+        &mut Chains::<PT, LEAN, TRACK>::new(x, &mut hash),
         &mut hits,
         None,
         &mut 0,
@@ -1217,7 +1144,6 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
     assert_eq!(hit_keys(&own_hits), hit_keys(&hits), "{at}: hits");
     assert!(hash_state(&own) == hash_state(&hash), "{at}: table");
     assert_eq!(own.max_level, hash.max_level, "{at}: level bounds");
-    assert_eq!(own.x_last, hash.x_last, "{at}: memo");
     assert_eq!(
         (own_counts.seeds, own_counts.skipped),
         (counts.seeds, counts.skipped),
@@ -1227,9 +1153,8 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const MEMO: bool, const TRA
 }
 
 /// `copies_agree_in` for every instance the production folds use: `fold_two_hit` (PT either,
-/// LEAN either, MEMO either, TRACK on) and the partitions' lists (`seed_stage_lists`: PT, LEAN
-/// either, MEMO either, TRACK off); a table with level bounds where it has a memo, with and
-/// without them where it has none.
+/// LEAN either, TRACK on) and the partitions' lists (`seed_stage_lists`: PT, LEAN either, TRACK
+/// off), on tables with and without level bounds.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1238,11 +1163,9 @@ fn copies_agree_in_every_instance(x: &Inputs<'_>, seeds: &[Seed], w: usize, offs
     macro_rules! each {
         ($pt:literal, $track:literal) => {
             for levels in [false, true] {
-                copies_agree_in::<$pt, false, false, $track>(x, seeds, w, offset, levels, at);
-                copies_agree_in::<$pt, true, false, $track>(x, seeds, w, offset, levels, at);
+                copies_agree_in::<$pt, false, $track>(x, seeds, w, offset, levels, at);
+                copies_agree_in::<$pt, true, $track>(x, seeds, w, offset, levels, at);
             }
-            copies_agree_in::<$pt, false, true, $track>(x, seeds, w, offset, true, at);
-            copies_agree_in::<$pt, true, true, $track>(x, seeds, w, offset, true, at);
         };
     }
     each!(false, true);
@@ -1312,7 +1235,7 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                             &xw,
                             &seeds,
                             &mut Traced {
-                                inner: Chains::<false, false, false, true>::new(&xw, &mut hash),
+                                inner: Chains::<false, false, true>::new(&xw, &mut hash),
                                 seeds: lv,
                                 reads: &mut reads,
                                 inserts: &mut inserts,
@@ -1327,7 +1250,7 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                         // the chains' own fold (`fold_two_hit_t`, written out) is that fold
                         let mut own = plain_table(w, diag_offset as i32);
                         let mut own_hits = Vec::new();
-                        fold_two_hit_t::<false, false, false, true>(
+                        fold_two_hit_t::<false, false, true>(
                             &xw,
                             &seeds,
                             &mut own,
@@ -1670,7 +1593,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                     &x,
                     &seeds,
                     &mut Traced {
-                        inner: Chains::<false, false, false, true>::new(&x, &mut hash),
+                        inner: Chains::<false, false, true>::new(&x, &mut hash),
                         seeds: lv,
                         reads: &mut reads,
                         inserts: &mut inserts,
@@ -1718,7 +1641,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                             &x,
                             &seeds,
                             &mut Traced {
-                                inner: Chains::<false, false, false, true>::new(&x, &mut got_hash),
+                                inner: Chains::<false, false, true>::new(&x, &mut got_hash),
                                 seeds: lv,
                                 reads: &mut got_reads,
                                 inserts: &mut got_inserts,
@@ -2957,8 +2880,7 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
 
 // EXPERIMENT (LOSAT_X_BNUNITS): the two-hit stage from a point where the reference scan stopped
 // (`Inputs::from`), on the table (or the diagonal array) and hits the reference scan left before
-// that point (its pairs up to the stop folded serially, without the memo of LOSAT_X_DIAGLV2 and with
-// the mark that it is to be made again), leaves the table (every cell), its level
+// that point (its pairs up to the stop folded serially), leaves the table (every cell), its level
 // bounds and the hits (element by element, in order) of the reference scan of the whole chunk,
 // and counts the seeds after the point (`x_pair_seed`'s test of the same name, for the template
 // tables, whose walk is the kernel's: template length for both lengths, step 1, on the CSR of
@@ -2969,8 +2891,7 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
 // after the prefix on a thread's map (`run_stages`), on 2 threads on that map and partitioned, whose
 // maps take over its live entries (the hits), with
 // a control: the same fold on a map that took nothing misses or adds a hit at some points;
-// `stage_of` (the instance `seed_stage` picks, its memo made again, and after a prefix folded with
-// the memo, as the stage on this thread alone leaves it on the chains) on 2 threads and partitioned,
+// `stage_of` (the instance `seed_stage` picks) on 2 and 3 threads and partitioned,
 // with and without LOSAT_X_FOLDLEAN and LOSAT_X_DCSEEDLEAN's lists; the diagonal array's
 // `seed_stage_array` and `run` (LOSAT_X_PAIRPARDISCARR). A plan that dropped the point's own
 // words, or kept a range before the point, changes the seeds the stage counts.
@@ -2986,7 +2907,6 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
     let mut taken = 0usize;
     let mut untaken_differs = 0usize;
     let mut stops = 0usize;
-    let mut memo_prefixes = 0usize;
     for (case_no, (word_size, word_type, template_length)) in [
         (11usize, DiscWordType::Coding, 16usize),
         (12, DiscWordType::Optimal, 18),
@@ -3161,8 +3081,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                     stops += 1;
                     let mut prefix_hash = new_hash();
                     let mut prefix_hits = Vec::new();
-                    // as the reference fold: without the memo, and with its mark
-                    fold_two_hit::<false, false, false>(
+                    // as the reference fold
+                    fold_two_hit::<false, false>(
                         &x,
                         &prefix,
                         &mut prefix_hash,
@@ -3173,18 +3093,6 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         &mut part::PartOut::default(),
                         &[],
                     );
-                    prefix_hash.x_memo_left = true;
-                    // as the stage on this thread alone on the chains: with the memo, and no mark
-                    let mut memo_hash = new_hash();
-                    let mut memo_hits = Vec::new();
-                    fold_hash(&prefix, &mut memo_hash, &mut memo_hits);
-                    assert!(!memo_hash.x_memo_left);
-                    assert_eq!(
-                        memo_hits.iter().map(key).collect::<Vec<_>>(),
-                        prefix_hits.iter().map(key).collect::<Vec<_>>()
-                    );
-                    memo_prefixes +=
-                        usize::from(!memo_hash.x_last.is_empty() && !prefix.is_empty());
                     let xp = Inputs { from: p, ..x };
                     let rest = (seeds.len() - prefix.len()) as u64;
                     let at = format!(
@@ -3332,19 +3240,19 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         untaken_differs +=
                             usize::from(hits.iter().map(key).collect::<Vec<_>>() != want.0);
                     }
-                    for (lean, lists, threads, parts, left) in [
-                        (false, false, 2usize, 0usize, &prefix_hash),
-                        (true, false, 2, 2, &prefix_hash),
-                        (false, true, 3, 3, &prefix_hash),
-                        (true, true, 3, 5, &prefix_hash),
-                        (true, true, 2, 0, &memo_hash),
-                        (true, true, 3, 3, &memo_hash),
+                    for (lean, lists, threads, parts) in [
+                        (false, false, 2usize, 0usize),
+                        (true, false, 2, 2),
+                        (false, true, 3, 3),
+                        (true, true, 3, 5),
+                        (true, true, 2, 0),
+                        (true, true, 3, 3),
                     ] {
                         let pool = rayon::ThreadPoolBuilder::new()
                             .num_threads(threads)
                             .build()
                             .unwrap();
-                        let mut hash = super::super::copy_hash(left);
+                        let mut hash = super::super::copy_hash(&prefix_hash);
                         let mut hits = prefix_hits.clone();
                         let mut scratch = PartScratch::default();
                         let stats = pool.install(|| {
@@ -3364,10 +3272,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                 }),
                             )
                         });
-                        let what = format!(
-                            "lean {lean} lists {lists} threads {threads} parts {parts} memo kept {}",
-                            !left.x_memo_left
-                        );
+                        let what =
+                            format!("lean {lean} lists {lists} threads {threads} parts {parts}");
                         assert_eq!(stats.counts.seeds, rest, "{at} {what}: seeds");
                         check(&hash, &hits, &what);
                     }
@@ -3435,10 +3341,6 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
         }
     }
     assert!(stops > 50, "{stops} stops");
-    assert!(
-        memo_prefixes > 0 || !super::super::super::x_diag_lv::lv2_on(),
-        "no prefix with the memo of LOSAT_X_DIAGLV2"
-    );
     assert!(
         taken > 0 && untaken_differs > 0,
         "{taken} live cells at the stops, {untaken_differs} stops where they decide a hit"

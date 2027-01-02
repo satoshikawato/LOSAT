@@ -82,65 +82,11 @@
 //! chain to walk: the switch has no rule of its own and is not recorded, `LOSAT_X_REACH`). No
 //! other program has a `DiagHashTable` (BLASTP, BLASTX, TBLASTN and TBLASTX keep diagonal arrays
 //! of their own). The Web reactors receive no environment, so they run the default set: this
-//! switch and LOSAT_X_DIAGLV2 (below) are on there. With LOSAT_X_STATS, `main` prints at exit the
-//! chunks whose reference fold read the diagonal hash and those that took the level bounds
-//! (`print_summary`).
+//! switch is on there. With LOSAT_X_STATS, `main` prints at exit the chunks whose
+//! reference fold read the diagonal hash and those that took the level bounds (`print_summary`).
 //!
 //! With the switch off the table has no bounds (`max_level` empty), `insert` does one length
 //! test of the empty vector, the clear fills an empty vector, and the callers call `retrieve`.
-//!
-//! EXPERIMENT (LOSAT_X_DIAGLV2, a strict-set switch since 2026-10-22): a retrieve that the bound
-//! does not skip is answered without the walk when every cell of the bucket but the one the latest
-//! insert wrote lies below the bound. A two-hit table (window above 0, dc-megablast) with level
-//! bounds keeps, per bucket, the latest insert's `(diag, level, hit_len, hit_saved)` and `other`,
-//! an upper bound of the levels of the bucket's other cells (`DiagHashTable::x_last`, `LvLast`).
-//! Where `other` is below the seed's bound, the retrieve returns the latest insert's values for its
-//! diagonal and no cell for any other diagonal. Only the strips folds of LOSAT_X_PAIRPARDISC keep
-//! and read the memo, which lives with the table from stage to stage. The reference fold
-//! (`extend_offset_pairs`: with LOSAT_X_BNDCONE `0` a chunk that no thread helps, or its part before a
-//! split, LOSAT_X_BNUNITS) runs the code before the switch and does not keep it: it leaves a mark
-//! (`DiagHashTable::x_memo_left`, one store per discontiguous chunk), and the next stage then makes
-//! the memo again from the bounds (`x_lv2_begin`, `x_lv2_reset`: no latest insert, `other` the
-//! bucket's bound). Without the mark nothing is made again: remaking the 512 entries for every chunk
-//! costs time that shows on subjects of a few hundred letters.
-//!
-//! Why the output is the same:
-//! - (iv) The latest insert's cell is the first cell of its diagonal in the bucket's chain, with
-//!   the insert's values. `insert` walks the chain from its head and stops at the first cell of
-//!   its diagonal or at the first stale cell, whichever comes first, and writes its values there
-//!   (a take-over gives the stale cell the diagonal, and no cell before it has that diagonal), or
-//!   appends a cell at the head. Only an insert of the same bucket changes a cell of the bucket
-//!   or links a cell into its chain, and there is none after the latest; the growth of the chain
-//!   and the merge of `LOSAT_X_PAIRPARFOLD` (which renumbers cells but keeps each chain's order)
-//!   change neither. So the walk of the retrieve for that diagonal returns the latest insert's
-//!   values, which the memo returns.
-//! - (v) `other` is at least the level of every other cell of the bucket. Every insert first
-//!   raises `other` to the level of the previous latest insert and then becomes the latest; a
-//!   cell that the latest insert did not write was written by an earlier insert (whose level
-//!   `other` took) or holds what it held before the bucket's first insert since the
-//!   memo was made, which is at or below the bucket's bound then (`x_lv2_reset`; nothing after
-//!   the table was made or cleared: `LvLast::EMPTY`, `other = i32::MIN`). The move of the offset
-//!   after a chunk changes no cell, so (iv) and (v) hold over the stages of a table; the tests'
-//!   tables made from cells start at `LvLast::UNKNOWN` (`other = i32::MAX`), which never
-//!   answers. The stage copies of `LOSAT_X_PAIRPARFOLD` (`rebuild`) copy the memo with the
-//!   chains. `copy_hash`, the merge (per changed bucket, from the partition that owns it) and the
-//!   clear keep it too: the next stage reads it.
-//! - (vi) For any other diagonal, the cell the walk would return is not the latest insert's, so
-//!   by (v) its level is below the bound, and by (ii) it makes the decisions of no cell. The
-//!   retrieve's other values are read by no decision ((ii), last item). `insert_memo` is
-//!   `insert_plain` and the memo's upkeep, so the table is the reference's cell for cell.
-//!
-//! One-hit tables (megablast, blastn, blastn-short: window 0) keep no memo: their inserts would
-//! pay for it where no measured fold gains (the memo is a dc-megablast measurement, line R
-//! REPORT_R12 §2.3). The reference fold does not keep it either: on many short subjects (100
-//! 16S rRNA queries against a 16S database, every worker in the reference fold) keeping and
-//! testing it cost x1.008 of the wall time where the walks it saves are one cell long
-//! (v4-A15 ab5). The reference fold, the one-hit strips folds, and with the switch off (or
-//! LOSAT_X_DIAGLV off: `x_last` empty) the dc-megablast strips folds call
-//! `retrieve_below::<false>` and an insert without the memo (`DiagHashTable::insert_of`,
-//! `insert_history`, or their body `insert_inl` inlined in `na_scan.rs`; `insert_plain` on a table
-//! without the one-thread history), the code before the switch.
-//! (Debug builds assert the memo's validity, `DiagHashTable::x_last_fresh`.)
 
 use super::{DiagHashTable, DIAGHASH_NUM_BUCKETS};
 use std::sync::OnceLock;
@@ -156,8 +102,6 @@ fn on() -> bool {
 thread_local! {
     // The walks this thread skipped (tests only: a fold's skips, counted on its thread).
     static TEST_SKIPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    // The memo's answers on this thread (tests only, LOSAT_X_DIAGLV2).
-    static TEST_MEMOS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// No NCBI counterpart: the bounds of a new table (`DiagHashTable::new`): one `i32::MIN` per
@@ -168,70 +112,6 @@ pub(super) fn new_levels() -> Vec<i32> {
     } else {
         Vec::new()
     }
-}
-
-/// No NCBI counterpart (LOSAT_X_DIAGLV2, module comment): the latest insert of one bucket and an
-/// upper bound of the levels of the bucket's other cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct LvLast {
-    pub(super) diag: i32,
-    pub(super) level: i32,
-    pub(super) hit_len: i32,
-    pub(super) other: i32,
-    pub(super) hit_saved: bool,
-}
-
-impl LvLast {
-    /// No diagonal (`diag = s_off - q_off` with both offsets in `0..i32::MAX` is above
-    /// `i32::MIN`): the latest of a bucket that had no insert since the table was made, cleared or
-    /// its memo made again (`x_lv2_reset`). The output does not depend on it (such a bucket's
-    /// `other` is its bound, so its memo answers only where the bound skips); the tests' check of
-    /// (iv) does not expect a cell for it.
-    pub(super) const NO_DIAG: i32 = i32::MIN;
-    /// A bucket with no cell: no insert yet (its `level` raises `other` to `i32::MIN` only).
-    pub(super) const EMPTY: LvLast = LvLast {
-        diag: LvLast::NO_DIAG,
-        level: i32::MIN,
-        hit_len: 0,
-        other: i32::MIN,
-        hit_saved: false,
-    };
-    /// Tests only: a bucket whose cells were not made by inserts that the memo saw; never
-    /// answers (`other` is never below a bound).
-    #[cfg(test)]
-    pub(super) const UNKNOWN: LvLast = LvLast {
-        other: i32::MAX,
-        ..LvLast::EMPTY
-    };
-
-    /// The insert of `(diag, level, hit_len, hit_saved)` into this bucket becomes the latest;
-    /// the previous latest is one of the other cells now (module comment, (v)).
-    #[inline(always)]
-    pub(super) fn note(&mut self, diag: i32, level: i32, hit_len: i32, hit_saved: bool) {
-        self.other = self.other.max(self.level);
-        self.diag = diag;
-        self.level = level;
-        self.hit_len = hit_len;
-        self.hit_saved = hit_saved;
-    }
-}
-
-/// No NCBI counterpart: the memo of a new table (`DiagHashTable::new`, window `window`): one
-/// `LvLast::EMPTY` per bucket while LOSAT_X_DIAGLV and LOSAT_X_DIAGLV2 (a strict-set switch: on
-/// unless it is `0`; read once) are on and the table
-/// takes two hits, nothing otherwise. The switch does not change any value NCBI computes.
-pub(super) fn new_last(window: i32) -> Vec<LvLast> {
-    if lv2_on() && window > 0 {
-        vec![LvLast::EMPTY; DIAGHASH_NUM_BUCKETS]
-    } else {
-        Vec::new()
-    }
-}
-
-/// No NCBI counterpart: LOSAT_X_DIAGLV2 and LOSAT_X_DIAGLV, which it needs, are on (read once).
-pub(super) fn lv2_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| on() && crate::utils::xswitch::on("LOSAT_X_DIAGLV2"))
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:828-841
@@ -352,11 +232,9 @@ impl DiagHashTable {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:368-381
     /// `retrieve` for a seed of `seeds` at `s_off_pos`, or `None` without a walk when every cell
     /// of `diag`'s bucket has a level below the seed's bound (`max_level`). A table without
-    /// bounds always walks. With `MEMO` (the folds of a dc-megablast strips stage only, after the
-    /// stage's `x_lv2_begin`: the field comment of `x_last`) the memo of LOSAT_X_DIAGLV2 may
-    /// answer without the walk.
+    /// bounds always walks.
     #[inline(always)]
-    pub(super) fn retrieve_below<const MEMO: bool>(
+    pub(super) fn retrieve_below(
         &self,
         diag: i32,
         seeds: &LvSeeds,
@@ -370,28 +248,6 @@ impl DiagHashTable {
             #[cfg(test)]
             TEST_SKIPS.with(|skips| skips.set(skips.get() + 1));
             return None;
-        }
-        // EXPERIMENT (LOSAT_X_DIAGLV2, module comment (iv)-(vi)): every cell but the latest
-        // insert's lies below the bound; answer from the memo without the walk. (`insert_memo`
-        // keeps the memo only on a table with bounds.) Without `MEMO` (the reference fold, the one-hit
-        // strips folds, and dc-megablast's strips fold on a table without the memo) there is no
-        // test, and the memo is not read.
-        debug_assert!(self.x_last.is_empty() || self.x_lv_on());
-        if MEMO {
-            #[cfg(debug_assertions)]
-            assert!(
-                self.x_last.is_empty() || self.x_last_fresh,
-                "LOSAT_X_DIAGLV2: a retrieve reads a stale memo (no x_lv2_reset since an insert without it)"
-            );
-            if let Some(last) = self.x_last.get(bucket) {
-                if last.other < bound {
-                    let found =
-                        (last.diag == diag).then_some((last.level, last.hit_len, last.hit_saved));
-                    #[cfg(test)]
-                    TEST_MEMOS.with(|memos| memos.set(memos.get() + 1));
-                    return found;
-                }
-            }
         }
         self.retrieve(diag)
     }
@@ -408,59 +264,6 @@ impl DiagHashTable {
                 index = cell.next;
             }
         }
-    }
-
-    /// No NCBI counterpart (LOSAT_X_DIAGLV2): the start of a strips stage of dc-megablast (the only
-    /// folds that keep and read the memo) on a table with the memo: made again where the reference
-    /// fold has changed the table since the last stage, else the memo of the cells as it stands.
-    /// (Debug builds: a fold that changed the table without the mark makes the stage's first read
-    /// or insert panic, `x_last_fresh`.)
-    #[inline]
-    pub(super) fn x_lv2_begin(&mut self) {
-        if self.x_memo_left {
-            self.x_lv2_reset();
-        }
-    }
-
-    /// No NCBI counterpart (LOSAT_X_DIAGLV2): the memo of every bucket made again from the level
-    /// bounds of LOSAT_X_DIAGLV (`x_lv2_begin`): no latest insert (`LvLast::NO_DIAG`) and `other` the bucket's bound, which every
-    /// cell's level is at or below. Such a memo answers no cell where `other` lies below the
-    /// seed's bound, which is LOSAT_X_DIAGLV's skip ((i), (ii)); the stage's inserts make it
-    /// the latest-insert memo of (iv) to (vi) again.
-    pub(super) fn x_lv2_reset(&mut self) {
-        debug_assert!(self.x_lv_on() && self.x_last.len() == self.max_level.len());
-        for (last, &max_level) in self.x_last.iter_mut().zip(&self.max_level) {
-            *last = LvLast {
-                other: max_level,
-                ..LvLast::EMPTY
-            };
-        }
-        self.x_memo_left = false;
-        #[cfg(debug_assertions)]
-        {
-            self.x_last_fresh = true;
-        }
-    }
-
-    /// Tests only: a memo (LOSAT_X_DIAGLV2) for a table with bounds, `LvLast::EMPTY` for a
-    /// bucket without cells and `LvLast::UNKNOWN` (never answers) for one with cells.
-    #[cfg(test)]
-    pub(super) fn x_lv2_start(&mut self) {
-        assert!(self.x_lv_on());
-        self.x_memo_left = false;
-        #[cfg(debug_assertions)]
-        {
-            self.x_last_fresh = true;
-        }
-        self.x_last = (0..self.num_buckets)
-            .map(|bucket| {
-                if self.backbone[bucket] == 0 {
-                    LvLast::EMPTY
-                } else {
-                    LvLast::UNKNOWN
-                }
-            })
-            .collect();
     }
 }
 
@@ -499,12 +302,6 @@ pub(super) fn print_summary() {
 #[cfg(test)]
 pub(super) fn test_skips() -> u64 {
     TEST_SKIPS.with(|skips| skips.get())
-}
-
-/// Tests only: the retrieves the memo (LOSAT_X_DIAGLV2) answered on this thread so far.
-#[cfg(test)]
-pub(super) fn test_memos() -> u64 {
-    TEST_MEMOS.with(|memos| memos.get())
 }
 
 #[cfg(test)]

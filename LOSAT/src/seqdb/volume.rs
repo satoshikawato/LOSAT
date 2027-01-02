@@ -1331,9 +1331,8 @@ impl Volume {
     /// The nucleotide `oid` for the traceback (`XListedLetters`), with the checks and errors of
     /// [`Self::read_nucleotide_search_block_mt`] in its order. Where its stored whole bytes hold
     /// `min_bases` bases or more and the function given with it, called for such a sequence only,
-    /// returns true, its packed bytes stay in the file; else, with `None`, for a
-    /// damaged database's irregular offsets and with `LOSAT_X_BNDECODE=0` (whose decode takes the
-    /// packed bytes) it is read whole, with `mapped` into a mapped buffer.
+    /// returns true, its packed bytes stay in the file; else, with `None` and for a damaged
+    /// database's irregular offsets it is read whole, with `mapped` into a mapped buffer.
     pub(super) fn x_read_listed_letters(
         &self,
         oid: u32,
@@ -1351,8 +1350,7 @@ impl Volume {
         let start = u64::from(seq_offsets[0]);
         let amb = u64::from(amb_offsets[0]);
         let next = u64::from(seq_offsets[1]);
-        let in_file = min_bases.is_some_and(|(min, on)| (amb - start - 1) * 4 >= min && on())
-            && x_bn_decode();
+        let in_file = min_bases.is_some_and(|(min, on)| (amb - start - 1) * 4 >= min && on());
         if !in_file {
             let buffer = match mapped {
                 true => BlockBuffer::Mapped,
@@ -3322,11 +3320,8 @@ impl<'a> XStoredLetters<'a> {
             XPacked::InFile(packed) => {
                 x_blastna_from_file(packed, length, runs, &ranges, letters, place, false)?;
             }
-            XPacked::Held(packed) if x_bn_decode() => {
-                x_blastna_by_byte(packed, length, runs, &ranges, letters, place, false);
-            }
             XPacked::Held(packed) => {
-                x_blastna_by_base_ranges(packed, length, runs, &ranges, letters, place, false);
+                x_blastna_by_byte(packed, length, runs, &ranges, letters, place, false);
             }
         }
         Ok(())
@@ -3653,8 +3648,8 @@ fn overlay_ambiguity_runs(
 /// of its formatter's reads), the whole sequence otherwise (NCBI's whole fetch, kept in `ranges`).
 /// When the runs' offsets do not decrease (`na8_runs_descend` false; makeblastdb writes them so),
 /// the highest start is the run's own and both give the same bytes. A run writes
-/// `letter[ncbi4na & 0xF]`: `X_NCBI4NA` (its code) for the decode that maps every byte to
-/// BLASTNA after it, `NCBINA8_TO_BLASTNA8` (its BLASTNA letter) for `x_blastna_by_byte`.
+/// `letter[ncbi4na & 0xF]`: `X_NCBI4NA` (its code) for `na8_slice_codes`, `NCBINA8_TO_BLASTNA8`
+/// (its BLASTNA letter) for `x_blastna_by_byte` and `x_blastna_from_file`.
 /// `seq` holds the bases of each range together, base `at` of the sequence at `place(at)`;
 /// `region_end` is the end of the bases it may hold: the sequence's length, which the
 /// whole-sequence test needs, or for slices at least the last range's end.
@@ -3735,14 +3730,14 @@ pub fn na8_slice_codes(packed: &[u8], runs: &[AmbiguityRun], from: usize, to: us
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:590-607
 const NCBINA8_TO_BLASTNA8: [u8; 16] = [15, 0, 1, 6, 2, 4, 9, 13, 3, 8, 5, 12, 7, 11, 10, 14];
 
-/// No NCBI counterpart: each NCBI4na code as itself (`x_overlay_runs_in_ranges`'s letters for a
-/// decode that maps every byte to BLASTNA after the runs).
+/// No NCBI counterpart: each NCBI4na code as itself (`x_overlay_runs_in_ranges`'s letters for
+/// `na8_slice_codes`).
 const X_NCBI4NA: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
-/// EXPERIMENT (LOSAT_X_BNDECODE): the four bases of each stored 2-bit byte, from the high bits
-/// down, as the BLASTNA letters NCBI's decode makes of them: `s_SeqDBMapNA2ToNA8` (cited above
-/// `nucleotide_blastna`) turns code `p` into `1 << p`, `s_SeqDBMapNcbiNA8ToBlastNA8` that into
-/// `NCBINA8_TO_BLASTNA8[1 << p]` (which is `p`: BLASTNA's A, C, G and T are 0 to 3).
+/// The four bases of each stored 2-bit byte, from the high bits down, as the BLASTNA letters
+/// NCBI's decode makes of them: `s_SeqDBMapNA2ToNA8` (cited above `nucleotide_blastna`) turns code
+/// `p` into `1 << p`, `s_SeqDBMapNcbiNA8ToBlastNA8` that into `NCBINA8_TO_BLASTNA8[1 << p]` (which
+/// is `p`: BLASTNA's A, C, G and T are 0 to 3).
 const X_PACKED_TO_BLASTNA: [[u8; 4]; 256] = {
     let mut table = [[0u8; 4]; 256];
     let mut byte = 0;
@@ -3757,22 +3752,10 @@ const X_PACKED_TO_BLASTNA: [[u8; 4]; 256] = {
     table
 };
 
-/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNDECODE, in the strict set: on unless it is `0`)
-/// the BLASTNA letters of a `-db` sequence (`x_nucleotide_blastna_of`,
-/// `x_nucleotide_blastna_ranges`) and of a reader of ranges, a packed `-subject` record's too
-/// (`XStoredLetters::blastna_into`), are made four bases per stored byte with their BLASTNA letters
-/// (`x_blastna_by_byte`), and each ambiguity run writes its BLASTNA letter; `=0` makes each base's
-/// NCBI8na value from its two bits, writes the runs' NCBI4na codes, then maps every byte to
-/// BLASTNA. The letters are the same.
-fn x_bn_decode() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNDECODE"))
-}
-
-/// EXPERIMENT (LOSAT_X_BNDECODE): the BLASTNA letters of the bases `from .. to` of a stored
-/// sequence (`packed`: four bases per byte, from the high bits down) into `letters` (one byte per
-/// base, `to - from` of them): the letters of each stored byte whose four
-/// bases are all in the range at once, the bases of a byte the range cuts one by one.
+/// The BLASTNA letters of the bases `from .. to` of a stored sequence (`packed`: four bases per
+/// byte, from the high bits down) into `letters` (one byte per base, `to - from` of them): the
+/// letters of each stored byte whose four bases are all in the range at once, the bases of a byte
+/// the range cuts one by one.
 fn x_blastna_bases(packed: &[u8], from: usize, to: usize, letters: &mut [u8]) {
     let head_end = from.next_multiple_of(4).min(to);
     for at in from..head_end {
@@ -3789,13 +3772,13 @@ fn x_blastna_bases(packed: &[u8], from: usize, to: usize, letters: &mut [u8]) {
     }
 }
 
-/// EXPERIMENT (LOSAT_X_BNDECODE): the BLASTNA letters of the bases of `ranges` (sorted, disjoint,
-/// non-empty) of a stored sequence of `length` bases in `seq` (`x_overlay_runs_in_ranges`: base
-/// `at` at `place(at)`) with its ambiguity `runs` in stored order: the bases four per stored byte
-/// (`x_blastna_bases`), then each run's BLASTNA letter over the ranges it overlaps, with the whole
-/// decode's tests (`x_overlay_runs_in_ranges`). The bytes of `=0`'s decode, which writes the bases'
-/// NCBI8na values and the runs' NCBI4na codes and then maps each byte with `NCBINA8_TO_BLASTNA8`:
-/// that map is per byte, so mapping each letter where it is written gives the same byte.
+/// The BLASTNA letters of the bases of `ranges` (sorted, disjoint, non-empty) of a stored sequence
+/// of `length` bases in `seq` (`x_overlay_runs_in_ranges`: base `at` at `place(at)`) with its
+/// ambiguity `runs` in stored order: the bases four per stored byte (`x_blastna_bases`), then each
+/// run's BLASTNA letter over the ranges it overlaps (`x_overlay_runs_in_ranges`). NCBI writes the
+/// bases' NCBI8na values and the runs' NCBI4na codes and then maps each byte with
+/// `NCBINA8_TO_BLASTNA8`: that map is per byte, so mapping each letter where it is written gives
+/// the same byte.
 fn x_blastna_by_byte(
     packed: &[u8],
     length: usize,
@@ -3874,11 +3857,10 @@ fn x_nucleotide_blastna_of(
             let whole = [(0, base_length)];
             x_blastna_from_file(packed, base_length, runs, &whole, seq, |at| at, false)?;
         }
-        XPacked::Held(packed) if x_bn_decode() => {
+        XPacked::Held(packed) => {
             let whole = [(0, base_length)];
             x_blastna_by_byte(packed, base_length, runs, &whole, seq, |at| at, false);
         }
-        XPacked::Held(packed) => x_blastna_by_base(packed, runs, seq),
     }
     buffer[0] = BLASTNA_SENTINEL;
     buffer[base_length + 1] = BLASTNA_SENTINEL;
@@ -3938,44 +3920,6 @@ pub(crate) fn unpack_ambiguities(packed: &[u8], ambig: &[u8]) -> Result<Vec<u8>,
     let mut na8 = vec![0u8; base_length];
     ncbi4na_by_base(packed, &runs, &mut na8);
     Ok(na8)
-}
-
-/// The decode of `nucleotide_blastna` that `LOSAT_X_BNDECODE=0` runs: `ncbi4na_by_base`, then
-/// every byte mapped with `NCBINA8_TO_BLASTNA8` (`seq` holds one byte per base).
-fn x_blastna_by_base(packed: &[u8], runs: &[AmbiguityRun], seq: &mut [u8]) {
-    ncbi4na_by_base(packed, runs, seq);
-    for base in seq.iter_mut() {
-        *base = NCBINA8_TO_BLASTNA8[usize::from(*base & 0xF)];
-    }
-}
-
-/// The decode of `x_nucleotide_blastna_ranges` that `LOSAT_X_BNDECODE=0` runs on `ranges`
-/// (sorted, disjoint, non-empty; `seq`, `place` and `length` as `x_blastna_by_byte`'s):
-/// `x_blastna_by_base`'s steps on each range, the runs by `x_overlay_runs_in_ranges`.
-fn x_blastna_by_base_ranges(
-    packed: &[u8],
-    length: usize,
-    runs: &[AmbiguityRun],
-    ranges: &[(usize, usize)],
-    seq: &mut [u8],
-    place: impl Fn(usize) -> usize,
-    slices: bool,
-) {
-    for &(from, to) in ranges {
-        let at = place(from);
-        for (position, base) in seq[at..at + (to - from)].iter_mut().enumerate() {
-            let position = from + position;
-            let code = (packed[position >> 2] >> (6 - 2 * (position & 3))) & 3;
-            *base = 1 << code;
-        }
-    }
-    x_overlay_runs_in_ranges(runs, ranges, seq, &place, length, &X_NCBI4NA, slices);
-    for &(from, to) in ranges {
-        let at = place(from);
-        for base in &mut seq[at..at + (to - from)] {
-            *base = NCBINA8_TO_BLASTNA8[usize::from(*base & 0xF)];
-        }
-    }
 }
 
 /// `NCBI4NA_TO_IUPACNA` (c++/src/algo/blast/core/blast_encoding.c:80-83).
@@ -4831,19 +4775,8 @@ impl SequenceBlock {
                 XPacked::InFile(packed) => {
                     x_blastna_from_file(packed, base_length, runs, &ranges, seq, place, slices)?;
                 }
-                XPacked::Held(packed) if x_bn_decode() => {
-                    x_blastna_by_byte(packed, base_length, runs, &ranges, seq, place, slices);
-                }
                 XPacked::Held(packed) => {
-                    x_blastna_by_base_ranges(
-                        packed,
-                        base_length,
-                        runs,
-                        &ranges,
-                        seq,
-                        place,
-                        slices,
-                    );
+                    x_blastna_by_byte(packed, base_length, runs, &ranges, seq, place, slices);
                 }
             }
         }

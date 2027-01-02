@@ -56,8 +56,6 @@ mod blastn_ext_first;
 mod blastn_greedy_row_fuse;
 #[path = "../blastn_hit_group.rs"]
 mod blastn_hit_group;
-#[path = "../blastn_hl_grow.rs"]
-mod blastn_hl_grow;
 #[path = "../blastn_lut_drop.rs"]
 mod blastn_lut_drop;
 #[path = "../blastn_mb_csr.rs"]

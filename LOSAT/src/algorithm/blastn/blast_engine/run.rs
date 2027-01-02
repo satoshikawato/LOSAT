@@ -963,13 +963,6 @@ fn advance_diag_table_offset(
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
             // counterpart (empty while the switch is off).
             diag_hash.max_level.fill(i32::MIN);
-            // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
-            // counterpart (empty while the switch is off).
-            diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
-            #[cfg(debug_assertions)]
-            {
-                diag_hash.x_last_fresh = true;
-            }
         } else {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
             diag_hash.offset = diag_hash
@@ -1002,22 +995,6 @@ struct DiagHashTable {
     // its cells (the largest level `insert` wrote since the table was made or cleared;
     // `i32::MIN` for none). Empty while the switch is off. No NCBI counterpart.
     max_level: Vec<i32>,
-    // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): per bucket, the latest insert and an upper
-    // bound of the levels of the bucket's other cells. Empty unless the switch and
-    // LOSAT_X_DIAGLV are on and the table takes two hits. No NCBI counterpart. The folds of a
-    // dc-megablast strips stage read it (`retrieve_below::<true>`) and keep it (`insert_memo`,
-    // `insert_inl` with `MEMO`), so it stays the memo of the cells from stage to stage; the inserts of
-    // the reference fold (`insert_of`) do not keep it, and the next stage makes it again
-    // (`x_lv2_begin`).
-    x_last: Vec<x_diag_lv::LvLast>,
-    // LOSAT_X_DIAGLV2: whether the reference fold took a discontiguous chunk with this table since
-    // `x_last` was the memo of the cells (`two_stage_scan`, one store per chunk).
-    x_memo_left: bool,
-    // Debug builds only (LOSAT_X_DIAGLV2): whether `x_last` is the memo of the cells (set by
-    // `new`, the clear and `x_lv2_reset`, ended by an insert that does not keep a memo the table
-    // has); the memo's reads and upkeep assert it.
-    #[cfg(debug_assertions)]
-    x_last_fresh: bool,
     // No NCBI counterpart: the state of a chunk searched without the one-thread table's history
     // (`diag_spec.rs`): its chains in the order their cells were made, and what the check in
     // ordinal order needs of the chunk. `None` for every other search (NCBI's table).
@@ -1043,11 +1020,6 @@ impl DiagHashTable {
             offset: window,
             window,
             max_level,
-            // EXPERIMENT (LOSAT_X_DIAGLV2): the memo when the switch is on.
-            x_last: x_diag_lv::new_last(window),
-            x_memo_left: false,
-            #[cfg(debug_assertions)]
-            x_last_fresh: true,
             spec: None,
             apart: Vec::new(),
         }
@@ -1068,24 +1040,8 @@ impl DiagHashTable {
         None
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:342-449
-    // The insert of a dc-megablast strips stage with the memo of LOSAT_X_DIAGLV2 (`x_last`,
-    // valid from the stage's `x_lv2_begin`): the statements of `insert_plain` and the memo's
-    // upkeep (`insert_inl` with `MEMO`).
-    fn insert_memo(
-        &mut self,
-        diag: i32,
-        level: i32,
-        hit_len: i32,
-        hit_saved: bool,
-        s_off: i32,
-        window_size: i32,
-    ) -> bool {
-        self.insert_inl::<true, true>(diag, level, hit_len, hit_saved, s_off, window_size)
-    }
-
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
-    /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
+    /// (`s_BlastDiagHashInsert`).
     /// `insert_history` on any table: a seed loop or a one-hit strips fold calls it on one searched
     /// without the one-thread history (`diag_spec.rs`).
     #[inline(never)]
@@ -1098,16 +1054,15 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
-        self.insert_inl::<false, false>(diag, level, hit_len, hit_saved, s_off, window_size)
+        self.insert_inl::<false>(diag, level, hit_len, hit_saved, s_off, window_size)
     }
 
-    /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch), on a table
-    /// that has the one-thread history (`is_spec` is false): the reference fold of a two-stage table
-    /// (`pair_extend::extend_offset_pairs`; `insert_of`), which never reads the memo (it lives in the
-    /// strips stages of dc-megablast only, made again at a stage's start after such a fold:
-    /// `x_diag_lv.rs`), the one-hit strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs`
-    /// `fold_na`), and the strips fold of dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a
-    /// table without the memo.
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
+    /// (`s_BlastDiagHashInsert`).
+    /// The insert on a table that has the one-thread history (`is_spec` is false): the reference
+    /// fold of a two-stage table (`pair_extend::extend_offset_pairs`; `insert_of`), the one-hit
+    /// strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips fold
+    /// of dc-megablast in its instance with LOSAT_X_FOLDLEAN off.
     #[inline(never)]
     fn insert_history(
         &mut self,
@@ -1118,7 +1073,7 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
-        self.insert_inl::<false, true>(diag, level, hit_len, hit_saved, s_off, window_size)
+        self.insert_inl::<true>(diag, level, hit_len, hit_saved, s_off, window_size)
     }
 
     /// `insert_plain`, or with `HISTORY` `insert_history`: a scan asks once for all its hits.
@@ -1140,15 +1095,14 @@ impl DiagHashTable {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
-    /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
-    /// The body of `insert_memo` (`MEMO`), `insert_plain` and `insert_history`, inlined into its
-    /// caller; the strips fold of dc-megablast inlines it with LOSAT_X_FOLDLEAN
-    /// (`x_pair_seed_disc.rs` `fold_two_hit`), and the reference fold of the tables that are not
-    /// two-stage always (`na_scan::word_hits`).
-    /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: the
-    /// table has the one-thread history (`is_spec` is false), so nothing asks for it.
+    /// (`s_BlastDiagHashInsert`).
+    /// The body of `insert_plain` and `insert_history`, inlined into its caller; the strips fold
+    /// of dc-megablast inlines it with LOSAT_X_FOLDLEAN (`x_pair_seed_disc.rs` `fold_two_hit`),
+    /// and the reference fold of the tables that are not two-stage always (`na_scan::word_hits`).
+    /// The same statements. `HISTORY`: the table has the one-thread history (`is_spec` is false),
+    /// so nothing asks for it.
     #[inline(always)]
-    pub(super) fn insert_inl<const MEMO: bool, const HISTORY: bool>(
+    pub(super) fn insert_inl<const HISTORY: bool>(
         &mut self,
         diag: i32,
         level: i32,
@@ -1159,33 +1113,12 @@ impl DiagHashTable {
     ) -> bool {
         let bucket =
             ((diag as u32).wrapping_mul(0x9E370001) % DIAGHASH_NUM_BUCKETS as u32) as usize;
-        // (Debug builds: the memo's upkeep needs the memo of the cells; an insert that does not
-        // keep a memo the table has ends it until the next stage's `x_lv2_begin`.)
-        #[cfg(debug_assertions)]
-        {
-            if MEMO {
-                assert!(
-                    self.x_last.is_empty() || self.x_last_fresh,
-                    "LOSAT_X_DIAGLV2: an insert keeps a stale memo (no x_lv2_reset since an insert without it)"
-                );
-            } else if !self.x_last.is_empty() {
-                self.x_last_fresh = false;
-            }
-        }
         // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): this insert writes `level` into one cell
         // of this bucket (the match, a take-over or the append below). No NCBI counterpart;
         // with the switch off `max_level` is empty and this is one length test.
         if let Some(max_level) = self.max_level.get_mut(bucket) {
             if *max_level < level {
                 *max_level = level;
-            }
-            // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): this insert is the bucket's latest.
-            // No NCBI counterpart; with the switch off `x_last` is empty and this is one length
-            // test (none without `MEMO`: the reference fold's `insert_of`).
-            if MEMO {
-                if let Some(last) = self.x_last.get_mut(bucket) {
-                    last.note(diag, level, hit_len, hit_saved);
-                }
             }
         }
         // No NCBI counterpart: a chunk searched without the one-thread history makes its cells at

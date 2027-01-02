@@ -52,7 +52,7 @@ use crate::seqdb::rps::{RPS_MAX_SCAN_HITS, RPS_WORDSIZE};
 /// window that is searched (`RpsUnit::check_engine_length`). From 2^30 on NCBI's signed field reads
 /// back negative, and its two-hit finder drops the pair (a `-window_size` just below 2^29, in every
 /// second search of a batch: rpsblast's second, fourth, ... query, with both strands rpstblastn's
-/// frames +2, -1 and -3 of each query): a bug that LOSAT does not copy (PD-LOSAT-NCBI-DEFECTS #2735).
+/// frames +2, -1 and -3 of each query). LOSAT reports those hits (PD-LOSAT-NCBI-DEFECTS #2735).
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-60
 const FLAG: u32 = 1 << 31;

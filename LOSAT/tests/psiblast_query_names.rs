@@ -8,12 +8,11 @@
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2413
 
-use std::path::Path;
-use std::process::Command;
+use crate::support;
 
 #[test]
 fn held_reports_join_the_queries_of_an_accession_as_ncbi_does() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = support::crate_dir();
     let mut run = 0;
     for program in ["psiblast", "deltablast"] {
         let manifest = root.join(format!("tests/db_search_manifest/{program}.ppn.tsv"));
@@ -24,8 +23,7 @@ fn held_reports_join_the_queries_of_an_accession_as_ncbi_does() {
                 continue;
             };
             let mut args: Vec<&str> = args.split(' ').collect();
-            let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-            command.env_remove("BLASTDB").env_remove("BATCH_SIZE");
+            let mut command = support::losat();
             if let Some(size) = args[0].strip_prefix("BATCH_SIZE=") {
                 command.env("BATCH_SIZE", size);
                 args.remove(0);

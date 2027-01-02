@@ -19,7 +19,7 @@ Length=960
 Sequences producing significant alignments:                          (Bits)  Value
 
 kcb9 kc12c ctl_rev better                                             1109    0.0  
-KCW91010.1 ppn nameoff 2                                              665     0.0  
+KCW91010.1 kc12c ctl_rev subject                                      665     0.0  
 
 
 >kcb9 kc12c ctl_rev better
@@ -70,8 +70,8 @@ Query  541  AACGAATGGACCGCTTACCCGTTCGAAGTTCACGAATTCCCGGACCACGTTCACGGTCAC  600
 Sbjct  541  AACGAATGGACCGCTTACCCGTTCGAAGTTCACGAATTCCCGGACCACGTTCACGGTCAC  600
 
 
->KCW91010.1 ppn nameoff 2
-Length=480
+>KCW91010.1 kc12c ctl_rev subject
+Length=360
 
  Score = 665 bits (360),  Expect = 0.0
  Identities = 360/360 (100%), Gaps = 0/360 (0%)
@@ -119,11 +119,11 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-KCW91010.1 ppn nameoff 2                                              665     0.0  
+KCW91010.1 kc12c ctl_rev subject                                      665     0.0  
 
 
->KCW91010.1 ppn nameoff 2
-Length=480
+>KCW91010.1 kc12c ctl_rev subject
+Length=360
 
  Score = 665 bits (360),  Expect = 0.0
  Identities = 360/360 (100%), Gaps = 0/360 (0%)

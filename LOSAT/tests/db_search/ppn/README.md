@@ -33,7 +33,8 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
 - Added 2026-12-26 (review RVPPN F2): `dbnameoff` (`qp_dbnameoff.faa`, `qn_dbnameoff.fna`) and `dbreft`
   (`qp_dbreft.faa`) are `nameoff` and `reft` with the accession `KCW91010.1`, which the database sequence
   `gb|KCW91010.1|` of `../kb12c/kcp` and `kcn` also has: NCBI searches record 2 with its own letters and shows
-  that sequence as the query that holds its handle (record 2 of `dbnameoff`, record 1 of `dbreft`).
+  that sequence as the query that holds its handle (record 2 of `dbnameoff`, record 1 of `dbreft`). BLASTN shows it as
+  itself (exception #2700): row `db.ppn.bn.dbnameoff.db.f0` holds NCBI's run with other ids for the queries (`ncbi-own`).
 - `girep` (`qp_girep.faa`) `gi|77|gb|X.1|`, `gb|X.1|`, `gb|X.1|` and `girepin` (`qp_girepin.faa`) its records 1
   and 3: records 2 and 3 repeat record 1 by its second id (record 2 is read past record 1's end), and NCBI's
   warnings name them by their own id (`KCW99999`) with record 1's title.

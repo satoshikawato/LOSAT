@@ -616,7 +616,7 @@ export class DataService implements DataGateway {
 
   /**
    * The verdict of an early check that checkInput took. What it has read by now may have been changed since: the source is read
-   * once more beside the rest of the check, so that it says so as a check that begins now.
+   * once more, as the scan reads it, beside the rest of the check, so that it says so as a check that begins now.
    */
   private async finishEarlyCheck({ turn, stop, verdict }: EarlyCheck, revision: DatasetRevision): Promise<InputVerdict> {
     const running = { revisions: [revision], stop };
@@ -624,7 +624,9 @@ export class DataService implements DataGateway {
     turn.asked = true;
     this.nextLargeCheck();
     try {
-      if (turn.begun) await readRest(this.wholeSource(revision.sourceId), 0, stop.signal);
+      if (turn.begun) {
+        for await (const block of this.source(revision.sourceId).blocks(undefined, stop.signal)) void block;
+      }
       return await verdict;
     } catch (error) {
       stop.abort(error);

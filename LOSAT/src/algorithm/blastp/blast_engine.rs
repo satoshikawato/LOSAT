@@ -12995,6 +12995,24 @@ fn write_posts_as_made(
 // RG item X7-2h, review RV2H-1 A3). The one predicate of every program.
 pub(crate) use crate::api::local_blast::formats_all_failed;
 
+/// Whether a live XML2 or JSON report (outfmt 13 to 16) is among the call's formats
+/// `requested_formats`, and whether a live report of another format is: a format that failed alone
+/// (`FormatRefusal::refused` of its output in `outputs`, 1:1) writes nothing, so it is not beside
+/// the others (line RG item X7-2h, review RV2H-1 A3).
+fn live_reports(
+    requested_formats: &[BlastpReport],
+    outputs: &[crate::api::local_blast::FormatOutput<'_>],
+) -> (bool, bool) {
+    let (mut xml2, mut others) = (false, false);
+    for (format, output) in requested_formats.iter().zip(outputs) {
+        match format {
+            _ if output.refusal.refused() => {}
+            BlastpReport::Xml2(_) => xml2 = true,
+            _ => others = true,
+        }
+    }
+    (xml2, others)
+}
 /// The searched queries that a call's walk of NCBI's scope (`query_bioseq::SeenRun`) reads, by
 /// their number in the run (`query_scopes`, whose first is the call's `first`): `record(query)`
 /// of each, and the queries that the call has (`SeenRun::known`, ending `usize::MAX` where they

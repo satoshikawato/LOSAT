@@ -126,7 +126,8 @@ impl BlastnHsp {
     }
 }
 
-/// As `ReportOutputs::single`, which makes the outputs of one format: no records, no observer.
+/// The outputs of several formats. Like those of `ReportOutputs::single` (one format), they have no
+/// hit records, no observer and no later warnings.
 impl<'a> ReportOutputs<'a> {
     /// The outputs of `formats`.
     pub(crate) fn of(
@@ -151,6 +152,7 @@ impl<'a> ReportOutputs<'a> {
         reports: &'a mut [impl Write + Send],
         diagnostics: &'a mut (dyn Write + Send),
     ) -> Self {
+        assert_eq!(outfmts.len(), reports.len(), "a writer for each format");
         let formats = outfmts
             .iter()
             .zip(reports)

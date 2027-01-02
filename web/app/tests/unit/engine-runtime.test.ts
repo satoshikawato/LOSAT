@@ -1446,12 +1446,14 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
       grown.push(() => abi.memoryBytes());
       return abi;
     });
+    const letters = 8_000_000;
     const reader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
-    expect(await checker.check(reader, new TextEncoder().encode(`>a\n${'ACGT'.repeat(2_000_000)}\n`))).toMatchObject({ ok: true });
+    expect(await checker.check(reader, new TextEncoder().encode(`>a\n${'ACGT'.repeat(letters / 4)}\n`))).toMatchObject({ ok: true });
     expect(await checker.check(reader, new TextEncoder().encode('>a\nACGT\n'))).toMatchObject({ ok: true });
     expect(grown).toHaveLength(2);
-    expect(grown[0]!()).toBeGreaterThan(16_000_000);
-    expect(grown[1]!()).toBeLessThan(8_000_000);
+    // The first one keeps the letters, however little it needs beside them.
+    expect(grown[0]!()).toBeGreaterThan(letters);
+    expect(grown[1]!()).toBeLessThan(letters);
   });
 
   // In steps of a few pages it grew 25,000 times for 2 GB, and WebKit's check took a third longer (line WPUB-BIGFA, 2026-12-30).

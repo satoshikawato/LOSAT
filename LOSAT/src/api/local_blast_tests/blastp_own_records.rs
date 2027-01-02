@@ -947,6 +947,10 @@ fn assert_the_domain_database_changes_no_hit(names: &[&str], row: &str, length: 
             let own = report(&words, fields);
             assert!(own.contains(line), "{names:?} {domains} {fields}: {own}");
             let both = report(&shown, fields);
+            if domains.ends_with("doms") && fields.contains("stitle") {
+                // The domain section shows the other sequence of the id.
+                assert!(both.contains("pdb|1AB1|A\t200\tdom dual\t"), "{both}");
+            }
             assert!(
                 both.ends_with(&own),
                 "{names:?} {domains} {fields}: {both}\nwithout the domain section: {own}"

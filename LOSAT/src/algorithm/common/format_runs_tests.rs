@@ -50,5 +50,7 @@ fn a_later_format_that_reads_as_the_first_has_no_run_of_its_own() {
             ..xml.1
         },
     );
-    assert_eq!(own(&[looks_up, looks_up, xml]), [(1, false)]);
+    assert_eq!(own(&[xml, looks_up, xml]), [(1, false)]);
+    // Behind a first format whose rows look taxids up, every format.
+    assert_eq!(own(&[looks_up, looks_up, xml]), [(1, false), (2, false)]);
 }

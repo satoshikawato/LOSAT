@@ -91,7 +91,8 @@ struct OwnRun {
 impl OtherAnswerRuns {
     /// Of the call's formats `formats`, in order. A later format whose rows look taxids up always
     /// has a run of its own: the first lookup of a run writes the texts of opening the taxonomy
-    /// database, which a format before it in the call would have taken. A call of one format asks
+    /// database, which a format before it in the call would have taken. So has each other format
+    /// behind a first one whose rows do: they open the database for its rows, not at a load. A call of one format asks
     /// no environment and allocates nothing.
     pub(crate) fn new(formats: impl ExactSizeIterator<Item = (AloneReads, RowReads)>) -> Self {
         if formats.len() < 2 {
@@ -101,9 +102,8 @@ impl OtherAnswerRuns {
         let mut first = None;
         let own = formats.enumerate().filter_map(|(format, (alone, rows))| {
             let (first, first_rows) = *first.get_or_insert((alone, rows));
-            let reads_as_first = alone.alike(first, limit)
-                && rows.fetch == first_rows.fetch
-                && rows.lookups == RowLookups::None;
+            let reads_as_first =
+                alone.alike(first, limit) && rows == first_rows && rows.lookups == RowLookups::None;
             (format > 0 && !reads_as_first).then(|| OwnRun {
                 format,
                 other_batches: !alone.batches.batches_as(first.batches, limit),

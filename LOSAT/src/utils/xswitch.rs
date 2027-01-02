@@ -333,7 +333,6 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BNCSR=0` (the chains) is the other side.
 pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_ARCHDUST",
-    "LOSAT_X_ARCHPACK",
     "LOSAT_X_BNCSR",
     "LOSAT_X_BNCSRPACK",
     "LOSAT_X_BNDBCUT",

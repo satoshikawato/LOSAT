@@ -732,6 +732,17 @@ pub(crate) fn rps_batch_posts(db: &SeqDb, hits: bool, scope_reads: bool) -> RpsB
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262 (cited at
+// `search_start_posts`)
+/// The lines of [`RpsBatchPosts::scope`] in any run over `db`: those that the database's open did
+/// not write.
+pub(crate) fn scope_cerr_lines(db: &SeqDb) -> Vec<Vec<u8>> {
+    match db.is_restricted() {
+        true => Vec::new(),
+        false => db.reopen_cerr().at_open_and_first_use(true).1,
+    }
+}
+
 /// `restrict_database` with a list.
 fn apply_list(
     db: &mut SeqDb,
@@ -9587,6 +9598,10 @@ pub(crate) struct TaxdbRun {
     /// that the model of the call's loads keeps apart from the run's, by answer
     /// ([`TaxdbRun::as_answer_run`]).
     answer_runs: std::sync::Mutex<Vec<(usize, AnswerRun)>>,
+    /// Whether the scope of a format's own run has read a subject
+    /// ([`TaxdbRun::own_scope_posts`]); the call's own run asks the database
+    /// (`SeqDb::take_search_cerr`).
+    scope_read: std::sync::atomic::AtomicBool,
 }
 
 /// What of a run's lookups and loads the order of its batches' prefetches decides, for NCBI's run
@@ -9594,8 +9609,9 @@ pub(crate) struct TaxdbRun {
 /// ([`TaxdbRun::as_answer_run`]): its lookups ([`RunLookups`]), whether the handle has
 /// handed over the texts of opening (`LazyTaxDb::swap_handed`), the posts of NCBI's warning of
 /// a UTF8String header (`SeqDb::swap_utf8_run`), the texts of its loads that NCBI does not make
-/// (`TaxdbRun::load_texts`, `LoadTexts::swap`) and the texts of opening that its rows have not
-/// written yet (`TaxdbRun::rows_open`). A new run's looked nothing up.
+/// (`TaxdbRun::load_texts`, `LoadTexts::swap`), the texts of opening that its rows have not
+/// written yet (`TaxdbRun::rows_open`), and whether its scope read a subject. A new run's looked
+/// nothing up.
 #[derive(Default)]
 struct AnswerRun {
     lookups: RunLookups,
@@ -9603,7 +9619,10 @@ struct AnswerRun {
     warned: bool,
     utf8: crate::seqdb::Utf8RunState,
     texts: crate::report::query_warnings::LoadTexts,
+    /// [`TaxdbRun::rows_open`]'s texts.
     rows_open: Vec<String>,
+    /// [`TaxdbRun::scope_read`].
+    scope_read: bool,
 }
 
 impl AnswerRun {
@@ -9840,6 +9859,7 @@ impl TaxdbRun {
             opening_before: _,
             calls_before: _,
             answer_runs,
+            scope_read: _,
         } = std::mem::take(self);
         // A later batch is searched for one format (`api::batches`), which has no other answer.
         debug_assert!(
@@ -9897,17 +9917,14 @@ impl TaxdbRun {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
     // `FormatBatches`)
-    /// `model` (the model of the batches' prefetches of the formats of the throw answer `answer`,
-    /// which prefetch by the other answer of `s_PreFetchSeqs` than the call's first format,
-    /// `blastp::report_prep::other_answer_prefetch_posts`) in the state of NCBI's run alone of
-    /// those formats, a process of its own: its lookups, its handle's texts of opening, its
-    /// posts of NCBI's warning of a UTF8String header and the texts that its loads left out (the
-    /// reads of its reports one by one, point 4 (a)), as its model of the calls before left
-    /// them (a new run's at the first), the run's own state kept as it was for the call's reports
-    /// and the calls after (line WQA's walk F2, piece (d), open point 2: the model of that answer
-    /// had looked the taxonomy database up and claimed the warning in the call's state, which the
-    /// first format's run, which reads nothing then, posts at its own read of a later batch).
-    /// What a reader met and what the database can write are the search's and stay.
+    /// `model` (the model of a later format's reads, or the writing of its report) in the state of
+    /// NCBI's run alone of that format, a process of its own, where it reads the subjects otherwise
+    /// than the call's first format (`common::format_runs::AloneReads`); `answer` names it, by its
+    /// position in the call: its lookups, its handle's texts of opening and those that wait for its
+    /// rows, its posts of NCBI's warning of a UTF8String header and the texts that its loads left
+    /// out, as its model of the calls before left them (a new run's at the first). The run's own
+    /// state is kept as it was for the call's reports and the calls after. What a reader met and
+    /// what the database can write are the search's and stay.
     pub(crate) fn as_answer_run<T>(
         &self,
         db: &SeqDb,
@@ -9950,6 +9967,8 @@ impl TaxdbRun {
             &mut *self.rows_open().lock().expect("the rows' texts"),
             &mut run.rows_open,
         );
+        run.scope_read =
+            (self.scope_read).swap(run.scope_read, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Back to the state in which the search began, a run that has looked nothing up or a later
@@ -10526,6 +10545,26 @@ impl TaxdbRun {
             };
             PrefetchTexts::of(taxdb)
         })
+    }
+
+    /// Whether a lookup of the run can write a text, or the database does not open. A sound
+    /// database gives neither, whatever a run reads.
+    pub(crate) fn can_write(&self, db: &SeqDb) -> bool {
+        let texts = self.prefetch_texts(db);
+        texts.can_post() || texts.open_failed
+    }
+
+    /// The lines of [`scope_cerr_lines`] in a format's own run ([`TaxdbRun::as_answer_run`]), at
+    /// its first batch whose subjects the scope reads (`reads`).
+    pub(crate) fn own_scope_posts(
+        &self,
+        db: &SeqDb,
+        reads: bool,
+    ) -> crate::report::diag_log::Posts {
+        use std::sync::atomic::Ordering::Relaxed;
+        let first = reads && !self.scope_read.swap(true, Relaxed);
+        let lines = first.then(|| scope_cerr_lines(db));
+        crate::report::diag_log::Posts::cerr(lines.unwrap_or_default())
     }
 
     /// The open of the database by the rows of a query batch whose report looks names up, made

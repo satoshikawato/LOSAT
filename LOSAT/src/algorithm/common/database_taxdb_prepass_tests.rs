@@ -5174,6 +5174,11 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
     assert!(!run.as_answer_run(&db, 2, looked_up));
     assert!(!looked_up());
     assert!(looked_up());
+    // So are the texts of opening that wait for its rows.
+    run.rows_open().lock().unwrap().push("call".to_string());
+    let waiting = || run.take_rows_opening("blastp").is_empty();
+    assert!(run.as_answer_run(&db, 1, waiting));
+    assert!(!waiting());
     // NCBI's warning of a UTF8String header, once per process: a load of an answer's run that
     // claims it leaves the call's run to post it at its own read, and the reverse.
     db.note_scope_utf8();

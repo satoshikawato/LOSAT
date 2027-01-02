@@ -2284,9 +2284,11 @@ fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
 // The same where the first format makes no prefetch and the later one does (outfmt 8 never
 // prefetches, `PrefetchFormat::reads_at`): the later format's prefetch texts come from the batch
 // prefetch of its own answer, the other answer of `s_PreFetchSeqs`, which the call models apart
-// from the first format's (`report_prep::other_answer_prefetch_posts`; line WQA's walk F2, open
+// from the first format's (`report_prep::own_runs::own_run_posts`; line WQA's walk F2, open
 // point (ii), piece (d)). The texts are those of the lookups of the hits' own taxids in a damaged
-// taxonomy database.
+// taxonomy database. The lookups that a report makes itself (outfmt 15, a name field) are of the
+// same run: they do not open the database again (blastp; psiblast's call gives an outfmt 15 beside
+// outfmt 8 a run of its own).
 #[test]
 fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_without_one() {
     let test =
@@ -2302,6 +2304,10 @@ fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_w
         for formats in [["8", "6"], ["8", "0"]] {
             assert_later_receivers_as_alone(&argv, &formats);
         }
+    }
+    let argv = ["losat", "blastp", "-query", query, "-db", database];
+    for formats in [["8", "15"], ["11", "6 qseqid sscinames"]] {
+        assert_later_receivers_as_alone(&argv, &formats);
     }
 }
 

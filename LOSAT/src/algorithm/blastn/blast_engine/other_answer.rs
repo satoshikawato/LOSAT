@@ -2,7 +2,7 @@
 //! batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` (outfmt 6 after outfmt 8), or
 //! whose rows read or look up otherwise. As each format's run alone, a process of its own, makes
 //! them: BLASTN's counterpart of
-//! `blastp::blast_engine::report_prep::other_answer_prefetch_posts` (line WQA's walk F2, open point
+//! `blastp::blast_engine::report_prep::own_runs::own_run_posts` (line WQA's walk F2, open point
 //! (ii), piece (d)). A part of `run_in_pool`'s batch loop, whose length the function size limit
 //! caps.
 

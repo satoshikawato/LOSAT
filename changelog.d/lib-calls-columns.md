@@ -4,7 +4,3 @@
   each batch with `Batches::take_columns`; a value is that of the same column of the command
   line's table, byte for byte.
   `HspRecord::percent_positives` is `ppos`.
-- Rust library, Python (`pylosat`) and the hit data of LOSAT Web: TBLASTN against a database in which
-  two sequences share an id gives the same identities and mismatches in its records beside every
-  report that reads the subject's sequence. They were other counts beside some of these, such as
-  `-outfmt 5` or `6 qseqid btop`. The reports do not change.

@@ -11,9 +11,8 @@
   NCBI's rows before the stop); and where NCBI writes an uninitialised number (`staxid` in the first
   row of a query's report). It also still refuses it where NCBI shows it and another hit of the
   same query whose ID matches as one hit (that hit next to it in `-outfmt 0`, `5` and `13` to `16`
-  and in tables of `qcovs`, or next to it in the order of `-sorthits 1` to `4` in
-  `-outfmt 0` to `4`; where that order keeps the two apart, as `-sorthits 1` and `3` can, LOSAT
-  writes it as NCBI does), with `-show_gis` in `-outfmt 0` to `4`, and in `losat blast_formatter`,
+  and in tables of `qcovs`; where no other hit's ID matches, LOSAT writes it as NCBI does), with
+  `-show_gis` in `-outfmt 0` to `4`, and in `losat blast_formatter`,
   as NCBI's `blast_formatter` then asks NCBI's servers for the ID, unless another
   hit of the archive loaded that sequence (NCBI's output there needs no server; LOSAT does not write
   it yet).
@@ -23,8 +22,8 @@
   ID's lookup first gives another sequence that does not hold that ID (`lcl|300` after `bbs|300`,
   `lcl|CCC00003` after `gb|CCC00003.1|`, `gnl|BL_ORD_ID|4` of another sequence): NCBI BLAST+ gets no
   sequence for it either and writes it as above, and LOSAT refuses it where NCBI stops, as above.
-  With `-sorthits` LOSAT also writes it where the sort puts no hit of a matching ID next to it
-  (`lcl|300` never matches `bbs|300`). Before, LOSAT refused such a sequence in every format but
+  Where no other hit's ID matches (`lcl|300` never matches `bbs|300`), LOSAT writes it as NCBI
+  does. Before, LOSAT refused such a sequence in every format but
   `-outfmt 18`; `losat blast_formatter` still refuses it.
 - Where the run has already loaded such a sequence for another hit whose ID it also holds
   (`gb|AAA00001|` for `pdb|1ABC|` with the second ID `gb|AAA00001.1|`; in the same query batch or an

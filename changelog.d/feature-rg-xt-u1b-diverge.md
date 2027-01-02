@@ -20,12 +20,7 @@
   can cost such searches too before it reports. In rare cases, as before this version, a call of
   several formats can still succeed and write a format whose own command line stops with an error,
   or write a format with other bytes than its own command line writes (such as another identity
-  percentage, or an ID with or without its version). For example, in `blastx`, when
-  the call's first format is `-outfmt 8`, `9`, `11` or `12`, several version 5
-  databases are searched together (a `-db` list or an alias database), and one of them was made
-  without an accession table (`makeblastdb` without `-parse_seqids`), a later `-outfmt 5`, `6`, `7`,
-  `10`, `18` or `20` whose own command line stops with
-  `LOSAT database error: DB contains no accession info.` can still be written. To be sure of a
+  percentage, or an ID with or without its version). To be sure of a
   format's report, run that format alone on the command line.
 - In `tblastn` (also on the command line), when a query batch ends the run with an error after its
   alignments read database titles, NCBI BLAST+'s messages about those titles (such as its

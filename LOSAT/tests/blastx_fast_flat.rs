@@ -8,8 +8,8 @@
 //! and on several. That reports equal NCBI's is the business of the BLASTX fixtures. The same for
 //! the units searched at a time with this table (`LOSAT_X_BXW4CAP`, one at a time with any number
 //! of subjects: Owner, 2026-11-30; `blastx/x_bx_mem.rs`), which is scheduling only, and that its K
-//! holds with many subjects and with one; and the memory of the tables (`LOSAT_X_BXCLUTPOOL`), and
-//! the chunks of a split query made without a copy of it (`LOSAT_X_BXCHUNKSLICE`).
+//! holds with many subjects and with one; and the chunks of a split query made without a copy of it
+//! (`LOSAT_X_BXCHUNKSLICE`).
 //!
 //! The query is long enough to be split into chunks, and a batch of short records follows it, so
 //! that several tables are built in one search.
@@ -23,7 +23,6 @@ use crate::support::{
 
 const REFERENCE_TABLE: (&str, &str) = ("LOSAT_X_BPCLUT", "0");
 const NO_UNIT_RULE: (&str, &str) = ("LOSAT_X_BXW4CAP", "0");
-const NO_KEPT_VECTORS: (&str, &str) = ("LOSAT_X_BXCLUTPOOL", "0");
 const COPY_OF_THE_QUERY: (&str, &str) = ("LOSAT_X_BXCHUNKSLICE", "0");
 
 /// The search's stdout, after checking that it succeeded.
@@ -71,11 +70,11 @@ fn unit_rule_sides(query: &Path, target: &[&str], threads: &str) -> (bool, bool)
     reach.sides("LOSAT_X_BXW4CAP")
 }
 
-// The tables built on kept vectors (`LOSAT_X_BXCLUTPOOL`) and the chunks of the long query made
-// without a copy of it (`LOSAT_X_BXCHUNKSLICE`) give the same report.
+// The chunks of the long query made without a copy of it (`LOSAT_X_BXCHUNKSLICE`) give the same
+// report.
 #[test]
-fn kept_vectors_and_chunks_give_the_same_report() {
-    let dir = scratch("blastx-fast-flat-kept");
+fn chunks_made_without_a_copy_give_the_same_report() {
+    let dir = scratch("blastx-fast-flat-chunks");
     let subject = fasta("AP027133.faa");
     let db = make_db(&dir, &subject);
     let query = write_query(&dir);
@@ -85,10 +84,8 @@ fn kept_vectors_and_chunks_give_the_same_report() {
         for threads in ["1", "4"] {
             let new = search(&[], &query, &target, threads);
             assert!(!new.is_empty(), "{target:?} n{threads}: no hits");
-            for off in [NO_KEPT_VECTORS, COPY_OF_THE_QUERY] {
-                let other = search(&[off], &query, &target, threads);
-                assert_eq!(new, other, "{target:?} n{threads} {off:?}");
-            }
+            let copied = search(&[COPY_OF_THE_QUERY], &query, &target, threads);
+            assert_eq!(new, copied, "{target:?} n{threads}");
         }
     }
 }

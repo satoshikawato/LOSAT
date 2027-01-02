@@ -141,7 +141,7 @@
 //!   about twice as often as the bucket fill: in their place for word size 5, at 4 threads (3
 //!   units on 4 threads, little idle) its builds took 6 % more instructions than the bucket fill
 //!   on one thread and the run 2-4 % more time. The vectors are a set the pool of BLASTX's tables
-//!   lends (`LOSAT_X_BXCLUTPOOL`), the stripes writing the `u16` offsets.
+//!   lends, the stripes writing the `u16` offsets.
 //! - A reader batch searched whole (`-use_sw_tback`, or a `-db_hard_mask` walk that keeps a
 //!   sequence apart: `query_setup::searches_batch_whole`) takes the places of the units the split
 //!   would make of it (`query_setup::unit_places`), so that the batch flow scans no more letters at

@@ -82,10 +82,9 @@
 //!   and they are not kept beside it). The unit tests fill the spare's vectors with `u32::MAX` /
 //!   `i32::MIN` first (a spare of garbage first gets room for a word-size-5 table), so that an
 //!   entry no stripe writes differs from the fresh build's where the spare has the room.
-//! - lent vectors (line NP, SC9d: `XParallelCuts::lent`, BLASTX's builds in parts with
-//!   LOSAT_X_BXCLUTPOOL): `starts` and `hits` are those of a set the pool of BLASTX's tables lends,
-//!   taken as the spare's above (no entry is read before the stripes write it), and `pv` that set's,
-//!   cleared and zero-filled. The hits are of the table's offset type `H` (`u16` for BLASTX's query
+//! - lent vectors (line NP, SC9d: `XParallelCuts::lent`, BLASTX's builds in parts): `starts` and
+//!   `hits` are those of a set the pool of BLASTX's tables lends, taken as the spare's above (no
+//!   entry is read before the stripes write it), and `pv` that set's, cleared and zero-filled. The hits are of the table's offset type `H` (`u16` for BLASTX's query
 //!   batches of at most `X_U16_LETTERS` letters, whose offsets are below 2^16): each stripe writes
 //!   `H::from_offset` of the offset it wrote as `i32`, the same number.
 //! - kept segments (item SC2d-2, `XSegmentPool`, the block search's): the appends pass takes a kept
@@ -493,7 +492,7 @@ pub(super) fn x_try_build_flat_in_pool_of(
 /// the bucket fill declines (`x_clut_direct.rs` `x_flat_in_parts`), built by `parts` tasks of the pool
 /// the build runs on (`LOSAT_X_BXBUILDPAR`, `blastx/x_bx_mem.rs`): the one-latch passes
 /// (`x_one_latch_pass`, the stripes by `x_stripe_fill`), without spare vectors, kept segments or
-/// extra tasks, the table's vectors `lent` by BLASTX's pool (`LOSAT_X_BXCLUTPOOL`; else fresh ones),
+/// extra tasks, the table's vectors `lent` by BLASTX's pool (else fresh ones),
 /// its hits of offset type `H` written by the stripes. `parts` is above 1.
 pub(super) fn x_try_build_flat_in_parts<H: XQueryOffset>(
     matrix: ScoringMatrix,
@@ -1334,8 +1333,8 @@ struct XParallelCuts<'a, H = i32> {
     passes: XPasses<'a>,
     /// LOSAT_X_BPLKPFLAT: the vectors of an earlier table for `starts` and `hits` (else fresh ones).
     spare: Option<&'a XFlatSpare<H>>,
-    /// LOSAT_X_BXCLUTPOOL: the vectors BLASTX's pool lent for `starts`, `hits` and `pv` (else fresh
-    /// ones; not with `spare`).
+    /// The vectors BLASTX's pool lent for `starts`, `hits` and `pv` (else fresh ones; not with
+    /// `spare`).
     lent: Option<XFlatTableVectors<H>>,
 }
 
@@ -2295,7 +2294,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     // below): with one wave (whose stripes are whole PV words from cell 0) the stripes set their PV
     // words; else the PV array is made from the starts below.
     let pv_in_stripes = largest_pv_shift == PV_ARRAY_BTS && waves == 1;
-    // LOSAT_X_BXCLUTPOOL / LOSAT_X_BPLKPFLAT: the vectors BLASTX's pool lent or an earlier table's.
+    // The vectors BLASTX's pool lent, or an earlier table's (LOSAT_X_BPLKPFLAT).
     let (spare_starts, spare_hits, mut spare_pv) = lent
         .map(|lent| (lent.starts, lent.hits, lent.pv))
         .or_else(|| spare.map(|spare| spare.take(segments.map(|pool| &pool.dead))))

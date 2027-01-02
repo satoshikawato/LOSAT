@@ -244,9 +244,6 @@ use std::ops::RangeInclusive;
 /// built on the threads K leaves it, `blastx/x_bx_mem.rs`) joined the set in the pull request that
 /// added it, after it was verified and timed with it on and off; a rule the Owner approved as a
 /// deadline fallback (`docs/decisions/SWITCH_APPROVALS.md`).
-/// `LOSAT_X_BXCLUTPOOL` (BLASTX's flat compressed lookup tables built on vectors kept between
-/// builds, `tblastx/lookup/x_clut_direct.rs`) joined the set in the pull request that added it,
-/// after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCHUNKSLICE` (BLASTX's chunks of a split query prepared without a copy of the whole
 /// query, `blastx/split.rs`) joined the set in the pull request that added it, after it was verified
 /// and timed with it on and off.
@@ -396,7 +393,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXCAPFILL",
     "LOSAT_X_BXCHUNKFLOW",
     "LOSAT_X_BXCHUNKSLICE",
-    "LOSAT_X_BXCLUTPOOL",
     "LOSAT_X_BXCROSS",
     "LOSAT_X_BXCROSS128",
     "LOSAT_X_BXCROSSDEFER",

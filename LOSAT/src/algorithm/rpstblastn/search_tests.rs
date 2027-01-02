@@ -872,17 +872,16 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
             )),
             "{copy_dir}: {error}"
         );
-        // A program that shows every hit as its own sequence counts the two as two subjects: the
-        // second is past the cut.
+        // A program that shows every hit as its own sequence counts the two as two subjects. The
+        // second, past the cut, keeps its list for the archive.
         let mut two = vec![Some(hit_list(&[twin, copy, other]))];
         assert_eq!(
-            report_ordinal_ids(db, &mut two, 1, PROGRAM, true, true)
-                .unwrap()
-                .map(|dropped| dropped.hsps),
-            Some(vec![1]),
+            report_ordinal_ids(db, &mut two, 1, PROGRAM, true, true).unwrap(),
+            None,
             "{copy_dir}"
         );
-        assert_eq!(oids(&two), [1, 0], "{copy_dir}");
+        let outside = db.outside_ordinal(copy).unwrap();
+        assert_eq!(oids(&two), [1, outside, 0], "{copy_dir}");
     }
     let _ = std::fs::remove_dir_all(dir);
 }

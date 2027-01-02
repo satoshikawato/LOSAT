@@ -757,15 +757,14 @@ impl TranslatedRpsSearch {
             drop(files);
         }
         // The reports look the profiles up by ordinal id (`report_ordinal_ids`), batch after batch
-        // as NCBI's loop reports them: a profile that the alias files' ranges leave out is written
-        // as itself among those they report (the first `-max_target_seqs` of each query's merged
-        // list, `ResolvedOptions::shown_lists`; `PD-LOSAT-NCBI-DEFECTS`), and past that cut leaves
-        // the list, its HSPs counted (`BatchResults::unlisted`); a reported one of several volumes
-        // whose definition lines the alias files remove ends the run at its batch. Then each
-        // batch's `EffectiveSearchSpace` option that
-        // its search leaves in the options handle (`WindowBatch::request_space`). A batch whose
-        // merge compared a Seq-align without its E-value is refused before its reports
-        // (`merge_evalue_absent_refusal`).
+        // as NCBI's loop reports them: a profile that the alias files' ranges leave out is itself
+        // (`PD-LOSAT-NCBI-DEFECTS`). One of several volumes whose definition lines the alias files
+        // remove ends the run at its batch where it is among those reported (the first
+        // `-max_target_seqs` of each query's merged list, `ResolvedOptions::shown_lists`), and past
+        // that cut leaves the list, its HSPs counted (`BatchResults::unlisted`). Then each batch's
+        // `EffectiveSearchSpace` option that its search leaves in the options handle
+        // (`WindowBatch::request_space`). A batch whose merge compared a Seq-align without its
+        // E-value is refused before its reports (`merge_evalue_absent_refusal`).
         let db = database.x_seqdb();
         for batch in 0..states.len() {
             if states[batch].merge_evalue_absent {

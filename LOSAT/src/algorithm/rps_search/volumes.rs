@@ -605,7 +605,8 @@ pub(crate) fn search_sets(
 /// its header, which NCBI's Seq-aligns read by OID (a header file that fails there is the
 /// batch's error, as NCBI's) and its prefetch looks up, and its HSPs, which outfmt 7's count and
 /// the prefetch's limit still count, and whose subject rows NCBI's prefetch reads (`Unlisted`;
-/// `None` where no list lost a profile). One without a Seq-align keeps its list too, for the read
+/// `None` where no list lost a profile). That is deltablast's domain search alone; for the others
+/// see `own_records`. One without a Seq-align keeps its list too, for the read
 /// of its header alone: an included one under its ordinal id, a left-out one under one past them.
 /// Nothing changes where the ordinal ids are the OIDs (`SeqDb::ordinal_ids_are_oids`: no range).
 ///
@@ -615,12 +616,13 @@ pub(crate) fn search_sets(
 /// name every profile by its stored header, and the formatter, which reads the profiles over the
 /// `-db` name, does not find a reported one whose lines the type removes (probe xp3v of D1b-2:
 /// `Unknown`, "no longer exists in database", or a null pointer exception), LOSAT's refusal of
-/// the batch in the same classes; one past the cut leaves its list as a profile out of the
-/// ranges does.
+/// the batch in the same classes; one past the cut leaves its list (`Unlisted`).
 ///
 /// `own_records`: the program writes every hit with the record of the sequence that it is aligned
-/// to (`ResolvedBlastpArgs::shows_own_records`; RPSTBLASTN always), so a reported profile out of the ranges is that
-/// profile, by its ordinal id past the included ones, whatever a lookup of its Seq-id gives.
+/// to (`ResolvedBlastpArgs::shows_own_records`; RPSTBLASTN always), so a profile out of the ranges
+/// is that profile, by its ordinal id past the included ones, whatever a lookup of its Seq-id
+/// gives. Past the cut too it keeps its list, as an included one does: the archive (outfmt 11)
+/// holds its Seq-aligns, as NCBI's does, and outfmt 18 lists it.
 pub(crate) fn report_ordinal_ids(
     db: &SeqDb,
     lists: &mut [Option<BlastpHitList>],
@@ -747,11 +749,12 @@ pub(crate) fn report_ordinal_ids(
                     Ok(false) => {}
                 }
             }
-            // A reported profile out of the range is found where an included copy of its record
-            // holds its Seq-align id, and kept under its own OID where the lookup of that id
-            // throws on the id (`found_as_copy`).
+            // A profile out of the range is itself (`own_records`). In deltablast's domain search a
+            // reported one is found where an included copy of its record holds its Seq-align id,
+            // and kept under its own OID where the lookup of that id throws on the id
+            // (`found_as_copy`).
             let ordinal = match db.included_ordinal(hsp_list.oid) {
-                None if reported && own_records => db.outside_ordinal(hsp_list.oid),
+                None if own_records => db.outside_ordinal(hsp_list.oid),
                 None if reported => match found_as_copy(db, hsp_list.oid) {
                     Ok(Found::Copy(ordinal) | Found::ThrowsOnId(ordinal)) => Some(ordinal),
                     Ok(Found::Nothing) => {

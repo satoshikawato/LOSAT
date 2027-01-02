@@ -341,7 +341,7 @@ fn the_start_of_a_document_comes_before_the_first_warning() {
             example_command(&dir.join("home"))
         } else {
             let mut command = losat();
-            empty_home(&mut command, &dir.join("home"));
+            empty_home(&mut command, dir.join("home"));
             command
         };
         let path = dir.join("merged.txt");

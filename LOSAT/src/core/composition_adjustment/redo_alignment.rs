@@ -1492,9 +1492,8 @@ fn num_identical_by<Q: WalkLetters>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1153-1188 (see
 // `find_num_identical`); c++/src/algo/blast/core/blast_kappa.c:2235-2272 (`build_query_word_hashes`)
-/// EXPERIMENT (LOSAT_X_BXENDMEM): `find_num_identical` without the table of the query's word
-/// hashes: `word_residues` are the residues of the whole query context from the first position the
-/// table slice would start at. A hash is its word's letters in 5 bits each and residues are below
+/// BLASTX's `find_num_identical`, without the table of the query's word hashes: `word_residues` are
+/// the residues of the whole query context from the first position the table slice would start at. A hash is its word's letters in 5 bits each and residues are below
 /// 32, so two hashes are equal exactly where the 8 letters are; the table's last entry is the one
 /// its loop leaves 0 (`build_query_word_hashes`), equal only to a subject word of 8 letters 0.
 #[inline(always)]
@@ -1566,9 +1565,8 @@ pub fn test_near_identical(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1322-1333 (see
 // `test_near_identical`)
-/// EXPERIMENT (LOSAT_X_BXENDMEM): `test_near_identical` with `query_words` the table
-/// `build_query_word_hashes(query_context)` would make, read from `query_context` instead
-/// (`x_find_num_identical_on_residues`).
+/// BLASTX's `test_near_identical`: the words of `build_query_word_hashes(query_context)` are read
+/// from `query_context` (`x_find_num_identical_on_residues`), with no table of them.
 pub(crate) fn x_test_near_identical_on_residues(
     seq_data: &BlastCompoSequenceData,
     seq_offset: i32,

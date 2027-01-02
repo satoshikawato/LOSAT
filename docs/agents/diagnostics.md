@@ -450,7 +450,6 @@ export LOSAT_X_BXCROSSDEFER=1
 export LOSAT_X_BXCTXONCE=1
 export LOSAT_X_BXDIAG=1
 export LOSAT_X_BXDIAGKEEP=1
-export LOSAT_X_BXENDMEM=1
 export LOSAT_X_BXFLOW=1
 export LOSAT_X_BXGAPKEEP=1
 export LOSAT_X_BXHITBF=1
@@ -8932,18 +8931,12 @@ Scheduling (each value computed by one thread with the original function; order 
   glibc a vector of more than its largest mmap threshold (32 MiB) is left to its table and returned to the system
   when the table is dropped (word size 7's tables, 40 MB of starts each, had stayed resident between builds: 800
   cDNAs x scer_pep at 8 threads 1.41-1.46 GB of maximum RSS with them in the pool, 1.06-1.15 GB without the pool).
-- `LOSAT_X_BXENDMEM=1` (BLASTX, memory; in the strict set from the pull request that added it, 2026-11-01: on unless
-  `=0`): at the end of a query batch, no table of word hashes per context for the near-identical test of
-  composition-based statistics (8 bytes per letter of six frames: 84 MiB for a 5.6 Mb query)
-  and no copy of the batch's residues in its results, which the report does not read (21 MiB). The test reads the
-  same words from the context's residues: a hash is its word's letters in 5 bits each and residues are below 32, so
-  two hashes are equal exactly where the 8 letters are; the table's last entry stays 0 as NCBI's loop leaves it
-  (`redo_alignment::x_test_near_identical_on_residues`; unit test
-  `near_identical_on_residues_equals_the_table`, also at ranges not starting at 0, where NCBI reads the table at the
-  range's offsets). Other programs keep the table: their queries are proteins of a few thousand letters. With
-  `LOSAT_X_BXCLUTPOOL`, EDL933 (5.6 Mb) x AMRProt, ABRicate's call, peak `RssAnon` at 1 / 4 / 8 / 16 threads
-  151 / 224 / 312 / 466 -> 71 / 102 / 127 / 168 MiB (NCBI 111 / 124 / 124 / 124), time x1.024 / 0.976 / 0.991 / 0.995
-  (ws node 1, 3 rounds, binary c31d3d586 against dev 88bd1240d).
+- BXENDMEM (graduated 2027-01-02; no variable, no previous path): the end of a BLASTX query batch makes no table of word
+  hashes per context for the near-identical test of composition-based statistics (8 bytes per letter of six frames): the
+  test reads the same words from the context's residues (`redo_alignment::x_test_near_identical_on_residues`; unit test
+  `near_identical_on_residues_equals_the_table`), and the batch's results keep no copy of its residues
+  (`blastx/query_setup.rs` `x_for_results`). Other programs keep the table: their queries are proteins of a few thousand
+  letters.
 - `LOSAT_X_BXCHUNKSLICE=1` (BLASTX, memory on a long query; in the strict set from the pull request that
   added it, 2026-11-02: on unless `=0`): a chunk of a split query is prepared from a record holding the chunk's
   letters alone, instead of a copy of the whole record cut down to them (for a 5.5 Mb query, 569

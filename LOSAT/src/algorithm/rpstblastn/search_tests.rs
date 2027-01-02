@@ -919,7 +919,7 @@ fn the_cut_counts_following_profiles_of_one_seq_id_as_one_where_they_are_copies(
     let report = || {
         let names = ["rps_mini3v.00", "rps_mini3v.01", "dup/mb"];
         let database = BlastxDatabase::open(
-            &names
+            names
                 .map(|name| dir.join(name).display().to_string())
                 .join(" "),
             &crate::blastinput::ncbi_environment::ApplicationSettings::default(),

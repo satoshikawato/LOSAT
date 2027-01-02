@@ -8084,9 +8084,9 @@ fn the_rows_after_a_skipped_query_are_those_of_the_searched_one() {
 /// case of the rows `db.phi.*`); in the second case (`db.ak.ps.phi.ds55.long.mts1.0`, whose
 /// report is NCBI's) each of the 35 occurrences of a query finds one subject, the same one, so that
 /// nothing but the occurrence parts their HSPs. In the third case (`db.phi.e1.10f`) a record
-/// without letters heads the batch of the next query, whose hits the reports name by that record:
-/// each of its subjects has its row there, without a Query Cover, and the subjects of the queries
-/// after it have theirs with one. The batches have the same rows.
+/// without letters heads the batch of the next query: the hits are that query's, with its Query
+/// Cover, and the record without letters has none (`PD-LOSAT-NCBI-DEFECTS`). The batches have the
+/// same rows.
 #[test]
 fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
     let cases = [
@@ -8139,10 +8139,8 @@ fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
             assert_eq!(row.total_score, bits().sum::<f64>(), "{context}");
             // The round's search counts no identities.
             assert_eq!(row.percent_identity, 0.0, "{context}");
-            // A query without letters has no cover.
-            let empty = queries[subject.q_idx].seq().is_empty();
-            assert_eq!(row.query_cover.is_none(), empty, "{context}");
-            assert_eq!(row.text().query_cover == "N/A", empty, "{context}");
+            assert!(row.query_cover.is_some(), "{context}");
+            assert_ne!(row.text().query_cover, "N/A", "{context}");
             rows.push((subject.q_idx, subject.s_idx, occurrence, row));
         }
         // The tables of the report, one after the other.
@@ -8188,7 +8186,7 @@ fn a_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence() {
             _ => {
                 let named: std::collections::BTreeSet<usize> =
                     rows.iter().map(|(q_idx, ..)| *q_idx).collect();
-                assert!(named.contains(&0) && !named.contains(&1), "{named:?}");
+                assert!(!named.contains(&0) && named.contains(&1), "{named:?}");
                 assert!(named.len() > 1, "{named:?}");
             }
         }

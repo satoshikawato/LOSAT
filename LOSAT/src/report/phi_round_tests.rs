@@ -48,7 +48,7 @@ fn an_occurrence_without_alignments_keeps_the_table_header() {
     assert_eq!(out, b"\n");
 }
 
-// A first query without letters (its batch's next query is searched, PS8a fix round 1): no Karlin
+// A query without letters (blastp's footer of such a query): no Karlin
 // block and a search space of 0 (NCBI BLAST+ 2.17.0 `PS/tmp/rev8a/ncbi3/er.first.0`).
 #[test]
 fn the_footer_of_a_query_without_letters_has_no_karlin_block() {

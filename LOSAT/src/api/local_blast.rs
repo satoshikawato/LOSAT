@@ -1692,11 +1692,10 @@ pub trait FormatObserver {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2196
     /// psiblast's PHI-BLAST search (`-phi_pattern`): the 1-based positions of the pattern's
-    /// occurrences in a searched query batch, every one of them, those without HSPs included, as
-    /// outfmt 0 writes them under the query that heads the batch's report (`at position(s)` and
-    /// `Significant alignments for pattern occurrence N at position P`); `query` is that query
-    /// (`PhiOccurrence::query` of the batch's HSPs). It comes for each searched query batch of a
-    /// PHI-BLAST call, before `phi_occurrences`.
+    /// occurrences in the searched query `query`, every one of them, those without HSPs included,
+    /// as outfmt 0 writes them (`at position(s)` and `Significant alignments for pattern
+    /// occurrence N at position P`). It comes for each searched query of a PHI-BLAST call, before
+    /// `phi_occurrences`.
     fn phi_pattern_positions(&mut self, _query: usize, _positions: Vec<u64>) {}
 }
 

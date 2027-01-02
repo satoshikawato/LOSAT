@@ -275,16 +275,15 @@ impl PhiCall {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712 (cited at
     // `PhiBatch`)
     /// The rows of the call's hit list that the library's records read (`ReportOutputs::hits`,
-    /// item PS8b): each batch's occurrences' lists one after the other, as the reports write them
-    /// (`report::phi_round`), each row of its searched query (`Hit::q_idx`), whose letters it
-    /// reads. With `results` (the searched `query_lengths`, their ranges and the observer), also
+    /// item PS8b): each query's occurrences' lists one after the other, as the reports write them
+    /// (`report::phi_round`). With `results` (the searched `query_lengths`, their ranges and the observer), also
     /// the result that reports each row, by its index (`FormatObserver::phi_occurrences`), for the
-    /// tables' values (`SubjectScores::of_occurrences`): the query that the reports name for the
-    /// result (`result_queries`: the batch's first), its length (`PhiOccurrence::query_length`:
+    /// tables' values (`SubjectScores::of_occurrences`): the query of the result
+    /// (`result_queries`), its length (`PhiOccurrence::query_length`:
     /// with `-query_loc` that of the range as given, `QueryInput::range_length`, else its
     /// `query_lengths`, as `write_tabular_rows` takes `qlen`), and the pattern occurrence
-    /// (1-based); before them the observer receives the positions of each searched batch's
-    /// occurrences, all of them, under the query that heads the batch's report
+    /// (1-based); before them the observer receives the positions of each searched query's
+    /// occurrences, all of them
     /// (`FormatObserver::phi_pattern_positions`). One walk gives both, so that row `i` is reported
     /// by result `i`.
     #[cold]
@@ -1004,7 +1003,7 @@ pub(super) fn phi_prelim(
         let letters = &subject.aa_seq[1..];
         let mut counted = false;
         for (q_idx, search) in phi.searches.iter().enumerate() {
-            // A query without letters: its batch's query with letters is searched (`PhiBatch`).
+            // A query without letters is not searched (`PhiBatch`).
             let Some(search) = search else {
                 continue;
             };

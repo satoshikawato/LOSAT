@@ -576,7 +576,7 @@ pub struct ReadCursor<'a> {
     /// writers, `LoadTexts::left_before`); `None` for the writers.
     ledger: Option<std::sync::Arc<LoadTexts>>,
     /// The query whose reads every report reads while a PHI-BLAST batch's report is written
-    /// (`QueryWarnings::phi_batch`: the batch's query with letters); `None`: each report its own.
+    /// (`QueryWarnings::phi_batch`); `None`: each report its own.
     batch: Option<usize>,
 }
 

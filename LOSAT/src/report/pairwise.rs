@@ -6562,11 +6562,9 @@ impl SortColumnValues<Option<i64>> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:150-151,450-456
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4272-4275
         // A query of length 0 has no cover (decision D-78-Q2): the table's own arithmetic divides
-        // by that 0, an `(int)` cast that C++ leaves undefined. LOSAT Web's table has such a query
-        // (`SubjectScores::of_occurrences`: psiblast's PHI-BLAST results under a record without
-        // letters, whose report NCBI heads `Length=0`) and shows `N/A` (`query_cover_text`), as
-        // NCBI's tabular writes `qcovs` (query coverage per subject) of these subjects without
-        // `-query_loc`: `InsertSubjectScores` returns at a query length of 0 or less, without a
+        // by that 0, an `(int)` cast that C++ leaves undefined. The text is `N/A`
+        // (`query_cover_text`), as NCBI's tabular writes `qcovs` (query coverage per subject):
+        // `InsertSubjectScores` returns at a query length of 0 or less, without a
         // `seq_percent_coverage` (with `-query_loc` it counts against the interval's length). The
         // reports' table refuses it (`SortColumnValues::checked`): `blast_formatter -sorthits` of
         // an archive whose query has no letters.

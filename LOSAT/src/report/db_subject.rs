@@ -1967,7 +1967,7 @@ impl IdMatch {
                 ..id.rank
             })
             .collect();
-        let ends: Vec<Resolved> = weak_match_ends_of(&ranks, |at| ids[at].definite, |_| None)
+        let ends: Vec<Resolved> = weak_match_ends_of(&ranks, |at| ids[at].definite)
             .into_iter()
             .flatten()
             .map(|at| ids[at].resolved)
@@ -9035,6 +9035,12 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
             .all(|(a, b)| without_taxid(a) == without_taxid(b))
 }
 
+/// Whether two subjects of blast_formatter's hits ([`ParsedSubject::in_hit`]) are of one hit;
+/// `None` where one is not of such a hit.
+pub(crate) fn in_one_hit(a: &ParsedSubject, b: &ParsedSubject) -> Option<bool> {
+    Some(a.hit? == b.hit?)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
 // `joined_in_reports`)
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
@@ -9046,8 +9052,8 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 /// two, each alignment showing its own record (`pairwise::section_hsps`). Two subjects of
 /// blast_formatter's hits ([`ParsedSubject::in_hit`]): whether the hits are one.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
-        return earlier == later;
+    if let Some(one) = in_one_hit(earlier, later) {
+        return one;
     }
     if let Some(joined) = joined_as_own(earlier, later) {
         return joined;
@@ -9071,6 +9077,25 @@ pub fn rank_joins_in_hit(
     ) {
         (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
         _ => false,
+    }
+}
+
+/// The subject whose names a hit of the subjects `hit` (ranks or subject indices, in the hit's order)
+/// shows: the first one, but in a program that shows every hit as its own sequence
+/// ([`ParsedSubject::into_own`]) the copy of the lowest ordinal id, which NCBI's lookup gives first
+/// (copies can differ in their taxids). `None` for a hit without subjects.
+pub fn named_in_hit(
+    parsed: &[Option<std::sync::Arc<ParsedSubject>>],
+    hit: impl IntoIterator<Item = usize>,
+) -> Option<usize> {
+    let mut hit = hit.into_iter();
+    let first = hit.next()?;
+    let own = (parsed.get(first).and_then(Option::as_deref)).is_some_and(|own| own.own.is_some());
+    match own {
+        true => hit
+            .min()
+            .map_or(Some(first), |other| Some(other.min(first))),
+        false => Some(first),
     }
 }
 
@@ -9434,7 +9459,7 @@ impl RecordHits {
 /// (by the format's index among them): each format's reports are those of its command line's run
 /// (a library search that writes several formats, `api::local_blast`), whose scope holds what that
 /// run's batches read, its reports by its own rows. A program whose reads depend on the format
-/// keeps one for the run: blastp, psiblast and deltablast (`BlastpReports::record_hits`; each
+/// keeps one for the run: psiblast and deltablast (`BlastpReports::record_hits`; each
 /// format's reports read the rows that it shows, `report_prep::RecordReads::format_loads`, and
 /// the PSSM reads every format's). Line DBID item s7wk-pscut, combined review S1
 /// (`blastdb-ids-20261021/R/ad73/s7cmbrv/`): a later format's check in a later call missed the
@@ -10044,9 +10069,7 @@ pub fn refuse_weak_records(
     program: &str,
 ) -> anyhow::Result<()> {
     let where_ = match lookups {
-        RecordLookups::Archive => {
-            return archive_listed(records, ArchiveQueries::Unknown).check(program)
-        }
+        RecordLookups::Archive => return archive_listed(records).check(program),
         RecordLookups::PrefetchOff => PREFETCH_OFF_SHOWN,
     };
     let considered: Vec<usize> = (0..records.len())
@@ -10084,61 +10107,15 @@ pub fn refuse_weak_records(
 /// listing and raised by [`ArchiveListing::check`] where the callers check it.
 ///
 /// That name match is decided by the handles that NCBI's process holds at the lookup
-/// (`seqid::relation::NameBlockers`): those of every `-subject` record (the reader's scope holds
-/// the whole file from the start) and of every query record read so far (NCBI's reader adds each
-/// record that it reads to the scope, one batch at a time, and a `-subject` search never resets
-/// that scope, `CBlastFormat::ResetScopeHistory`). The run's first archive looks every record up,
-/// and an id's first lookup fixes the record that it finds for the rest of the run, so a later
-/// archive repeats the first one's listing (`refuse_weak_batches`): the listing is made with the
-/// handles of the `-subject` records and of the query records that the run's first batch reads
-/// (`ArchiveQueries::FirstBatch`), and those of a later batch's queries change none of it (line
-/// RG-KB item 12i-d3: NCBI BLAST+ 2.17.0 lists `pir|AB12|` as the record `lcl|AB12|gb||AB12`
-/// before it, and as itself where another `-subject` record, after it too, or a query of the
-/// first batch is `gb|AB34|NAMEX`, and lists `gb||AB12` in both archives where that query is the
-/// first of the second batch; probes `remaining-gaps-20261112/K/kb/m65/ws2067/R/probe`,
-/// `K/kb/m79/i12d3c`, `K/kb/m82/i12d3g`). With `ArchiveQueries::Unknown` the handles are not
-/// known and such a match is refused.
+/// (`seqid::relation::NameBlockers`), which are not known here: such a match is refused.
 ///
 /// The one producer of a run's listing: the run makes it once, after its `-subject` records are
 /// read and before its search, where a format writes the archive (`ArchiveListing::of_run`). Its
 /// working set is one sorted list of the records' kind keys (the records that a record's best id
 /// may find are those before it, listed as themselves, under one of its weak keys).
-pub fn archive_listed<R: ListedIds>(
-    records: &[Option<&R>],
-    queries: ArchiveQueries<'_>,
-) -> ArchiveListing {
+pub fn archive_listed<R: ListedIds>(records: &[Option<&R>]) -> ArchiveListing {
     use crate::seqid::relation::{
-        asks_name_blockers, kind_keys, weak_keys_with, weak_match_choice, weak_match_holds_with,
-        LoadedFind, NameBlockers,
-    };
-    // The handles' unpacked accessions at the run's first archive, made only where a record's
-    // lookup asks them.
-    let handles = match queries {
-        ArchiveQueries::FirstBatch(first_batch)
-            if records
-                .iter()
-                .flatten()
-                .any(|ids| asks_name_blockers(ids.best())) =>
-        {
-            Some(crate::seqid::mask_handle::UnpackedAccessions::of(
-                records
-                    .iter()
-                    .flatten()
-                    .flat_map(|ids| ids.ids())
-                    .chain(
-                        first_batch
-                            .iter()
-                            .filter_map(crate::blastinput::fasta_reader::FastaRecord::believed)
-                            .flat_map(|ids| ids.ids.iter()),
-                    )
-                    .filter_map(crate::seqid::mask_handle::unpacked_accession),
-            ))
-        }
-        _ => None,
-    };
-    let blockers = match &handles {
-        Some(held) => NameBlockers::Known(held, held.now()),
-        None => NameBlockers::Unknown,
+        kind_keys, weak_keys, weak_match_choice, weak_match_holds, LoadedFind,
     };
     // The kind keys of every record with ids, each with its record, sorted: a key's records in
     // file order.
@@ -10172,7 +10149,7 @@ pub fn archive_listed<R: ListedIds>(
             continue;
         };
         weak.clear();
-        weak_keys_with(ids.best(), blockers, &mut weak);
+        weak_keys(ids.best(), &mut weak);
         // The records read before this one (listed as themselves) that hold one of its weak keys.
         found.clear();
         for &key in &weak {
@@ -10199,7 +10176,7 @@ pub fn archive_listed<R: ListedIds>(
             handles.extend(
                 read_ids
                     .iter()
-                    .filter(|id| weak_match_holds_with(ids.best(), id, blockers))
+                    .filter(|id| weak_match_holds(ids.best(), id))
                     .map(|id| (id, read)),
             );
             if handles.len() == before {
@@ -10213,9 +10190,12 @@ pub fn archive_listed<R: ListedIds>(
                         .filter_map(|other| records[other])
                         .flat_map(|other| other.ids())
                 };
-                let unsure =
-                    crate::seqid::relation::loaded_find(read_ids, registered, ids.best(), blockers)
-                        == LoadedFind::Unsure;
+                let unsure = crate::seqid::relation::loaded_find(
+                    read_ids,
+                    registered,
+                    ids.best(),
+                    crate::seqid::relation::NameBlockers::Unknown,
+                ) == LoadedFind::Unsure;
                 listing.refuse(name(index), name(read), unsure);
                 return listing;
             }
@@ -10258,21 +10238,6 @@ impl ListedIds for ParsedSubject {
     }
 }
 
-/// The query records whose handles NCBI's process holds at the run's first archive, whose
-/// lookups of the run's `-subject` records fix every archive's listing (`archive_listed`), where
-/// they decide a `pir` or `prf` accession's name match (`seqid::relation::NameBlockers`).
-#[derive(Clone, Copy, Debug)]
-pub enum ArchiveQueries<'q> {
-    /// Not known to the caller: a lookup that they decide is refused (`UNSURE_FIND`).
-    Unknown,
-    /// The input records that the run's first query batch reads, in input order (each with the
-    /// ids that `-parse_deflines` read of it, `FastaRecord::believed`; a record without them
-    /// holds no text Seq-id): NCBI's reader adds each record that it reads to the scope
-    /// (`CBlastFastaInputSource::x_FastaToSeqLoc`), one batch at a time, before the batch's
-    /// archive.
-    FirstBatch(&'q [crate::blastinput::fasta_reader::FastaRecord]),
-}
-
 /// `archive_listed`'s answer for a run's `-subject` records: the records that the archive lists in
 /// another record's place (none, and nothing allocated, where each record lists itself), and its
 /// refusal, which the callers raise where they check the records (`check`), before any byte of
@@ -10308,21 +10273,19 @@ impl ArchiveListing {
     }
 
     /// The listing of a run's `-subject` records, of the ids `believed` that `-parse_deflines`
-    /// read of each, with the run's query records `queries` (`archive_listed`), made where a
-    /// format of the run writes the archive (`writes_archive`); `own` elsewhere, which no caller
-    /// reads.
+    /// read of each (`archive_listed`), made where a format of the run writes the archive
+    /// (`writes_archive`); `own` elsewhere, which no caller reads.
     pub fn of_run<'r>(
         believed: impl IntoIterator<
             Item = Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>,
         >,
         writes_archive: bool,
-        queries: ArchiveQueries<'_>,
     ) -> ArchiveListing {
         if !writes_archive {
             return ArchiveListing::default();
         }
         let records: Vec<_> = believed.into_iter().collect();
-        archive_listed(&records, queries)
+        archive_listed(&records)
     }
 
     /// The record that the archive lists in the place of record `index`.
@@ -11861,10 +11824,9 @@ impl PrefetchAnswer {
 /// reports, its further ones, `CallReads::prefetched`, and those of the stopping batch,
 /// `CallReads::stop`) for which the prefetch gave another sequence, summed over the call's batches.
 /// No answer is dropped after its batch is reported: the checks of the reported subjects read
-/// every batch's answer of a subject ([`HitLoads::prefetched_batches`]; BLASTP's before the
+/// every batch's answer of a subject ([`HitLoads::prefetched_batches`]; psiblast's before the
 /// reports of its batches, TBLASTN's after the walk of the call's reports), the walk notes every
-/// batch's answers before any reader after the walk reads one
-/// (so dropping a reported batch's would not lower the peak), and the record goes with the
+/// batch's answers before any reader after the walk reads one (so dropping a reported batch's would not lower the peak), and the record goes with the
 /// call's `HitLoads`.
 #[derive(Debug, Default)]
 struct PrefetchRecord {
@@ -13010,19 +12972,6 @@ impl HitLoads {
             && domain.is_empty()
             && section_throws.is_empty()
             && scoped.is_resting()
-    }
-
-    /// The loads of a report whose subjects `thrown` (by key, with the exception) throw where the
-    /// report loads them, every other subject loaded: blast_formatter's subjects whose lookup in
-    /// the database throws on the id (`blast_formatter::tabular::SubjectSource::load_throws`),
-    /// which its writers load one by one after the failed prefetch.
-    pub fn of_throws(
-        thrown: impl IntoIterator<Item = (usize, crate::ncbi_exception::NcbiException)>,
-    ) -> Self {
-        Self {
-            throws: thrown.into_iter().collect(),
-            ..Self::default()
-        }
     }
 
     /// The loads of the query reports `reports`, in the order of the reports: whether the

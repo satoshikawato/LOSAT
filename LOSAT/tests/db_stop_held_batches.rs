@@ -6,10 +6,11 @@
 //! with a database that has no accession table (`multidb/lda`). NCBI BLAST+ 2.17.0 does not look
 //! that accession up: its data loader holds it from the second batch's load, the last one, and
 //! NCBI writes the second holder's letters for the subject (exit status 0; the review's probe,
-//! D/logs/tbx_stream_off/l3probe). LOSAT refuses the batch, naming that holder (OID 1), in BLASTP
-//! and TBLASTN, which hold their batches (`common::database::TaxdbRun::loads_at_stop`: each held
-//! batch a note of its own). BLASTN looks no id up: it writes each batch's own sequence, both as it
-//! streams its reports and with `LOSAT_X_RPTSTREAM=0`, which holds them.
+//! D/logs/tbx_stream_off/l3probe). LOSAT refuses the batch, naming that holder (OID 1), in TBLASTN,
+//! which holds its batches (`common::database::TaxdbRun::loads_at_stop`: each held batch a note of
+//! its own). BLASTN, BLASTP, BLASTX and TBLASTX look no accession up, as they show each hit as the
+//! record it is aligned to: they have no such stop. BLASTN is here both as it streams its reports and with
+//! `LOSAT_X_RPTSTREAM=0`, which holds them.
 
 use std::path::Path;
 
@@ -79,7 +80,6 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
             )
         })
     };
-    let [pa, pb] = holders("NP_000002.1", &one, &two, "prot");
     let [na, nb] = holders("NM_000002.1", &coding(&one), &coding(&two), "nucl");
     let queries = |name: &str, one: &str, two: &str, third: String| {
         let path = dir.join(name);
@@ -127,7 +127,6 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
         command.run()
     };
     for (program, query, dbs, stream, accession) in [
-        ("blastp", &proteins, list(&pa, &pb, ""), true, "NP_000002.1"),
         (
             "tblastn",
             &proteins,

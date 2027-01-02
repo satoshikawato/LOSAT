@@ -374,9 +374,10 @@ class SubjectHits:
     whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads
     them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
     takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
-    `gb|X00001.1|`). In blastn, blastx, rpstblastn and tblastx, only copies of one database
-    record that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and two subject
-    records, each have a row of their own. A subject whose HSPs are in more than one row has the first of them. The tables
+    `gb|X00001.1|`). In blastn, blastp, blastx, rpsblast, rpstblastn and tblastx, only copies of
+    one database record that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and
+    two subject records, each have a row of their own. A subject whose HSPs are in more than one
+    row has the first of them. The tables
     of psiblast, rpsblast and rpstblastn have no such columns, and their reports sort nothing
     (`sorthits` and `sorthsps` change no order): of two HSPs of one bit score the row shows the
     first in the hit list's order, and a subject of each psiblast round has the values of that
@@ -397,9 +398,9 @@ class SubjectHits:
     `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
     there. Where the table shows in one row subjects whose Seq-ids match but which are not one
     FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`, outside
-    blastn, blastx and tblastx), each of them has that row's values, with the cover of the HSPs of all of
-    them, where `qcovs` gives that cover on the rows of the first and `N/A` on those of the later
-    ones.
+    blastn, blastp, blastx and tblastx), each of them has that row's values, with the cover of the
+    HSPs of all of them, where `qcovs` gives that cover on the rows of the first and `N/A` on those
+    of the later ones.
 
     `None`: where the search was not asked for them, and where NCBI's table has no row for the
     subject, as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is
@@ -841,8 +842,8 @@ class Search:
 
         With `parse_deflines`, read the query and the subject in one call: where a query has the id
         of a subject with other contents, a search of records of two calls, or of records beside
-        `Sequences`, raises `SearchError` (not with `blastx` and `tblastx`, which search such a
-        query).
+        `Sequences`, raises `SearchError` (not with `blastn`, `blastp`, `blastx` and `tblastx`,
+        which search such a query).
 
         `Records` holds a `Record` for each record, with the id that the reports write for it and
         the reader's messages about it. A subject that the reader refuses, or a file that does not
@@ -909,9 +910,9 @@ class Search:
         the title of the subject before it). The command line searches all queries in one run, this
         call one query batch at a time: after the first batch a value can differ where a database
         sequence has the id of another or the generated id of a query (`Query_2`; not with `blastn`,
-        `blastx`, `rpstblastn` and `tblastx`, which show every record as itself), and outside these four
-        programs `qcovs` and `qcovus` can be refused where only a later batch shows that two
-        sequences with matching ids are copies of one record.
+        `blastp`, `blastx`, `rpsblast`, `rpstblastn` and `tblastx`, which show every record as
+        itself), and outside these six programs `qcovs` and `qcovus` can be refused where only a
+        later batch shows that two sequences with matching ids are copies of one record.
         """
         formats = _formats(outfmt)
         chosen = _columns(columns, formats)

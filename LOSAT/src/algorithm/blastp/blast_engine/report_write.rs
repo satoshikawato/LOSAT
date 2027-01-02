@@ -252,8 +252,9 @@ impl RowMasks<'_> {
     }
 
     /// `-db_soft_mask` and `-db_hard_mask`: the subjects' stored masks that meet the query's HSPs
-    /// with them (`rows`), by NCBI's Seq-id, shown in lower case as `-lcase_masking` shows a FASTA
-    /// subject's (`db_mask_search::shown_db_subject_masks`).
+    /// with them (`rows`), by NCBI's Seq-id (and by the sequence, where every hit is its own), shown
+    /// in lower case as `-lcase_masking` shows a FASTA subject's
+    /// (`db_mask_search::shown_db_subject_masks`).
     fn of_database(&self, rows: &[PairwiseHit]) -> Result<Option<SubjectRowMasks>> {
         use crate::algorithm::common::db_mask_search as db_mask;
         use crate::report::record::SubjectNames;
@@ -282,10 +283,14 @@ impl RowMasks<'_> {
             db_mask::row_subject_ranges(rows),
             |rank| stored.get(&rank).map(Vec::as_slice),
             |rank| {
-                db_mask::subject_id_keys(
+                let keys = db_mask::subject_id_keys(
                     parsed.get(rank as usize).and_then(Option::as_deref),
                     database.oid_map().oid(ordinals[rank as usize]),
-                )
+                );
+                match self.args.shows_own_records() {
+                    true => db_mask::own_mask_keys(rank, keys),
+                    false => keys,
+                }
             },
         )))
     }
@@ -304,7 +309,9 @@ impl RowMasks<'_> {
 
     /// Lowers the masks `queries` and `subjects` of `rows` (`set_row_masks`), through the other row
     /// of a pair whose rows' Seq-ids match (the query's record and the subject's Seq-align id,
-    /// `seqid::relation::RowPairs`). `Stopped` once the caller of a library call asked to stop.
+    /// `seqid::relation::RowPairs`). No pair where every hit is shown as its own sequence: a query's
+    /// masks lie on its own rows alone (`PD-LOSAT-NCBI-DEFECTS`). `Stopped` once the caller of a
+    /// library call asked to stop.
     fn lower(
         &self,
         rows: &mut [PairwiseHit],
@@ -312,11 +319,14 @@ impl RowMasks<'_> {
         subjects: [&SubjectRowMasks; 2],
         html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
     ) -> Result<()> {
-        let pairs = crate::seqid::relation::RowPairs::of(
-            rows.iter().map(|row| (row.hit.q_idx, row.hit.s_idx)),
-            |q_idx| self.query_records[q_idx as usize].seq_id(),
-            |s_idx| self.names.seq_id(s_idx as usize),
-        );
+        let pairs = match self.args.shows_own_records() {
+            true => Default::default(),
+            false => crate::seqid::relation::RowPairs::of(
+                rows.iter().map(|row| (row.hit.q_idx, row.hit.s_idx)),
+                |q_idx| self.query_records[q_idx as usize].seq_id(),
+                |s_idx| self.names.seq_id(s_idx as usize),
+            ),
+        };
         set_row_masks(rows, queries, subjects, &pairs, html_masks);
         crate::utils::stop::check()
     }
@@ -941,7 +951,7 @@ fn write_xml_of<const PHI: bool>(
         }
         _ => crate::report::blast_xml::XmlSubjects::Records {
             protein: true,
-            joins_ids: true,
+            joins_ids: !args.shows_own_records(),
             records: subject_records,
             length: &record_length,
             found: crate::report::blast_xml::FoundHits {
@@ -2066,6 +2076,7 @@ pub(super) fn write_pairwise(
         let anchored_sequences =
             (view != crate::report::pairwise::PairwiseView::Pairwise).then(|| {
                 anchored::AnchoredSequences {
+                    own_records: args.shows_own_records(),
                     contexts: report_contexts,
                     queries: ShownQueries::of(query_records, args, None),
                     query_placements: &ranges.query_input.placements,
@@ -2077,11 +2088,12 @@ pub(super) fn write_pairwise(
                     subject_seen: report_view.subject_seen,
                     show_gis: args.show_gis,
                     query_masks: query_masks.as_deref(),
-                    subject_masks: if args.lcase_masking {
-                        row_masks.of_records(&rows)
-                    } else {
-                        db_subject_masks.clone().unwrap_or_default()
-                    },
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1581-1584
+                    // A masked database search's masks, with `-lcase_masking` too (rows
+                    // `db.dbmaskp.own.lcase.*`); else the subject records' lower case.
+                    subject_masks: db_subject_masks
+                        .clone()
+                        .unwrap_or_else(|| row_masks.of_records(&rows)),
                 }
             });
         // Under `-html` the rows' masks of each HSP (`HtmlRowMasks`, the spans of outfmt 0).
@@ -2229,6 +2241,7 @@ fn write_phi_window(
     // The report's sequences: the query-anchored sections' (outfmt 1 to 4), and outfmt 0's test
     // of a subject's Seq-id against the query's (`phi_round::PatternRow::subject_matches`).
     let report_sequences = anchored::AnchoredSequences {
+        own_records: args.shows_own_records(),
         contexts: report_contexts,
         queries: ShownQueries::of(query_records, args, None),
         query_placements: &ranges.query_input.placements,

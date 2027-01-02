@@ -617,12 +617,17 @@ pub(crate) fn search_sets(
 /// `Unknown`, "no longer exists in database", or a null pointer exception), LOSAT's refusal of
 /// the batch in the same classes; one past the cut leaves its list as a profile out of the
 /// ranges does.
+///
+/// `own_records`: the program writes every hit with the record of the sequence that it is aligned
+/// to (`ResolvedBlastpArgs::shows_own_records`), so a reported profile out of the ranges is that
+/// profile, by its ordinal id past the included ones, whatever a lookup of its Seq-id gives.
 pub(crate) fn report_ordinal_ids(
     db: &SeqDb,
     lists: &mut [Option<BlastpHitList>],
     cut: usize,
     program: &str,
     bare: bool,
+    own_records: bool,
 ) -> Result<Option<Unlisted>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1580-1586 (cited at
     // `SeqDb::drops_lineless_hits`)
@@ -687,7 +692,7 @@ pub(crate) fn report_ordinal_ids(
             continue;
         };
         list.hsplist_array.truncate(list.hsplist_count);
-        let cut = formatter_kept(db, list, cut, bare)
+        let cut = formatter_kept(db, list, cut, bare, own_records)
             .map_err(|error| crate::algorithm::common::database::database_error(error, program))?;
         let mut position = 0usize;
         let mut dropped_hsps = 0usize;
@@ -746,6 +751,7 @@ pub(crate) fn report_ordinal_ids(
             // holds its Seq-align id, and kept under its own OID where the lookup of that id
             // throws on the id (`found_as_copy`).
             let ordinal = match db.included_ordinal(hsp_list.oid) {
+                None if reported && own_records => db.outside_ordinal(hsp_list.oid),
                 None if reported => match found_as_copy(db, hsp_list.oid) {
                     Ok(Found::Copy(ordinal) | Found::ThrowsOnId(ordinal)) => Some(ordinal),
                     Ok(Found::Nothing) => {
@@ -879,6 +885,23 @@ fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError
     let Some(&found) = found.first() else {
         return Ok(Found::Nothing);
     };
+    let copy = match db.read_header_of_oid(found)? {
+        SequenceHeader::Parsed(other) => are_copies(db, (oid, &set), (found, &other))?,
+        SequenceHeader::Ordinal(_) => false,
+    };
+    Ok(match db.included_ordinal(found) {
+        Some(ordinal) if copy => Found::Copy(ordinal),
+        _ => Found::Other(found),
+    })
+}
+
+/// Whether two profiles (OID and definition lines) are copies of one record: the same definition
+/// lines but for their taxids, and the same letters.
+fn are_copies(
+    db: &SeqDb,
+    (a, a_set): (u32, &crate::seqid::DeflineSet),
+    (b, b_set): (u32, &crate::seqid::DeflineSet),
+) -> Result<bool, crate::seqdb::SeqDbError> {
     let record = |set: &crate::seqid::DeflineSet| -> Vec<crate::seqid::BlastDefline> {
         set.deflines
             .iter()
@@ -894,16 +917,7 @@ fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError
             .protein(0)
             .to_vec())
     };
-    let copy = match db.read_header_of_oid(found)? {
-        SequenceHeader::Parsed(other) => {
-            record(&set) == record(&other) && letters(oid)? == letters(found)?
-        }
-        SequenceHeader::Ordinal(_) => false,
-    };
-    Ok(match db.included_ordinal(found) {
-        Some(ordinal) if copy => Found::Copy(ordinal),
-        _ => Found::Other(found),
-    })
+    Ok(record(a_set) == record(b_set) && letters(a)? == letters(b)?)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1459 (quoted
@@ -972,11 +986,15 @@ fn past_cut_ordinal<'a>(
 /// (`common::database::joined_cut`): both take the one count, `common::database::pruned_kept`.
 /// A list of `cut` lists or fewer is kept whole, unread. The volumes searched bare (`bare`) name
 /// their profiles by the stored headers (`SeqDb::read_stored_header_of_oid`).
+///
+/// `own_records` (`report_ordinal_ids`): of the lists whose ids match only copies of one record
+/// count as one subject ([`are_copies`]), as the reports of such a program count them.
 fn formatter_kept(
     db: &SeqDb,
     list: &BlastpHitList,
     cut: usize,
     bare: bool,
+    own_records: bool,
 ) -> Result<usize, crate::seqdb::SeqDbError> {
     use crate::seqid::defline_set::{compare, Sic};
     let lists = &list.hsplist_array[..list.hsplist_count.min(list.hsplist_array.len())];
@@ -997,12 +1015,19 @@ fn formatter_kept(
                 db.read_header_of_oid(hsp_list.oid)?
             };
             Ok(match header {
-                crate::seqdb::SequenceHeader::Parsed(set) => set.alignment_id().cloned(),
+                crate::seqdb::SequenceHeader::Parsed(set) => Some((hsp_list.oid, set)),
                 crate::seqdb::SequenceHeader::Ordinal(_) => None,
             })
         }),
-        |previous, id| {
-            Ok(matches!((previous, id), (Some(a), Some(b)) if compare(a, b) == Sic::Yes))
+        |previous, profile| {
+            let (Some((a, a_set)), Some((b, b_set))) = (previous, profile) else {
+                return Ok(false);
+            };
+            let (Some(a_id), Some(b_id)) = (a_set.alignment_id(), b_set.alignment_id()) else {
+                return Ok(false);
+            };
+            Ok(compare(a_id, b_id) == Sic::Yes
+                && (!own_records || are_copies(db, (*a, a_set), (*b, b_set))?))
         },
     )?;
     Ok(aligned.nth(kept).map_or(lists.len(), |(place, _)| place))

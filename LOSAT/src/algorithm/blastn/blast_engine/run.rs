@@ -6135,8 +6135,8 @@ fn post_process_hits_and_write(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:154-157
     // The stored masks of the reported sequences of a masked database search, by rank, of which
     // the displayed rows show those that meet an HSP in lowercase, each row its own sequence's
-    // (`db_mask_search::DbRowMasks`, `own_mask_keys`; HSP ranges in the searched letters, the
-    // subject's plus strand).
+    // (`DbRowMasks` and `own_mask_keys` of `db_mask_search`; HSP ranges in the searched letters,
+    // the subject's plus strand).
     let database_masks = match (
         wants_rows,
         report.database_mask,
@@ -6167,7 +6167,7 @@ fn post_process_hits_and_write(
                         .and_then(Option::as_deref),
                     reader.oid_map().oid(ordinals[rank as usize]),
                 );
-                own_mask_keys(rank, keys)
+                db_mask::own_mask_keys(rank, keys)
             }))
         }
         _ => None,
@@ -6784,16 +6784,7 @@ fn write_custom_tabular(
         // The copies of a record that follow each other are one hit, with the names of the one
         // that NCBI's lookup gives first.
         if report.database_ordinals.is_some() {
-            let parsed = report.database_parsed;
-            for hsps in queries.iter_mut().filter_map(|query| query.hsps.as_mut()) {
-                let hits = hsps.chunk_by_mut(|a, b| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, a.subject, b.subject)
-                });
-                for hit in hits {
-                    let named = hit.iter().map(|hsp| hsp.subject).min().unwrap_or(0);
-                    hit.iter_mut().for_each(|hsp| hsp.subject = named);
-                }
-            }
+            crate::report::tax_report::name_joined_hits(&mut queries, report.database_parsed);
         }
         return crate::algorithm::common::tabular::write_tax_report(
             &subjects,
@@ -13867,20 +13858,6 @@ fn merge_prelim_hit_list(
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod tests;
-
-/// The keys of the sequence `rank` in the map of the shown database masks
-/// (`db_mask_search::DbRowMasks`), from its Seq-ids' (`db_mask_search::subject_id_keys`: its first
-/// Seq-id's, `None` where that is the Seq-align's, and its Seq-align id's): with the rank added
-/// they are its alone, so its rows show no other sequence's masks (`PD-LOSAT-NCBI-DEFECTS`).
-fn own_mask_keys(
-    rank: u32,
-    (mut first, mut alignment): (Option<Vec<u8>>, Vec<u8>),
-) -> (Option<Vec<u8>>, Vec<u8>) {
-    for key in first.iter_mut().chain([&mut alignment]) {
-        key.extend_from_slice(&rank.to_be_bytes());
-    }
-    (first, alignment)
-}
 
 /// Whether a report of `output_formats` reads the aligned strings
 /// (`report::query_bioseq::FoundWriters::reads_aligned_rows`).

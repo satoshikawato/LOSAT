@@ -2029,9 +2029,10 @@ fn pairwise_hits(
             #[cfg(test)]
             stop.note("rows");
             let oid = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
-            let subject = subject_records
-                .get(oid)
-                .context("TBLASTN subject OID out of range")?;
+            ensure!(
+                oid < subject_records.len(),
+                "TBLASTN subject OID out of range"
+            );
             ensure!(
                 list.payloads.len() == list.hsps.hsps.len(),
                 "TBLASTN report payload count mismatch"
@@ -2269,13 +2270,6 @@ fn pairwise_hits(
                     positives: Some(report_positives),
                     gaps: Some(payload.gap_letters),
                     subject_length: Some(subject_length),
-                    // The record that the query's batch writes for the subject: a holder's of
-                    // that batch alone (`held`), else the one in the subject's place.
-                    subject_title: crate::blastinput::fasta_reader::hit_subject_title(
-                        held.map_or(subject.title.as_slice(), |(_, held)| {
-                            held.bioseq.record.first_title()
-                        }),
-                    ),
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:331-342:
                     // eDontAdjustMatrix -> 0; eCompoScaleOldMatrix -> 1;
                     // every other adjusted matrix -> 2.

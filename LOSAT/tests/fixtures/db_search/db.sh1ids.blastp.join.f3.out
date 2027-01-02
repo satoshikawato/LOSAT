@@ -19,3 +19,51 @@ Res. 29:2994-3005.
 Database: y
            3 sequences; 612 total letters
 
+
+
+Query= lcl|q0 query 0
+
+Length=90
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+NAMEA one                                                             199      199    100%   3e-71  98%       
+AAA00005.3 two                                                        164      310    100%   1e-57  87%       
+CCC00003.1 zero                                                       168      168    100%   3e-59  86%       
+
+
+
+Query_1     1    APCWRKIEKMVDKRCIAQNFEVGHHCCWMMLTTPHFIYEFFLVPKYTIKDDAYQCNNETL  60
+NAMEA       1    ..........................................Y.................  60
+AAA00005.3  115  ........C.......G......P...Q......W...........Y.W...E.......  174
+AAA00005.3  4       ...DT.I.....RTN.H.K.....C...LQ.W.M.................AR....  60
+CCC00003.1  1    ...............GW.Q...H......T....F.......S..........P......  60
+
+Query_1     61   WAIANKYGRVMFRMFTEEMTKNCENCAALD  90
+NAMEA       61   ........P.....................  90
+AAA00005.3  175  .........G....H.......I.M.....  204
+AAA00005.3  61   .....S....G.........W.G.......  90
+CCC00003.1  61   ...V.A......I...G........T....  90
+
+
+Lambda      K        H        a         alpha
+   0.329    0.138    0.488    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 37128
+
+
+  Database: y
+    Posted date:  Dec 28, 2026  8:52 AM
+  Number of letters in database: 612
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

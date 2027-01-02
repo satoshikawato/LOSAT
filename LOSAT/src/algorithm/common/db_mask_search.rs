@@ -372,13 +372,28 @@ pub(crate) fn subject_id_keys(
     }
 }
 
+/// The [`subject_id_keys`] of the sequence `rank` in a program that shows every hit as its own
+/// sequence: with the rank added they are its alone, so its rows show no other sequence's masks
+/// (`PD-LOSAT-NCBI-DEFECTS`, #2700, #2707 and #2709).
+pub(crate) fn own_mask_keys(
+    rank: u32,
+    (mut first, mut alignment): (Option<Vec<u8>>, Vec<u8>),
+) -> (Option<Vec<u8>>, Vec<u8>) {
+    for key in first.iter_mut().chain([&mut alignment]) {
+        key.extend_from_slice(&rank.to_be_bytes());
+    }
+    (first, alignment)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1568-1601
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1046-1052 and 1247-1250
 // A query's subject masks go, in the order of its hit list, into a map by the first Seq-id of
 // each sequence (a sequence with none that meets its HSPs adds nothing; a later sequence's
 // replace an earlier one's of an equal Seq-id), and each row of the pairwise report shows the
 // entry of its Seq-align id. Two database sequences share a Seq-id only across databases with
-// parsed Seq-ids (`-db "a b"`, an alias of both): each row then shows the masks of the last.
+// parsed Seq-ids (`-db "a b"`, an alias of both): each row then shows the masks of the last,
+// but in BLASTN, BLASTP and BLASTX, whose keys hold the subject's rank too ([`own_mask_keys`]), so
+// that each sequence has its own (PD-LOSAT-NCBI-DEFECTS, #2700, #2707 and #2709).
 /// The subject masks that the HSPs `hsps` (query, subject rank and subject range `[offset, end)`
 /// of each, in the order of the hit lists: [`row_subject_ranges`] of the pairwise rows, or
 /// BLASTN's HSP lists) show in lower case, by (query, subject rank), inclusive: each subject's

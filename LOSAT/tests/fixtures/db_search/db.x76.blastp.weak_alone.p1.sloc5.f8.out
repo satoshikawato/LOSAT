@@ -81,7 +81,7 @@ Seq-annot ::= {
         },
         starts {
           4,
-          0
+          4
         },
         lens {
           96

@@ -8,9 +8,12 @@ Length=220
                                            Organism Report                                           
 Accession                                 Description                                Score E-value 
 
+                                   Homo sapiens (human) [primates]                                   
+ 1AB8_È    unnamed protein product [Homo sapiens]                                      464   2e-173  
+ 1ab6_A    Chain A                                                                     462   1e-172  
+ 1ABA_A    Chain A                                                                     462   1e-172  
+
                                 Mus musculus (house mouse) [rodents]                                
  1AB9_A    Chain A                                                                     462   9e-173  
  1ABB_A    Chain A                                                                     462   1e-172  
-
-                                   Homo sapiens (human) [primates]                                   
- 1ABA_A    Chain A                                                                     462   1e-172  
+ 1AB7_A    Chain A                                                                     462   1e-172  

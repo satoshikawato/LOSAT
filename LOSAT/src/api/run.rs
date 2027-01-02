@@ -1223,9 +1223,9 @@ fn psiblast_args(
 /// in the ids of the call's own reading of them all (`call_reading`), where the search writes or
 /// refuses the finds as the command line does for the same records in one file. Without the ids of
 /// any reading (`Inputs::new`), a query that the subjects find as a record with other contents ends
-/// the queries, except in BLASTX and TBLASTX (`input::hits_are_own_records`). A query that is one
-/// record with a subject carries that mark in a call of a query-anchored format (outfmt 1 to 4), as
-/// in one reading of both.
+/// the queries, except in the programs whose hits are their own records
+/// (`input::hits_are_own_records`). A query that is one record with a subject carries that mark in a
+/// call of a query-anchored format (outfmt 1 to 4), as in one reading of both.
 pub(super) fn check_inputs(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1422,8 +1422,9 @@ pub(super) struct CallParts {
 /// (`check_inputs`), as one reading of both reads them (`call_reading`): `read_inputs`' refusal
 /// (`input::subject_find_end`, the search's program's words) of the first query that the subjects
 /// find as a record with other contents, with the number of the queries before it, where it ends
-/// them (none where the program's hits are their own records), and the queries that it marks as one record with a subject and their own reading did not
-/// (`CallReading`); none where the ids of the subjects find no query
+/// them (none where the program's hits are their own records), and the queries that it marks as one
+/// record with a subject and their own reading did not (`CallReading`); none where the ids of the
+/// subjects find no query
 /// (`pssm_search::scope_of_subjects`): the ordinary call ends there. `paired`: two subjects are of
 /// one weak family (`input::subject_pair`), which the search judges in the scope of the subjects,
 /// or where they find a query, in the scope of the reading of the queries searched

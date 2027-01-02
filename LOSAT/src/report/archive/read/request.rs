@@ -5,7 +5,6 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1717-1741
 
-use super::queries::REPR_VIRTUAL;
 use super::Stop;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::serial::asn_types::table::{member, named};
@@ -254,6 +253,14 @@ impl Request {
         program == b"blastp"
             || program == b"blastx"
             || (program == b"tblastn" && self.service == b"rpsblast")
+    }
+
+    /// Whether the queries of the program are nucleotide sequences.
+    pub(crate) fn query_is_nucleotide(&self) -> bool {
+        match self.program.as_slice() {
+            b"blastn" | b"blastx" | b"tblastx" => true,
+            program => program == b"tblastn" && self.service == b"rpsblast",
+        }
     }
 
     /// Whether the program translates the query (`Blast_QueryIsTranslated` of the program type that
@@ -567,23 +574,7 @@ impl<'a> Bioseq<'a> {
             .map(|length| length.int())
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:301-329
-    /// Whether the Bioseq has its sequence itself (`HasRawSequenceData`): Seq-data, a delta of
-    /// literals, or the virtual form of length 0 that NCBI reads from an empty FASTA record.
-    pub(crate) fn has_raw_data(self) -> bool {
-        let inst = self.0.field(member::bioseq::INST);
-        let literals = |ext: V<'_>| match ext.choice() {
-            ("delta", delta) => delta.items().all(|item| item.choice().0 == "literal"),
-            _ => false,
-        };
-        inst.get(member::seq_inst::SEQ_DATA).is_some()
-            || inst.get(member::seq_inst::EXT).is_some_and(literals)
-            || (inst.field(member::seq_inst::REPR).int() == REPR_VIRTUAL
-                && self.length() == Some(0))
-    }
-
     /// `inst.seq-data` as read (a `Seq-data` CHOICE of any coding).
-    #[cfg(test)] // read by the formats of later pull requests (decision C3-3)
     pub(crate) fn seq_data(self) -> Option<V<'a>> {
         self.0
             .field(member::bioseq::INST)

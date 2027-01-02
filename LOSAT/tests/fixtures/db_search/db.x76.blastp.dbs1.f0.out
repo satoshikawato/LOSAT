@@ -27,18 +27,18 @@ Length=50
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-later                                                                 97.1    2e-34
+dbtitle                                                               97.1    2e-34
 
 
-> later
+>Subject_1 dbtitle
 Length=50
 
  Score = 97.1 bits (240),  Expect = 2e-34, Method: Compositional matrix adjust.
- Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)
+ Identities = 46/50 (92%), Positives = 46/50 (92%), Gaps = 0/50 (0%)
 
 Query  1   MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP  50
-           MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP
-Sbjct  1   MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP  50
+           MAKRLEDFGHPSTWYQAECRKL IPMAKRLEDFGHPSTW QAEC KL IP
+Sbjct  1   MAKRLEDFGHPSTWYQAECRKLIIPMAKRLEDFGHPSTWTQAECCKLRIP  50
 
 
 

@@ -7,6 +7,7 @@ mod alone_files;
 mod archive_after_refused;
 mod blastn;
 mod blastp;
+mod blastp_own_records;
 mod blastx;
 mod database_refusal;
 mod diverge;

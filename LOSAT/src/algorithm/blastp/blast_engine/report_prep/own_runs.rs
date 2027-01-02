@@ -60,7 +60,7 @@ impl ReportPrep<'_, '_> {
     /// Whether the later format of position `format` has a run of its own: where its batches
     /// prefetch by the other answer (`by_other`), and in blastp and rpsblast, which write every
     /// hit with its own record, where its run alone reads otherwise than the first format's or
-    /// its rows open the taxonomy database themselves.
+    /// the rows of one of the two open the taxonomy database themselves, before or without a load.
     fn own_reads(
         &self,
         format: usize,
@@ -82,7 +82,8 @@ impl ReportPrep<'_, '_> {
         );
         let alike = own.alone.alike(first.alone, self.batch_prefetch.limit())
             && (own.rows, own.pairwise) == (first.rows, first.pairwise);
-        (!alike || self.row_lookups(format) != RowLookups::None).then_some(OwnReads::Texts)
+        let opens = [0, format].map(|format| self.row_lookups(format) != RowLookups::None);
+        (!alike || opens.contains(&true)).then_some(OwnReads::Texts)
     }
 
     /// Whether a load of the call's batches can write a text: the taxonomy database's, NCBI's

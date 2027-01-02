@@ -257,7 +257,7 @@ fn the_found_queries_bioseqs_stand_by_subject_index() {
             assert_eq!((*subject, bioseq.title), (0, &b"q1"[..]));
             assert!(matches!(bioseq.letters, BioseqLetters::Ascii(b"MKG")));
             assert!(bioseq.seq_loc.is_none() && bioseq.protein);
-            assert_eq!(request.subjects.len(), 2);
+            assert_eq!(request.subjects.unwrap().count(), 2);
         });
     }
     // BLASTX's policy (a nucleotide query, protein subjects) and a `-parse_deflines` query whose

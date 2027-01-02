@@ -1142,6 +1142,29 @@ function checkLongRecord(reactor) {
   assert.ok(grown < 64 * 2 ** 20, `the refusal took ${grown} bytes`);
 }
 
+// The memory of many long records is about the input's length (abi_v2.md §3), each input in an instance of its own: records on
+// one line each, in both cases, and long records in lines of 80 with short ones between, which must not take the place of the
+// next long record's letters. The allocator's holes show only here (record_memory.rs counts blocks).
+async function checkManyLongRecords(engine) {
+  const lines = (letters) => `${"ACGTTGCAAC".repeat(8)}\n`.repeat(letters / 80);
+  const line = `${`${"ACGTTGCAAC".repeat(30)}${"acgttgcaac".repeat(20)}`.repeat(3000)}\n`;
+  const inputs = {
+    "one line each": Array(40).fill(line),
+    "short ones between": Array(30).fill([lines(1_500_000), ...Array(120).fill(lines(2_000))]).flat(),
+  };
+  for (const [name, records] of Object.entries(inputs)) {
+    const text = Buffer.from(records.map((letters, record) => `>c${record}\n${letters}`).join(""));
+    const { reactor, close } = await engine.open();
+    const before = reactor.memory().buffer.byteLength;
+    const registered = reactor.call("losat_web2_register", "blastn", 1, 1, 0, text);
+    assert.ok(registered.status > 0, registered.error);
+    const grown = reactor.memory().buffer.byteLength - before;
+    assert.ok(grown < text.length + 16 * 2 ** 20, `${name}: ${text.length} bytes of long records took ${grown} bytes`);
+    await close();
+  }
+  return Object.keys(inputs).length;
+}
+
 // describe, validate, register and scan: the responses and errors the application sees.
 function checkSurface(reactor, native) {
   for (const program of Object.keys(FORMATS)) {
@@ -3112,6 +3135,7 @@ async function main() {
     assert.equal(own.exports.losat_web2_abi_version(), 25);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
+    console.log(`ok ${engine.name} memory of long records: ${await checkManyLongRecords(engine)} inputs`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);
     console.log(`ok ${engine.name} psiblast and tblastn -in_pssm: ${psw1Rows} runs + PSSM files as the CLI's`);
     console.log(`ok ${engine.name} TZ changed between runs of one instance: ${await checkTimeZoneChange(engine, options, scratch)} runs as the CLI's`);

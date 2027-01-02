@@ -5,7 +5,7 @@ fn read_lines(bytes: &[u8]) -> Vec<Vec<u8>> {
     let mut reader = LineReader::new(FastaStream::from_bytes(bytes));
     let mut lines = Vec::new();
     loop {
-        lines.push(reader.next_line().to_vec());
+        lines.push(reader.next_line(()).to_vec());
         if reader.at_eof() {
             return lines;
         }

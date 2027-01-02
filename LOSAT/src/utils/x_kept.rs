@@ -11,9 +11,10 @@
 
 use std::cell::RefCell;
 
-/// No NCBI counterpart: the size of a kept buffer, in bytes: the arrays of a group of about 130
-/// HSPs, or 4,096 positions. Longer arrays are freed after each use, and with glibc that free
-/// gives the free memory at the top of the thread's heap back to the system: tblastx of many small
+/// No NCBI counterpart: the size of a kept buffer, in bytes: the arrays of a group of about 150
+/// HSPs, or 4,096 positions. Longer arrays are freed after each use (from
+/// `x_mapped::X_MAPPED_FROM` on the pools of `x_mapped` have them), and with glibc that free gives
+/// the free memory at the top of the thread's heap back to the system: tblastx of many small
 /// groups at 16 threads had its peak RSS at 100 MiB instead of 65 with kept index arrays of 128
 /// KiB, and at 69 with kept blocks of 128 KiB. At one thread the next arrays fault those pages in
 /// again.

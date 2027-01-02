@@ -28,7 +28,7 @@ Length=320
 Sequences producing significant alignments:                          (Bits)  Value
 
 kcb9 kc12c ctl_rev better                                             424     2e-155
-KCW91010.1 ppn nameoff 2                                              252     5e-89 
+KCW91010.1 kc12c ctl_rev subject                                      252     5e-89 
 
 
 >kcb9 kc12c ctl_rev better
@@ -54,8 +54,8 @@ Query  181  NEWTAYPFEVHEFPDHVHGH  200
 Sbjct  181  NEWTAYPFEVHEFPDHVHGH  200
 
 
->KCW91010.1 ppn nameoff 2
-Length=160
+>KCW91010.1 kc12c ctl_rev subject
+Length=120
 
  Score = 252 bits (644),  Expect = 5e-89, Method: Compositional matrix adjust.
  Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
@@ -86,11 +86,11 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-KCW91010.1 ppn nameoff 2                                              254     2e-92
+KCW91010.1 kc12c ctl_rev subject                                      254     2e-92
 
 
->KCW91010.1 ppn nameoff 2
-Length=160
+>KCW91010.1 kc12c ctl_rev subject
+Length=120
 
  Score = 254 bits (649),  Expect = 2e-92, Method: Compositional matrix adjust.
  Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)

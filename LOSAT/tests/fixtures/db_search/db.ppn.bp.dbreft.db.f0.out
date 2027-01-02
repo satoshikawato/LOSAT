@@ -28,7 +28,7 @@ Length=320
 Sequences producing significant alignments:                          (Bits)  Value
 
 kcb9 kc12c ctl_rev better                                             424     2e-155
-KCW91010.1 ppn reft 1                                                 252     5e-89 
+KCW91010.1 kc12c ctl_rev subject                                      252     5e-89 
 
 
 >kcb9 kc12c ctl_rev better
@@ -54,19 +54,19 @@ Query  181  NEWTAYPFEVHEFPDHVHGH  200
 Sbjct  181  NEWTAYPFEVHEFPDHVHGH  200
 
 
->KCW91010.1 ppn reft 1
-Length=320
+>KCW91010.1 kc12c ctl_rev subject
+Length=120
 
  Score = 252 bits (644),  Expect = 5e-89, Method: Compositional matrix adjust.
- Identities = 7/120 (6%), Positives = 17/120 (14%), Gaps = 0/120 (0%)
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
 
 Query  201  DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  260
-                                +    +                R        +      E+
-Sbjct  1    GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEV  60
+            DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI
+Sbjct  1    DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  60
 
 Query  261  VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  320
-            VD          +Q   R    +        +      + +  G  +             
-Sbjct  61   VDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEH  120
+            VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF
+Sbjct  61   VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  120
 
 
 
@@ -86,22 +86,22 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-KCW91010.1 ppn reft 1                                                 254     2e-92
+KCW91010.1 kc12c ctl_rev subject                                      254     2e-92
 
 
->KCW91010.1 ppn reft 1
-Length=320
+>KCW91010.1 kc12c ctl_rev subject
+Length=120
 
  Score = 254 bits (649),  Expect = 2e-92, Method: Compositional matrix adjust.
- Identities = 7/120 (6%), Positives = 17/120 (14%), Gaps = 0/120 (0%)
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
 
 Query  1    DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  60
-                                +    +                R        +      E+
-Sbjct  1    GRDHLWSTTWRTFNNALWYYRPVDCRPCCCQCSGGVTHLSMHRCMIHAPCWDPGAGKEEV  60
+            DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI
+Sbjct  1    DNLVFTFFNVIGSGIGWNPGQICSTKHITPILGAIDHPQFSIRSCRMKDVNEQYCLWHEI  60
 
 Query  61   VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  120
-            VD          +Q   R    +        +      + +  G  +             
-Sbjct  61   VDCMLDAPYRMEEQIHFRLIQQNCSGNHADAVSPEHNPSWYGQGLNYYQEYRPKTCIKEH  120
+            VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF
+Sbjct  61   VDIHKGVKSDPHDQCLCRDSGISEYRWTQLHLHKFSLFNCWAHGFLHSHMNNLYYDWLRF  120
 
 
 

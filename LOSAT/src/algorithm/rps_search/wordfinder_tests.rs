@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithm::rps_search::prelim::sort_init_hsps_by_score;
 use crate::seqdb::rps::RPS_BACKBONE_SIZE;
+use crate::utils::random_tests::Random;
 
 #[test]
 fn the_table_is_the_power_of_two_past_the_concatenation_and_the_window() {
@@ -199,38 +200,30 @@ fn kind(plan: &RpsScanPlan<'_>) -> usize {
     }
 }
 
-/// A deterministic sequence of pseudo-random numbers (no NCBI counterpart: test data).
-fn lcg(state: &mut u64) -> usize {
-    *state = state
-        .wrapping_mul(6_364_136_223_846_793_005)
-        .wrapping_add(1_442_695_040_888_963_407);
-    (*state >> 33) as usize
-}
-
 /// `num_rows` rows of profiles of 390 rows and their sentinels, with random scores of the letters 1
 /// to 4, and the lists of their 64 words, each with a row in `1 / sparse` of the rows; every third
 /// list not ascending with `shuffled`.
-fn random_fixture(num_rows: usize, sparse: usize, shuffled: bool, state: &mut u64) -> Fixture {
+fn random_fixture(num_rows: usize, sparse: usize, shuffled: bool, random: &mut Random) -> Fixture {
     let mut rows = vec![[-4i32; 28]; num_rows];
     for (at, row) in rows.iter_mut().enumerate() {
         if at % 391 == 390 || at + 1 == num_rows {
             *row = [-32767; 28];
         } else {
-            row[1..5].fill_with(|| lcg(state) as i32 % 11 - 4);
+            row[1..5].fill_with(|| random.below(11) - 4);
         }
     }
     let mut lists = Vec::new();
     for word in 0..64usize {
         let word_index = ((word >> 4) + 1) << 10 | ((word >> 2 & 3) + 1) << 5 | ((word & 3) + 1);
         let mut hits: Vec<i32> = (2..num_rows as i32 - 1)
-            .filter(|_| lcg(state).is_multiple_of(sparse))
+            .filter(|_| random.below(sparse) == 0)
             .collect();
         if word == 5 {
             hits.truncate(3);
         }
         if shuffled && word % 3 == 0 {
             for at in (1..hits.len()).rev() {
-                hits.swap(at, lcg(state) % (at + 1));
+                hits.swap(at, random.below(at + 1));
             }
         }
         lists.push((word_index, hits));
@@ -265,7 +258,7 @@ fn ascending(fixture: &Fixture) -> Fixture {
 // any order.
 #[test]
 fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
-    let mut state = 20_261_231u64;
+    let mut random = Random::lcg(20_261_231);
     let mut kinds = [0usize; 3];
     let mut cut = [0usize; 3];
     let mut scratches: [RpsWordScratch; 2] = Default::default();
@@ -282,11 +275,11 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
         (65_400, 60, &[90, 130, 400]),
     ] {
         for shuffled in [false, true] {
-            let file = random_fixture(num_rows, sparse, shuffled, &mut state);
+            let file = random_fixture(num_rows, sparse, shuffled, &mut random);
             let sorted = ascending(&file);
             for &letters in lengths {
                 let subject: Vec<u8> = (0..letters)
-                    .map(|_| match lcg(&mut state) % 40 {
+                    .map(|_| match random.below(40) {
                         0 => 20,
                         n => (n % 4) as u8 + 1,
                     })
@@ -319,7 +312,7 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
                         cut[kind] += usize::from(scans > 1);
                         // One of the two extensions (the test of `extend_pair` compares them).
                         query_number += 1;
-                        let pair = lcg(&mut state).is_multiple_of(2);
+                        let pair = random.next().is_multiple_of(2);
                         let at = query_number;
                         let found = by_ranges(&params, &plan, at, &mut scratches, &subject, pair);
                         assert!(
@@ -344,13 +337,11 @@ fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
 // 4,000,000 hits of one of NCBI's scans, and lists in any order.
 #[test]
 fn a_query_of_two_segments_and_two_scans_gives_the_hits_of_ncbis_loop() {
-    let mut state = 20_270_101u64;
+    let mut random = Random::lcg(20_270_101);
     let (num_rows, letters) = (65_600usize, 70_000usize);
-    let file = random_fixture(num_rows, 1_000, true, &mut state);
+    let file = random_fixture(num_rows, 1_000, true, &mut random);
     let sorted = ascending(&file);
-    let subject: Vec<u8> = (0..letters)
-        .map(|_| (lcg(&mut state) % 4) as u8 + 1)
-        .collect();
+    let subject: Vec<u8> = (0..letters).map(|_| random.below(4u8) + 1).collect();
     let mut scratches: [RpsWordScratch; 2] = Default::default();
     let (sizes, concat_length) = (RpsRangeSizes::SEARCH, num_rows as i32);
     for (query, window) in [(1, 40), (2, 0)] {
@@ -440,11 +431,11 @@ fn a_long_scan_reads_a_shared_entry_in_the_order_of_the_buckets() {
 // `INT4_MAX` (`RpsDiagTable::exit`), and a table of another window is a new one.
 #[test]
 fn a_used_table_gives_the_hits_of_a_fresh_one() {
-    let mut state = 77;
-    let fixture = random_fixture(5_000, 20, false, &mut state);
+    let mut random = Random::lcg(77);
+    let fixture = random_fixture(5_000, 20, false, &mut random);
     let subjects: Vec<Vec<u8>> = [300usize, 900]
         .iter()
-        .map(|&n| (0..n).map(|_| lcg(&mut state) as u8 % 4 + 1).collect())
+        .map(|&n| (0..n).map(|_| random.below(4u8) + 1).collect())
         .collect();
     let search = |scratch: &mut RpsWordScratch, window: i32, subject: &[u8]| {
         let shape = RpsScanShape::new(5_000, 5_000, window, RpsRangeSizes::SEARCH);
@@ -477,9 +468,9 @@ fn a_used_table_gives_the_hits_of_a_fresh_one() {
 // The entries of a range's table, not of the volume's: 65,536 at most.
 #[test]
 fn a_worker_holds_the_table_of_one_range() {
-    let mut state = 5;
-    let fixture = random_fixture(140_000, 800, false, &mut state);
-    let subject: Vec<u8> = (0..9_000).map(|_| lcg(&mut state) as u8 % 4 + 1).collect();
+    let mut random = Random::lcg(5);
+    let fixture = random_fixture(140_000, 800, false, &mut random);
+    let subject: Vec<u8> = (0..9_000).map(|_| random.below(4u8) + 1).collect();
     let shape = RpsScanShape::new(140_000, 140_000, 40, RpsRangeSizes::SEARCH);
     let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &subject);
     // 148,997 diagonals.
@@ -502,10 +493,10 @@ fn a_worker_holds_the_table_of_one_range() {
 #[test]
 fn extend_pair_gives_the_hits_of_the_general_extension() {
     use super::super::RpsPastRows;
-    let mut state = 99;
+    let mut random = Random::lcg(99);
     let num_rows = 40_000usize;
-    let fixture = random_fixture(num_rows, 30, false, &mut state);
-    let subject: Vec<u8> = (0..700).map(|_| lcg(&mut state) as u8 % 4 + 1).collect();
+    let fixture = random_fixture(num_rows, 30, false, &mut random);
+    let subject: Vec<u8> = (0..700).map(|_| random.below(4u8) + 1).collect();
     let past_row: [Option<i32>; 28] =
         std::array::from_fn(|letter| (!letter.is_multiple_of(3)).then_some(letter as i32 - 9));
     for concat_length in [40_000, 35_000, 40_002] {

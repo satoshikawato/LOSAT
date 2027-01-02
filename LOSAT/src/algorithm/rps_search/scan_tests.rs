@@ -1,5 +1,6 @@
 use super::*;
 use crate::seqdb::rps::RPS_BACKBONE_SIZE;
+use crate::utils::random_tests::Random;
 
 fn word(letters: [u8; 3]) -> usize {
     (usize::from(letters[0]) << 10) | (usize::from(letters[1]) << 5) | usize::from(letters[2])
@@ -131,19 +132,11 @@ fn a_full_scan_restarts_at_the_word_that_did_not_fit() {
     assert_eq!(ends(7, 6), [2, 4, 5]);
 }
 
-/// A deterministic sequence of pseudo-random numbers (no NCBI counterpart: test data).
-fn lcg(state: &mut u64) -> u32 {
-    *state = state
-        .wrapping_mul(6_364_136_223_846_793_005)
-        .wrapping_add(1_442_695_040_888_963_407);
-    (*state >> 33) as u32
-}
-
 /// The words `[1, 1, 1]`, `[1, 1, 2]`, `[2, 1, 1]` and `[1, 2, 1]` with ascending lists of 900, 3, 4
 /// and 1 rows below 9,000, and a query that has them across a segment of 2^16 offsets, with its hits
 /// as (diagonal, query offset) in ascending order.
 fn across_a_segment() -> (Table, Vec<u8>, Vec<(i32, u32)>) {
-    let mut state = 12_345u64;
+    let mut random = Random::lcg(12_345);
     let mut table = Table::new();
     let mut lists = Vec::new();
     for (letters, hits) in [
@@ -152,9 +145,7 @@ fn across_a_segment() -> (Table, Vec<u8>, Vec<(i32, u32)>) {
         ([2, 1, 1], 4),
         ([1, 2, 1], 1),
     ] {
-        let mut list: Vec<i32> = (0..hits)
-            .map(|_| 2 + (lcg(&mut state) % 8_997) as i32)
-            .collect();
+        let mut list: Vec<i32> = (0..hits).map(|_| 2 + random.below(8_997)).collect();
         list.sort_unstable();
         list.dedup();
         table.set(word(letters), &list);
@@ -162,7 +153,7 @@ fn across_a_segment() -> (Table, Vec<u8>, Vec<(i32, u32)>) {
     }
     let start = (1usize << SEGMENT_SHIFT) - 60;
     let mut subject = vec![20u8; start + 120];
-    subject[start..].fill_with(|| 1 + u8::from(lcg(&mut state).is_multiple_of(5)));
+    subject[start..].fill_with(|| 1 + u8::from(random.next().is_multiple_of(5)));
     let mut hits = Vec::new();
     for s in start - 2..word_count(subject.len()) {
         for (letters, list) in &lists {

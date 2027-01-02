@@ -1,6 +1,7 @@
 use super::*;
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::core::subject_split::MAX_DBSEQ_LEN;
+use crate::utils::random_tests::Random;
 
 fn prelim_list(oid: u32, score: i32, e_value: f64) -> BlastpHspList<XPrelimHsp> {
     BlastpHspList {
@@ -291,13 +292,6 @@ fn the_first_error_of_the_chunks_is_the_contexts() {
     }
 }
 
-fn lcg(state: &mut u64, below: usize) -> usize {
-    *state = state
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    (*state >> 33) as usize % below
-}
-
 /// Profiles of a volume, a query made of pieces of them, and initial HSPs on it.
 struct GappedCase {
     rows: Vec<[i32; 28]>,
@@ -311,10 +305,10 @@ impl GappedCase {
     /// them in the query with changed and dropped letters, and four initial HSPs on each piece, some
     /// off its diagonal.
     fn new(seed: u64) -> Self {
-        let state = &mut seed.wrapping_add(1);
+        let mut random = Random::lcg(seed.wrapping_add(1));
         let mut profiles: Vec<Vec<usize>> = [90, 70, 40, 70, 120, 60]
             .iter()
-            .map(|&length| (0..length).map(|_| 1 + lcg(state, 20)).collect())
+            .map(|&length| (0..length).map(|_| 1 + random.below(20)).collect())
             .collect();
         profiles[3] = profiles[1].clone();
         let mut case = Self {
@@ -338,14 +332,14 @@ impl GappedCase {
         }
         let mut pieces = Vec::new();
         for _ in 0..60 {
-            let of = lcg(state, profiles.len());
-            let start = lcg(state, profiles[of].len() - 20);
-            let length = 20 + lcg(state, profiles[of].len() - 20 - start + 1);
+            let of = random.below(profiles.len());
+            let start = random.below(profiles[of].len() - 20);
+            let length = 20 + random.below(profiles[of].len() - 20 - start + 1);
             pieces.push((of, start, case.subject_seq.len()));
             for &letter in &profiles[of][start..start + length] {
-                match lcg(state, 12) {
+                match random.below(12) {
                     0 => {}
-                    1 => case.subject_seq.push(1 + lcg(state, 20) as u8),
+                    1 => case.subject_seq.push(1 + random.below(20) as u8),
                     _ => case.subject_seq.push(letter as u8),
                 }
             }
@@ -354,9 +348,9 @@ impl GappedCase {
         case.subject_seq.push(0);
         for (of, start, at) in pieces {
             for _ in 0..4 {
-                let along = lcg(state, 18);
-                let length = 3 + lcg(state, 12);
-                let (q, s) = (start + along, at + along + lcg(state, 3));
+                let along = random.below(18);
+                let length = 3 + random.below(12);
+                let (q, s) = (start + along, at + along + random.below(3));
                 if q + length <= profiles[of].len() && s + length <= letters {
                     case.add(of, q, s, length);
                 }

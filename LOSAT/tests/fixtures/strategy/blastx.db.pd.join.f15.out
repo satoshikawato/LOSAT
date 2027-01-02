@@ -21,25 +21,85 @@
         "search": {
           "query_id": "NM_000001.1",
           "query_title": "first",
-          "query_len": 150,
-          "query_masking": [
-            {
-              "from": 2,
-              "to": 44
-            }
-          ],
+          "query_len": 180,
           "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|BL_ORD_ID|0",
+                  "accession": "0",
+                  "title": "sp1 subject protein alpha"
+                }
+              ],
+              "len": 137,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 16.1642,
+                  "score": 30,
+                  "evalue": 0.117012,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 89,
+                  "query_to": 133,
+                  "query_frame": 2,
+                  "hit_from": 107,
+                  "hit_to": 121,
+                  "align_len": 15,
+                  "gaps": 0,
+                  "qseq": "IRLWKVGMVVNFMIL",
+                  "hseq": "LRHWEINTDANFEKL",
+                  "midline": "+R W++    NF  L"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 14.2382,
+                  "score": 25,
+                  "evalue": 0.56277,
+                  "identity": 6,
+                  "positive": 10,
+                  "query_from": 98,
+                  "query_to": 157,
+                  "query_frame": 2,
+                  "hit_from": 46,
+                  "hit_to": 65,
+                  "align_len": 20,
+                  "gaps": 0,
+                  "qseq": "WKVGMVVNFMILVKIPVCFV",
+                  "hseq": "WKVLMKYEFSSDIHPWICWI",
+                  "midline": "WKV M   F   +   +C++"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 11.927,
+                  "score": 19,
+                  "evalue": 4.52132,
+                  "identity": 5,
+                  "positive": 6,
+                  "query_from": 138,
+                  "query_to": 179,
+                  "query_frame": 3,
+                  "hit_from": 51,
+                  "hit_to": 64,
+                  "align_len": 14,
+                  "gaps": 0,
+                  "qseq": "KYRYVSSGFSEIYW",
+                  "hseq": "KYEFSSDIHPWICW",
+                  "midline": "KY + S     I W"
+                }
+              ]
+            }
           ],
           "stat": {
             "db_num": 2,
             "db_len": 279,
-            "hsp_len": 12,
-            "eff_space": 9690,
+            "hsp_len": 13,
+            "eff_space": 11891,
             "kappa": 0.041,
             "lambda": 0.267,
             "entropy": 0.14
-          },
-          "message": "No hits found"
+          }
         }
       }
     }
@@ -66,7 +126,7 @@
         "search": {
           "query_id": "NM_000001.1",
           "query_title": "first",
-          "query_len": 150,
+          "query_len": 180,
           "hits": [
             {
               "num": 1,

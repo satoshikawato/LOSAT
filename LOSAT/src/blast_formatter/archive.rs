@@ -1600,10 +1600,11 @@ impl<'w> Spill<'w> {
         self.error
     }
 
-    /// Before a step of a writer (`ValueWriter::write`) or after an element of a long list: the
-    /// encoder's final bytes handed on, once it holds `FLUSH_BYTES` and has met no error; after
-    /// a failed hand-on, dropped (`Encoder::drop_final`: NCBI's stream writes nothing more, and
-    /// the rest of the document holds no more memory than before).
+    /// Before a step of a writer (`ValueWriter::write`), after an element of a long list or between
+    /// the parts of a long OCTET STRING (`encoder::write_octets`): the encoder's final bytes handed
+    /// on, once it holds `FLUSH_BYTES` and has met no error; after a failed hand-on, dropped
+    /// (`Encoder::drop_final`: NCBI's stream writes nothing more, and the rest of the document holds
+    /// no more memory than before).
     pub(super) fn after_step<E: Encoder>(&mut self, enc: &mut E) {
         if enc.error().is_some() || enc.buffered() < FLUSH_BYTES {
             return;

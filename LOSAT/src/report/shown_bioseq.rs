@@ -277,7 +277,7 @@ impl ShownBioseq {
 /// one carrier of every program: the subject's own record, its loads' answer and its own letters
 /// and length, or where its places give a holder ([`ShownBioseq`], made by
 /// `algorithm::common::database::ShownHolders::shown`) the holder's record, loaded, with the
-/// holder's letters and length (read by [`Written::ordinal`] from the program's letter table;
+/// holder's letters and length (read by [`ShownBioseq::ordinal`] from the program's letter table;
 /// BLASTN's and BLASTP's rows then pass the holder's end through
 /// [`crate::report::row_letters::shown_subject_row`]). Each program puts it in the subject's place
 /// of its reported subjects and checks it as the subject's own

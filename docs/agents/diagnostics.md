@@ -388,12 +388,10 @@ export LOSAT_X_BNDBSMALL=1
 export LOSAT_X_BNDBSTREAM=1
 export LOSAT_X_BNDBWIDE=1
 export LOSAT_X_BNDCONE=1
-export LOSAT_X_BNDECODE=1
 export LOSAT_X_BNEXTFIRST=1
 export LOSAT_X_BNFEWSUBJ=1
 export LOSAT_X_BNFLANKS=1
 export LOSAT_X_BNHITGROUP=1
-export LOSAT_X_BNHLGROW=1
 export LOSAT_X_BNMAPPED=1
 export LOSAT_X_BNPACKPAR=1
 export LOSAT_X_BNPOPCNT=1
@@ -1814,30 +1812,10 @@ Rebuilding less:
   on the 31,168 / 1,775 cDNAs x0.726 / x0.732 (peak RSS +13 MiB on the 31,168, the four slots' strips), by default at
   4 threads x1.001 / x0.999; megablast at one thread x0.9997 with the switch at `0` x0.9996 (the layout difference
   above is gone in this binary), 16 threads unchanged.
-- `LOSAT_X_BNDECODE=1` (BLASTN `-db`, every task, speed; in the strict set from the pull request that added it,
-  2026-11-17 (perf/dt16-nadecode); `=0` runs the previous decode) makes a database sequence's BLASTNA letters four bases
-  per stored byte: each stored 2-bit byte gives its four letters at once from a table of 256 entries
-  (`seqdb/volume.rs` `X_PACKED_TO_BLASTNA`, the form of `nucleotide_iupac`'s `PACKED_TO_IUPAC`), and each ambiguity run
-  writes its BLASTNA letter (`x_blastna_by_byte`), for the whole sequence (`nucleotide_blastna` and its mapped form,
-  the preliminary search's and the traceback's) and for the traceback's ranges (`x_nucleotide_blastna_ranges`,
-  `LOSAT_X_BNTBRANGE`). Cause removed: the decode made each base's NCBI8na value from its two bits one base at a time
-  (a shift by the base's place in its byte, an index of the stored bytes per base) and then read and mapped every byte
-  again with `NCBINA8_TO_BLASTNA8` (NCBI's `s_SeqDBMapNA2ToNA8` and `s_SeqDBMapNcbiNA8ToBlastNA8`, two passes); that map
-  is per byte, so mapping each letter where it is written gives the same bytes. The form holds for every sequence
-  (no rule; a range that starts or ends inside a stored byte takes that byte's bases one by one). Tests: the lib test
-  `seqdb::volume::tests::the_by_byte_decode_equals_the_by_base_decode` (600 random sequences with every stored byte
-  value, ordered and shuffled runs of every code, offsets of 2^31 and more, runs past the end; the whole sequence and
-  ranges cut inside stored bytes, against `=0`'s functions), and `LOSAT/tests/blastn_db_search.rs`
-  (`the_by_byte_decode_gives_the_reports_of_the_decode_by_base`: EDL933 as a database, 2,466 ambiguity runs of 11 codes,
-  queries across 24 of them; the reports of the default and of `=0`, with and without `LOSAT_X_BNTBRANGE`, the same,
-  and `sseq` shows the codes).
-  Evidence (ws, base dev 24652e373, every report the same as dev's): cycles (perf stat, node 0, one timed core, both
-  arms alternating, 3 runs, medians) BlobToolKit x0.869 (instructions x0.715), MOB-suite x0.928 (x0.831), Kaptive's
-  exact match x0.976 (x0.979), ECTyper x0.997 (x0.990), and QIIME 2, rBLAST, ABRicate's ncbi, pyani, BRIG, Easyfig and
-  SISTR within 0.5 % (instructions x0.995 to x1.000); time (node 0, one timed core, alternating, warm-up + 5 rounds,
-  medians) MOB-suite x0.927 (each of the five pairs faster), BlobToolKit x0.922, mlst x0.980 to x1.000; max RSS within
-  0.6 % (MOB-suite 86.5 / 87.0 MiB, BlobToolKit 220.8 / 221.8 MiB; x0.994 and x0.999 in a second run). The decode's
-  share of MOB-suite's cycles 8.6 % -> 1.5 % (perf record).
+- BNDECODE (graduated 2027-01-02; no variable, no previous path): a `-db` sequence's BLASTNA letters are made four
+  bases per stored byte from a table of 256 entries, and each ambiguity run writes its BLASTNA letter
+  (`seqdb/volume.rs` `X_PACKED_TO_BLASTNA`, `x_blastna_by_byte`; from the file `x_blastna_from_file`): for the whole
+  sequence and for the traceback's ranges (`LOSAT_X_BNTBRANGE`).
 - `LOSAT_X_BNEXTFIRST=1` (BLASTN, two-stage tables but the small-query one, window 0 or above; speed; in the strict
   set from the pull request that added it (perf/bn-ext-first, 2026-11-16); `=0` keeps the order before) looks up a
   hit's query context later than at the hit's start (`pair_extend::extend_offset_pairs`), in one of two forms that the
@@ -2134,7 +2112,7 @@ Rebuilding less:
   an `-ungapped` search where the block does not hold all of the sequence, read only the last stored byte and the
   ambiguity data of a sequence of `LOSAT_X_BNTBRANGEMIN` bases or more (default 1,048,576) and decode its letters from
   the file in pieces of at most 64 KiB (`seqdb/volume.rs` `XListedLetters`; `database.rs` `x_read_listed`), as NCBI
-  touches only the bytes it decodes (`seqdbvol.cpp:1540-1592`); `=0`, `LOSAT_X_BNDECODE=0`, WebAssembly and a damaged database's irregular offsets read
+  touches only the bytes it decodes (`seqdbvol.cpp:1540-1592`); `=0`, WebAssembly and a damaged database's irregular offsets read
   the sequence whole. With `LOSAT_X_STATS=1`,
   `[X_STATS] BNREAD reads=<n> bufs_high=<n>` counts the preliminary stage's reads of chunks and the most of their
   buffers in use at once. Tests:
@@ -4913,27 +4891,9 @@ Scheduling (each value computed by one thread with the original function; order 
   849.7 MiB.
   The switch graduates no earlier than this site's own lifetime: 7 days on `dev` after that pull request merges, and
   two full-set platform-checks runs after it reaches `main` (AGENTS.md, Speed-up switches, Lifetime).
-- `LOSAT_X_BNHLGROW=1` (BLASTN, memory, every task, `-subject` and `-db`; in the strict set from the pull request that
-  added it (perf/bn-hl-grow): on unless it is `0`) a hit list's array (`blastn/hsp.rs` `HitList`, the preliminary
-  stage's lists per query and the final ones) is no longer reserved to NCBI's array size when a list comes
-  (`kStartValue` = 100 lists, then doubled, `blast_hits.c:3219-3240`): it doubles from 4 as lists come and never holds
-  more room than that size (`HitList::x_room_for_one`, `reserve_exact`). NCBI's array holds pointers (800 bytes for
-  100), LOSAT's holds the lists themselves (40 bytes each), so a search of many short queries with few subjects each
-  kept about 4 KB per query and per hit list (blastn-short of 30,000 reads: 114 MiB at one thread; v4-MF's arm
-  MF_HLCAP). `hsplist_current`, the number `Blast_HitListUpdate` compares with the count, is NCBI's as before; only
-  the capacity changes, and nothing but `push` reads it, so reports do not change (lib test
-  `hit_list_array_grows_as_lists_come_within_ncbi_array_size`; `tests/blastn_hl_grow.rs` compares reports with `=0`:
-  `-subject` and `-db`, 1 and 4 threads, lists past 100 subjects and lists cut by `-max_target_seqs 50`). An array
-  that its owner fills without `update` is left to `push`, as before. Evidence 2026-10-26 (v4-D12 s15, workstation,
-  head bfbc83c6 on dev ce281c9a; 30,000 reads of 24 letters against dmel_dna_3M, `-task blastn-short -evalue 0.001`,
-  every report identical and the same as NCBI's): peak RssAnon, MiB, switch / `=0`: one thread (node 0, 2 runs) 99.2,
-  99.4 / 185.4, 187.3 (NCBI 328.7); max RSS (largest VmHWM sample, node 1, 3 runs, median) `-subject` 16 threads 198.8
-  / 304.6, 32 threads 334.4 / 436.8, 48 threads 433.5 / 536.4 (NCBI `-subject` 389.3, one thread: NCBI does not thread
-  a subject search); `-db` (2 runs) 32 threads 296.6, 301.3 / 408.9, 391.5 (NCBI 444.3), 48 threads 396.4, 397.0 /
-  493.4, 502.0 (NCBI 493.7). Time: one thread, `perf stat` `:u` against `=0`, 4 rounds rotated with an A/A arm (`=0`
-  again): instructions x0.99998, cycles x0.9993 (0.986-1.012) where the A/A arm read x0.9970 (0.984-1.010), minor
-  faults 94.1k -> 40.6k, system time 0.15 -> 0.07 s; 16 threads (node 1, CPUs warmed 3 s before each run), 20 pairs in
-  alternating order: wall x0.961 (median; geometric mean x0.962; 20 of 20 pairs below 1), minor faults 115k -> 60k.
+- BNHLGROW (graduated 2027-01-02; no variable, no previous path): a hit list's array (`blastn/hsp.rs` `HitList`, of
+  blastn and tblastx, the preliminary lists and the final ones) doubles from 4 as lists come, up to NCBI's array size
+  (`HitList::x_room_for_one`), which would be 100 lists of 40 bytes from a query's first subject on.
 - BNLUTDROP (graduated 2026-10-27, in the set since 2026-10-24 (perf/mb-lut-drop, evidence at the end of this
   entry); no variable; always on) (BLASTN, every task, `-subject` and `-db`) a query batch drops its lookup tables
   when its preliminary stage ends, before its traceback (`blastn/blast_engine/x_lut_drop.rs`), where NCBI's traceback

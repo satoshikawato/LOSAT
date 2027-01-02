@@ -300,6 +300,18 @@ fn refused_batch_setup_error(
 }
 
 impl TblastnArgs {
+    /// `ImportRun::subject_ids_read` of the run.
+    fn subject_ids_read(&self) -> bool {
+        use crate::report::archive::read::import::ImportRun;
+        ImportRun::subject_ids_read(self.import.as_ref(), self.parse_deflines)
+    }
+
+    /// `ImportRun::rows_match_by_id` of the run.
+    fn rows_match_by_id(&self) -> bool {
+        use crate::report::archive::read::import::ImportRun;
+        ImportRun::rows_match_by_id(self.subject_ids_read(), self.parse_deflines)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:288-301:
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1458:
     // PrintOneResultSet dispatches the complete result to outfmt 0/6/7.
@@ -4097,11 +4109,7 @@ fn search(
         // already where the scope finds a record as a query, `resolve_subject_finds`).
         let records_parsed = if let Some(found) = subject_found.as_mut() {
             std::mem::take(&mut found.parsed)
-        } else if crate::report::archive::read::import::ImportRun::subject_ids_read(
-            args.import.as_ref(),
-            args.parse_deflines,
-        ) && reported.is_none()
-        {
+        } else if args.subject_ids_read() && reported.is_none() {
             crate::report::db_subject::parsed_records(
                 subjects
                     .iter()
@@ -4146,14 +4154,7 @@ fn search(
                     parsed: &records_parsed,
                     seen: query_bioseqs.numbered_from(0),
                     listing: &listing,
-                    rows_match_by_id:
-                        crate::report::archive::read::import::ImportRun::rows_match_by_id(
-                            crate::report::archive::read::import::ImportRun::subject_ids_read(
-                                args.import.as_ref(),
-                                args.parse_deflines,
-                            ),
-                            args.parse_deflines,
-                        ),
+                    rows_match_by_id: args.rows_match_by_id(),
                 },
             ),
         };

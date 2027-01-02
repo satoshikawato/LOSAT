@@ -234,6 +234,13 @@ pub(crate) fn render_subjects(
             }
         } else {
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
+            // NCBI BLAST+ 2.17.0 stops with its null pointer exception (`CObject::
+            // ThrowNullPointerException`, exit status 255).
+            if ids.is_empty() {
+                return Err(RenderError::Unsupported(
+                    "a subject Bioseq without a Seq-id".into(),
+                ));
+            }
             let (line, title_at) = match &own {
                 Some(own) if own.title_at > 1 => (own.line.to_vec(), own.title_at),
                 _ => {

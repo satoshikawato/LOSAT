@@ -1767,6 +1767,23 @@ fn two_subjects_of_a_strategy_with_one_id_are_refused() {
     );
 }
 
+/// A subject Bioseq without a Seq-id (a file edited by hand) is refused, where NCBI BLAST+ 2.17.0
+/// stops with its null pointer exception.
+#[test]
+fn a_strategys_subject_without_an_id_is_refused() {
+    let seqs = [("local str \"a\"", String::new()), ("", String::new())];
+    with_subjects(&seqs, |bioseqs| {
+        for parse_deflines in [false, true] {
+            match rendered_subjects(bioseqs, false, parse_deflines) {
+                Err(RenderError::Unsupported(part)) => {
+                    assert_eq!(part, "a subject Bioseq without a Seq-id")
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    });
+}
+
 /// A title with a byte outside ASCII, which NCBI's ASN.1 reader makes `#` while the `DefLine` holds
 /// its escape: the title is the Bioseq's with its `>` (review 1 S1 of PR #2767: `CFastaOstream`'s
 /// `_` stood there).

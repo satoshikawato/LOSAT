@@ -24,14 +24,13 @@ use std::sync::{Mutex, PoisonError};
 use arrow_array::ffi::{FFI_ArrowArray, FFI_ArrowSchema};
 use engine::api::{self, Error, HspRecord, Program, Search};
 
-/// `losat_status`: 0 to 255 are exit statuses of the command line.
+/// `losat_status`: 1 to 255 are left for the exit statuses of the command line.
 pub type losat_status = i32;
 
 const OK: losat_status = 0;
-/// The command line's exit status for its arguments and its inputs.
-const ARGUMENTS: losat_status = 1;
-/// A failure of the search whose exit status `api::Error` does not hold.
-const SEARCH_FAILED: losat_status = 256;
+/// A failure of the run. `api::Error` does not hold the command line's exit status for it, and its
+/// kind does not tell it: an `Argv` ends the command with 1 or 255, a `Search` with 1, 2 or more.
+const FAILED: losat_status = 256;
 /// A call that breaks a rule of the header.
 const BAD_CALL: losat_status = 257;
 /// A panic: a defect of LOSAT's.
@@ -89,12 +88,8 @@ impl losat_result {
     }
 
     fn failed(error: &Error) -> Self {
-        let status = match error {
-            Error::Argv(_) | Error::Input(_) => ARGUMENTS,
-            _ => SEARCH_FAILED,
-        };
         Self {
-            status,
+            status: FAILED,
             message: error.message().to_vec(),
             ..Self::default()
         }

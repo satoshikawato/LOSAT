@@ -34,13 +34,13 @@ extern "C" {
  * status values and columns may be added without that. */
 #define LOSAT_ABI_VERSION 1
 
-/* 0 to 255: the exit status of the `losat` command for the same run. */
+/* 1 to 255 are left for the exit statuses of the `losat` command, which the library does not know
+ * yet. */
 typedef int32_t losat_status;
 #define LOSAT_OK 0
-#define LOSAT_ARGUMENTS 1       /* an option, a format or the query's text */
-#define LOSAT_SEARCH_FAILED 256 /* the database or the search; the command's status is not known */
-#define LOSAT_BAD_CALL 257      /* a NULL or a string that is not UTF-8 */
-#define LOSAT_PANICKED 258      /* a defect of LOSAT; Rust has written its text to standard error */
+#define LOSAT_FAILED 256   /* the command fails too: losat_result_message says why */
+#define LOSAT_BAD_CALL 257 /* a NULL or a string that is not UTF-8 */
+#define LOSAT_PANICKED 258 /* a defect of LOSAT; Rust has written its text to standard error */
 
 typedef struct losat_session losat_session;
 typedef struct losat_result losat_result;

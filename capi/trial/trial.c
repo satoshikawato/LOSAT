@@ -176,7 +176,10 @@ static void failing_calls(losat_session *session) {
     losat_result_free(result);
 }
 
-static int bad(losat_status status, losat_result *result) {
+/* Whether CALL, which sets `result`, is refused with a message. */
+#define BAD(call) (status = (call), refused(status, result))
+
+static int refused(losat_status status, losat_result *result) {
     int good = status == LOSAT_BAD_CALL && losat_result_message(result).size > 0;
     losat_result_free(result);
     return good;
@@ -185,19 +188,20 @@ static int bad(losat_status status, losat_result *result) {
 static void bad_calls(losat_session *session) {
     losat_session *none;
     losat_result *result;
+    losat_status status;
     static const char *const holes[] = {"6", NULL};
     static const char *const bytes[] = {"\xff"};
     int good = 1;
-    good &= bad(losat_session_open(NULL, 0, NULL, database(), &none, &result), result);
-    good &= bad(losat_session_open("blastp", 1, NULL, database(), &none, &result), result);
-    good &= bad(losat_session_open("blastp", 0, NULL, NULL, &none, &result), result);
-    good &= bad(losat_session_open("blastp", 0, NULL, database(), NULL, &result), result);
+    good &= BAD(losat_session_open(NULL, 0, NULL, database(), &none, &result));
+    good &= BAD(losat_session_open("blastp", 1, NULL, database(), &none, &result));
+    good &= BAD(losat_session_open("blastp", 0, NULL, NULL, &none, &result));
+    good &= BAD(losat_session_open("blastp", 0, NULL, database(), NULL, &result));
     good &= losat_session_open("blastp", 0, NULL, database(), &none, NULL) == LOSAT_BAD_CALL;
-    good &= bad(losat_session_search(NULL, ">q\nM\n", 5, 1, formats, &result), result);
-    good &= bad(losat_session_search(session, NULL, 5, 1, formats, &result), result);
-    good &= bad(losat_session_search(session, ">q\nM\n", 5, 1, NULL, &result), result);
-    good &= bad(losat_session_search(session, ">q\nM\n", 5, 2, holes, &result), result);
-    good &= bad(losat_session_search(session, ">q\nM\n", 5, 1, bytes, &result), result);
+    good &= BAD(losat_session_search(NULL, ">q\nM\n", 5, 1, formats, &result));
+    good &= BAD(losat_session_search(session, NULL, 5, 1, formats, &result));
+    good &= BAD(losat_session_search(session, ">q\nM\n", 5, 1, NULL, &result));
+    good &= BAD(losat_session_search(session, ">q\nM\n", 5, 2, holes, &result));
+    good &= BAD(losat_session_search(session, ">q\nM\n", 5, 1, bytes, &result));
     good &= losat_result_message(NULL).data == NULL && losat_result_report(NULL, 0).data == NULL;
     good &= losat_result_hsps(NULL, NULL, NULL) == LOSAT_BAD_CALL;
     losat_session_close(NULL);
@@ -265,6 +269,7 @@ static int rows_equal(losat_session *session, const char *name, int64_t at_least
                 const struct ArrowArray *values = column(&schema, &array, names[at], "l");
                 good &= ((const int64_t *)values->buffers[1])[values->offset + row] == atoll(field);
             }
+            if (!good) fprintf(out, "      row %lld, %s: %s\n", (long long)row, names[at], field);
             field = strtok_r(NULL, "\t", &field_end);
         }
     }
@@ -331,7 +336,7 @@ static int check(void) {
     item(losat_abi_version() == LOSAT_ABI_VERSION, "the library has the header's ABI version");
     fprintf(out, "      LOSAT %s\n", losat_version());
     losat_session *session = open_db();
-    item(reports_equal(session, "hits"), "three queries with hits: formats 6, 0, 5 = the command's");
+    item(reports_equal(session, "hits"), "ten queries with hits: formats 6, 0, 5 = the command's");
     item(reports_equal(session, "none"), "a query without hits: formats 6, 0, 5 = the command's");
     item(reports_equal(session, "multi"), "a query of two HSPs: formats 6, 0, 5 = the command's");
     good = rows_equal(session, "hits", 3);

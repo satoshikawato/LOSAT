@@ -14,11 +14,15 @@ trap 'rm -rf -- "$work"' EXIT
 section() { printf '\n== %s\n' "$*"; }
 
 section build
-cargo build --release --manifest-path "$here/Cargo.toml" 2>&1 | tail -3
+# The library that `cargo test` has just built; the loader takes it from the program's rpath alone.
+unset LD_LIBRARY_PATH
+mkdir "$work/lib"
+cp "$release/deps/liblosat.so" "$work/lib/" || exit 1
+cp "$(ls -t "$release"/deps/liblosat*.a | head -1)" "$work/lib/liblosat.a" || exit 1
 (cd "$here/../LOSAT" && cargo build --release --bin losat 2>&1 | tail -3)
 losat=$here/../LOSAT/target/release/losat
 [ -x "$losat" ] || losat=$(find "${CARGO_TARGET_DIR:-$here/../LOSAT}" -path '*release/losat' -type f | head -1)
-ls -l "$losat" "$release"/liblosat.*
+ls -l "$losat" "$work"/lib
 
 section compile
 cd "$work" || exit 1
@@ -29,11 +33,11 @@ build() { # NAME COMPILER...
     local name=$1; shift
     "$@" && echo "PASS  compiles: $name" || echo "FAIL  compiles: $name"
 }
-shared=("-L$release" "-Wl,-rpath,$release" -llosat)
+shared=("-L$work/lib" "-Wl,-rpath,$work/lib" -llosat)
 build c11 gcc -std=c11 "${flags[@]}" "$here/trial/trial.c" -o c11 "${shared[@]}" "${system[@]}"
 build c++17 g++ -x c++ -std=c++17 "${flags[@]}" "$here/trial/trial.c" -o cpp "${shared[@]}" "${system[@]}"
 build c11-asan gcc -std=c11 -fsanitize=address,undefined "${flags[@]}" "$here/trial/trial.c" -o asan "${shared[@]}" "${system[@]}"
-build c11-static gcc -std=c11 "${flags[@]}" "$here/trial/trial.c" "$release/liblosat.a" -o static -lgcc_s -lutil -lrt "${system[@]}"
+build c11-static gcc -std=c11 "${flags[@]}" "$here/trial/trial.c" "$work/lib/liblosat.a" -o static -lgcc_s -lutil -lrt "${system[@]}"
 
 section data
 mkdir data
@@ -47,24 +51,24 @@ queries, subjects, out = records(sys.argv[1]), records(sys.argv[2]), sys.argv[3]
 def write(name, *rows):
     with open(f"{out}/{name}.faa", "w") as f:
         f.writelines(f">{title}\n{letters}\n" for title, letters in rows)
-write("hits", *[(t, s.strip()) for t, s in queries[:3]])
+write("hits", *[(t, s.strip()) for t, s in queries[:10]])
 write("none", ("nothing", "WCHWMCHPWCMHWPCYHWCMPHWYCHWMPC"))
 one = subjects[1][1].replace("\n", "")
 write("multi", ("twice", one[200:350] + one[:150]))
 write("bad", ("unreadable", "MKT%%%%AYIAK"))
 write("one", ("one", queries[0][1].strip()))
 PY
-command() { # NAME FORMAT QUERY DB OPTIONS...: the files NAME.outF, NAME.err, NAME.status
+run_losat() { # NAME FORMAT QUERY DB OPTIONS...: the files NAME.outF, NAME.err, NAME.status
     local name=$1 format=$2 query=$3 db=$4; shift 4
     "$losat" blastp -query "data/$query.faa" -db "$db" "$@" -outfmt "$format" -out "data/$name.out$format" 2> "data/$name.err"
     echo $? > "data/$name.status"
 }
 options=(-evalue 1e-5 -num_threads 2)
-for name in hits none multi; do for format in 5 0 6; do command $name $format $name "$work/data/db" "${options[@]}"; done; done
-command bad 6 bad "$work/data/db" "${options[@]}"
-command badformat 99 hits "$work/data/db" "${options[@]}"
-command badoption 6 hits "$work/data/db" -nosuch 1
-command nodb 6 hits "$work/data/missing" "${options[@]}"
+for name in hits none multi; do for format in 5 0 6; do run_losat $name $format $name "$work/data/db" "${options[@]}"; done; done
+run_losat bad 6 bad "$work/data/db" "${options[@]}"
+run_losat badformat 99 hits "$work/data/db" "${options[@]}"
+run_losat badoption 6 hits "$work/data/db" -nosuch 1
+run_losat nodb 6 hits "$work/data/missing" "${options[@]}"
 wc -l data/*.out6 | head -4
 cut -f1,2,3,7-10 data/multi.out6
 
@@ -97,14 +101,14 @@ for name, values in rows.items():
 PY
 
 section sizes
-cp "$release/liblosat.so" so; cp "$release/liblosat.a" a; cp "$losat" program
+cp "$work/lib/liblosat.so" so; cp "$work/lib/liblosat.a" a; cp "$losat" program
 strip --strip-unneeded so; strip --strip-debug a; strip program; cp static linked; strip linked
 gzip -9 -k so a program
-ls -l "$release/liblosat.so" "$release/liblosat.a" so so.gz a a.gz program program.gz linked | awk '{print $5, $9}'
+ls -l "$work/lib/liblosat.so" "$work/lib/liblosat.a" so so.gz a a.gz program program.gz linked | awk '{print $5, $9}'
 echo "exported: $(nm -D --defined-only so | awk '{print $3}' | tr '\n' ' ')"
 echo "needed: $(readelf -d so | awk '/NEEDED|SONAME/ {print $2, $NF}' | tr '\n' ' ')"
 echo "glibc: $(objdump -T so | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1)"
-nm -S --size-sort "$release/liblosat.so" | python3 -I -c '
+nm -S --size-sort "$work/lib/liblosat.so" | python3 -I -c '
 import sys
 arrow = sum(int(row[1], 16) for row in map(str.split, sys.stdin) if len(row) == 4 and "arrow" in row[3])
 print("symbols with arrow in their name:", arrow, "bytes")'

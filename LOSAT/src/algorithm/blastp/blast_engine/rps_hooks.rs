@@ -731,8 +731,7 @@ pub(super) fn rps_search(
             }
         } else {
             // Merged into the running lists at once: no later volume's lists are held.
-            let bare = units.searches_volumes_bare();
-            let copies = |a, b| are_copies_by_oid(db, bare, a, b);
+            let copies = |a, b| are_copies_by_oid(db, a, b);
             if let Some(query) = merge_volume(hit_lists, lists, &copies) {
                 let batch = run
                     .batches

@@ -919,32 +919,29 @@ fn are_copies(
     Ok(record(a_set) == record(b_set) && letters(a)? == letters(b)?)
 }
 
-/// [`are_copies`] of two profiles by their OIDs, the question of [`merge_volume`]; `bare` as in
-/// `formatter_kept`. The lengths are compared first: they are in the index, and most neighbours
-/// differ there. A profile that cannot be read is no copy: the reports read it and end with its
-/// error.
-pub(crate) fn are_copies_by_oid(db: &SeqDb, bare: bool, a: u32, b: u32) -> bool {
+/// [`are_copies`] of two profiles by their OIDs, the question of [`merge_volume`], whose volumes are
+/// searched bare (`RpsUnits::searches_volumes_bare`): the stored headers. The lengths are compared
+/// first: they are in the index, and most neighbours differ there. Profiles without a Seq-id
+/// (`makeprofiledb -index false`) are no copies here, as in `formatter_kept`. Nor is one that cannot
+/// be read: the reports read it and end with its error.
+pub(crate) fn are_copies_by_oid(db: &SeqDb, a: u32, b: u32) -> bool {
     use crate::seqdb::SequenceHeader;
     let length = |oid: u32| db.protein_length_at(db.locate_oid(oid)?);
-    let header = |oid: u32| {
-        if bare {
-            db.read_stored_header_of_oid(oid)
-        } else {
-            db.read_header_of_oid(oid)
-        }
-    };
-    let copies = || {
+    let copies = || -> Result<bool, crate::seqdb::SeqDbError> {
         if length(a)? != length(b)? {
             return Ok(false);
         }
-        match (header(a)?, header(b)?) {
+        match (
+            db.read_stored_header_of_oid(a)?,
+            db.read_stored_header_of_oid(b)?,
+        ) {
             (SequenceHeader::Parsed(a_set), SequenceHeader::Parsed(b_set)) => {
                 are_copies(db, (a, &a_set), (b, &b_set))
             }
             _ => Ok(false),
         }
     };
-    copies().unwrap_or_else(|_: crate::seqdb::SeqDbError| false)
+    copies().unwrap_or(false)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1459 (quoted
@@ -1456,7 +1453,7 @@ pub(crate) fn shift_ordinal_ids(hit_list: &mut BlastpHitList, start: u32) {
 /// Neighbouring lists that `copies` names copies of one record (two OIDs, `are_copies_by_oid`) are
 /// one group on either side, whatever the values after the first list's: one profile in several
 /// volumes, made with other matrices. NCBI asks the ids alone; two different profiles whose ids
-/// match stay two groups here (`PD-LOSAT-NCBI-DEFECTS #2709`, section 11).
+/// match stay two groups here (`PD-LOSAT-NCBI-DEFECTS #2709`, section 11, and `#2707`, class 3).
 /// A subject whose HSPs all have score 0 has no Seq-align: it is compared with none and counts for
 /// no cut, and it stays among its volume's lists in its place, where NCBI read its id
 /// (`hit_list_to_seqalign_reads`), until the titles are read.
@@ -1604,7 +1601,7 @@ enum First {
 /// The side whose group goes first, by the first Seq-align of each ([`merge_volume`]); `None`
 /// where one of them has no E-value (`seqalign_evalue_absent`).
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:78-91
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:78-92
 fn first_group(final_first: &BlastpHsp, input_first: &BlastpHsp) -> Option<First> {
     use crate::report::serial::seqalign::{
         seqalign_bit_score_present, seqalign_evalue, seqalign_evalue_absent,

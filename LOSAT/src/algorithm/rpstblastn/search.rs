@@ -747,8 +747,7 @@ impl TranslatedRpsSearch {
                 } else {
                     // A merge that compared a Seq-align without its E-value refuses the batch
                     // after its searches of every volume (`merge_evalue_absent_refusal`).
-                    let bare = units.searches_volumes_bare();
-                    let copies = |a, b| are_copies_by_oid(database.x_seqdb(), bare, a, b);
+                    let copies = |a, b| are_copies_by_oid(database.x_seqdb(), a, b);
                     if merge_volume(&mut state.hit_lists, lists, &copies).is_some() {
                         state.merge_evalue_absent = true;
                     }

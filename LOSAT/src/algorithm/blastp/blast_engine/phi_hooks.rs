@@ -141,7 +141,8 @@ pub(super) struct PhiCall {
 /// hits. psiblast's reader puts the queries without letters before the next query with letters into
 /// that query's batch (`read_psiblast_query_batches`), which NCBI searches as one query: it gives
 /// the hits of the query with letters to the batch's first query
-/// (`PhiBlastResults2SeqAlign_OMF`: `query.GetSeq_loc(0)`, `GetSeqLength(0)`), a bug that LOSAT
+/// (`PhiBlastResults2SeqAlign_OMF` takes the
+/// location and the length of query 0), a bug that LOSAT
 /// does not copy (`PD-LOSAT-NCBI-DEFECTS`). Here a query without letters has a report without
 /// hits, and the one with letters is searched and reported as alone in its batch.
 #[derive(Clone, Debug, PartialEq, Eq)]

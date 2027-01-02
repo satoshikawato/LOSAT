@@ -75,18 +75,32 @@ fn a_volume_s_file_that_is_refused_is_opened_again() {
     if !in_child(module_path!(), test, &[]) {
         return;
     }
-    let records: String = [(111, 0), (222, 1)]
-        .iter()
-        .map(|&(gi, at)| format!(">gi|{gi}|ref|NP_00000{at}.1| title\n{}\n", PROTEINS[at]))
-        .collect();
     for version in ["4", "5"] {
-        for name in ["db.pni", "db.phr"] {
+        // The index of the GIs is read for the lookup of a hit by its Seq-id, which TBLASTN alone
+        // makes.
+        for (name, program, nucleotide) in [
+            ("db.nni", Program::Tblastn, true),
+            ("db.phr", Program::Blastp, false),
+        ] {
+            let (dbtype, accession) = match nucleotide {
+                true => ("nucl", "NM"),
+                false => ("prot", "NP"),
+            };
+            let records: String = [(111, 0), (222, 1)]
+                .iter()
+                .map(|&(gi, at)| {
+                    let record = fasta(&[at], "", nucleotide);
+                    let record = String::from_utf8(record).unwrap();
+                    let letters = record.lines().nth(1).unwrap();
+                    format!(">gi|{gi}|ref|{accession}_00000{at}.1| title\n{letters}\n")
+                })
+                .collect();
             let temp = TempDir::unique("session-refused");
             let dir = ncbi_dir(&temp);
             let database = dir.join("db");
             let argv = [
                 "-dbtype",
-                "prot",
+                dbtype,
                 "-out",
                 text(&database),
                 "-title",
@@ -97,12 +111,6 @@ fn a_volume_s_file_that_is_refused_is_opened_again() {
             ];
             let mut none = std::io::sink();
             run_makeblastdb(&argv, &mut records.as_bytes(), &mut none, &mut Vec::new()).unwrap();
-            // The index of the GIs is read for the lookup of a hit by its Seq-id, which BLASTP makes
-            // no more.
-            let program = match name {
-                "db.pni" => Program::Psiblast,
-                _ => Program::Blastp,
-            };
             let mut session = Compared::open(program, &[], text(&database));
             session.formats = vec!["6", "0", "5", "11", "15", "7"];
             let file = dir.join(name);

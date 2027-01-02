@@ -2,14 +2,10 @@
 //! `prepare_rows`, `display_row_data_set`): the ids' column is at least `pattern` wide where the
 //! pattern meets a row (`maxIdLen` over the feature ids, showalign.cpp:1369-1378), so rows of
 //! ids shorter than 7 letters (`qxy`, `ABCD` under `-parse_deflines`) start where NCBI's do; and
-//! a subject's row whose Seq-id matches the query's (the query's record read as a subject too)
-//! has the pattern row below it (`x_GetQueryFeatureList` over every row, showalign.cpp:4349-4389;
-//! `x_PrintFeatures` after a subject's row, showalign.cpp:1535-1537), but not a row that the
-//! pattern's positions do not reach (`GetAlnPosFromSeqPos` -1). The expected bytes are
-//! NCBI BLAST+ 2.17.0's `psiblast -parse_deflines -phi_pattern nglst.pat -num_iterations 1
-//! -outfmt 2`: of the query `qxy` against the subjects `ABCD`, and against its own record; on a
-//! subject's row that ends before the pattern, where NCBI writes one byte before its feature's
-//! string, they are LOSAT's (PD-LOSAT-NCBI-DEFECTS exception #2276).
+//! a subject's row has none, also where its Seq-id matches the query's (the query's record read as
+//! a subject too), where NCBI writes one over other letters or aborts. The expected bytes of the
+//! query `qxy` against the subject `ABCD` are NCBI BLAST+ 2.17.0's `psiblast -parse_deflines
+//! -phi_pattern nglst.pat -num_iterations 1 -outfmt 2`.
 
 use super::aln_vec::{AlnMap, MapBuffers};
 use super::{display_rows, prepare_rows, Denseg, Mask, SeqKey, Sequences, View, DENSEG_GAP};
@@ -89,11 +85,7 @@ fn outfmt_2_hsps(
     let mut buffers = MapBuffers::default();
     let mut map = AlnMap::new_in(&ds, &mut buffers).unwrap();
     map.set_anchor(0).unwrap();
-    let pattern = PatternRow {
-        from,
-        to,
-        subject_matches: &|_| false,
-    };
+    let pattern = PatternRow { from, to };
     let query_length = query_start as usize + QUERY.len();
     let data = prepare_rows(&map, 60, query_length, rows, &pattern).expect("the rows");
     let view = View {
@@ -127,32 +119,12 @@ fn the_pattern_row_widens_the_ids_column_of_short_ids() {
 }
 
 #[test]
-fn a_subject_row_of_the_querys_seq_id_has_the_pattern_row_below_it() {
-    // The query's record as its own subject under -parse_deflines: NCBI's feature list holds
-    // the pattern for both rows; the subject's is written after its row.
-    let rows = Rows {
-        subject_label: b"qxy",
-        same_id: true,
-    };
-    let expected = concat!(
-        "pattern                                    *****                         \n",
-        "qxy      1   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
-        "qxy      1   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
-        "pattern                                    *****                         \n",
-        "\n",
-        "qxy      61  SKYSG  65\n",
-        "qxy      61  SKYSG  65\n",
-        "\n",
-    );
-    assert_eq!(outfmt_2_rows(&rows), expected);
-}
-
-#[test]
-fn a_subject_row_of_the_querys_seq_id_right_of_the_pattern_has_no_pattern_row() {
-    // NCBI's psiblast of the query's record of the 65 residues twice, `-query_loc 1-65`, against
-    // that record: the second HSP's subject row (66..130) lies right of the pattern's positions
-    // (30..=34), whose last has no column on it (`GetAlnPosFromSeqPos` is -1): no pattern row
-    // below it.
+fn a_subject_row_of_the_querys_seq_id_has_no_pattern_row() {
+    // The record of the 65 residues twice as its own subject under -parse_deflines. The
+    // pattern's positions are the query's: the rows are NCBI's of a subject of another Seq-id.
+    // NCBI writes a second pattern row below the first subject row here, and aborts where the
+    // pattern starts right of a subject's row (PD-LOSAT-NCBI-DEFECTS exception #2276), as it
+    // does below `qxy 1` of the second section.
     let rows = Rows {
         subject_label: b"qxy",
         same_id: true,
@@ -161,7 +133,6 @@ fn a_subject_row_of_the_querys_seq_id_right_of_the_pattern_has_no_pattern_row() 
         "pattern                                     *****                         \n",
         "qxy      1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
         "qxy      1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
-        "pattern                                     *****                         \n",
         "qxy      66   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  125\n",
         "\n",
         "qxy      61   SKYSG  65\n",
@@ -170,22 +141,6 @@ fn a_subject_row_of_the_querys_seq_id_right_of_the_pattern_has_no_pattern_row() 
         "\n",
     );
     assert_eq!(outfmt_2_section(&rows, &[0, 65]), expected);
-}
-
-#[test]
-fn a_subject_row_of_the_querys_seq_id_left_of_the_pattern_has_no_pattern_row() {
-    // PD-LOSAT-NCBI-DEFECTS exception #2276. The query's record of the 65 residues twice against
-    // that record (`-parse_deflines`), pattern occurrence 2 at 95..=99: the HSP of the query's
-    // 66..130 with the subject's 1..65, whose subject row ends before the pattern's first
-    // position, has no pattern row below that row. The first column there is -1
-    // (`GetAlnPosFromSeqPos`), and NCBI's `x_SetFeatureInfo` writes one byte before its string
-    // (showalign.cpp:4383-4391, 2962-2964; undefined behaviour, NCBI BLAST+ 2.17.0 aborted in our
-    // runs of outfmt 1 and 3); LOSAT writes what NCBI writes where the row lies right of the
-    // pattern (`a_subject_row_of_the_querys_seq_id_right_of_the_pattern_has_no_pattern_row`).
-    let rows = Rows {
-        subject_label: b"qxy",
-        same_id: true,
-    };
     let expected = concat!(
         "pattern                                     *****                         \n",
         "qxy      66   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  125\n",
@@ -223,7 +178,7 @@ fn rows_without_a_feature_keep_the_width_of_their_ids() {
         &crate::report::pairwise::PlainRows,
     )
     .expect("the rows");
-    assert_eq!((data.max_id_len, data.features.len()), (4, 0));
+    assert_eq!((data.max_id_len, data.feature), (4, None));
 }
 
 #[test]

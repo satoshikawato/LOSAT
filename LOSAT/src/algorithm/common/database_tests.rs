@@ -933,6 +933,22 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         error.contains("the cut to -max_target_seqs 1 counts"),
         "{error}"
     );
+    // Where each hit is shown as its own sequence the two are two targets, and copies of one
+    // record that follow each other are one.
+    let own = |ordinal: usize, record: u32| f[ordinal].clone().into_own(record);
+    let (first, second) = (pair[0].unwrap().0, pair[1].unwrap().0);
+    let shown = [
+        (first, own(first as usize, first)),
+        (second, own(second as usize, second)),
+        (9, own(second as usize, second)),
+    ];
+    for (max, kept) in [(1, 1), (2, 3)] {
+        let hits = shown
+            .iter()
+            .map(|(ordinal, subject)| Some((*ordinal, subject)));
+        let oids = crate::seqdb::OidMap::unrestricted();
+        assert_eq!(joined_cut(1, max, hits, oids, "PSIBLAST").unwrap(), kept);
+    }
     // A cut that ends before the pair does not reach it.
     let before = [Some((7, &s[7]))].into_iter().chain(pair);
     assert_eq!(

@@ -496,6 +496,12 @@ fn psiblast_cut_counts_following_matching_subject_records_as_one() {
     assert_eq!(parsed.len(), 3);
     assert_eq!(records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 1), [2]);
     assert_eq!(records_joined_cut(&[hit_list(&[0, 2, 1])], &parsed, 1), [1]);
+    // psiblast and deltablast show each record as its own sequence: each is a target.
+    let own = crate::report::db_subject::own_records(parsed);
+    for (cut, kept) in [(1, 1), (2, 2), (3, 3)] {
+        let counted = records_joined_cut(&[hit_list(&[0, 1, 2])], &own, cut);
+        assert_eq!(counted, [kept]);
+    }
 }
 
 // Line RG-XT item X7-2h-U12 (K-B): the end of a call's reports where LOSAT refused a read of a later

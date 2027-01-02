@@ -1,6 +1,6 @@
 // The FASTA files of the hits of real searches (support/extraction-check.ts) whose letters are not a record's own lines of an
 // input: the subjects of a database, read from its files by blastdbcmd (domain/database-letters.ts), by OID; gap lines; and a
-// subject that the run finds as a query. The databases are made here, by makeblastdb.
+// subject with the ID of a query. The databases are made here, by makeblastdb.
 //
 // The expected letters of a database are the ones that this file wrote into makeblastdb's input, by OID: the records go into a
 // database in the input's order, and the OIDs of an alias file's databases follow one another in the order of its DBLIST.
@@ -499,27 +499,12 @@ describe.skipIf(reactors === undefined)('letters that are not a record\'s own li
 
   const protein = (seed: number, length: number) => randomLetters(seeded(seed), length, AMINO_ACIDS);
 
-  it('a subject that the run finds as a query (PSI-BLAST): that query\'s', async () => {
-    const q = protein(21, 240);
-    const query = `>gb|KCW91004.1| one\n${q}\n`;
-    const subject = `>gb|KCW91004| the ID of the query, without its version\n${q.slice(60, 180)}\n>lcl|other\n${q.slice(100, 200)}\n`;
-    const run = await searched(session, { program: 'psiblast', query: { text: query }, subject: { text: subject }, parameters: [['-parse_deflines', true]] }, [q, q.slice(100, 200)]);
-    // The record itself has other letters at these positions than sseq shows (ABI v2, `found`).
-    expect(run.sources.map(({ subject }) => [subject.position, subject.id, subject.length, subject.foundAs])).toContainEqual([0, 'KCW91004.1', q.length, 0]);
-    // Its title is that query's too.
-    const headers = await headersOf(session, { sources: run.sources.filter(({ subject }) => subject.foundAs != null), region: { kind: 'hit' } });
-    expect(headers.length).toBeGreaterThan(0);
-    for (const header of headers) expect(header).toMatch(/^KCW91004\.1:\d+-\d+ one$/);
-    const seen = await checkExtraction(run);
-    expect(seen.records).toEqual(oids(2));
-  });
-
-  it('a subject with the ID of a query (BLASTP): its own', async () => {
+  it.each([['BLASTP', 'blastp'], ['PSI-BLAST', 'psiblast']] as const)('a subject with the ID of a query (%s): its own', async (_, program) => {
     const [q1, q2] = [protein(21, 300), protein(22, 240)];
     const [own, other] = [q2.slice(60, 180), q1.slice(100, 200)];
     const query = `>gb|KCW91003.1| one\n${q1}\n>gb|KCW91004.1| two\n${q2}\n`;
     const subject = `>gb|KCW91004| the ID of the second query, without its version\n${own}\n>lcl|other\n${other}\n`;
-    const run = await searched(session, { program: 'blastp', query: { text: query }, subject: { text: subject }, parameters: [['-parse_deflines', true]] }, [own, other]);
+    const run = await searched(session, { program, query: { text: query }, subject: { text: subject }, parameters: [['-parse_deflines', true]] }, [own, other]);
     expect(run.sources.map(({ subject }) => [subject.position, subject.id, subject.length])).toContainEqual([0, 'KCW91004', own.length]);
     expect(run.sources.filter(({ subject }) => subject.foundAs != null)).toEqual([]);
     const headers = await headersOf(session, { sources: run.sources.filter(({ subject }) => subject.position === 0), region: { kind: 'hit' } });

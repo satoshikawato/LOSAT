@@ -82,6 +82,8 @@ mod deltablast_utf8_once;
 mod protein_subject_letters;
 #[path = "../psiblast_archive_join.rs"]
 mod psiblast_archive_join;
+#[path = "../psiblast_own_records.rs"]
+mod psiblast_own_records;
 #[path = "../psiblast_phi_long.rs"]
 mod psiblast_phi_long;
 #[path = "../psiblast_pssm_files.rs"]

@@ -1304,11 +1304,10 @@ fn a_self_search_gives_one_hsp_with_its_rows_and_sections() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
 // Line WQA item D63-sh1, L4 of review R-2271g: an alignment whose heading throws leaves NCBI's
-// `previousId`, so the next one whose id `Match`es that of the one shown before it has no heading:
-// its range is that of the heading above it, not the empty one of the subject that threw (as it
-// was).
+// `previousId`, which the next sequence's id (`pdb|1ABC|`) matches. That sequence is another one:
+// it has a heading of its own, and the one that threw an empty range.
 #[test]
-fn an_hsp_without_a_heading_after_one_not_shown_has_the_range_of_the_heading_above_it() {
+fn a_sequence_after_one_not_shown_has_its_own_heading() {
     let subject = |id: &[u8], title: &[u8], length: usize| {
         [b">", id, b" ", title, b"\n", &PROTEIN[..length], b"\n"].concat()
     };
@@ -1333,7 +1332,8 @@ fn an_hsp_without_a_heading_after_one_not_shown_has_the_range_of_the_heading_abo
     }
     let heading = report.subject_headings[0].clone().unwrap();
     assert_eq!(&report.bytes[heading], b">1ABC_A one\nLength=66\n\n");
-    assert_eq!(report.subject_headings[2], report.subject_headings[0]);
+    let heading = &report.bytes[report.subject_headings[2].clone().unwrap()];
+    assert!(heading.starts_with(b">") && heading.ends_with(b"three\nLength=50\n\n"));
 }
 
 // The same in BLASTP, which shows every subject as itself: `pdb|1ABC|` is another record than

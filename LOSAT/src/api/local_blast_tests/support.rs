@@ -20,7 +20,14 @@ use crate::report::PairwiseHit;
 pub(super) fn shows_own_records(program: &str) -> bool {
     matches!(
         program,
-        "blastn" | "blastp" | "blastx" | "rpsblast" | "rpstblastn" | "tblastx"
+        "blastn"
+            | "blastp"
+            | "blastx"
+            | "deltablast"
+            | "psiblast"
+            | "rpsblast"
+            | "rpstblastn"
+            | "tblastx"
     )
 }
 
@@ -618,57 +625,6 @@ pub(super) fn assert_once_per_process_warning_as_alone(argv: &[&str], later_batc
         }
         let (.., alone) = search_refusing_posts(argv, &[(formats[1], false)]);
         assert_eq!(posts(&alone), 1, "{argv:?}: outfmt {} alone", formats[1]);
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
-/// The prefetch of a format after one that makes none (outfmt 8), against `database`, whose lookup
-/// of `gnl|PIG|x001` throws on the id (`-parse_deflines`, one query a batch: `BATCH_SIZE=1`): it
-/// does not fail in a batch whose scope finds that subject as its query, the last record of the
-/// file `queries` (the second batch, after a query without hits), so the format's receiver holds
-/// nothing and its report is its run's alone; it fails in a later batch of another query, whose
-/// warning the receiver holds, and the format stops as its run alone.
-pub(super) fn assert_later_prefetch_leaves_found_queries_out(
-    program: &str,
-    database: &str,
-    queries: &str,
-) {
-    let records = read_records(&Path::new(env!("CARGO_MANIFEST_DIR")).join(queries));
-    let hit = records.last().expect("a query").seq().to_vec();
-    let unlike: Vec<u8> = hit.iter().rev().copied().collect();
-    let own = ("gnl|PIG|x001", hit.as_slice());
-    for (name, records, fails) in [
-        ("found_second", [("lcl|qr", unlike.as_slice()), own], false),
-        ("found_first", [own, ("lcl|qb", hit.as_slice())], true),
-    ] {
-        let query = TempFasta::new(&format!("{program}_{name}.fa"), &records);
-        let path = query.0.to_str().expect("a UTF-8 path");
-        let argv = [
-            "losat",
-            program,
-            "-query",
-            path,
-            "-db",
-            database,
-            "-parse_deflines",
-            "-evalue",
-            "1e-5",
-        ];
-        for outfmt in ["0", "1", "6"] {
-            let (refused, later) = assert_receivers_as_alone(&argv, &["8", outfmt]);
-            let what = format!("{program}, {name}, outfmt {outfmt}: {refused:?}");
-            assert!(
-                refused[0].is_none() && refused[1].is_some() == fails,
-                "{what}"
-            );
-            let warning = format!("Warning: [{program}] Error pre-fetching sequence data\n");
-            assert_eq!(
-                String::from_utf8_lossy(&later[1]),
-                if fails { warning.as_str() } else { "" },
-                "{what}"
-            );
-            assert_formats_as_alone(&argv, &[("8", false), (outfmt, fails)]);
-        }
     }
 }
 
@@ -1882,47 +1838,6 @@ pub(super) fn assert_hit_records_as_table(
         rows.sort();
         shown.sort();
         assert_eq!(shown, rows, "{query} under -subject_loc {loc}");
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// The calls of outfmt 8, which prefetches nothing, and a later format on `tests/db_search/kb12i`'s
-/// `database`, at one query a batch and with a damaged taxonomy database: the lookup of
-/// `pdb|1ABC|` gives another sequence, whose load posts the warning of a short taxdb.btd and the (803.10) warning,
-/// only where no batch that the later format's own run prefetched before loaded the sequence of
-/// `pdb|1ABC|`. In `pq6_bib` the first batch hits it (one of each post); in `pq6_ybi` a batch before
-/// loaded it by `gb|AAA00002|` (none). Each format's report and posts are those of NCBI BLAST+
-/// 2.17.0's run of it alone (rows `db.walkf2.<program>.hist.*`), outfmt 0's report and posts those
-/// of LOSAT's run of it alone.
-pub(super) fn assert_loads_of_batches_before(program: &str, database: &str, extension: &str) {
-    const SUBJECTS: &str = "6 qseqid sseqid sallseqid stitle slen evalue";
-    let database = format!("tests/db_search/kb12i/{database}");
-    for (queries, posts) in [("bib", 1), ("ybi", 0)] {
-        let query = format!("tests/db_search/kb12i/pq6_{queries}.{extension}");
-        let argv = [
-            "losat", program, "-query", &query, "-db", &database, "-evalue", "1e-5",
-        ];
-        for (later, row) in [(SUBJECTS, Some("6s")), ("0", None)] {
-            let what = format!("{program}, {queries}, outfmt 8 and {later}");
-            let (refused, receivers) = assert_receivers_as_alone(&argv, &["8", later]);
-            assert_eq!(refused, [None, None], "{what}: the call refuses nothing");
-            let own = String::from_utf8_lossy(&receivers[1]);
-            for post in ["The taxonomy database is damaged", "Warning: (803.10)"] {
-                assert_eq!(own.matches(post).count(), posts, "{what}: {post}");
-            }
-            assert!(receivers[0].is_empty(), "{what}: outfmt 8 posts nothing");
-            assert_formats_as_alone(&argv, &[("8", false), (later, false)]);
-            let (_, sinks, ..) = search_refusing(&argv, &[("8", false), (later, true)]);
-            for (sink, row) in sinks.iter().zip([Some("8"), row]) {
-                // psiblast has no such rows: its posts and its report alone are checked above.
-                let Some(row) = row.filter(|_| program != "psiblast") else {
-                    continue;
-                };
-                let row = format!("db.walkf2.{program}.hist.{queries}.{row}.out");
-                let ncbi = std::fs::read(format!("tests/fixtures/db_search/{row}")).unwrap();
-                assert!(*sink == ncbi, "{what}: NCBI's bytes of {row}");
-            }
-        }
     }
 }
 

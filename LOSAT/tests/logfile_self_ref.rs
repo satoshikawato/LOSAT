@@ -921,6 +921,13 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             name,
         );
     }
+    // psiblast reads each hit's own record by ordinal id, so it opens no GI index.
+    ok(
+        &[
+            "psiblast", "-query", "prot.fa", "-db", "gp", "-outfmt", "6", "-logfile", "gp.pnd",
+        ],
+        "gp.pnd",
+    );
     // The RPS files belong to the RPS searches; the IPG index needs `-ipglist`; pd has no GI index.
     for name in ["pd.rps", "pd.loo", "pd.aux", "pd.freq", "pd.ppd", "pd.pnd"] {
         ok(
@@ -930,7 +937,7 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             name,
         );
     }
-    // The files that the same searches do open stay refused, and for `psiblast` the GI index of a
+    // The files that the same searches do open stay refused, and for `tblastn` the GI index of a
     // database that has one (line WQA D41: the lookups of the ids that the database holds open the id indexes
     // whose two files the volume has; for a `-logfile` that names a file of a pair, by what the
     // headers hold, DECISIONS 163).
@@ -949,9 +956,9 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
         ),
         (
             [
-                "psiblast", "-query", "prot.fa", "-db", "gp", "-logfile", "gp.pnd",
+                "tblastn", "-query", "prot.fa", "-db", "gd", "-logfile", "gd.nnd",
             ],
-            "gp.pnd",
+            "gd.nnd",
         ),
     ] {
         let target = dir.join(name);

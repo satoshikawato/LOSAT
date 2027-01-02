@@ -10538,8 +10538,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
 // (`DomainLoads::held`) where the id gives no handle key (a Textseq-id with neither accession nor
 // name, a new handle on every lookup) or where the loads give the id two sequences: asked for two
 // `-db` sequences, or asked for one and another id of another loaded one. LOSAT cannot tell what
-// the scope finds by such an id after that prefetch loaded anything, so the row is refused; blastp's
-// tabular test `a_db_reports_light_row_takes_what_the_domain_prefetch_loaded` holds the others.
+// the scope finds by such an id after that prefetch loaded anything: `HeldBioseq::Untold`.
 #[test]
 fn the_domain_prefetch_holds_no_one_sequence_for_a_keyless_or_doubly_loaded_id() {
     use crate::report::db_subject::ReportRead;

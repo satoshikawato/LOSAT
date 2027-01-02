@@ -32,15 +32,13 @@ use crate::report::db_subject::ParsedSubject;
 use crate::report::shown_bioseq::FoundBioseq;
 
 /// A query record as the programs give it to [`FoundShown::note_found`]: its ids
-/// (`-parse_deflines`; `None` without the option: its generated local id `local_id` then,
-/// `Query_N` or a PSSM query's local id), title, the length
-/// and the letters of the whole record (empty where the caller has none), and what its Bioseq
-/// gives beyond its letters and titles as the run's reports read it ([`ReadSource`]; `None` for a
-/// FASTA record, whose Bioseq has none).
+/// (`-parse_deflines`; `None` without the option), title, the length and the letters of the whole
+/// record (empty where the caller has none), and what its Bioseq gives beyond its letters and
+/// titles as the run's reports read it ([`ReadSource`]; `None` for a FASTA record, whose Bioseq
+/// has none).
 #[derive(Clone, Copy, Debug)]
 pub struct QueryRecordRef<'r> {
     pub believed: Option<&'r BelievedIds>,
-    pub local_id: &'r str,
     pub title: &'r [u8],
     pub length: usize,
     pub letters: &'r [u8],
@@ -63,7 +61,6 @@ impl<'r> QueryRecordRef<'r> {
     pub fn of(record: &'r crate::record::FastaRecord) -> Self {
         QueryRecordRef {
             believed: record.believed(),
-            local_id: &record.local_id,
             title: &record.title,
             length: record.seq().len(),
             letters: record.seq(),
@@ -1636,7 +1633,7 @@ impl FoundWriters<'_> {
     /// 18) read no such load and write the same bytes with the guard of `check` as without it.
     /// A program whose hits are their own records (every one but psiblast and deltablast) asks this
     /// of no call. psiblast's and deltablast's walk leaves such a sequence out
-    /// (`db_subject::CallReads::found`), and their next or saved PSSM takes the found query's letters
+    /// and their next or saved PSSM takes the found query's letters
     /// without a load (line RG-XT item X7-2d, `blastp::blast_engine::psi_round::SubjectKeys::letters`), so
     /// their reports write NCBI's bytes for a found sequence whose lookup throws (rows
     /// `db.fqb.q.it2.0` and `db.fqb.dl.qa.it2.0` of PS-FQB, #2022: `pdbdual`'s dual record).
@@ -2237,7 +2234,7 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub shown: std::cell::OnceCell<bool>,
     /// Whether the run loads a reported sequence that its scope finds as a query, of which NCBI
     /// loads nothing: the walks of psiblast and deltablast leave such a sequence out (step 0
-    /// of line RG item X7-2a-2, `db_subject::CallReads::found`), and so do their PSSM reads after a
+    /// of line RG item X7-2a-2), and so do their PSSM reads after a
     /// round's report (line RG-XT item X7-2d,
     /// `blastp::blast_engine::database::PssmReads::after_reads`). A load's texts of the taxonomy
     /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.

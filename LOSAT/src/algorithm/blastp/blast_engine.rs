@@ -6638,7 +6638,7 @@ struct BlastpRanges<'a> {
     subject_placements: &'a seq_range::Placements,
     /// The pairs of the call's queries and `-subject`'s records whose Seq-aligns `-subject_loc`'s
     /// remap keeps at the searched coordinates (`Placements::remap_offset`, line WUX item
-    /// D-59-3): made by the call's reports (`prefetch_call`, `subject_kept_of`) from its queries
+    /// D-59-3): made by the call's reports (`prefetch_call`) from its queries
     /// and subjects, empty where a call is built.
     subject_kept: &'a seq_range::KeptSearched,
     // EXPERIMENT (LOSAT_X_BPQBLOCK): the input position of the first query of a block (0 for a
@@ -11300,8 +11300,8 @@ struct BlastpReports<'a> {
     stopped_pssms:
         Option<&'a std::sync::Mutex<Option<crate::algorithm::psiblast::pssm::PssmFiles>>>,
     /// Under `-parse_deflines` against a database, the scopes of the call's queries
-    /// (`query_batch::QueryScopes`, numbered from the call's first), whose ids the reported
-    /// subjects must not have (`ListedTitles::refuse_ids_of_queries`); `None` elsewhere.
+    /// (`query_batch::QueryScopes`, numbered from the call's first), which find the reported
+    /// subjects' ids; `None` elsewhere.
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
     /// All searched queries of the run (`psi_round` calls, which search one query per call while
     /// a deltablast batch's scope holds every query of its batch); `None` when `query_records`
@@ -11351,7 +11351,7 @@ struct BlastpReports<'a> {
     delta_result: Option<DeltaResult<'a>>,
     /// deltablast's round 1 of a batch of several queries: the subjects of the batch's other
     /// calls that NCBI's one prefetch of the batch loads with this call's
-    /// (`db_subject::CallReads::batch_pass`, `psi_round`'s `batch_pass`); the batch's first
+    /// (`psi_round`'s `batch_pass`); the batch's first
     /// call's only, empty for every other call.
     batch_pass: &'a [crate::report::db_subject::PassSubject],
     /// deltablast's one round, its queries' ids local: NCBI's one prefetch of the batch makes the
@@ -12811,7 +12811,7 @@ fn check_subject_finds(
         let run = crate::report::query_bioseq::SeenRun {
             // psiblast's and deltablast's next or saved PSSM reads the letters of the query that
             // the scope finds for a `-subject` record, as NCBI's (line RG-XT item X7-2d, probe
-            // msb3_6; `psi_round::SubjectKeys::letters` through `ReportPrep::found_queries`).
+            // msb3_6; `psi_round::SubjectKeys::letters`).
             can_show,
             known: known.clone(),
             record: &record,
@@ -14586,17 +14586,13 @@ fn search_call<'a>(
 ///   DBID dlz-thr-f0, where such a subject found as a query had made the other calls' reports load
 ///   one by one);
 /// - with `pass` (`skip`: the ordinal ids taken by a call before, which it takes), the subjects of
-///   the call's results (`db_subject::CallReads::batch_pass`) that its own prefetch would load from
+///   the call's results (`batch_pass`) that its own prefetch would load from
 ///   `-db` (`ListedTitles::pass_subjects`): not those that the scope finds as a query
-///   (`ListedTitles::found_keys`) or that the domain database serves
-///   (`ListedTitles::domain_served`, the walk of the `ListedTitles::domain_shown` that
-///   `report_prep::call_domain_records` asks, without its asks of the run's `LoaderAnswers`, which
-///   that call records once).
+///   or that the domain database serves.
 ///
 /// Where the call's reported subjects cannot fail the prefetch (no lookup throws on an id and no
 /// load throws: `ListedTitles::prefetch_may_warn`), its warning and failure are false without being
-/// asked. LOSAT's refusal where an earlier ask of a subject's handle shows another
-/// sequence (`ListedTitles::joined_ask`) is the call's report's alone.
+/// asked.
 fn call_share(
     searched: &mut SearchedCall<'_>,
     (database, xml): (&database::BlastpDatabase, bool),

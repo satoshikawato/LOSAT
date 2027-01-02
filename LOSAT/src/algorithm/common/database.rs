@@ -4029,7 +4029,7 @@ impl BatchPrefetch {
     }
 
     /// How the report of the call's query `query` reads its subjects, for the walk of the
-    /// reports' loads (`report::db_subject::HitLoads::of_noted`): one by one or not
+    /// reports' loads (`report::db_subject::ScopeWalk`): one by one or not
     /// ([`BatchPrefetch::loads_one_by_one`]), after a prefetch that fails or not
     /// (`ReportRead::prefetch_fails`), in the scope of its query batch, named by the batch's
     /// first query as the call's batch ranges number it plus `base` (the number of the call's
@@ -5749,8 +5749,7 @@ fn database_record(
 /// whose names, taxids and letters the formatters write for a subject whose Seq-align id the
 /// lookup gives it for (line RG-KB item 12i-b: `gnl|BL_ORD_ID|6` of `pordt_v5` gives the second
 /// sequence of `pordt_x`). The one reader of the lookup's other sequence (`resolution`) and of the
-/// Bioseq of an ordinal header that `x_GetOid` keeps (deltablast's domain sequence,
-/// `blastp::blast_engine::database`'s `loader_shown`, and the dropped query's find).
+/// Bioseq of an ordinal header that `x_GetOid` keeps (deltablast's domain sequence, and the dropped query's find).
 pub(crate) fn bioseq_lines(
     db: &SeqDb,
     ordinal: u32,
@@ -6825,7 +6824,7 @@ impl RankReads {
 
 /// What NCBI's run reads of a subject that a query reports ([`rank_reads`]' `read`): nothing where
 /// the run does not reach the query's batch (`reached`: `HitLoads::prefetches` of the batch's first
-/// query, as the batches' title posts ask it, `HitLoads::reaches_batch`), a load too where the
+/// query, as the batches' title posts ask it), a load too where the
 /// batch's prefetch reads it (`prefetched`, `BatchPrefetch::prefetches` of the query) or a report's
 /// load does (`load`, what the reports do at the subject's `Hit`, not `HitLoad::Unread`), its
 /// batch's Seq-aligns alone otherwise. The answer of a call of one batch too, whose `reached` and
@@ -6847,7 +6846,7 @@ pub(crate) fn rank_read(
 /// What NCBI's run reads of each reported subject of a call ([`RankReads`], by rank), the one
 /// answer of the checks of the reported subjects of TBLASTN, TBLASTX, BLASTN, BLASTP and psiblast
 /// (BLASTX's call is one batch: [`rank_read`]): made once, at the first rank that asks
-/// ([`RunReads::of`]) or for a check that asks every rank apart ([`RunReads::reads`]), and only
+/// ([`RunReads::of`]) and only
 /// where a subject may be read by no load (`HitLoads::leaves_unread`, also every subject that only
 /// the batches after the run's end report); every subject is loaded otherwise.
 pub(crate) struct RunReads<'a, K> {
@@ -6896,22 +6895,6 @@ impl<'a, K: Fn(usize) -> usize> RunReads<'a, K> {
             return RankReads::Loaded;
         }
         self.every_read(reports)[rank]
-    }
-
-    /// What the run reads of every rank ([`RunReads::of`] of each), for a check that asks them
-    /// apart from these reads (BLASTN's checks of its records on the search's pool, BLASTP's and
-    /// psiblast's shown titles of each pairwise format, `AnswerRecords::reads_of`): `None`
-    /// where every subject is loaded.
-    #[cfg(test)]
-    pub(crate) fn reads<I: IntoIterator<Item = (usize, usize)>>(
-        mut self,
-        reports: impl FnOnce() -> I,
-    ) -> Option<Vec<RankReads>> {
-        if !self.asks {
-            return None;
-        }
-        self.every_read(reports);
-        self.made
     }
 
     /// The reads of every rank, made once ([`rank_reads`] of `reports`).

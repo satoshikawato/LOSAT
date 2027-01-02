@@ -373,8 +373,7 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
 }
 
 // The test above without `-parse_deflines`, whose queries have the generated ids `lcl|Query_N`:
-// every program's description lines ask them of the batch that reports the sequence alone
-// (`common::database::refuse_display_ids_of_queries`, `generated`), so a display id that is the
+// every program's description lines ask them of the batch that reports the sequence alone, so a display id that is the
 // generated id of an earlier or of a later batch's query leaves each format as alone.
 #[test]
 fn a_display_id_of_another_batchs_generated_query_id_beside_outfmt_5() {

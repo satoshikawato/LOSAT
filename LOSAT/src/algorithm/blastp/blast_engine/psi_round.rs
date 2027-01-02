@@ -1839,7 +1839,7 @@ fn phase_error(
 /// NCBI's own error (`NativeError`: its read of `PRE_FETCH_SEQS_LIMIT` at round 1's prefetch,
 /// whose domain sections read none, `BlastpReports::results_prefetched`; the reader's errors of
 /// that prefetch, `batch_pass`; and the domain database's reader's error at the record that its
-/// loader serves for the id of a `-db` `Hit`, `report_prep::call_domain_records`, where NCBI's
+/// loader serves for the id of a `-db` `Hit`, where NCBI's
 /// prefetch warns and its run goes on but LOSAT's ends). A refusal of LOSAT's that is neither is
 /// returned without the batch's sections.
 fn fails_after_sections(error: &anyhow::Error) -> bool {
@@ -2876,10 +2876,9 @@ fn run_queries(
     // The XML2 and JSON documents of the run's formats, which every round's call continues: NCBI's
     // formatter holds a query's report across its rounds (`Xml2Carries`, with the report's kept
     // `Search`es, which the call that makes it makes: `held_report::HeldCarries`), and the `Hit`s
-    // of the report held across the calls, which the next query's first result or the epilog makes
-    // (`HeldCarries::take_held_hits`): every call of
+    // of the report held across the calls, which the next query's first result or the epilog makes: every call of
     // the run takes and hands them on, deltablast's results of round 1 too, and its domain
-    // sections theirs in a carry of their own (`HeldOf::Domain`: their `Hit`s are the domain
+    // sections theirs in a carry of their own (their `Hit`s are the domain
     // database's, which join their query's `-db` report, before its `Hit`s).
     let xml2_carries = crate::algorithm::blastp::held_report::HeldCarries::default();
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
@@ -3615,7 +3614,7 @@ fn run_queries(
 /// line's rounds, as their command lines alone do; the line starts from the state of the round
 /// that made its PSSM (its rounds, the query as that round searched it, round 1's data, the
 /// call's counts `calls`, `formatted` and `result_sets`, and the held reports of the XML2 and JSON
-/// documents, `LineEnd::held_of`). An archive that shares the search has no line apart: it stops
+/// documents). An archive that shares the search has no line apart: it stops
 /// where the PSSM is made (`archives_at_boundary`; with `LOSAT_X_PSIARCH=0`, whose archive after
 /// outfmt 18 is not checked, it goes on in the line).
 struct RoundLine {
@@ -4668,7 +4667,7 @@ pub(super) struct NextPssm {
 // `algorithm::psiblast::pssm::input_msa`)
 // NCBI makes a round's PSSM after the round's reports, and its reads of the subjects' letters by
 // their Seq-align ids resolve in the scope that the reports left (`x_GetSubjectSequence`), so a
-// read can give another sequence's letters (`ListedTitles::pssm_holds`). LOSAT makes the PSSMs where the walk has
+// read can give another sequence's letters. LOSAT makes the PSSMs where the walk has
 // answered those reads, before any report is written.
 /// What a call needs to make its PSSMs once its walk of the loads answered their reads
 /// (`make`): `-out_pssm`'s Seq-aligns by query (`files`, `psiblast_pssm_aligns`; `None` where the
@@ -4689,8 +4688,7 @@ pub(super) struct PssmMaking<'a> {
 }
 
 impl PssmMaking<'_> {
-    /// Makes the call's PSSMs with what their reads give (`reads`, after
-    /// `ListedTitles::pssm_holds`, and `found`, the query Bioseqs that NCBI's scope finds for the
+    /// Makes the call's PSSMs with what their reads give (`reads`, and `found`, the query Bioseqs that NCBI's scope finds for the
     /// subjects, `SubjectKeys::found`): `-out_pssm`'s into `files` (`psiblast_pssms`, whose stop is
     /// the call's error; not where it holds those made before a PSSM's stop,
     /// `BlastpReports::stopped_pssms`; `passes` whether NCBI's run passes a query's report,
@@ -4791,7 +4789,7 @@ impl PssmMaking<'_> {
 
     /// The round's next PSSM (`next`) whose reads give what `keys` say, with its read messages and
     /// deltablast's last PSSM (`NextPssm::last`): the one producer
-    /// of the call's next PSSM (`make`) and of an apart answer's (`make_apart`). `None` where the
+    /// of the call's next PSSM (`make`). `None` where the
     /// call makes none.
     fn next_of(
         &self,

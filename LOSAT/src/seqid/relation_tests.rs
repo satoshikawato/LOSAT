@@ -83,14 +83,11 @@ fn the_scope_finds_a_query_by_its_own_id_before_a_weak_match() {
     assert_eq!(index.display_found(&reported("lcl|qq", None)), None);
 }
 
-// The generated ids of queries read without `-parse_deflines` (`lcl|Query_N` in any letter case,
-// review 2 of line RG item X7-1, B1, for the spelling).
+// The generated ids of queries read without `-parse_deflines` (`lcl|Query_N` in any letter case).
 #[test]
-fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
+fn generated_ids_are_found_in_any_case() {
     let generated = [id("lcl|Query_1"), id("lcl|Query_2")];
-    let mut index = QueryIndex::of_shown(generated.iter().enumerate());
-    index.add_spelling(b"Query_1");
-    index.add_spelling(b"Query_2");
+    let index = QueryIndex::of_shown(generated.iter().enumerate());
     let found = |text: &str| index.found(&reported(text, None));
     assert_eq!(
         found("lcl|query_2"),
@@ -104,10 +101,6 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
     assert!(!index.surely_finds(&reported("lcl|Query_3", None)));
     assert!(index.surely_finds(&reported("lcl|Query_2", None)));
     assert_eq!(found("lcl|Query_02"), None);
-    let spells = |text: &str| index.spells(&reported(text, None));
-    assert!(spells("lcl|Query_2"));
-    assert!(!spells("lcl|query_2"));
-    assert!(!spells("gi|5"));
     assert_eq!(generated_number(&id("lcl|qUeRy_12")), Some(12));
     assert_eq!(generated_number(&id("lcl|Query_012")), None);
     assert_eq!(generated_number(&id("lcl|Query_")), None);

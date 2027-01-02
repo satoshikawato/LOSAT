@@ -3107,12 +3107,10 @@ pub(super) fn pairwise_reading(
     sort: crate::report::hit_sort::ReportSort,
     counts: crate::blastinput::report_counts::ReportCounts,
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    output_formats
-        .iter()
-        .find_map(|format| match format {
-            BlastnOutputFormat::Pairwise(view) => Some(view.reading(sort, counts.shown())),
-            _ => None,
-        })
+    output_formats.iter().find_map(|format| match format {
+        BlastnOutputFormat::Pairwise(view) => Some(view.reading(sort, counts.shown())),
+        _ => None,
+    })
 }
 
 /// Whether every format of `output_formats` writes the same where every load of a subject with a

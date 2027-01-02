@@ -1,6 +1,6 @@
 //! blastp and rpsblast write every hit with the ids, title, tax ids, length, letters and masks of the
 //! sequence that it is aligned to, whatever other sequence or query has its Seq-id
-//! (`ResolvedBlastpArgs::shows_own_records`; `PD-LOSAT-NCBI-DEFECTS`), and psiblast and deltablast,
+//! (`PD-LOSAT-NCBI-DEFECTS`), and psiblast and deltablast,
 //! which share their engine, still what NCBI BLAST+ 2.17.0 writes.
 //!
 //! The expected values are read from the inputs, which each test makes, or they are the report of the

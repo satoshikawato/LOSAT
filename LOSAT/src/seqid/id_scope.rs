@@ -220,8 +220,6 @@ struct RoleIds {
     weak: FxHashSet<u64>,
     /// The keys of `weak` that several ids of subjects gave; empty for the queries.
     shared_weak: FxHashSet<u64>,
-    /// The queries' `kind_keys` that ids of two `scope_keys` have (`IdScope::finds_weakly`).
-    weak_of_several: FxHashSet<u64>,
 }
 
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
@@ -238,26 +236,22 @@ struct Records {
     /// How many records were added of each role (`IdScope::has_read`).
     added: [usize; 2],
     /// Whether a record was added that the scope finds as another record of the other role
-    /// (`Collision::other`), so the search resolves its finds (`IdScope::differs`). Sticky.
+    /// (`Collision::other`, `IdScope::differs`). Sticky.
     differs: bool,
-    /// Whether one of those records is no copy of a record of the other role (`Collision::Differs`;
-    /// `IdScope::refuses_finds`). Sticky.
-    apart: bool,
     /// Whether two subjects of one weak family were read (`IdScope::note_subject_pair`). Sticky.
     subject_pair: bool,
 }
 
 impl IdScope {
-    /// A scope of a search, which keeps the records it finds as records of the other role
-    /// (`differs`) and resolves them after its reads (line RG-XT item X7-6).
+    /// A scope of a search, which notes whether it finds a record as one of the other role
+    /// (`differs`, line RG-XT item X7-6).
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Whether a record added to this scope was, or may be, found as another record of the other
     /// role (`Collision::other`: `Differs`, or `SharedAndFound`, also where no subject finds the
-    /// query, as in a file against itself), whose finds the search resolves (`resolves`); none in
-    /// an ordinary run.
+    /// query, as in a file against itself); none in an ordinary run.
     pub fn differs(&self) -> bool {
         self.lock().differs
     }
@@ -370,7 +364,6 @@ impl IdScope {
             roles: [queries, subjects],
             added,
             differs,
-            apart,
             ..
         } = &mut *records;
         added[usize::from(!query)] += 1;
@@ -390,26 +383,16 @@ impl IdScope {
                 (&keys, &weak),
                 Some(mark),
             );
-            let mut new = false;
             for &key in &keys {
-                own.own.entry(key).or_insert_with(|| {
-                    new = true;
-                    mark
-                });
+                own.own.entry(key).or_insert(mark);
             }
             for &key in &weak {
-                if own.weak.insert(key) {
-                    continue;
-                }
-                if !query {
+                if !own.weak.insert(key) && !query {
                     own.shared_weak.insert(key);
-                } else if new {
-                    own.weak_of_several.insert(key);
                 }
             }
         }
         *differs |= collision.other().is_some();
-        *apart |= matches!(collision, Collision::Differs { .. });
         collision
     }
 
@@ -441,27 +424,6 @@ impl IdScope {
             );
         }
         collision
-    }
-
-    /// The index in `ids` of the first Seq-id of a subject record that a query of this scope holds
-    /// weakly (`weak_keys`) by another id, whatever query has the id itself (a name alone matches
-    /// itself too): a record that `collision` answers `Shared` for may show as such a query, where
-    /// NCBI's scope read it first.
-    pub fn finds_weakly(&self, ids: &[ParsedSeqId]) -> Option<usize> {
-        let records = self.lock();
-        let [queries, _] = &records.roles;
-        let (mut keys, mut weak, mut itself) = (Vec::new(), Vec::new(), Vec::new());
-        ids.iter().position(|id| {
-            Self::keys_of(id, false, (&mut keys, &mut weak));
-            itself.clear();
-            if keys.iter().any(|key| queries.own.contains_key(key)) {
-                kind_keys(id, &mut itself);
-            }
-            weak.iter().any(|key| {
-                queries.weak.contains(key)
-                    && (!itself.contains(key) || queries.weak_of_several.contains(key))
-            })
-        })
     }
 
     /// The scope's own keys (`keys`) and the weak keys (`weak`) of the id `id` of a query (`query`)

@@ -522,7 +522,7 @@ impl HitNames {
     /// internal error: the hit loop ends at the `Hit` that throws before it (outfmt 13 to 16,
     /// whose writers raise its exception), as `HitLoads` does, and a held report's `Hit` whose
     /// Seq-align id the scope where the report is made finds as a query writes that query's
-    /// record without reading these (`held_report::MadeRecord`, also in a report that fails; the
+    /// record without reading these (also in a report that fails; the
     /// find of the scope of the call's query, `SubjectNameCache::held`).
     pub fn names(&self) -> Result<&SubjectNames> {
         match self {

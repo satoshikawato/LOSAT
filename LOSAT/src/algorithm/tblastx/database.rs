@@ -918,12 +918,10 @@ pub(crate) fn pairwise_reading(
     sort: crate::report::hit_sort::ReportSort,
     counts: crate::blastinput::report_counts::ReportCounts,
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    formats
-        .iter()
-        .find_map(|format| {
-            let view = crate::report::pairwise::PairwiseView::of(format.report_format()?)?;
-            Some(view.reading(sort, counts.shown()))
-        })
+    formats.iter().find_map(|format| {
+        let view = crate::report::pairwise::PairwiseView::of(format.report_format()?)?;
+        Some(view.reading(sort, counts.shown()))
+    })
 }
 
 /// The Seq-aligns of the hits `ordered` (in report order) that NCBI's prefetch counts against

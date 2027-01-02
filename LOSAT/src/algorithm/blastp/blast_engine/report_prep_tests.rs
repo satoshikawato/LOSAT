@@ -137,7 +137,6 @@ fn the_check_and_the_writer_read_one_producers_subject_finds() {
     let record = |h: usize| {
         (h == 0).then_some(QueryRecordRef {
             believed: Some(&query),
-            local_id: "",
             title: b"q",
             length: 3,
             letters: b"MKV",

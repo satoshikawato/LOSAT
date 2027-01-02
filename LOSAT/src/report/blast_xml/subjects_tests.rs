@@ -338,7 +338,6 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
             .get(h)
             .map(|(believed, title, length)| QueryRecordRef {
                 believed: Some(believed),
-                local_id: "",
                 title,
                 length: *length,
                 letters: b"HMF",
@@ -485,7 +484,6 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
         |h| {
             (h == 0).then_some(QueryRecordRef {
                 believed: Some(&query),
-                local_id: "",
                 title: b"query title",
                 length: 148,
                 letters: b"ACGT",

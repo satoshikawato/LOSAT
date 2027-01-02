@@ -20,8 +20,8 @@
 //!   that an earlier or this boundary read holds a Seq-id that NCBI's places give for it: a line
 //!   of T with S's handle, or T's loaded line with a scope key or a weak key of S's Seq-align id
 //!   (`common::database::held_keys`, `asked_keys`);
-//! - (c) the read of the call's lead walk, whose PSSM it is, gave S's own letters
-//!   (`PssmReads::is_held` is false), or the letters of the query whose Bioseq NCBI's scope finds for
+//! - (c) the read of the call's lead walk, whose PSSM it is, gave S's own letters,
+//!   or the letters of the query whose Bioseq NCBI's scope finds for
 //!   S's Seq-align id (`PssmReads::found`, line RG-XT item X7-2d):
 //!   such a read loads nothing in either run and takes that query's letters in both, as the
 //!   archive's own run notes every find that the shared walk notes (the shared notes are those of
@@ -58,7 +58,7 @@ pub(crate) struct ReadKeys {
     pub(crate) own: bool,
     /// (b): the lookup of its Seq-align id gives it, and no call before may hold the id.
     pub(crate) lookup_gives_self: bool,
-    /// (c): the read gave another sequence's letters or none (`PssmReads::is_held`). A read that a found query's Bioseq answers is not
+    /// (c): the read gave another sequence's letters or none. A read that a found query's Bioseq answers is not
     /// held: it takes that query's letters in the archive's own run too (module doc, (c)).
     pub(crate) held: bool,
     /// (d): a load of this run can post a text, or the lookup reads a UTF8String header.
@@ -76,7 +76,7 @@ pub(crate) struct ReadKeys {
 
 impl ReadKeys {
     /// The facts of the read of the database's sequence `oid`, whose parsed Seq-ids are `subject`
-    /// (`None`: it has none). `held`: `PssmReads::is_held`; `loads_may_post`:
+    /// (`None`: it has none). `held`: [`ReadKeys::held`]; `loads_may_post`:
     /// `BlastpDatabase::loads_may_post`.
     pub(crate) fn of(
         oid: u32,

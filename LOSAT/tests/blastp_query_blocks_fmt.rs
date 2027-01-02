@@ -2198,7 +2198,7 @@ fn a_database_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
 
 // A `-parse_deflines` self-search of a database with parsed Seq-ids: the queries are the first six
 // records of the database's own FASTA, so each query's parsed Seq-id is a reported subject's (the
-// queries' ids that the reports and their checks read, `refuse_display_ids_of_queries`), in blocks
+// queries' ids that the reports and their checks read), in blocks
 // of one batch as in one search; outfmt 0, 5, 6 and a custom outfmt 7 of the query's and the
 // subject's ids, at one and four threads.
 #[test]

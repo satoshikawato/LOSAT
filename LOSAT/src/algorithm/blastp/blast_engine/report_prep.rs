@@ -2020,7 +2020,7 @@ fn raise_reached_title_refusal(
 /// that reads nothing there) and which every answer's run record takes.
 /// No lookup throws without a subject of parsed Seq-ids, the call's
 /// or one of its batch's other calls that its walk loads in the batch's one prefetch
-/// (`CallReads::batch_pass`, each of parsed Seq-ids): every format's run alone reads as one that
+/// (`batch_pass`, each of parsed Seq-ids): every format's run alone reads as one that
 /// reads nothing (VERIFY (b) of step b1: the walks of `Writes` and `Unread` load alike there).
 /// Such a walk loads no subject of parsed Seq-ids, so that no record before changes it and it
 /// notes nothing in one; and no load finds another's holder, whether its batch prefetches or
@@ -2426,7 +2426,7 @@ struct OtherCallReads<'p> {
     stop: Option<Range<usize>>,
 }
 
-/// The call's reads `call_reads` (of the lists `reported_lists`) as the run alone of the formats
+/// The call's reads (of the lists `reported_lists`) as the run alone of the formats
 /// whose batches prefetch by the other answer makes them (`OtherBatches`), as
 /// `prefetch_reported_subjects` makes those of the call's first format: psiblast's prefetched
 /// subjects beyond the cut, and where the prefetch of one of their batches stops, the reports, the
@@ -2874,7 +2874,7 @@ fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool
 
 /// What the formats `format_plans` read of a reported subject's record, for the checks of the
 /// records that they write (`ListedTitles::check_parsed_reports`, and a held report's carried
-/// `Hit`s, `BlastpDatabase::check_held_in`): what those that read its Bioseq write of it
+/// `Hit`s): what those that read its Bioseq write of it
 /// (`BioseqReads`) and the ids that a table prints (`PrintedIds`).
 pub(super) fn subject_reads(
     format_plans: &[BlastpReport],
@@ -5560,7 +5560,7 @@ pub(super) fn report_values<'a>(
             args.inclusion_ethresh,
             // The PSSM's own loads look the taxids up whatever the first format
             // (`prefetch_reported_subjects`'s `pssm_loads`); deltablast's scope with a domain
-            // database's loader asked first (`ListedTitles::domain_shown`).
+            // database's loader asked first.
             (
                 database.taxdb_found(),
                 args.delta

@@ -178,7 +178,7 @@ impl BlastpHsp {
     /// `phi_traceback` and `split_occurrences` because:
     /// - `finish_hit_lists` (`cull_traceback`, `best_hit_traceback`, `-max_hsps`,
     ///   `-qcov_hsp_perc`, `-subject_besthit`, `prune_by_size`, sorts), `drop_unaligned`,
-    ///   `read_shown_residues`, `reads.titles`, `refuse_ids_of_queries`, `report_values`
+    ///   `read_shown_residues`, `reads.titles`, `report_values`
     ///   (`recount_shown_identities`), and `shift_hsp_to_records` never read `subject_frame`.
     /// - `BlastpHsp::into_hit` does not copy `subject_frame`.
     /// - `kappa`, `x_redo_par`, `query_split`, ordinary `traceback`, and the merge of a hard-masked

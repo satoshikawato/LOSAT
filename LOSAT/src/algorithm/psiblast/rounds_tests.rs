@@ -132,7 +132,7 @@ fn round_io(total: u32, done: u32, save_last: bool) -> PsiRoundIo {
     }
 }
 
-// psiblast_app.cpp:296-310 (cited at `blastp::BlastpReport::resolve_subjects`): a round makes a
+// psiblast_app.cpp:296-310: a round makes a
 // PSSM, which reads its subjects' letters from NCBI's scope, only where another round can follow
 // it or the last PSSM is saved (review 3 of line RG-KB item 12, F1).
 #[test]

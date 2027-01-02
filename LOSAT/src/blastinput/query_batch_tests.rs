@@ -559,8 +559,9 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     assert!(scopes.of_query(3).found(&local_keys("c")).is_some());
     assert!(scopes.of_query(1).found(&local_keys("c")).is_none());
     let from = scopes.numbered_from(2);
-    assert!(from.of_query(0).found(&local_keys("c")).is_some());
-    assert!(from.of_query(1).found(&local_keys("b")).is_none());
+    let of_call = |query: usize| from.run().of_query(from.first() + query);
+    assert!(of_call(0).found(&local_keys("c")).is_some());
+    assert!(of_call(1).found(&local_keys("b")).is_none());
     // `-subject` and outfmt 5: one scope, in which the second `a` repeats the first: searched as
     // NCBI searches it, in the first's 2 letters (line RG-KB item 7d). PSIBLAST refuses one read
     // past them (NCBI BLAST+ 2.17.0 crashes, probe 4 of item 7d).
@@ -1229,7 +1230,7 @@ fn the_xml_matrix_failure_takes_a_refusal_in_every_batch_up_to_the_failing_one()
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2392
 /// The held report's Seq-id is the best of the record's ids, and another query joins it where that
-/// one's is the same by `HeldRule::OwnIds` (review F2 of line RG-KB item 7, probe `subset_empty`):
+/// one's is the same (review F2 of line RG-KB item 7, probe `subset_empty`):
 /// `ref|NP_000001.1|` after `emb|CAA00001.1|ref|NP_000001.1|` is a repeat in the scope and of another
 /// Seq-id (its best id), so the held report fails at it, not at the next record.
 #[test]

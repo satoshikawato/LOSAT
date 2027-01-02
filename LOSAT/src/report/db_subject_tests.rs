@@ -3629,7 +3629,7 @@ fn a_failed_prefetch_load_is_uncertain_against_weak_and_loader_matches() {
     // Line DBID hr-3: another sequence that only a failed prefetch's maybe load puts in the scope
     // (versioned `gb|AAA00001.1|`, OID 1, which matches unversioned `gb|AAA00001|` weakly) is
     // given or not as the failure falls: `ShownBy::Order`, not `ShownBy::Weak`, which names a
-    // sequence that NCBI gives (psiblast's PSSM reads its letters, `ListedTitles::pssm_holds`).
+    // sequence that NCBI gives (psiblast's PSSM reads its letters).
     let u0 = sequence(vec![gb_unversioned("AAA00001")], 0);
     let u1 = sequence(vec![gb("AAA00001", 1)], 1);
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
@@ -4781,8 +4781,7 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
     assert!(other.prefetch_stops().is_some());
     assert!(other.hidden_by_query(|keys| scope.surely_finds(keys)));
     assert!(!other.hidden_by_query(|keys| empty.surely_finds(keys)));
-    // A subject whose load neither throws nor gives an empty handle is not asked (its id of a
-    // query is `common::database::refuse_id_of_a_query`'s refusal).
+    // A subject whose load neither throws nor gives an empty handle is not asked.
     assert!(!kept.hidden_by_query(|_| {
         unreachable!("the scope is asked only where the load throws or finds no Bioseq")
     }));
@@ -4831,8 +4830,7 @@ fn a_name_with_another_release_is_not_found_and_a_weak_find_does_not_hide_a_subj
     let own = index("sp|P0C000|NAMEA_HUMAN");
     assert!(subject.hidden_by_query(|keys| own.surely_finds(keys)));
     // A weak find that NCBI makes (a name with an accession for the name alone, an accession
-    // without a version for one with it) does not hide either: LOSAT refuses the subject at its
-    // reports (`refuse_id_of_a_query`) until NCBI's exact weak rule is pinned (decision
+    // without a version for one with it) does not hide either, until NCBI's exact weak rule is pinned (decision
     // XT-X7-2a1-11; review 1 of line XT item X7-2a-1, S3).
     for (subject, weak) in [
         ("gb|AAA00007.1|NAMEA", "gb||NAMEA"),
@@ -5100,7 +5098,7 @@ fn the_display_lookup_of_an_empty_handles_own_record_names_no_other_sequence() {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
 // Review 2 of line DBID item pdbblank, S2: the empty handle of another sequence is no refusal of
 // the reports that read the Bioseq, whatever they write and however a pairwise report sorts the
-// hits (the check of the query's hits refuses the join, `common::database::check_joined_hits`);
+// hits;
 // another sequence whose Bioseq the scope gets (`Unread`) keeps the lookup's refusal.
 #[test]
 fn an_empty_handle_of_another_sequence_is_no_refusal_of_the_reports_that_read_it() {
@@ -6017,7 +6015,7 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
     let emb_y = believed(vec![name_alone(ParsedSeqId::Embl, "LOCUSY")]);
     let gb_y = believed(vec![name_alone(ParsedSeqId::Genbank, "LOCUSY")]);
     let refused = off(&[Some(&emb_y), Some(&gb_y)], &[0, 1]).unwrap_err();
-    // LOSAT's refusal of the refuse_joined_hits family, which BLASTX's reports pass on as such, not
+    // LOSAT's refusal, which BLASTX's reports pass on as such, not
     // as NCBI's engine error (`blastx::native::report_error`; probe p2 bx6pf).
     assert!(refused.is::<crate::algorithm::common::database::ParsedRefusal>());
     let error = refused.to_string();

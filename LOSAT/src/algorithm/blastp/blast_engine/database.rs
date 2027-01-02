@@ -2486,10 +2486,10 @@ pub(super) struct ListedTitles<'a> {
     /// warning there, once per process (`shared::Utf8Read::post`).
     pub(super) utf8: Option<shared::Utf8Read>,
     /// The query Bioseqs that NCBI's scope finds for the reported subjects
-    /// (`report::query_bioseq`, filled by `refuse_ids_of_queries`), by the run's searched query
+    /// (`report::query_bioseq`), by the run's searched query
     /// and the ordinal id.
     seen: crate::report::query_bioseq::FoundShown,
-    /// The run's searched query of the call's first query (`refuse_ids_of_queries`).
+    /// The run's searched query of the call's first query.
     seen_first: usize,
     /// Which call writes the warning of its batch's failed prefetch (`shared::PrefetchWarning`:
     /// deltablast's round-1 calls of a batch of several queries, `HeldTitles::share_prefetch`).
@@ -2918,8 +2918,7 @@ impl ListedTitles<'_> {
 
     /// The subjects of the call's one walk, by report and rank: those of the final hit lists
     /// `hit_lists` (in the order of the reports) and each report's further prefetched subjects
-    /// (`prefetched`), of which `found_keys` takes those that
-    /// another place than `-db`'s loader gives out of the walk's loads.
+    /// (`prefetched`).
     pub(super) fn walked_subjects<'h>(
         hit_lists: &'h [Option<BlastpHitList>],
         prefetched: &'h [Vec<usize>],
@@ -2955,10 +2954,10 @@ impl ListedTitles<'_> {
     }
 
     /// The subjects with parsed Seq-ids that the call's prefetch loads from `-db` with the
-    /// subjects of its batch's other calls (`report::db_subject::CallReads::batch_pass`): every
+    /// subjects of its batch's other calls (`batch_pass`): every
     /// subject of the hit lists `hit_lists` (all the Seq-aligns of the call's results, as
     /// `walked_subjects` takes them) but those that the scope finds as a query (`found`, by query
-    /// and rank, `found_keys`) or in the domain database (`domain`, by rank), once each, by ordinal
+    /// and rank) or in the domain database (`domain`, by rank), once each, by ordinal
     /// id, without `skip`'s.
     pub(super) fn pass_subjects(
         &self,
@@ -4543,7 +4542,7 @@ impl PssmReads {
 
     /// The ranks that the PSSM of each of the call's first `queries` queries reads, in the order
     /// of the reads, with parsed Seq-ids and without (`unparsed`): those that deltablast's scope
-    /// asks its domain database's loader for first (`ListedTitles::domain_shown`).
+    /// asks its domain database's loader for first.
     pub(super) fn domain_reads(&self, queries: usize) -> Vec<Vec<usize>> {
         self.reads_after(queries, |_| true)
     }

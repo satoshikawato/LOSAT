@@ -1351,7 +1351,7 @@ pub(super) fn blastp_xml2_run(
 
 /// `Xml2Run::query_dropped` of `blastp_xml2_run`'s inputs (`blast_xml2::queries_dropped`): the
 /// one rule of the call's XML2 and JSON reports, of the rows that they read (`prefetch_call`: no
-/// query found for a subject there) and of the epilog's scope (`epilog_scope_kept`).
+/// query found for a subject there) and of the epilog's scope.
 pub(super) fn xml2_query_dropped(
     args: &ResolvedBlastpArgs,
     database: bool,
@@ -1391,7 +1391,7 @@ pub(super) fn epilog_query(args: &ResolvedBlastpArgs) -> (bool, bool) {
 /// `psi_round::run_queries`): where they are FASTA queries (`epilog_query`), read by the loop of
 /// queries whose step resets it whatever the search, `-phi_pattern`'s too; psiblast's PSSM query
 /// of `-in_pssm` or `-in_msa` is added to the scope outside that loop and never reset, so the
-/// rounds' epilog makes its held report in the last round's scope (`epilog_scope_kept`).
+/// rounds' epilog makes its held report in the last round's scope.
 pub(super) fn scope_reset_after_batch(args: &ResolvedBlastpArgs) -> bool {
     epilog_query(args).0
 }

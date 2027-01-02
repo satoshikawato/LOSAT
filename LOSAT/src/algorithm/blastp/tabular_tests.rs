@@ -727,7 +727,6 @@ fn an_occurrence_shows_what_the_scope_of_its_own_query_finds() {
         |query| {
             (query == 0).then_some(QueryRecordRef {
                 believed: Some(&believed),
-                local_id: "",
                 title: b"query title",
                 length: 148,
                 letters: b"MKVL",

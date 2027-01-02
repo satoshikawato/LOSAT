@@ -1892,18 +1892,16 @@ fn pairwise_reading(
     resolved: &ResolvedTblastnArgs,
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> Option<crate::report::pairwise::PairwiseReading> {
-    formats
-        .iter()
-        .find_map(|format| {
-            let view = crate::report::pairwise::PairwiseView::of(format.report_format()?)?;
-            Some(view.reading(
-                resolved.formatting.report_sort(),
-                crate::report::db_subject::Shown {
-                    descriptions: resolved.num_descriptions,
-                    alignments: resolved.num_alignments,
-                },
-            ))
-        })
+    formats.iter().find_map(|format| {
+        let view = crate::report::pairwise::PairwiseView::of(format.report_format()?)?;
+        Some(view.reading(
+            resolved.formatting.report_sort(),
+            crate::report::db_subject::Shown {
+                descriptions: resolved.num_descriptions,
+                alignments: resolved.num_alignments,
+            },
+        ))
+    })
 }
 
 /// What the first of a TBLASTN run's formats reads of the subjects of a query's report that loads

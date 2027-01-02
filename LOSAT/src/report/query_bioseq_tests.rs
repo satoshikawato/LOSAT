@@ -38,7 +38,6 @@ fn records<'a>(
             .get(h)
             .map(|(believed, title, length)| QueryRecordRef {
                 believed: Some(believed),
-                local_id: "",
                 title,
                 length: *length,
                 letters: &[],
@@ -205,7 +204,6 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
                 after: 1,
                 record: QueryRecordRef {
                     believed: Some(believed),
-                    local_id: "",
                     title,
                     length: *length,
                     letters: &[],
@@ -303,7 +301,6 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
                 after,
                 record: QueryRecordRef {
                     believed: Some(skipped_believed),
-                    local_id: "",
                     title: b"SKIPPED short rec",
                     length: 5,
                     letters: &[],
@@ -358,7 +355,6 @@ fn a_subject_record_named_by_a_skipped_record_is_refused_where_the_batches_find_
                 after,
                 record: QueryRecordRef {
                     believed: Some(&skipped_believed),
-                    local_id: "",
                     title: b"skipped_u",
                     length: 33,
                     letters: &[],
@@ -457,7 +453,6 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
                 after: 0,
                 record: QueryRecordRef {
                     believed: Some(skipped_believed),
-                    local_id: "",
                     title: b"SKIPPED other id",
                     length: 5,
                     letters: &[],
@@ -511,7 +506,6 @@ fn a_run_that_skips_no_record_bounds_no_searched_query_of_a_span() {
     fn title<'a>(record: &'a (BelievedIds, &'static [u8], usize)) -> QueryRecordRef<'a> {
         QueryRecordRef {
             believed: Some(&record.0),
-            local_id: "",
             title: record.1,
             length: record.2,
             letters: &[],
@@ -1219,7 +1213,6 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
         (h == 0).then_some(
             QueryRecordRef {
                 believed: Some(&ids),
-                local_id: "",
                 title: b"one",
                 length: 3,
                 letters: &[],
@@ -2176,7 +2169,6 @@ fn check_refuses_a_subject_record_found_as_several_queries_of_a_later_batch() {
             after: 1,
             record: QueryRecordRef {
                 believed: Some(&skipped_ids),
-                local_id: "",
                 title: b"skipped_1",
                 length: 4,
                 letters: &[],

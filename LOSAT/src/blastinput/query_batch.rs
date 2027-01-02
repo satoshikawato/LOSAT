@@ -851,8 +851,7 @@ pub(crate) fn index_of_shown_records(
 // scope finds a local string id in any case)
 /// The queries of records read without `-parse_deflines`, by their generated local ids
 /// `local_ids` (`Query_N`, without `lcl|`; `believed::generated_ids`), numbered in order from 0:
-/// each found by its local string id in any case, as NCBI's scope finds one, with its spelling
-/// (`QueryIndex::spells`).
+/// each found by its local string id in any case, as NCBI's scope finds one.
 pub(crate) fn index_of_generated_ids<'r>(
     local_ids: impl IntoIterator<Item = &'r str>,
 ) -> crate::seqid::relation::QueryIndex {
@@ -861,7 +860,6 @@ pub(crate) fn index_of_generated_ids<'r>(
         for id in crate::blastinput::fasta_reader::believed::generated_ids(local_id) {
             index.add(at, &id);
         }
-        index.add_spelling(local_id.as_bytes());
     }
     index
 }
@@ -2841,7 +2839,6 @@ impl QueryScopes {
             Found::Query { item, .. } if item < items.start => BatchOfFind::Earlier,
             Found::Query { item, .. } if item >= items.end => BatchOfFind::Later,
             Found::Query { .. } | Found::Unnumbered { .. } => BatchOfFind::Reporting,
-            Found::Later => BatchOfFind::Later,
             Found::Several { .. } => BatchOfFind::Untold,
         }
     }

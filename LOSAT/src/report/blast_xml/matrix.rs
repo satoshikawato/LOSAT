@@ -32,7 +32,7 @@ const LETTERS: usize = IUPACAA_LETTERS.len();
 /// letter that has no entry. NCBI's table is indexed by any two bytes, but only the IUPACaa
 /// letters have entries: the table keeps those (26 x 26 scores, 2.7 KB, where a table of every
 /// byte pair takes 256 KB), and every other byte reads `i32::MIN` (`score`). A held report's run
-/// keeps a copy (`blastp::held_report::HeldRun`).
+/// keeps a copy.
 #[derive(Clone)]
 pub struct FormattingMatrix {
     scores: Box<[i32; LETTERS * LETTERS]>,

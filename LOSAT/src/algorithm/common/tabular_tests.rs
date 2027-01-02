@@ -109,7 +109,6 @@ fn a_found_subject_record_shows_the_query_bioseq_and_the_others_their_own() {
             |h| {
                 queries.get(h).map(|believed| QueryRecordRef {
                     believed: Some(believed),
-                    local_id: "",
                     title: b"query title",
                     length: 148,
                     letters: b"ACGT",

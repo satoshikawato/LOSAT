@@ -554,8 +554,7 @@ impl DeltaRun {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
     /// `-show_domain_hits`: the domain database whose BLAST database data loader NCBI's scope asks
-    /// before `-db`'s (priority 9 before 10) for the Seq-align id of a subject of the main search
-    /// (`ListedTitles::domain_shown`); `None` without the option, before the domain search opened
+    /// before `-db`'s (priority 9 before 10) for the Seq-align id of a subject of the main search; `None` without the option, before the domain search opened
     /// it, and where `-rpsdb` names `-db` (the scope then takes `-db`'s loader,
     /// `open_shown_database`).
     pub(super) fn scope_domain(&self) -> Option<Arc<DomainSide>> {

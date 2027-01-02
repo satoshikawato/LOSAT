@@ -32,7 +32,7 @@ All nine search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `p
 | `20` | Comma-separated values with header lines |
 
 - **`psiblast`** (FASTA, `-in_pssm`, `-in_msa`, `-phi_pattern`; `8`, `9` and `12` hit NCBI's error, exit status 3, when `-phi_pattern` finds an alignment): emits one `Iteration` per round in `5` and `13`–`16` (`Search` per round in `13`–`16` with `-subject`), and one query-anchored report, Seq-annot, JSON Seq-align set, archive or organism report per round.
-- **`deltablast`** (including custom fields in `6`, `7`, `10`, `20`): reports each round like `psiblast`; in `13`–`16` with `-num_iterations 0` on a multi-query batch, the first query of a batch gets two reports, round 1 among the others' and its later rounds last (joining the batch's trailing matching-Seq-id run if query 1's Seq-id matches that run's first query).
+- **`deltablast`** (including custom fields in `6`, `7`, `10`, `20`): reports each round like `psiblast`; in `13`–`16` with `-num_iterations 0` on a multi-query batch, the first query of a batch gets two reports, round 1 among the others' and its later rounds last (joining the batch's trailing run of queries with the same whole ID if query 1 has that same whole ID).
 - **`blast_formatter`** formats `-outfmt 11` archives from any search program into `0` (default)–`18` and `20` (`11` writes the archive itself; `0`–`4` and `18` with `-html`; `17` for `blastn` archives; [blast_formatter](programs/blast_formatter.md)). [rpsbproc](programs/rpsbproc.md) is not a search and writes its own tab-delimited report; `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` define their own formats on their pages.
 
 ## Pairwise and query-anchored text (0 to 4)
@@ -83,6 +83,7 @@ Written at search end by `blastn` (`tblastx`/`blastx` fail with `SAM format is o
 
 - `-outfmt 17` `@PG` `CL:` holds LOSAT's command line, and version fields in `0`–`5`, `7`, `11`, `13`–`17` name LOSAT.
 - In every search program, every output format (`-outfmt 11` and, in `blastn`, SAM `-outfmt 17` included) writes each hit with the record of the sequence (or profile) that was hit, whereas NCBI BLAST+ looks the hit up again by its ID ([Each hit shows the sequence that was hit](differences.md#each-hit-shows-the-sequence-that-was-hit)).
+- In `psiblast` and `deltablast` with `-db`, `-outfmt 13`–`16` head every query with its own ID, title and length and write each alignment with its coordinates and letters in every round, where NCBI BLAST+ 2.17.0 leaves them out (in `deltablast`, for the last query of a query batch) or substitutes another sequence under `-parse_deflines` ([`psiblast` and `deltablast` with `-db` in `-outfmt 13` to `16`](differences.md#psiblast-and-deltablast-with--db-in--outfmt-13-to-16), [exception #NNNN](https://github.com/satoshikawato/LOSAT/blob/dev/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/NNNN.md)).
 - A few reports that NCBI cannot finish (it crashes or never ends) are refused after the part NCBI writes ([What LOSAT refuses](refusals.md), Output).
 
 ## Examples

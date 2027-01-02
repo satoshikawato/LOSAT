@@ -46,9 +46,9 @@ In every search program, every ID-not-found (including `gim|`), lookup, shared-I
 
 | Parsed-ID case | What LOSAT does |
 | :--- | :--- |
-| `psiblast` ID-handle comparisons (inclusion sets, round or `-save_pssm_after_last_round` `-out_pssm`/`-out_ascii_pssm` PSSMs, `-outfmt 0` two-part table) | Two sequences with one handle (case-only or `gb`/`emb`/`dbj` accession) count as one, as in NCBI. Refuses `gim\|` in such a PSSM, and two copies of one record separated by another hit. |
+| `-inclusion_ethresh` below about `1e-180` (`psiblast`, and `deltablast` with two or more rounds) | Refused when a subject below the threshold comes after one that is not, before any other included one: NCBI BLAST+ writes outside its alignment there. |
 | Unwritable IDs and titles | Refused (including `-outfmt 0` description IDs of `>= 65` bytes with a `>= 3`-byte title, or `>= 67` bytes with any title). |
-| Lookup reading another sequence's `UTF8String` header (`-parse_seqids` DB list), or taxonomy-derived titles | Posts `(803.10)` at prefetch or in-report (`PRE_FETCH_SEQS_LIMIT` off); refuses prefetches ordering `>= 2` differing warnings/taxonomy texts by memory address (e.g. `gb\|X00005.1\|` and `emb\|Y00005.1\|`, or unpacked IDs) or prefetching `> 200` IDs. Taxonomy titles match NCBI (empty title from organism name; protein title ending in `]` rewritten from first taxid, e.g. `alpha, partial [Bacillus sp.]` to `alpha [Bacillus sp.]`). |
+| Taxonomy-derived titles | As in NCBI (an empty title is made from the organism name; a protein title that ends in `]` is rewritten from the first tax ID, e.g. `alpha, partial [Bacillus sp.]` to `alpha [Bacillus sp.]`). |
 
 ### Strategy files
 
@@ -144,7 +144,7 @@ Refusals follow the stage at which NCBI BLAST+ reads each field (shared by `psib
 
 | `deltablast` input or option | What LOSAT does |
 | :---- | :----- |
-| Domain database (`-rpsdb`) IDs, hits and matrices | Refuses two domain hits whose `-rpsdb` Seq-align IDs NCBI BLAST+ finds to be one domain but sorts as two (or the reverse), domain headers without a Seq-id, domain-hit segments with negative start or length, and queries having Karlin-Altschul parameters under BLOSUM62 but not under `-matrix`. |
+| Domain database (`-rpsdb`) IDs, hits and matrices | Refuses domain headers without a Seq-id, domain-hit segments with negative start or length, and queries having Karlin-Altschul parameters under BLOSUM62 but not under `-matrix`. |
 | `.wcounts` and `.obsr` files | Refuses empty (`0`-byte) `.wcounts` or `.obsr` at open (a `1`–`3`-byte file is zero-padded to `4` bytes and checked like a longer one: a wrong magic number gets NCBI's corrupt-profile error, a valid one opens cleanly when no domain hit reads it); when read by a domain hit, refuses files shorter than header/offset table/profile data, missing OID or out-of-order offsets, profiles shorter than hit columns, and zero-sum `.wcounts` columns aligned to non-`X` query residues (aligned to `X`, frequency ratios become `0` as in NCBI). |
 | `-window_size 0` and low `-threshold` | Refuses negative-length one-hit 11-letter windows passing the PSSM's end in any round after prior reports, as in [`psiblast`](#psiblast). |
 | `-use_sw_tback` (all rounds, `-comp_based_stats` `0`–`3`) | Same two refusals as [`psiblast`](#psiblast) (domain search runs without SW traceback; each query in a batch is searched individually, failed round 1 writes no PSSM file, `-num_iterations 1` or `0` batches queries up to `10,000` letters so earlier queries in the failed batch are not written, and the sequences of a `-subject` file are searched together, so the last alignment is the last one of the whole file). |

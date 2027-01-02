@@ -17,8 +17,7 @@ use crate::api::local_blast::PhiOccurrence;
 #[derive(Clone, Debug, PartialEq)]
 pub struct SubjectScores {
     /// The query, as `Hit::q_idx` of the final hit list counts; in psiblast's PHI-BLAST round,
-    /// the query whose result holds the table (`PhiOccurrence::query`: the first query of the
-    /// batch, which NCBI's reports name).
+    /// the query that was searched, whose result holds the table (`PhiOccurrence::query`).
     pub q_idx: u32,
     /// The subject, as `Hit::s_idx` of the final hit list counts.
     pub s_idx: u32,
@@ -42,9 +41,8 @@ pub struct TableRow {
     pub total_score: f64,
     /// The part of the query that the subject's HSPs cover together, in percent of the length of
     /// the query record (the report's `Length=`, not a `-query_loc` range), rounded to a whole
-    /// number; 99 where that is above 100, as NCBI's table writes it. `None` for a query of length
-    /// 0 (psiblast's PHI-BLAST results under a record without letters, `SortColumnValues::of`),
-    /// whose text is `N/A`.
+    /// number; 99 where that is above 100, as NCBI's table writes it. `None`, whose text is `N/A`,
+    /// for a query of length 0 (`SortColumnValues::of`), to which no search gives a hit.
     pub query_cover: Option<i64>,
     /// The E-value of the HSP of the highest bit score, the first of equals.
     pub e_value: f64,
@@ -160,8 +158,6 @@ impl SubjectScores {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2118-2128
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
-    // Each occurrence's result is made with the first query of the batch
-    // (`PhiBlastResults2SeqAlign_OMF`): its Seq-id and its Bioseq's length.
     /// psiblast's PHI-BLAST round (`-phi_pattern`): the values of each subject of each pattern
     /// occurrence's table, as `of_hits` makes those of a query's: `hits` holds the occurrences'
     /// HSPs one after the other, and `occurrences` the result that reports each by its index

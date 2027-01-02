@@ -2845,8 +2845,8 @@ fn batch_holder_ids(
 /// (`tabular::TabularSubjects::values_for`); one for which the rows' query's batch only loads a
 /// holder (`held`, `report_prep::HeldLetters::batch_holder`, line DBID hlb) shows the holder's.
 /// The throws (`loads`) and the holders are those of the rows' query, or of `rows_query` where
-/// that is given (psiblast `-phi_pattern`'s batch whose rows are its first query's, the subjects
-/// its query's with letters; line DBID hlb 2c, review rv2c S1).
+/// that is given (psiblast `-phi_pattern`: the query of the report, whose occurrence's rows these
+/// are; line DBID hlb 2c, review rv2c S1).
 fn write_blastp_tabular_hit_lists(
     hit_lists: &[Option<BlastpHitList>],
     outfmt: OutputFormat,
@@ -3738,70 +3738,32 @@ fn row_start(hit: &Hit, side: RowSide) -> usize {
 // No NCBI counterpart: how LOSAT's reports reach the queries' letters.
 /// The queries whose letters the reports read, by query index: their records, the letters of a
 /// PSSM query's Bioseq where they are not its record's (`bioseq`, `PsiSearch::bioseq_letters`; a
-/// run of such a query has no other query), and PHI-BLAST's letters of a query whose results NCBI
-/// shows with the Bioseq of its batch's first query, which has none (`phi_shown`,
-/// `phi_hooks::PhiCall::shown_gaps`; empty without a pattern).
+/// run of such a query has no other query).
 #[derive(Clone, Copy)]
 struct ShownQueries<'a> {
     records: &'a [FastaRecord],
     bioseq: Option<&'a [u8]>,
-    phi_shown: &'a [Option<Box<[u8]>>],
 }
 
 impl<'a> ShownQueries<'a> {
-    /// The queries `records` of the run `args` and of its PHI-BLAST call `phi`.
-    fn of(
-        records: &'a [FastaRecord],
-        args: &'a ResolvedBlastpArgs,
-        phi: Option<&'a phi_hooks::PhiCall>,
-    ) -> Self {
-        Self::of_shown(
-            records,
-            args,
-            phi.map_or(&[][..], |phi| &phi.shown_gaps[..]),
-        )
-    }
-
-    /// The queries `records` of the run `args` whose PHI-BLAST call shows the letters `phi_shown`
-    /// (`phi_hooks::PhiCall::shown_gaps`; empty without a pattern).
-    fn of_shown(
-        records: &'a [FastaRecord],
-        args: &'a ResolvedBlastpArgs,
-        phi_shown: &'a [Option<Box<[u8]>>],
-    ) -> Self {
+    /// The queries `records` of the run `args`.
+    fn of(records: &'a [FastaRecord], args: &'a ResolvedBlastpArgs) -> Self {
         let bioseq = args
             .psi_search
             .as_deref()
             .and_then(|psi| psi.bioseq_letters.as_deref());
-        Self {
-            records,
-            bioseq,
-            phi_shown,
-        }
+        Self { records, bioseq }
     }
 
-    /// PHI-BLAST's letters of the query `q_idx` (`phi_shown`).
-    fn phi_letters(self, q_idx: usize) -> Option<&'a [u8]> {
-        self.phi_shown.get(q_idx)?.as_deref()
-    }
-
-    /// The record letters of the query `q_idx` (none past the queries), PHI-BLAST's where it has
-    /// them (`phi_letters`).
+    /// The record letters of the query `q_idx` (none past the queries).
     fn record(self, q_idx: usize) -> &'a [u8] {
-        if let Some(letters) = self.phi_letters(q_idx) {
-            return letters;
-        }
         self.records
             .get(q_idx)
             .map_or(&[][..], |record| record.seq())
     }
 
-    /// The letters of the query `q_idx` as the reports read them (`ShownLetters::query`), shown as
-    /// a Bioseq's where PHI-BLAST has them (`phi_letters`).
+    /// The letters of the query `q_idx` as the reports read them (`ShownLetters::query`).
     fn letters(self, q_idx: usize) -> Option<ShownLetters<'a>> {
-        if let Some(letters) = self.phi_letters(q_idx) {
-            return Some(ShownLetters::Bioseq(letters));
-        }
         self.records
             .get(q_idx)
             .map(|record| ShownLetters::query(record.seq(), self.bioseq))
@@ -17626,7 +17588,7 @@ fn shift_and_split_hit_lists(
         if is_subject_input {
             phi.remap_subject_past_end(query_records, args, shown_subjects, subjects);
         }
-        for occ_lists in phi.occurrences_mut().0 {
+        for occ_lists in phi.occurrences_mut() {
             shift(occ_lists);
         }
     }
@@ -17679,7 +17641,7 @@ impl<'a> RowBuildInputs<'a> {
             subjects,
             matrix: args.shown_matrix(),
             is_phi: phi.is_some(),
-            shown_queries: ShownQueries::of(query_records, args, phi),
+            shown_queries: ShownQueries::of(query_records, args),
             shown_subjects,
             x_rows_pool,
         }

@@ -6,8 +6,8 @@
   the PHI-BLAST reports (pairwise and tables) of each query's pattern occurrences give the record of
   that query's batch with the identities of its letters; XML2 and JSON (outfmt 13 to 16) still
   refuse those subjects (frozen NCBI BLAST+ 2.17.0 rows `db.hlb.ps.o2.q12.6`,
-  `db.hlb.ps.o2.q12.c6`, `db.hlb.ps.o2.q12.tx`, `db.hlb.ps.phi.o2.q12.0`, `db.hlb.ps.phi.o2.q12.6`,
-  `db.hlb.ps.phi.o2.q12.c6` and `db.hlb.ps.phi.o2.qe12.6`) (line DBID hlb).
+  `db.hlb.ps.o2.q12.c6`, `db.hlb.ps.o2.q12.tx`, `db.hlb.ps.phi.o2.q12.0`, `db.hlb.ps.phi.o2.q12.6`
+  and `db.hlb.ps.phi.o2.q12.c6`) (line DBID hlb).
 - psiblast `-phi_pattern` searches of the same shape (prefetch off, two or more query batches, a
   subject whose record differs between the batches): a query with two or more pattern occurrences
   now gets NCBI BLAST+'s record of that subject, with its identities, in the pairwise report

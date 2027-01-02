@@ -1,0 +1,54 @@
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: YP_009220477.1 hypothetical protein [White spot syndrome virus]
+# Database: User specified sequence set (Input: )
+# 0 hits found
+
+Query_2 e1 empty one: Sequence contains no data 
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: e1 empty one
+# Database: User specified sequence set (Input: )
+# 0 hits found
+
+Query_3 e2 empty two: Sequence contains no data 
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: e2 empty two
+# Database: User specified sequence set (Input: )
+# 0 hits found
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: YP_009220540.1 hypothetical protein [White spot syndrome virus]
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 3 hits found
+YP_009220540.1	BDT63504.1	26.652	923	575	23	2	855	94	983	7.53e-82	276
+YP_009220540.1	BDT63506.1	26.761	923	573	24	2	855	101	989	1.69e-81	275
+YP_009220540.1	BDT63505.1	26.101	931	565	25	2	855	94	978	3.24e-80	271
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: YP_009220540.1 hypothetical protein [White spot syndrome virus]
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 5 hits found
+YP_009220540.1	BDT63504.1	25.292	941	565	24	2	855	94	983	4.72e-72	244
+YP_009220540.1	BDT63504.1	24.868	949	559	23	2	855	94	983	1.01e-69	236
+YP_009220540.1	BDT63506.1	25.399	941	563	25	2	855	101	989	1.06e-71	242
+YP_009220540.1	BDT63505.1	24.815	947	557	26	2	855	94	978	1.18e-70	239
+YP_009220540.1	BDT63505.1	24.398	955	551	25	2	855	94	978	2.53e-68	231
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: YP_009220540.1 hypothetical protein [White spot syndrome virus]
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 3 hits found
+YP_009220540.1	BDT63504.1	26.652	923	575	23	2	855	94	983	7.53e-82	276
+YP_009220540.1	BDT63506.1	26.761	923	573	24	2	855	101	989	1.69e-81	275
+YP_009220540.1	BDT63505.1	26.101	931	565	25	2	855	94	978	3.24e-80	271
+# PHIBLASTP 2.17.0+
+# Iteration: 1
+# Query: YP_009220504.1 putative CREB-binding protein, immediate-early protein [White spot syndrome virus]
+# Database: User specified sequence set (Input: )
+# 0 hits found
+# BLAST processed 0 queries

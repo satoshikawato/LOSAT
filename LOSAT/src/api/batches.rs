@@ -443,7 +443,7 @@ pub(super) fn run_batches_written_in<'a>(
         })
         .collect::<Vec<bool>>();
     let run_scopes = run_scopes(search, inputs, command);
-    let count = batch_count(search, inputs);
+    let count = batch_count(search, inputs, command);
     Ok(Batches {
         search,
         inputs,
@@ -536,12 +536,12 @@ fn run_scopes(
         }
         _ => QueryMasks::None,
     };
-    Some(
-        QueryScopes::new(QueryScopeSpan::Run, program_name(search))
-            .with_query_range(query_range_of(command))
-            .with_strand(strand)
-            .with_query_masks(query_masks),
-    )
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program_name(search))
+        .with_query_range(query_range_of(command))
+        .with_strand(strand)
+        .with_query_masks(query_masks);
+    scopes.letterless_apart = phi_one_round(command);
+    Some(scopes)
 }
 
 /// Builds batch-local query views and local `RepeatQuery` entries when a batch in `run_batches`
@@ -606,9 +606,18 @@ fn cross_batch_repeat_views(
 /// (`query_batch::BatchCount`), whose scope spans the run with `-subject` and a batch with a
 /// database (the batches' reports are tabular); `None` without the option or with a PSSM query
 /// (one batch).
-fn batch_count(search: &Search, inputs: Inputs<'_>) -> Option<BatchCount> {
+fn batch_count(search: &Search, inputs: Inputs<'_>, command: &Commands) -> Option<BatchCount> {
     let believed = search.parse_deflines() && inputs.query_file.is_none();
-    BatchCount::of_search(believed, !inputs.database, false, program_name(search))
+    let mut count = BatchCount::of_search(believed, !inputs.database, false, program_name(search))?;
+    count.letterless_apart = phi_one_round(command);
+    Some(count)
+}
+
+/// Whether the command is PHI-BLAST's one round (`query_batch::PsiblastPhi::Local`).
+fn phi_one_round(command: &Commands) -> bool {
+    matches!(command, Commands::Psiblast(args)
+        if args.num_iterations == 1
+            && (args.phi_pattern.is_some() || args.phi_pattern_bytes.is_some()))
 }
 
 /// The program's name in NCBI's scopes of query records (`query_batch::QueryScopes`).

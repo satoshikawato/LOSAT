@@ -275,12 +275,12 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
     await expect(page.getByTestId('result-command')).toHaveCount(0);
   });
 
-  test("shows a PHI-BLAST batch under its first query, a record without letters, with its HSPs inside the pictures", async ({ page }) => {
+  test('shows PHI-BLAST hits under their own query after a record without letters, which has no hits', async ({ page }) => {
     test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes no PHI-BLAST pattern occurrence');
     await openSearch(page);
     await program(page, 'psiblast');
-    // e1 has no letters: it is searched with the next query, and NCBI's reports name the results by it (`Query= e1`,
-    // `Length=0`; rows db.phi.e1.* of the CLI's fixtures).
+    // e1 has no letters. NCBI's reports name the next query's hits by it (`Query= e1`, `Length=0`); LOSAT's name the query
+    // that was searched (rows db.phi.e1.* of the CLI's fixtures).
     await paste(page, 'query', `>e1 empty\n${readFileSync(join(REPOSITORY, PHI_QUERY_FIXTURE), 'utf8')}`);
     await paste(page, 'subject', readFileSync(join(REPOSITORY, PHI_SUBJECT_FIXTURE), 'utf8'));
     await page.getByTestId('param-phi_pattern').check();
@@ -289,12 +289,16 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
     await waitStatus(page, 1, 'completed');
     await pickRun(page, 1);
 
+    // The page opens at the first query with hits, the second one; e1 is in the list without hits.
+    await expect(page.getByTestId('query-row-0')).toContainText('no hits');
+    await expect(page.getByTestId('query-row-1')).toHaveAttribute('aria-pressed', 'true');
+    // Its tables and their Query Cover are those of the search without e1 (the test above).
     await expect(page.getByTestId('subject-table')).toHaveCount(2);
-    await expect(page.locator('[data-testid="subject-table"] [role="row"][data-order] [data-field="querycover"]')).toHaveText(['N/A', 'N/A', 'N/A', 'N/A']);
-    // The query axis ends at the last position of the round's HSPs (284, the test above), not at the length 0.
+    await expect(page.locator('[data-testid="subject-table"] [role="row"][data-order] [data-field="querycover"]')).toHaveText(['46%', '4%', '20%', '5%']);
+    // The query axis is as long as the query, 398 letters.
     await showDotPlot(page);
-    await expect(page.getByTestId('dotplot')).toContainText(/Query e1 \(0\u00a0aa\) against subject /);
-    await expect(page.getByTestId('dotplot-canvas')).toHaveAttribute('data-view', /^0,284,0,\d+$/);
+    await expect(page.getByTestId('dotplot')).toContainText(/Query YP_009220601\.1 \(398\u00a0aa\) against subject /);
+    await expect(page.getByTestId('dotplot-canvas')).toHaveAttribute('data-view', /^0,398,0,\d+$/);
   });
 
   test("measures each pattern occurrence's description table by its own rows: an empty one by its headers, and no number cut at 390 px", async ({

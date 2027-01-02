@@ -113,7 +113,7 @@ pub(crate) struct PhiSearch {
     pub(crate) prelim: PhiGapCosts,
     pub(crate) last: PhiGapCosts,
     /// psiblast's `-sum_stats true` (`PhiLink`), `None` without sum statistics; the caller sets
-    /// it (blastp's `phi_hooks::phi_start`: the context reads the query batch's first query).
+    /// it (blastp's `phi_hooks::phi_start`: the context reads the query's length).
     pub(crate) link: Option<PhiLink>,
 }
 
@@ -133,8 +133,6 @@ pub(crate) struct PhiSetup<'a> {
     pub(crate) query: &'a [u8],
     /// The lookup segments (inclusive ranges of `query`).
     pub(crate) segments: &'a [(usize, usize)],
-    /// The length of the first query of the query's batch (`query_occurrences`).
-    pub(crate) first_length: usize,
     /// The score of a query letter against a subject letter.
     pub(crate) score: &'a dyn Fn(u8, u8) -> i32,
     pub(crate) karlin: PhiKarlin,
@@ -150,16 +148,14 @@ pub(crate) struct PhiSetup<'a> {
 
 /// The occurrences of `pattern` in the query's letters `query` within its lookup segments
 /// `segments` (`Blast_SetPHIPatternInfo`), or NCBI's error of a query without one or covered by
-/// one (`first_length`: `query_occurrences`), or LOSAT's refusal of the scan. `setup` starts with
-/// it; a search whose matrix and gap costs have no entry in NCBI's table calls it alone, for its
+/// one, or LOSAT's refusal of the scan. `setup` starts with it; a search whose matrix and gap costs have no entry in NCBI's table calls it alone, for its
 /// errors (`blastp`'s `phi_start`).
 pub(crate) fn occurrences(
     pattern: &PhiPattern,
     query: &[u8],
     segments: &[(usize, usize)],
-    first_length: usize,
 ) -> Result<Vec<Occurrence>, PhiSetupError> {
-    match query_occurrences(pattern, query, segments, first_length) {
+    match query_occurrences(pattern, query, segments) {
         Ok(Occurrences::Found(found)) if found.is_empty() => {
             Err(PhiSetupError::NotFound(pattern.text.clone()))
         }
@@ -176,7 +172,7 @@ pub(crate) fn occurrences(
 /// cutoff (`5 * -evalue`), X-dropoffs and the matrix rows of the query's letters.
 pub(crate) fn setup(params: &PhiSetup<'_>) -> Result<PhiSearch, PhiSetupError> {
     let pattern = std::sync::Arc::clone(&params.pattern);
-    let occurrences = occurrences(&pattern, params.query, params.segments, params.first_length)?;
+    let occurrences = occurrences(&pattern, params.query, params.segments)?;
     let search_space = stats::search_space(
         params.db_length,
         params.db_num_seqs,

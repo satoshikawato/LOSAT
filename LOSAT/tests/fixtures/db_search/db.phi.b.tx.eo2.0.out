@@ -13,14 +13,29 @@ Database: PajaWSV proteins, taxid 10090 (BDT63547.1: 9606)
 
 
 Query_1 empty first: Sequence contains no data 
-
-Query_2 q_o2 ras2 with O .. : One or more O characters replaced by X for alignment score calculations at positions 200 
 Results from round 1
 
 
 Query= empty first
 
 Length=0
+
+
+***** No hits found *****
+
+
+
+
+
+Effective search space used: 0
+
+Query_2 q_o2 ras2 with O .. : One or more O characters replaced by X for alignment score calculations at positions 200 
+Results from round 1
+
+
+Query= q_o2 ras2 with O and a second P-loop
+
+Length=331
 2 occurrence(s) of pattern: 
 [AG]-X(4)-G-K-[ST] at position(s) 17, 282 of query sequence
 pattern probability=8.338e-05
@@ -52,11 +67,11 @@ Significant alignments for pattern occurrence 1 at position 17
 Length=197
 
  Score =  5.1 bits (17),  Expect = 0.40
- Identities = 0/19 (0%), Positives = 0/19 (0%), Gaps = 0/19 (0%)
+ Identities = 7/19 (37%), Positives = 12/19 (63%), Gaps = 0/19 (0%)
 
 pattern         ********        
-Query    14  -------------------  32
-                                
+Query    14  VVVGGGGVGKSALTIQLTQ  32
+             +V+G    GKS+  I++ Q
 Sbjct    11  LVIGPMFAGKSSTIIKIYQ  29
 
 
@@ -64,11 +79,11 @@ Sbjct    11  LVIGPMFAGKSSTIIKIYQ  29
 Length=1045
 
  Score =  2.5 bits (8),  Expect = 2.6
- Identities = 0/12 (0%), Positives = 0/12 (0%), Gaps = 0/12 (0%)
+ Identities = 4/12 (33%), Positives = 6/12 (50%), Gaps = 0/12 (0%)
 
 pattern         ********  
-Query    15   ------------  26
-                          
+Query    15   VVGGGGVGKSAL  26
+              +V     GKS +
 Sbjct    101  IVAPNLKGKSLI  112
 
 
@@ -76,23 +91,23 @@ Sbjct    101  IVAPNLKGKSLI  112
 Length=1890
 
  Score =  2.5 bits (8),  Expect = 2.6
- Identities = 32/237 (14%), Positives = 32/237 (14%), Gaps = 47/237 (20%)
+ Identities = 45/237 (19%), Positives = 81/237 (34%), Gaps = 47/237 (20%)
 
 pattern       ********                                                    
-Query    17   ------------------------------------------------------------  76
-                            --------------------           ----------     
+Query    17   GGGGVGKSALTIQLTQSHFVDEYDPTIEDSYRKQVVIDDEVSILDILDTAGQEEYSAMRE  76
+              G  G GK+ +  +L                    +   DE  I+D          S+  E
 Sbjct    113  GLAGAGKTTMVKEL--------------------IAELDEAKIID----------SSTDE  142
 
-Query    77   ------------------------------------------------------------  136
-                                                                     -    
+Query    77   QYMRNGEGFLLVYSITSKSSLDELMTYYQQILRVKDTDYVPIVVVGNKSDLENEKQVSYQ  136
+                +   +    + S+ S    DE    Y   + +       I V+ NKS++   K ++Y 
 Sbjct    143  DMLLCCKSNSAIASLMSACKFDEKSLMYNSGVFLTLNKGFAIPVIHNKSEITPVK-INYV  201
 
-Query    137  ------------------------------------------------------------  184
-                -                                                         
+Query    137  DGLNMAKQM-----NAPFLETSAKQAINVEEAFY--TLARLVR-----DEGGKYNKTLTE  184
+                 N+ K++     N  FL           E  +   + R+V+       GG     L +
 Sbjct    202  VN-NLCKRVSGGLGNLKFLVVDEYTMAGCREMVFIDAILRIVKLRPDIPFGGVCVIFLGD  260
 
-Query    185  ---------------------------------------------------------  238
-                                                                       
+Query    185  NDNSKQTSQDTKGS---GAONSVPRNSGGHRKMSNAANGKNVNSSTTVVNARNASIE  238
+              N  +    +D          N++ +N+   + +S  AN    +S   V  A +  +E
 Sbjct    261  NRQNSAVVEDNNSGVQFKKQNNIKQNTQDQKSVSEKANNAIEDSDKNVATADDQELE  317
 
 
@@ -100,11 +115,11 @@ Sbjct    261  NRQNSAVVEDNNSGVQFKKQNNIKQNTQDQKSVSEKANNAIEDSDKNVATADDQELE  317
 Length=1243
 
  Score =  1.5 bits (4),  Expect = 4.9
- Identities = 1/39 (3%), Positives = 1/39 (3%), Gaps = 1/39 (3%)
+ Identities = 10/39 (26%), Positives = 15/39 (38%), Gaps = 1/39 (3%)
 
 pattern                   ********                   
-Query    5    ---------------------------------------  43
-                                  -                  
+Query    5    KSNIREYKLVVVGGGGVGKSALTIQLTQSHFVDEYDPTI  43
+              K  + +  L   G    GKS  T  +    F  + D T+
 Sbjct    648  KKAVYDGLLTSEGMIHPGKS-FTNNIRNFEFKLQIDDTV  685
 
 
@@ -112,11 +127,11 @@ Sbjct    648  KKAVYDGLLTSEGMIHPGKS-FTNNIRNFEFKLQIDDTV  685
 Length=595
 
  Score =  1.3 bits (3),  Expect = 5.6
- Identities = 2/20 (10%), Positives = 2/20 (10%), Gaps = 2/20 (10%)
+ Identities = 4/20 (20%), Positives = 9/20 (45%), Gaps = 2/20 (10%)
 
 pattern       ********            
-Query    17   --------------------  36
-                      --          
+Query    17   GGGGVGKSALTIQLTQSHFV  36
+                   GK+  T+   Q +++
 Sbjct    413  AWVSTGKT--TVDNCQKNYI  430
 
 
@@ -124,11 +139,11 @@ Sbjct    413  AWVSTGKT--TVDNCQKNYI  430
 Length=826
 
  Score =  1.2 bits (2),  Expect = 6.3
- Identities = 0/10 (0%), Positives = 0/10 (0%), Gaps = 0/10 (0%)
+ Identities = 3/10 (30%), Positives = 4/10 (40%), Gaps = 0/10 (0%)
 
 pattern       ********  
-Query    17   ----------  26
-                        
+Query    17   GGGGVGKSAL  26
+                   GKS +
 Sbjct    98   ASALSGKSGI  107
 
 
@@ -140,15 +155,15 @@ Significant alignments for pattern occurrence 2 at position 282
 Length=595
 
  Score =  8.8 bits (28),  Expect = 0.031
- Identities = 1/82 (1%), Positives = 1/82 (1%), Gaps = 4/82 (5%)
+ Identities = 18/82 (22%), Positives = 33/82 (40%), Gaps = 4/82 (5%)
 
-Query    221  ------------------------------------------------------------  277
-                                                                          
+Query    221  KNVNSSTTVVNARNASIES--KTGLAGNQATNGKTQTDRTNIDNS-TGQAGQANAQSANT  277
+              K VN S T  +     ++S   T L+        T + R N D   + +  + N+ +  T
 Sbjct    350  KEVNKSLTNTDNNQVDMQSLMMTVLSNKNKKRNNTFSKRGNSDQQPSSKKKKINSGTQVT  409
 
 pattern           ********          
-Query    278  ----------------------  299
-                 -                  
+Query    278  VNNRGGGGVGKSVNNNSKAGQV  299
+              + N      GK+  +N +   +
 Sbjct    410  IKN-AWVSTGKTTVDNCQKNYI  430
 
 
@@ -156,11 +171,11 @@ Sbjct    410  IKN-AWVSTGKTTVDNCQKNYI  430
 Length=1243
 
  Score =  3.9 bits (13),  Expect = 0.94
- Identities = 0/16 (0%), Positives = 0/16 (0%), Gaps = 0/16 (0%)
+ Identities = 6/16 (38%), Positives = 8/16 (50%), Gaps = 0/16 (0%)
 
 pattern           ********    
-Query    278  ----------------  293
-                              
+Query    278  VNNRGGGGVGKSVNNN  293
+              + + G    GKS  NN
 Sbjct    656  LTSEGMIHPGKSFTNN  671
 
 
@@ -168,11 +183,11 @@ Sbjct    656  LTSEGMIHPGKSFTNN  671
 Length=826
 
  Score =  3.6 bits (12),  Expect = 1.2
- Identities = 0/32 (0%), Positives = 0/32 (0%), Gaps = 1/32 (3%)
+ Identities = 9/32 (28%), Positives = 14/32 (44%), Gaps = 1/32 (3%)
 
 pattern                               ********
-Query    259  --------------------------------  289
-                                              
+Query    259  NIDNSTG-QAGQANAQSANTVNNRGGGGVGKS  289
+              N+ N+ G  AG        ++N +     GKS
 Sbjct    74   NLFNNIGFPAGLCGPFKRWSINFKASALSGKS  105
 
 
@@ -180,20 +195,20 @@ Sbjct    74   NLFNNIGFPAGLCGPFKRWSINFKASALSGKS  105
 Length=1890
 
  Score =  2.2 bits (7),  Expect = 3.1
- Identities = 0/24 (0%), Positives = 0/24 (0%), Gaps = 0/24 (0%)
+ Identities = 6/24 (25%), Positives = 12/24 (50%), Gaps = 0/24 (0%)
 
 pattern                     ********  
-Query    268  ------------------------  291
-                                      
+Query    268  GQANAQSANTVNNRGGGGVGKSVN  291
+              G+   +S+   N  G    GK+++
 Sbjct    816  GRLFFKSSEWPNLSGEDNEGKTLH  839
 
 
  Score =  1.5 bits (4),  Expect = 4.9
- Identities = 0/22 (0%), Positives = 0/22 (0%), Gaps = 0/22 (0%)
+ Identities = 6/22 (27%), Positives = 9/22 (41%), Gaps = 0/22 (0%)
 
 pattern       ********              
-Query    282  ----------------------  303
-                                    
+Query    282  GGGGVGKSVNNNSKAGQVSNAK  303
+              G  G GK+        ++  AK
 Sbjct    113  GLAGAGKTTMVKELIAELDEAK  134
 
 
@@ -201,19 +216,24 @@ Sbjct    113  GLAGAGKTTMVKELIAELDEAK  134
 Length=1045
 
  Score =  1.0 bits (1),  Expect = 6.8
- Identities = 0/9 (0%), Positives = 0/9 (0%), Gaps = 0/9 (0%)
+ Identities = 3/9 (33%), Positives = 4/9 (44%), Gaps = 0/9 (0%)
 
 pattern       ******** 
-Query    282  ---------  290
-                       
+Query    282  GGGGVGKSV  290
+                   GKS+
 Sbjct    103  APNLKGKSL  111
 
 
 
 
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
 
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
 
-Effective search space used: 0
+Effective search space used: 66050
 
 
   Database: PajaWSV proteins, taxid 10090 (BDT63547.1: 9606)

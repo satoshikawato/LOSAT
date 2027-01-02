@@ -277,20 +277,19 @@ pub(crate) struct Occurrence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Occurrences {
     Found(Vec<Occurrence>),
-    /// One hit at 0 is as long as the batch's first query (NCBI's `INT4_MAX`).
+    /// One hit at 0 is as long as the query (NCBI's `INT4_MAX`).
     WholeQuery,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/pattern.c:553-596
 /// `PHIGetPatternOccurrences`: the hits inside each lookup segment (`segments`, inclusive 0-based
-/// ranges of `query`) in order; a hit at 0 as long as the first query of the batch, of
-/// `first_length` letters, ends the search at once. After a first query without letters no hit
-/// does, not even one of the whole `query`.
+/// ranges of `query`) in order; a hit at 0 as long as `query` ends the search at once.
+/// NCBI compares with the first query of the batch (`contexts[0].query_length`), so a record
+/// without letters before `query` hides its error there (`PD-LOSAT-NCBI-DEFECTS`).
 pub(crate) fn query_occurrences(
     pattern: &PhiPattern,
     query: &[u8],
     segments: &[(usize, usize)],
-    first_length: usize,
 ) -> Result<Occurrences, PhiError> {
     let capacity = query.len();
     let mut occurrences = Vec::new();
@@ -299,7 +298,7 @@ pub(crate) fn query_occurrences(
         for hit in hits {
             let offset = hit.start + from as i32;
             let length = hit.end - hit.start + 1;
-            if offset == 0 && length as usize == first_length {
+            if offset == 0 && length as usize == query.len() {
                 return Ok(Occurrences::WholeQuery);
             }
             occurrences.push(Occurrence { offset, length });

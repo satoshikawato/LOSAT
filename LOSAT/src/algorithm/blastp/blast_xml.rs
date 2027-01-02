@@ -46,10 +46,9 @@ pub(crate) struct BlastpXml<'a> {
     /// By query: the warning messages of its result (the O characters read as X, a query
     /// without letters, an invalid query).
     pub messages: Vec<Vec<String>>,
-    /// By query, where its result carries the messages of another query, that query's record,
-    /// whose id the message names (psiblast `-phi_pattern`: each occurrence's result carries the
-    /// messages of its batch's query of the same index, `PhiCall::message_queries`); `None`: each
-    /// result's own query.
+    /// By result, the record whose id its messages name, where a query has more than one result
+    /// (psiblast `-phi_pattern`: one for each occurrence, the first with the query's messages,
+    /// `PhiCall::message_queries`); `None`: each result's own query.
     pub message_records: Option<&'a [crate::blastinput::fasta_reader::FastaRecord]>,
     pub subjects: XmlSubjects<'a>,
     /// NCBI's messages about the taxonomy database that come before the `Hit`s' own
@@ -162,13 +161,12 @@ pub(crate) struct BlastpXml<'a> {
 /// them as one report (`XmlQuery::joins_held`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct XmlResult {
-    /// The call's query whose result it is (its batch's first, `phi_hooks::PhiBatch::first`):
-    /// the run's scopes (`BlastpXml::query_scopes`), its warnings and its reads are that query's.
+    /// The call's query whose result it is: the run's scopes (`BlastpXml::query_scopes`), its
+    /// warnings and its reads are that query's.
     pub query: usize,
-    /// The end of the call's queries whose warnings come before the result: its batch's end.
+    /// The end of the call's queries whose warnings come before the result: one past it.
     pub warned: usize,
-    /// The batch's query with letters (`phi_hooks::PhiBatch::searched`), whose reads every result
-    /// of the batch reads (`QueryWarnings::enter_phi_batch`).
+    /// The query, whose reads each of its results reads (`QueryWarnings::enter_phi_batch`).
     pub searched: usize,
 }
 
@@ -378,7 +376,7 @@ fn write_documents<W: StructuredXml>(
         before_texts.push((before, record, text));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
-    // A result that carries another query's messages names that query in its message
+    // The message of a PHI-BLAST query's result names the query by the record given with it
     // (`message_records`).
     if let Some(records) = xml.message_records {
         for (q_idx, (text, record)) in texts.iter_mut().zip(records).enumerate() {
@@ -451,17 +449,16 @@ fn write_documents<W: StructuredXml>(
             })
     };
     for (q_idx, hit_list) in hit_lists.iter().enumerate() {
-        // The query's warnings come before its document (`QueryWarnings`); those of the queries of
-        // a PHI-BLAST result's batch before the batch's first result (`XmlResult::warned`).
+        // The query's warnings come before its document (`QueryWarnings`); those of a PHI-BLAST
+        // query before its first result (`XmlResult::warned`).
         let warned_end = xml
             .results
             .map_or(q_idx + 1, |results| results[q_idx].warned);
         if let Some(warnings) = warnings.as_deref_mut() {
             match xml.results {
                 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
-                // A PHI-BLAST batch's posts before its first result, whose results all read the
-                // subjects of its query with letters (`QueryWarnings::phi_batch`, as the other
-                // formats' writers).
+                // A PHI-BLAST query's posts before its first result; its results all read the
+                // query's subjects (`QueryWarnings::phi_batch`, as the other formats' writers).
                 Some(results) if warned_end > warned => {
                     warnings.leave_phi_batch();
                     warnings.enter_phi_batch(

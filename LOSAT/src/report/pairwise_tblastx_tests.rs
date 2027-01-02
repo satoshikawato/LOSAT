@@ -26,21 +26,22 @@ struct DescriptionTable<'a> {
     order: &'a [u32],
     hits: &'a rustc_hash::FxHashMap<u32, Vec<&'a PairwiseHit>>,
     titles: &'a rustc_hash::FxHashMap<u32, Vec<u8>>,
+    /// Whether the table shows every subject of the report.
     last_row_counted: bool,
     given: GivenRows<'a>,
     parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     show_sum_n: bool,
     protein: bool,
     columns: Option<SortColumns>,
-    /// `-html`: the report's links; a throw skips the subject's alignments.
+    /// `-html`: the report's links; the table ends with the error of the first row whose load throws.
     html: Option<&'a crate::report::html_ids::HtmlReport>,
     /// `None`: no load of a subject throws.
     loads: Option<crate::report::db_subject::ScopeLoads<'a>>,
 }
 
 impl<'a> DescriptionTable<'a> {
-    /// Nucleotide subjects without the N column, the columns of `-sorthits` and `-html`, every row
-    /// computed from its HSPs.
+    /// A plain table of nucleotide subjects: no N column, no `-sorthits` columns, no `-html`, every
+    /// row computed from its HSPs.
     fn of(
         order: &'a [u32],
         hits: &'a rustc_hash::FxHashMap<u32, Vec<&'a PairwiseHit>>,

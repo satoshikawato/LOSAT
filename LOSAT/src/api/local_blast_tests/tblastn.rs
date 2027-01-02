@@ -1025,11 +1025,10 @@ fn tblastn_outfmt_5_beside_a_table_writes_each_formats_own_scope() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 // The library's records of the same split
 // (`tblastn_tables_write_each_query_batchs_record_of_a_subject`; line DBID hlb step 2e-1, review
-// rv2e1 N6): each HSP record gives the id and length that its row of the table writes, and each
-// hit the title, so a pair whose query's batch alone writes a holder's record for the subject
-// (qp1's pair with vnN) is one record, the holder's (`FormatObserver::found_subjects`,
-// `ShownSubjects::scoped_subjects`), not the holder's length with the id and title of the record
-// in the subject's place.
+// rv2e1 N6): each HSP record gives the id and length that its row of the table writes, so a pair
+// whose query's batch alone writes a holder's record for the subject (qp1's pair with vnN) is one
+// record, the holder's (`FormatObserver::found_subjects`, `ShownSubjects::scoped_subjects`), not
+// the holder's length with the id of the record in the subject's place.
 #[test]
 fn tblastn_library_records_of_a_query_batchs_holder_are_the_holders() {
     let test = "tblastn_library_records_of_a_query_batchs_holder_are_the_holders";

@@ -8,15 +8,17 @@ use crate::report::x_pairwise_par::{AlignmentDisplay, HeadingStarts, SortReread}
 // which the reports read by subject index. On 32-bit targets (wasm32) nothing is pinned.
 #[cfg(target_pointer_width = "64")]
 #[test]
-fn pairwise_hit_is_no_larger_than_on_dev() {
+fn pairwise_hit_is_at_most_352_bytes() {
     let size = std::mem::size_of::<PairwiseHit>();
     assert!(size <= 352, "{size}");
 }
 
-// No NCBI counterpart: the rows that the pool made (BLASTN's `pairwise_hits`, BLASTP's
-// `build_pairwise_hits`) become the hit list in their own buffer, so the list is not held twice.
+// No NCBI counterpart: a list of `Option<PairwiseHit>` (BLASTN's `pairwise_hits`) or of
+// `Result<PairwiseHit>` (BLASTP's `build_pairwise_hits`) is collected into the hit list in its own
+// buffer, so the list is not held twice. This pins what those two rely on, the sizes and the
+// standard library's collect; it does not call them.
 #[test]
-fn the_rows_of_the_pool_become_the_hit_list_in_place() {
+fn a_list_of_made_rows_becomes_the_hit_list_in_place() {
     let hit = || PairwiseHit::from(Hit::blank());
     let places: Vec<Option<PairwiseHit>> = (0..50).map(|_| Some(hit())).collect();
     let buffer = places.as_ptr() as usize;

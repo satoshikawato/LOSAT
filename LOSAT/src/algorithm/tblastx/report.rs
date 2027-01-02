@@ -894,8 +894,9 @@ pub(crate) fn query_row_masks(
 /// With `-query_loc` and `-subject_loc` the rows are read from the searched letters, and
 /// the hits move into the records (`shift_to_records`) with the records' frames and
 /// lengths. The subjects' letters and lengths come from `subject_letters`.
-/// `seqalign_identities` holds the Seq-align's `num_ident` of each HSP of `hits` when the report reads them (`seqalign_identities`). Under `-html` (`html_masks`) each
-/// row's masks are added to `html_masks` in the order of `hits` (`report::pairwise::HtmlRowMasks`).
+/// `seqalign_identities` holds the Seq-align's `num_ident` of each HSP of `hits` when the report
+/// reads them (`seqalign_identities`). Under `-html` (`html_masks`) each row's masks are added to
+/// `html_masks` in the order of `hits` (`report::pairwise::HtmlRowMasks`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pairwise_hits(
     hits: &[TblastxHsp],

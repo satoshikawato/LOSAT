@@ -3922,10 +3922,10 @@ Rebuilding less:
   unit tests beside both files compare them with the loops on random alignments (purged cells and rows; sigma, match
   weights, gapless weights and letter distributions by their bits; the extents against a walk per cell);
   `LOSAT/tests/psi_rows.rs` compares reports and PSSM files with `=0` and reads `LOSAT_X_STATS`: `[X_STATS] PSIROWS
-  pssms=N` (none with `=0`). Gain, both paths in one process (a build without LTO, 11 CPUs) on every PSSM of three
-  searches of three rounds: 1,000 human proteins x the yeast proteome, 20 E. coli and 32 human proteins x swissprot
-  (779 PSSMs, all equal): purge 15 to 25 times faster, weights 14 to 15 times. The whole runs: the tables of the pull
-  request.
+  pssms=N` (none with `=0`). Gain, both paths in one process (a build without LTO, 9 CPUs; the build of a PSSM runs on
+  one) on every PSSM of three searches of three rounds: 1,000 human proteins x the yeast proteome, 20 E. coli and 32
+  human proteins x swissprot (779 PSSMs, all equal): purge 14 to 23 times faster, weights 14 to 19 times. The whole
+  runs: the tables of the pull request.
 - `LOSAT_X_PSSMCELL=1` (the PSSM lookup table: psiblast's searches with a PSSM (the rounds after the first, `-in_pssm`,
   `-in_msa`) and `-phi_pattern` (its empty table), deltablast, tblastn `-in_pssm`, and makeprofiledb's `.loo`; speed and
   memory; in the strict set from the pull request that added it, 2026-12-25; always on; `=0` builds dev's table):

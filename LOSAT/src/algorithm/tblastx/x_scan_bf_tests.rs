@@ -182,7 +182,7 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                 );
                 if let Some(presence) = &presence {
                     let byte_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                        x_scan_subject_byte(&lookup, &[], presence, &subject, ranges, p, a, r, 0)
+                        x_scan_subject_byte(&lookup, presence, &subject, ranges, p, a, r, 0)
                     });
                     assert_eq!(
                         byte_got, want,
@@ -191,7 +191,7 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                 }
                 if let Some(presence) = &compact_presence {
                     let byte_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                        x_scan_subject_byte(&compact, &rank, presence, &subject, ranges, p, a, r, 0)
+                        x_scan_subject_byte(&compact, presence, &subject, ranges, p, a, r, 0)
                     });
                     assert_eq!(
                         byte_got, want,
@@ -233,24 +233,12 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                     });
                     if let Some(presence) = &presence {
                         check("byte", &mut |p, a, r| {
-                            x_scan_subject_byte(
-                                &lookup,
-                                &[],
-                                presence,
-                                &subject,
-                                ranges,
-                                p,
-                                a,
-                                r,
-                                base,
-                            )
+                            x_scan_subject_byte(&lookup, presence, &subject, ranges, p, a, r, base)
                         });
                     }
                     if let Some(presence) = &compact_presence {
                         check("compact, byte", &mut |p, a, r| {
-                            x_scan_subject_byte(
-                                &compact, &rank, presence, &subject, ranges, p, a, r, base,
-                            )
+                            x_scan_subject_byte(&compact, presence, &subject, ranges, p, a, r, base)
                         });
                     }
                     for (form, scan) in COMPACT_SCANS {
@@ -487,14 +475,12 @@ fn x_scan_compact_equals_ncbi_scan_on_made_tables() {
                         ));
                     }
                     if let Some(presence) = &presence {
-                        let (compact, rank, subject) = (&compact, &rank, &subject);
+                        let (compact, subject) = (&compact, &subject);
                         forms.push((
                             "byte",
                             x_scan_byte::X_SCAN_BYTE_SLACK,
                             Box::new(move |p, a, r| {
-                                x_scan_subject_byte(
-                                    compact, rank, presence, subject, ranges, p, a, r, 0,
-                                )
+                                x_scan_subject_byte(compact, presence, subject, ranges, p, a, r, 0)
                             }),
                         ));
                     }

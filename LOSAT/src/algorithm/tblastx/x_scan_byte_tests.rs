@@ -255,11 +255,11 @@ fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
         assert!(fits(&lookup), "tblastn's table must fit");
         let presence = build_presence(&lookup, false);
         let mut compact = lookup_for(&queries, threshold);
-        let rank = x_compact(&mut compact);
+        x_compact(&mut compact);
         let compact_presence = build_presence(&compact, true);
         assert!(compact.backbone.len() < lookup.backbone.len());
         assert_eq!(*compact_presence, *presence, "case {case}");
-        let compact = XByteTable::compact(&compact, &rank, &compact_presence);
+        let compact = XByteTable::compact(&compact, &compact_presence);
         big_cells += lookup
             .backbone
             .iter()
@@ -1156,45 +1156,72 @@ fn x_scan_byte_stops_on_presence_bytes_of_a_larger_table() {
     let lookup = lookup_for(std::slice::from_ref(&query), 11);
     let presence = x_build_presence(&lookup, false);
     let mut compact = lookup_for(&[query], 11);
-    let _rank = x_compact(&mut compact);
+    x_compact(&mut compact);
     assert!(compact.backbone.len() < lookup.backbone.len());
     scan_once(&compact, &presence, &[0u8; 10], (0, 7));
 }
 
 // No NCBI counterpart: a compacted table's bytes name cells by rank, so they are refused for a table
-// of the full backbone, and a compacted table takes no other table's bytes (`XByteTable::new`,
-// `compact`).
+// of the full backbone, as are a full table's bytes for a compacted one, and bytes that name more or
+// fewer cells than the table has (`XByteTable::new`, `compact`).
 #[test]
-fn presence_bytes_of_the_other_layout_or_table_are_refused() {
+#[cfg_attr(panic = "abort", ignore = "catches a panic: the build aborts on panic")]
+fn presence_bytes_of_the_other_layout_or_size_are_refused() {
     let query = b"MKTAYIAKQRQISFVKSHFSRQ".to_vec();
     let lookup = lookup_for(std::slice::from_ref(&query), 11);
     let full = x_build_presence(&lookup, false);
     let compacted = |query: &[u8]| {
         let mut compact = lookup_for(&[query.to_vec()], 11);
-        let rank = x_compact(&mut compact);
+        x_compact(&mut compact);
         let presence = x_build_presence(&compact, true);
-        (compact, rank, presence)
+        (compact, presence)
     };
-    let (compact, rank, presence) = compacted(&query);
-    let (_, _, other) = compacted(&query[..12]);
+    let (compact, presence) = compacted(&query);
+    let (smaller, other) = compacted(&query[..12]);
     let refused =
         |make: &dyn Fn()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(make)).is_err();
     assert!(!refused(&|| {
         XByteTable::new(&lookup, &full);
     }));
     assert!(!refused(&|| {
-        XByteTable::compact(&compact, &rank, &presence);
+        XByteTable::compact(&compact, &presence);
     }));
     assert!(refused(&|| {
         XByteTable::new(&lookup, &presence);
     }));
     assert!(refused(&|| {
-        XByteTable::compact(&compact, &rank, &full);
+        XByteTable::compact(&compact, &full);
     }));
     assert!(refused(&|| {
-        XByteTable::compact(&compact, &rank, &other);
+        XByteTable::compact(&compact, &other);
     }));
     assert!(refused(&|| {
-        XByteTable::compact(&compact, &rank[1..], &presence);
+        XByteTable::compact(&smaller, &presence);
     }));
+    // A table of the full backbone has more cells than presence bits.
+    assert!(refused(&|| {
+        x_build_presence(&lookup, true);
+    }));
+}
+
+// No NCBI counterpart: the bytes of a compacted table carry the presence words and ranks they were
+// made with, so every byte of 1 has a rank below their own number of cells, which `compact` compares
+// with the table's: another table's bytes give wrong hits, not a read past the backbone.
+#[test]
+fn the_bytes_of_a_compacted_table_rank_their_own_cells() {
+    for query in [&b"MKTAYIAKQRQISFVKSHFSRQ"[..], b"MKTAYIAKQRQI", b"WWWWWW"] {
+        let mut compact = lookup_for(&[query.to_vec()], 11);
+        x_compact(&mut compact);
+        let presence = x_build_presence(&compact, true);
+        let words = presence.rank.as_deref().expect("a compacted table's");
+        let mut next = 0;
+        for (ix, _) in presence.iter().enumerate().filter(|(_, &byte)| byte == 1) {
+            let [bits, before] = words[ix >> PV_ARRAY_BTS];
+            let below = bits & ((1u32 << (ix & PV_ARRAY_MASK)) - 1);
+            assert_eq!(before + below.count_ones(), next, "index {ix}");
+            next += 1;
+        }
+        assert!(next > 0);
+        assert_eq!(next as usize, compact.backbone.len());
+    }
 }

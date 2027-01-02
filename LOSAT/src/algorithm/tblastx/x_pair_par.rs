@@ -1314,8 +1314,9 @@ struct XGroup {
     /// The presence-vector rank of a compacted table, empty for a table of the full backbone.
     rank: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table, compacted or not, that the
-    /// scan on presence bytes takes (`x_scan_bf::x_tbx_scans_byte`), `None` for the others. `XPairPar::prepare` makes them (`x_make_presence`) when every table of
-    /// the batch is built; they are freed with the table.
+    /// scan on presence bytes takes (`x_scan_bf::x_tbx_scans_byte`), `None` for the others.
+    /// `XPairPar::prepare` makes them (`x_make_presence`) when every table of the batch is built;
+    /// they are freed with the table.
     ///
     /// Bytes made where each table was built (#1228: 32 KiB a table) sat between the group tables,
     /// which a batch builds one after the other on one thread, in that thread's heap. On Sakai x
@@ -1374,7 +1375,8 @@ impl XGroup {
 
     // No NCBI counterpart: the presence vector in another layout, made once per table.
     /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): makes the presence bytes of this table when the scan on
-    /// presence bytes takes it (`x_tbx_scans_byte`); called once per table by `XPairPar::prepare` after the batch's tables are built.
+    /// presence bytes takes it (`x_tbx_scans_byte`); called once per table by `XPairPar::prepare`
+    /// after the batch's tables are built.
     fn x_make_presence(&mut self) {
         use crate::algorithm::tblastx::x_scan_bf::{x_tbx_presence, x_tbx_scans_byte};
         let compact = !self.rank.is_empty();
@@ -1403,7 +1405,6 @@ impl XGroup {
         if let Some(presence) = &self.presence {
             crate::algorithm::tblastx::x_scan_bf::x_scan_subject_byte(
                 &self.lookup,
-                &self.rank,
                 presence,
                 subject,
                 seq_ranges,

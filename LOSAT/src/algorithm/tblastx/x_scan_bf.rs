@@ -21,7 +21,7 @@
 //! 2 and 5 kb (presence density 0.16-0.29 of the cells), 0.81 at 10 kb (0.37), 0.91 at 20 kb
 //! (0.44), 0.98 at 40 kb (0.49), 1.000 at 80 kb (0.51), 1.004-1.007 from 160 kb (0.53).
 //!
-//! A group table of the unit path that this loop scans keeps only its cells with entries
+//! A group table of the unit path that this rule takes keeps only its cells with entries
 //! (`x_compact`; `x_pair_par.rs` `XGroup::new`): every group had a backbone of 28,540 cells of 16
 //! bytes, and on short query groups (50 cDNAs against a genome: entries in 8-50 % of the cells)
 //! those were most of the batch's memory. The cell of a candidate's index is found by the rank of
@@ -116,8 +116,8 @@ pub(crate) fn x_offset_pairs_len(array_size: i32) -> usize {
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): how the unit path scans a group table, `compact` or of the full
 /// backbone: with tblastn's scan on presence bytes (`x_scan_byte::x_mode`). A table of the full
 /// backbone not with its vector forms on aarch64: nearly every word of these tables is a candidate,
-/// and searches took x1.01-1.03 of the time with NCBI's loop, which stays (`Sparse`: no such table
-/// is sparse).
+/// and with the two-step copy (LOSAT_X_COPYTWO) searches took x0.99-1.00 of the time of NCBI's loop
+/// for 3-4 % more instructions, so that loop stays (`Sparse`: no such table is sparse).
 pub(crate) fn x_tbx_scan_byte(compact: bool) -> XScanByte {
     static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
     match *MODE.get_or_init(|| x_scan_byte::x_mode("LOSAT_X_TBXSCANBYTE")) {
@@ -159,13 +159,12 @@ pub(crate) fn x_tbx_presence(lookup: &BlastAaLookupTable, compact: bool) -> XPre
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-130 (cited at `x_scan_subject_bf`).
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): `s_blast_aa_scan_subject` with each range scanned by
-/// `x_scan_one_range_byte` on `presence` (`x_tbx_presence`). `rank` is the rank of a compacted table
-/// (`x_compact`), empty for one of the full backbone. Same arguments, same result, same `s_range`;
-/// `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
+/// `x_scan_one_range_byte` on `presence` (`x_tbx_presence`), which says whether `lookup` is
+/// compacted (`x_compact`). Same arguments, same result, same `s_range`; `offset_pairs` must hold
+/// `array_size + X_SCAN_BYTE_SLACK` entries.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn x_scan_subject_byte(
     lookup: &BlastAaLookupTable,
-    rank: &[u32],
     presence: &XPresence,
     subject: &[u8],
     seq_ranges: &[(i32, i32)],
@@ -174,7 +173,7 @@ pub(crate) fn x_scan_subject_byte(
     s_range: &mut [i32; 3],
     base: u32,
 ) -> i32 {
-    if rank.is_empty() {
+    if !presence.compact() {
         x_scan_subject_byte_in(
             x_tbx_scan_byte(false),
             XByteTable::new(lookup, presence),
@@ -188,7 +187,7 @@ pub(crate) fn x_scan_subject_byte(
     } else {
         x_scan_subject_byte_in(
             x_tbx_scan_byte(true),
-            XByteTable::compact(lookup, rank, presence),
+            XByteTable::compact(lookup, presence),
             subject,
             seq_ranges,
             offset_pairs,
@@ -234,8 +233,10 @@ fn x_scan_subject_byte_in<L: XLayout>(
 }
 
 // No NCBI counterpart: chooses between two scans with the same result (module text).
-/// EXPERIMENT (LOSAT_X_TBXSCANBF): whether `lookup` is scanned by `x_scan_subject_bf`: the switch is
-/// on and fewer than half of the table's backbone cells have their presence bit set.
+/// EXPERIMENT (LOSAT_X_TBXSCANBF): whether `lookup` is sparse: the switch is on and fewer than half
+/// of the table's backbone cells have their presence bit set. The unit path compacts such a table
+/// (`x_compact`) and scans it with `x_scan_subject_byte` or `x_scan_subject_compact`; the
+/// reference frame loop scans it with `x_scan_subject_bf`.
 pub(crate) fn x_scan_bf_for(lookup: &BlastAaLookupTable) -> bool {
     let branch_free = x_scan_bf_choice(lookup);
     x_reach_scan_bf(branch_free);
@@ -260,8 +261,8 @@ pub(crate) fn x_scan_bf_takes(used: usize, cells: usize) -> bool {
 
 // No NCBI counterpart: records the side the switch took for a table that is scanned
 // (`LOSAT_X_REACH`).
-/// EXPERIMENT (LOSAT_X_TBXSCANBF): with the switch on, records whether the table scanned with
-/// the branch-free loop (`branch_free`) or with NCBI's.
+/// EXPERIMENT (LOSAT_X_TBXSCANBF): with the switch on, records whether `x_scan_bf_for` took the
+/// table (`branch_free`) or left it as NCBI's.
 pub(crate) fn x_reach_scan_bf(branch_free: bool) {
     if x_tbx_scan_bf() {
         crate::utils::xreach::x_reach!("LOSAT_X_TBXSCANBF", branch_free);

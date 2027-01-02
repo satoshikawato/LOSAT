@@ -322,7 +322,8 @@ pub(crate) fn x_scan_byte() -> XScanByte {
 // computes.
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE, LOSAT_X_BXSCANBYTE, LOSAT_X_TBXSCANBYTE): the scan that the
 /// strict-set switch `name` (one of these three) asks for on this CPU, read now (the callers keep
-/// it): `x_scan_byte`'s values (tblastx leaves out the vector forms on aarch64, `x_tbx_scan_byte`).
+/// it): `x_scan_byte`'s values (on aarch64 tblastx's tables of the full backbone do without the
+/// vector forms, `x_tbx_scan_byte`).
 pub(crate) fn x_mode(name: &str) -> XScanByte {
     let value = crate::utils::xswitch::value(name, 1..=3, 1);
     let vector = !matches!(value, Some(2 | 3)) && vector_detected();
@@ -361,18 +362,31 @@ pub(super) fn fits(lookup: &BlastAaLookupTable) -> bool {
 }
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the presence bytes of a table (`build_presence`), one byte
-/// per index of the 15-bit space, each 0 or 1, and the backbone length of that table: the bytes
-/// at and past it are 0 (of a table of the full backbone). Only `build_presence` makes them, so the scan may move its list of
-/// candidates on by a word's byte without a test (`list`), and reads the cell of a candidate
-/// unchecked in a table of at least `cells` cells (`XByteTable::new` checks that once, and an
-/// `XScanHeldOf` scans that one checked pair for its life).
+/// per index of the 15-bit space, each 0 or 1, and the number of its cells. Only `build_presence`
+/// makes them, so the scan may move its list of candidates on by a word's byte without a test
+/// (`list`), and reads the cell of a candidate unchecked in a table with these cells
+/// (`XByteTable::new` and `compact` check that once, and an `XScanHeldOf` scans that one checked
+/// pair for its life): of a table of the full backbone the bytes at and past `cells` are 0, and of
+/// a compacted one a byte of 1 has a rank below `cells` (`rank`).
 #[derive(Clone)]
 pub(crate) struct XPresence {
     bytes: Arc<[u8; X_MASK + 1]>,
     cells: usize,
-    /// The bytes are a compacted table's (`x_scan_bf.rs` `x_compact`), whose `cells` cells are
-    /// those of its set bits, not of the indexes below `cells`.
-    compact: bool,
+    /// Of a compacted table (`x_scan_bf.rs` `x_compact`): where the cell of a byte of 1 is, made
+    /// from the same presence vector as `bytes`. `None` for a table of the full backbone.
+    rank: Option<Arc<XRankWords>>,
+}
+
+/// The presence vector of a compacted table by words: the bits, and the number of bits set in the
+/// words before (`x_scan_bf.rs` `x_rank`), side by side because a cell's place needs both.
+type XRankWords = [[u32; 2]; (X_MASK + 1) >> PV_ARRAY_BTS];
+
+impl XPresence {
+    /// Whether these are a compacted table's.
+    #[inline(always)]
+    pub(crate) fn compact(&self) -> bool {
+        self.rank.is_some()
+    }
 }
 
 impl std::ops::Deref for XPresence {
@@ -407,10 +421,25 @@ fn build_presence(lookup: &BlastAaLookupTable, compact: bool) -> XPresence {
             }
         })
         .collect();
+    let rank = compact.then(|| {
+        let mut words: XRankWords = [[0; 2]; (X_MASK + 1) >> PV_ARRAY_BTS];
+        let mut before = 0;
+        for (w, word) in words.iter_mut().enumerate() {
+            let bits = pv.get(w).copied().unwrap_or(0);
+            *word = [bits, before];
+            before += bits.count_ones();
+        }
+        assert_eq!(
+            before as usize,
+            lookup.backbone.len(),
+            "a compacted table has a cell for every presence bit"
+        );
+        Arc::new(words)
+    });
     XPresence {
         bytes: bytes.try_into().expect("one byte per index"),
         cells: lookup.backbone.len(),
-        compact,
+        rank,
     }
 }
 
@@ -513,8 +542,9 @@ fn presence_ones(lookup: &BlastAaLookupTable) -> usize {
 // No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
 /// Whether `mode` scans `lookup` on presence bytes (it is on, the table `fits`, and it is sparse if
 /// `mode` asks), decided from `pv`, so that no bytes are built for a table that keeps the scan
-/// before. tblastx's unit-group tables (LOSAT_X_TBXSCANBYTE) ask here and build the bytes once
-/// the query batch's tables are made (`x_build_presence`).
+/// before. tblastx's unit-group tables of the full backbone (LOSAT_X_TBXSCANBYTE) ask here, the
+/// compacted ones `x_compact_table_takes`; the bytes are built once the query batch's tables are
+/// made (`x_build_presence`).
 pub(crate) fn x_table_takes(mode: XScanByte, lookup: &BlastAaLookupTable) -> bool {
     mode.on() && fits(lookup) && (mode != XScanByte::Sparse || sparse(lookup))
 }
@@ -734,8 +764,7 @@ fn x_scan_one_range_held_at<B: XScanBase, L: XLayout>(
     }
 }
 
-// No NCBI counterpart: LOSAT's check that presence bytes belong to the table scanned; NCBI's
-// presence vector is part of its table.
+// No NCBI counterpart: NCBI's backbone has a cell for every index.
 /// Where a table keeps the cell of an index: in the full backbone at the index itself (`XFull`), in
 /// a compacted one (`x_scan_bf.rs` `x_compact`) at the rank of its presence bit (`XRank`). The scan
 /// on presence bytes is one code for both; only the copy stage asks (`Table::cell`).
@@ -759,39 +788,40 @@ impl XLayout for XFull {
     }
 }
 
-/// The layout of a compacted table: a cell for every set bit of `pv`, in index order; `rank` is
-/// `x_rank(pv)`.
+/// The layout of a compacted table: a cell for every set presence bit, in index order.
 #[derive(Clone, Copy)]
 pub(crate) struct XRank<'a> {
-    pv: &'a [u32],
-    rank: &'a [u32],
+    words: &'a XRankWords,
+    /// The number of bits set in `words`.
     cells: usize,
 }
 
 impl XLayout for XRank<'_> {
     #[inline(always)]
     unsafe fn cell(self, backbone: *const BackboneCell, ix: usize) -> *const BackboneCell {
-        let word = ix >> PV_ARRAY_BTS;
-        // SAFETY: (caller) the bit of `ix` is set in `pv`, so `word` is a word of `pv`, and of
-        // `rank`, which has as many (`XByteTable::compact`); the bit's rank is below the number of
-        // set bits, the number of cells. The vector copies, where this runs by default, are
-        // compiled with POPCNT on x86-64.
-        unsafe {
-            let below = *self.pv.get_unchecked(word) & ((1u32 << (ix & PV_ARRAY_MASK)) - 1);
-            let at = *self.rank.get_unchecked(word) as usize + below.count_ones() as usize;
-            debug_assert!(at < self.cells, "rank {at} past the {} cells", self.cells);
-            backbone.add(at)
-        }
+        // SAFETY: (caller) `ix` has a cell, so it is at most `X_MASK`, and `words` has a word for
+        // every index up to that.
+        let [bits, before] = unsafe { *self.words.get_unchecked(ix >> PV_ARRAY_BTS) };
+        let below = bits & ((1u32 << (ix & PV_ARRAY_MASK)) - 1);
+        // The vector copies, where this runs by default, are compiled with POPCNT on x86-64.
+        let at = before as usize + below.count_ones() as usize;
+        debug_assert!(at < self.cells, "rank {at} past the {} cells", self.cells);
+        // SAFETY: (caller) the bit of `ix` is set in `words`, so its rank is below the number of
+        // set bits, the number of cells of the backbone (`XByteTable::compact`).
+        unsafe { backbone.add(at) }
     }
 }
 
-/// EXPERIMENT (LOSAT_X_TBNSCANBYTE): a table that `fits` and presence bytes made from a table of
-/// at most its backbone length, or a compacted table, its rank and its presence bytes, checked once
-/// (`new`, `compact`, the only ways to make one): every byte of 1 is then the index of a cell of
-/// this table's backbone (`build_presence`), so `scan` reads the cell of a candidate unchecked. An `XScanHeldOf` keeps one for its life (`XScanHeldOf::new`), so
-/// the candidates of a held block are always those of the table and bytes it scans. It keeps the
-/// bytes themselves, so a scan reads their address once (`scan`), not through the `XPresence`
-/// in every block.
+// No NCBI counterpart: LOSAT's check that presence bytes belong to the table scanned; NCBI's
+// presence vector is part of its table.
+/// EXPERIMENT (LOSAT_X_TBNSCANBYTE): a table that `fits` and presence bytes that name only cells it
+/// has, checked once (`new` for a table of the full backbone, `compact` for a compacted one, the
+/// only ways to make one): every byte of 1 has its cell inside this table's backbone
+/// (`XPresence`), so `scan` reads the cell of a candidate unchecked. Whether the bytes are those
+/// of this very table is the caller's part: another table's give wrong hits, not a read outside. An
+/// `XScanHeldOf` keeps one for its life (`XScanHeldOf::new`), so the candidates of a held block are
+/// always those of the table and bytes it scans. It keeps the bytes themselves, so a scan reads
+/// their address once (`scan`), not through the `XPresence` in every block.
 #[derive(Clone, Copy)]
 pub(crate) struct XByteTable<'a, L = XFull> {
     lookup: &'a BlastAaLookupTable,
@@ -812,7 +842,7 @@ impl<'a> XByteTable<'a> {
         // The presence bytes are 0 from the backbone length of the table they were made from, so
         // every candidate's cell is in this table's backbone.
         assert!(
-            !presence.compact && presence.cells <= lookup.backbone.len(),
+            !presence.compact() && presence.cells <= lookup.backbone.len(),
             "LOSAT_X_TBNSCANBYTE: presence bytes of a table of {} cells for a table of {}",
             presence.cells,
             lookup.backbone.len()
@@ -826,34 +856,33 @@ impl<'a> XByteTable<'a> {
 }
 
 impl<'a> XByteTable<'a, XRank<'a>> {
-    /// LOSAT_X_TBXSCANBYTE: a compacted table (`x_scan_bf.rs` `x_compact`, which returned `rank`) and
-    /// its `presence`, after the checks.
+    /// LOSAT_X_TBXSCANBYTE: a compacted table (`x_scan_bf.rs` `x_compact`) and its `presence`, after
+    /// the checks.
     #[inline(always)]
-    pub(crate) fn compact(
-        lookup: &'a BlastAaLookupTable,
-        rank: &'a [u32],
-        presence: &'a XPresence,
-    ) -> Self {
+    pub(crate) fn compact(lookup: &'a BlastAaLookupTable, presence: &'a XPresence) -> Self {
         assert!(
             fits(lookup),
             "LOSAT_X_TBXSCANBYTE: table of word size {}",
             lookup.word_length
         );
-        assert_eq!(rank.len(), lookup.pv.len(), "one rank per presence word");
-        // The presence bytes are 1 where the bit of the table's `pv` is set, and nowhere else.
-        assert!(
-            presence.compact && presence.cells == lookup.backbone.len(),
-            "LOSAT_X_TBXSCANBYTE: presence bytes of a table of {} cells for a compacted table of {}",
-            presence.cells,
-            lookup.backbone.len()
-        );
+        // A byte of 1 has a rank below `presence.cells`.
+        let Some(words) = presence
+            .rank
+            .as_deref()
+            .filter(|_| presence.cells == lookup.backbone.len())
+        else {
+            panic!(
+                "LOSAT_X_TBXSCANBYTE: presence bytes of a table of {} cells for a compacted table of {}",
+                presence.cells,
+                lookup.backbone.len()
+            );
+        };
         XByteTable {
             lookup,
             presence: &presence.bytes,
             layout: XRank {
-                pv: &lookup.pv,
-                rank,
-                cells: lookup.backbone.len(),
+                words,
+                cells: presence.cells,
             },
         }
     }
@@ -1042,10 +1071,10 @@ fn scan<T: XCand, B: XScanBase, L: XLayout>(
         // `held`); the candidate stage of its block (this call's, or the resumed call's) wrote
         // `held.cand[..held.n]` and the indexes of the block's words. Presence bytes are 1 only
         // below the backbone length of the table they were made from (`build_presence`),
-        // `cells`, at most this table's (`XByteTable::new`), or at the set bits of this compacted
-        // table's `pv` (`XByteTable::compact`), so every candidate has its cell in the backbone;
-        // `dest` has `array_size + X_SCAN_BYTE_SLACK` entries; the vector forms
-        // only when the caller detected them.
+        // `cells`, at most this table's (`XByteTable::new`), or at the set bits of the words that
+        // rank them, as many as this table has cells (`XByteTable::compact`), so every candidate
+        // has its cell in the backbone; `dest` has `array_size + X_SCAN_BYTE_SLACK` entries; the
+        // vector forms only when the caller detected them.
         let (total, stop) = unsafe {
             copy_any(
                 vector,
@@ -1250,7 +1279,7 @@ fn candidates<T: XCand>(
     }
     // SAFETY: every entry of `index` was written above, masked with `mask`, which is `X_MASK`.
     // Every presence byte is 0 or 1: the scan's presence bytes are an `XPresence`'s (`XByteTable`,
-    // made only by `XByteTable::new`), and the unit tests check theirs (`run_candidates`).
+    // made only by its `new` and `compact`), and the unit tests check theirs (`run_candidates`).
     unsafe { list(written(index), presence, cand, block_first) }
 }
 

@@ -1,8 +1,8 @@
 //! What a query batch of `run_batches` takes from the batches before it, against the command line,
-//! whose one run searches every batch. Each case differs today: a later batch starts without the
-//! record of the run's loads (`common::database::TaxdbRun::begin_search`) and without the queries
-//! before it. They stay ignored until each program writes every hit with its own record, which
-//! reads neither.
+//! whose one run searches every batch. A later batch starts without the record of the run's loads
+//! (`common::database::TaxdbRun::begin_search`) and without the queries before it. A program that
+//! writes every hit with the record of the sequence that was hit reads neither, so its batches
+//! are the run's; psiblast still reads the loads.
 
 use super::columns::check_columns;
 use super::*;
@@ -37,7 +37,7 @@ fn check_in_the_child(program: Program, query: &str, db: &str, column: &str, opt
 
 /// Row `db.id.prd.ms.r2.pf1`: query 1 reads a sequence by an id that query 2's PSSM asks again.
 #[test]
-#[ignore = "a later batch does not have the loads of the batches before"]
+#[ignore = "psiblast still reads the loads of the batches before, which a later batch lacks"]
 fn a_pssm_reads_the_sequence_that_an_earlier_batch_loaded() {
     in_a_child("pssm_read_child", &[("PRE_FETCH_SEQS_LIMIT", "1")]);
 }
@@ -53,10 +53,10 @@ fn pssm_read_child() {
     );
 }
 
-/// Row `db.x7.bp.tax.n2.f5`: the database holds `Query_2`, the id that NCBI gives query 2.
+/// Row `db.x7.bp.tax.n2.f5`: the database holds `Query_2`, the id that NCBI gives query 2. The hit
+/// has its own title in the run and in the batch.
 #[test]
-#[ignore = "a later batch numbers its queries from 1"]
-fn a_later_batchs_query_has_the_runs_number() {
+fn a_sequence_named_as_a_later_query_keeps_its_title() {
     let taxdb = engine_tests("seqdb/taxdb/bad_magic");
     in_a_child(
         "query_number_child",
@@ -75,11 +75,10 @@ fn query_number_child() {
     );
 }
 
-/// Row `db.sortjoin.blastp.found.first.b1.6.qcov`: the two sequences are one hit by what the
-/// batch after this one loads.
+/// Row `db.sortjoin.blastp.found.first.b1.6.qcov`: NCBI joins two sequences to one hit by what the
+/// batch after this one loads; LOSAT writes each with its own coverage.
 #[test]
-#[ignore = "a batch does not see the batches after it"]
-fn a_hit_of_two_sequences_is_joined_by_the_batch_after() {
+fn the_coverage_of_two_sequences_does_not_read_the_batch_after() {
     in_a_child("joined_hit_child", &[("BATCH_SIZE", "1")]);
 }
 
@@ -94,10 +93,9 @@ fn joined_hit_child() {
     );
 }
 
-/// Row `db.bptg.cp.q1A.b1`: two sequences hold one id. The whole run knows which of them it
-/// loaded; a later batch refuses the search.
+/// Row `db.bptg.cp.q1A.b1`: two sequences hold one id, and a later batch does not know which of
+/// them the run loaded.
 #[test]
-#[ignore = "a later batch does not have the loads of the batches before"]
 fn a_later_batch_writes_an_id_that_two_sequences_hold() {
     let taxdb = engine_tests("seqdb/taxdb/offset_last_past_end");
     in_a_child(

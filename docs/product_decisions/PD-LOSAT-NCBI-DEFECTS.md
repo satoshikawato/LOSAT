@@ -6692,11 +6692,11 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   taxonomy database's name of its source or cannot generate, one with a letter outside NCBIstdaa, one whose Bioseq NCBI's
   scope gets for the id only by a name alone on the line of the Bioseq (such as `gb||AB12` for `pir|AB12|`: NCBI gets it
   or not by the other Seq-ids that the run holds, which LOSAT does not know; refused with the words that #1959 (line RG-KB
-  item 12i-c) gives an unsure find of an id, decision XT-X7-2c-19), and a psiblast library
+  item 12i-c) gives an unsure find of an id, decision XT-X7-2c-19), and a psiblast or deltablast library
   call that writes XML2 or JSON together with BLAST XML (outfmt 5) where NCBI's scope finds a query for a reported
   database sequence: BLAST XML shows that query and the XML2 or JSON report the database sequence, from the one search
-  that the library makes for these formats (it searches again for psiblast's other formats, each written as its call
-  alone; the command line writes one format per call, and deltablast has no library call). Where a query's id (the one
+  that the library makes for these formats (it searches again for the program's other formats, each written as its call
+  alone; the command line writes one format per call). Where a query's id (the one
   that `-parse_deflines` reads, or the generated `lcl|Query_N`) differs from a database sequence's id in letter case
   alone, a run of one query batch writes NCBI's bytes (the query by its own id, and the sequence's Hit with its id and length only, without its accession and title), unless the query's batch loads another sequence that holds the id or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ (refused after the search, above;
   rows `db.x72c.ps.qc_case.f13` to `f16`, `db.x72c.dl.qc_case.f15` and, by the generated id, `db.x72c.ps.gen_case.one.f15`), and a run of several is refused where another sequence of the database holds the id or an id that the search takes as the same, such as one that differs from it in letter case alone or the same accession under GenBank, EMBL or DDBJ while the loader does not give that sequence for the id: NCBI then

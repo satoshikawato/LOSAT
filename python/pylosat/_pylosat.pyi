@@ -206,9 +206,10 @@ class Hsp:
     @property
     def query_aligned(self) -> str | None:
         """`qseq`: the aligned query row, `-` for gaps. Its masked letters are in lower case where
-        outfmt 0 shows them so: in every program but psiblast, whose rounds show none of the query
-        (its PHI-BLAST round does), and tblastn with a PSSM. The `qseq` of a report has upper
-        case. To compare the letters of the two rows, compare them in one case."""
+        outfmt 0 shows them so: in every program but psiblast and deltablast, whose rounds show
+        none of the query (psiblast's PHI-BLAST round does), and tblastn with a PSSM. The `qseq` of
+        a report has upper case. To compare the letters of the two rows, compare them in one
+        case."""
     @property
     def subject_aligned(self) -> str | None:
         """`sseq`: the aligned subject row, `-` for gaps. Its masked letters are in lower case where

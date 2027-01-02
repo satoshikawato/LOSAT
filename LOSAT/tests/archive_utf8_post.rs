@@ -16,8 +16,9 @@
 //! Each environment runs in a child process of this test binary, as the variables are the
 //! process's.
 //!
-//! deltablast writes no archive after another format: the library does not run it and its
-//! command line writes one format. Its archive alone, whose posts its run of two rounds makes at
+//! deltablast writes no archive after another format's search: the library searches for it apart
+//! from every format but the organism report (`BlastpApp::list_cut`), and its command line writes
+//! one format. Its archive alone, whose posts its run of two rounds makes at
 //! the prefetch where the prefetch's limit is `INT_MAX`, is checked on the command line
 //! (`deltablast_archive_posts_where_ncbi_does`).
 

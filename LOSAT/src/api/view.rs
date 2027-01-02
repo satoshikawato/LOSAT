@@ -2,10 +2,10 @@
 //!
 //! The final hit list holds a query's HSPs together and, in them, the HSPs of a subject in one
 //! result set together, as NCBI's result set holds a `CSearchResults` per query and a Seq-align
-//! set per subject, so these views are ranges of it and copy nothing. With psiblast's rounds a
-//! query's HSPs hold each round together, round 1 first, as NCBI formats one result set per
-//! round; with `Inputs::phi_pattern`, round 1 holds each pattern occurrence's HSPs in turn
-//! (`HspRecord::occurrence`), so a subject's HSPs there can lie in several runs.
+//! set per subject, so these views are ranges of it and copy nothing. With psiblast's or
+//! deltablast's rounds a query's HSPs hold each round together, round 1 first, as NCBI formats one
+//! result set per round; with `Inputs::phi_pattern`, round 1 holds each pattern occurrence's HSPs
+//! in turn (`HspRecord::occurrence`), so a subject's HSPs there can lie in several runs.
 //!
 //! NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_results.hpp:361-386
 #![warn(missing_docs, unused)]
@@ -19,8 +19,8 @@ use crate::report::subject_scores::TableRow;
 pub struct QueryHits<'a> {
     /// The index of the query record in the inputs.
     pub q_idx: usize,
-    /// The query's statistics (`Outcome::query_stats`, with psiblast's rounds round 1's); in the
-    /// view of one round, that round's (`QueryRounds::stats`).
+    /// The query's statistics (`Outcome::query_stats`, with psiblast's or deltablast's rounds round
+    /// 1's); in the view of one round, that round's (`QueryRounds::stats`).
     pub stats: Option<&'a QueryStats>,
     /// The query's HSPs, in the order of the hit list. Empty for a query without hits.
     pub hsps: &'a [HspRecord],

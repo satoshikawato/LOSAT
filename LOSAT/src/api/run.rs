@@ -101,9 +101,9 @@ fn strand(protein: bool, start: usize, end: usize) -> Option<Strand> {
 #[non_exhaustive]
 pub struct HspRecord {
     /// 0-based position of the HSP in the final, sorted hit list; the same HSP has the same
-    /// index in every report (`Report::spans`). With psiblast's rounds the hit lists of the
-    /// rounds of each query follow one another, as the reports write them (but deltablast's with
-    /// `-num_iterations 0`, which write round 1 of every query of a batch first).
+    /// index in every report (`Report::spans`). With psiblast's or deltablast's rounds the hit
+    /// lists of the rounds of each query follow one another, as the reports write them (but
+    /// deltablast's with `-num_iterations 0`, which write round 1 of every query of a batch first).
     pub index: usize,
     /// 0-based index of the query record in the inputs (records without residues count; with
     /// `-query_loc`, a query record that NCBI skips because it ends two letters or more before the
@@ -333,8 +333,8 @@ pub struct Outcome {
     /// a query that has no statistics: no valid context (no residues, all `N` or all `X`, masked
     /// whole with `-soft_masking false`, or a translated query shorter than 3 letters), or not
     /// searched (it ends two letters or more before its `-query_loc` interval starts, or NCBI
-    /// searches no query of its batch). With psiblast's rounds, round 1's (`rounds`). The
-    /// statistics are those of the search that `hsps` come from (`QueryStats`).
+    /// searches no query of its batch). With psiblast's or deltablast's rounds, round 1's
+    /// (`rounds`). The statistics are those of the search that `hsps` come from (`QueryStats`).
     pub query_stats: Vec<Option<QueryStats>>,
     /// One entry per query record of the inputs, in their order: the statistics of each of its
     /// rounds and whether they converged.
@@ -427,8 +427,8 @@ impl Write for CountingWriter {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3613-3632
 /// Records, for every report of one search, the byte range of each HSP's row or section and
 /// of the heading of each HSP's subject, from the formatter's observer events; and the parts of
-/// the search's results (`Parts`: with psiblast's rounds, each round's call numbers its HSPs
-/// from 0).
+/// the search's results (`Parts`: with psiblast's or deltablast's rounds, each round's call numbers
+/// its HSPs from 0).
 struct RangeRecorder {
     positions: Vec<Arc<AtomicUsize>>,
     /// Per report: the HSP whose row or section is being written, and where it started.
@@ -778,15 +778,15 @@ fn cuts_of(
 /// command line's search depends on the hit list size, which `-num_descriptions` and
 /// `-num_alignments` (without `-max_target_seqs`) can make differ between the pairwise formats (0
 /// to 4) and the tabular ones, and on how the format's formatter cuts the hit lists (`cuts_of`):
-/// psiblast's XML, XML2 and JSON cut each round's results before its PSSM (so its rounds can
-/// differ from the other formats'), and the archive and organism report of psiblast, rpsblast and
-/// rpstblastn keep the uncut lists; an archive after a format that cuts a copy of the lists after
-/// the round's PSSM shares that format's search, which keeps the uncut lists for it, where the
-/// options allow it (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`). Each format's hit list size is
-/// the one that its run alone takes (`report_counts_of`): an imported strategy's `HitlistSize`
-/// above 500 stays that of the formats up to 4 without the count options, where `-max_target_seqs`
-/// sets the others' (WUX-3 W1 review A Low-3). Without the count options and such a strategy the
-/// sizes are equal, and the formats of one cut are one search.
+/// psiblast's and deltablast's XML, XML2 and JSON cut each round's results before its PSSM (so its
+/// rounds can differ from the other formats'), and the archive and organism report of psiblast,
+/// deltablast, rpsblast and rpstblastn keep the uncut lists; psiblast's archive after a format that
+/// cuts a copy of the lists after the round's PSSM shares that format's search, which keeps the
+/// uncut lists for it, where the options allow it (LOSAT_X_PSIARCH, `BlastpArgs::archive_joins`).
+/// Each format's hit list size is the one that its run alone takes (`report_counts_of`): an
+/// imported strategy's `HitlistSize` above 500 stays that of the formats up to 4 without the count
+/// options, where `-max_target_seqs` sets the others' (WUX-3 W1 review A Low-3). Without the count
+/// options and such a strategy the sizes are equal, and the formats of one cut are one search.
 ///
 /// The searches come in the order of their formats, where the count options put the tabular
 /// formats first: the warnings that the formats share belong to the first search's diagnostics,

@@ -18,7 +18,6 @@
 
 use super::batch_setup::BatchCutoffs;
 use super::prelim_subject::{self, drop_errors_from, PrelimBatch, ScanBatch};
-use super::traceback_subject::TracedLetters;
 use super::traceback_subject::{self, TraceBatch};
 #[cfg(all(
     feature = "parallel",
@@ -26,15 +25,14 @@ use super::traceback_subject::{self, TraceBatch};
 ))]
 use super::X_BNSTREAM_SUBJECTS_PER_THREAD;
 use super::{
-    besthit, culling, database, diag_spec, listed_prelim_hits, prelim_hits_by_subject,
-    ungapped_reap_query_coverage, ungapped_subject_stage, update_hitlists_with_subject_hits,
-    x_bnstream, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord, GapAlignScratch,
-    LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx, SubjectHits,
-    SubjectScratch, SubjectSource, XQuerySlots,
+    besthit, culling, database, diag_spec, listed_prelim_hits, ungapped_reap_query_coverage,
+    ungapped_subject_stage, update_hitlists_with_subject_hits, x_bnstream, x_in_order, BlastnArgs,
+    BlastnHitList, BlastnSubjectRef, FastaRecord, GapAlignScratch, LookupTables, PrelimHit,
+    PrelimHitCollector, PrelimHitLists, SubjectCtx, SubjectHits, SubjectScratch, SubjectSource,
+    XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
 use anyhow::Result;
-use std::sync::Arc;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1290-1298
 #[cfg(all(
@@ -56,9 +54,9 @@ struct DbSequence {
 }
 
 impl DbSequence {
-    /// The HSPs of a sequence searched on a table that hands nothing over (every one that is not a
-    /// `begin_worker` table: the one-thread table, a two-hit table, the diagonal array); nothing
-    /// when it has none.
+    /// The HSPs of a sequence searched on a table that hands nothing over (every one that is not
+    /// searched without the history, `begin_spec`: the one-thread table, a two-hit table, the
+    /// diagonal array); nothing when it has none.
     #[inline(always)]
     fn of_ordinal(hits: Vec<PrelimHit>) -> Option<Self> {
         (!hits.is_empty()).then_some(Self {
@@ -67,10 +65,11 @@ impl DbSequence {
         })
     }
 
-    /// The HSPs of a sequence searched on a worker's table (`begin_worker`) and what its search on
+    /// The HSPs of a sequence searched on a worker's table (`begin_spec`) and what its search on
     /// `scratch` hands over (`known`: `begin_first` gave its table); nothing when it has no HSP and
     /// its chunks pass with any lengths, as it then changes no hit list and its chunks come with a
-    /// later record (`DiagHashTable::hand_over_kept`).
+    /// later record (`DiagHashTable::hand_over_kept`; a long one whose chunks are apart always gives
+    /// one).
     #[inline(never)]
     fn of_worker(hits: Vec<PrelimHit>, scratch: &mut SubjectScratch, known: bool) -> Option<Self> {
         let chunks = scratch.diag_hash.hand_over_kept(known, !hits.is_empty())?;
@@ -86,6 +85,10 @@ impl database::KeptResult<SubjectState> for DbSequence {
             hits: Vec::new(),
             chunks,
         })
+    }
+
+    fn has_finish(&self) -> bool {
+        HasFinish::has_finish(self)
     }
 }
 
@@ -103,96 +106,234 @@ impl database::XWaitingBytes for DbSequence {
 /// diagonal hash (blast_engine.c:1407-1426: one table for every sequence in ordinal order;
 /// `diag_spec.rs`).
 struct OrdinalOwner {
-    /// The check of each sequence, shared with the workers' tables (`DiagHashTable::take_over`).
-    handed_over: Arc<diag_spec::HandedOver>,
-    /// The scratch a sequence is searched again on, made at the first one.
+    /// The check of each sequence, with the one-thread lengths after those handed over so far.
+    check: diag_spec::OrdinalCheck,
+    /// The scratch a sequence, or a chunk of a long one, is searched again on, made at the first one.
     state: Option<SubjectState>,
     /// Its block buffer (a database's sequences are read again).
     bytes: Vec<u8>,
-    /// The first sequence that could not be read again.
-    error: Option<anyhow::Error>,
+    /// A sequence could not be read again: the search fails.
+    failed: bool,
+}
+
+/// No NCBI counterpart: the error of a pass that the one-thread order meets first: of those that the
+/// threads note, the one of the smallest ordinal id stays (`note_first`).
+type FirstError = std::sync::Mutex<Option<(u32, anyhow::Error)>>;
+
+/// Notes `error` of sequence `ordinal` (`FirstError`).
+fn note_first(first: &FirstError, ordinal: u32, error: anyhow::Error) {
+    let mut first = first.lock().expect("the error cell is not poisoned");
+    if (first.as_ref()).is_none_or(|(smallest, _)| ordinal < *smallest) {
+        *first = Some((ordinal, error));
+    }
+}
+
+/// The error noted (`FirstError`), after the pass.
+fn first_of(first: FirstError) -> Option<(u32, anyhow::Error)> {
+    first.into_inner().expect("the error cell is not poisoned")
+}
+
+/// No NCBI counterpart: a sequence's or a subject's list at the hand-over in ordinal order, when its
+/// decisions are the one-thread ones.
+enum Settled<L> {
+    List(L),
+    /// A long one's chunks, which any thread merges and finishes (`ListFinish`).
+    Apart(Vec<diag_spec::KeptChunk>),
+}
+
+/// No NCBI counterpart (scheduling only): the steps of the hand-over in ordinal order of the results of
+/// the preliminary stage (`x_in_order::InOrder`): `settle` makes a result's decisions the one-thread
+/// ones, `finish` gives the list of a long one's chunks, `save` passes a list on. A build without threads
+/// has no long one whose chunks stay apart, and never finishes one.
+#[cfg_attr(
+    not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )),
+    allow(dead_code)
+)]
+struct ListSteps<S, F, V> {
+    settle: S,
+    finish: F,
+    save: V,
+}
+
+impl<I, R, L, S, F, V> x_in_order::InOrder<I, R> for ListSteps<S, F, V>
+where
+    I: Copy,
+    R: HasFinish,
+    L: Default + Send,
+    S: FnMut(I, R) -> Settled<L> + Send,
+    F: Fn(I, Vec<diag_spec::KeptChunk>) -> L + Copy + Send + Sync,
+    V: FnMut(I, L) + Send,
+{
+    type Settled = Settled<L>;
+    type Finish = ListFinish<F>;
+
+    fn finisher(&self) -> Self::Finish {
+        ListFinish(self.finish)
+    }
+
+    #[inline]
+    fn hand_over(&mut self, i: I, found: R) {
+        let settled = (self.settle)(i, found);
+        self.save(i, settled);
+    }
+
+    fn settle_next(&mut self, i: I, found: R) -> (Self::Settled, bool) {
+        match (self.settle)(i, found) {
+            Settled::Apart(chunks) if chunks.iter().all(|chunk| chunk.hits.is_empty()) => {
+                (Settled::List(L::default()), false)
+            }
+            settled => {
+                let open = matches!(settled, Settled::Apart(_));
+                (settled, open)
+            }
+        }
+    }
+
+    #[inline]
+    fn save(&mut self, i: I, settled: Self::Settled) {
+        match settled {
+            Settled::List(list) => (self.save)(i, list),
+            Settled::Apart(_) => unreachable!("a long one is saved after its finish"),
+        }
+    }
+}
+
+/// Whether a result's list is made after the hand-over settled it (`Settled::Apart`).
+#[cfg_attr(
+    not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )),
+    allow(dead_code)
+)]
+trait HasFinish {
+    fn has_finish(&self) -> bool;
+}
+
+impl HasFinish for DbSequence {
+    fn has_finish(&self) -> bool {
+        matches!(self.chunks, diag_spec::HandOver::Apart(_))
+    }
+}
+
+/// A subject of a subject set.
+impl<L> HasFinish for (L, diag_spec::HandOver) {
+    fn has_finish(&self) -> bool {
+        matches!(self.1, diag_spec::HandOver::Apart(_))
+    }
+}
+
+/// The finish of `ListSteps`.
+struct ListFinish<F>(F);
+
+impl<I, R, L, F> x_in_order::Finish<I, R, Settled<L>> for ListFinish<F>
+where
+    R: HasFinish,
+    F: Fn(I, Vec<diag_spec::KeptChunk>) -> L + Send + Sync,
+{
+    fn has_finish(&self, found: &R) -> bool {
+        found.has_finish()
+    }
+
+    fn finish(&self, i: I, settled: &mut Settled<L>) {
+        if let Settled::Apart(chunks) = settled {
+            let chunks = std::mem::take(chunks);
+            *settled = Settled::List((self.0)(i, chunks));
+        }
+    }
 }
 
 impl OrdinalOwner {
     fn new(window: i32) -> Self {
         Self {
-            handed_over: Arc::new(diag_spec::HandedOver::new(window)),
+            check: diag_spec::OrdinalCheck::new(window),
             state: None,
             bytes: Vec::new(),
-            error: None,
+            failed: false,
         }
     }
 
-    /// The hand-over of sequence `ordinal`, whose search handed over `chunks`: `None` when what it
+    /// The hand-over of a sequence whose search handed over `chunks`: a list of `None` when what it
     /// found stands (`HandOver::Later`, `OrdinalCheck::accepts`, or the second scan of
     /// `OrdinalCheck::search_again`); else what `search` gives on the one-thread table at the
-    /// sequence's start. `search` gets the owner's scratch and block buffer; its error is returned.
+    /// sequence's start. Of a long one its chunks, each with its one-thread list: `search` runs only
+    /// where one of them does not pass, and searches only those (`OrdinalCheck::passes_apart`,
+    /// `search_apart`). `search` gets the owner's scratch and block buffer; its error is
+    /// returned.
     fn search_again<R>(
         &mut self,
-        ordinal: usize,
         chunks: diag_spec::HandOver,
         batch: &PrelimBatch<'_>,
         new_state: impl FnOnce() -> SubjectState,
         mut search: impl FnMut(&mut SubjectState, &mut Vec<u8>) -> Result<R>,
-    ) -> Result<Option<R>> {
-        if matches!(chunks, diag_spec::HandOver::Later) {
-            return Ok(None);
+    ) -> Result<Settled<Option<R>>> {
+        fn table(state: &mut SubjectState) -> &mut super::DiagHashTable {
+            &mut state.1.diag_hash
         }
-        let mut check = self.handed_over.check();
-        let again = match check.accepts(chunks) {
-            Ok(()) => None,
-            Err(found) => check.search_again(
+        if let diag_spec::HandOver::Apart(mut apart) = chunks {
+            if !self.check.passes_apart(&mut apart) {
+                let state = self.state.get_or_insert_with(new_state);
+                // (Its list stays empty: the chunks are in the table.)
+                let search = |state: &mut SubjectState| search(state, &mut self.bytes).map(drop);
+                (self.check).search_apart(&mut apart, state, table, search)?;
+            }
+            return Ok(Settled::Apart(apart.chunks));
+        }
+        let again = match self.check.accepts(chunks) {
+            Ok(()) => Ok(None),
+            Err(found) => self.check.search_again(
                 found,
                 self.state.get_or_insert_with(new_state),
-                |state| &mut state.1.diag_hash,
+                table,
                 |counts| diag_spec::take_back(counts, batch.good_init_extends, batch),
                 |state| search(state, &mut self.bytes),
-            )?,
+            ),
         };
-        drop(check);
-        self.handed_over.done(ordinal);
-        Ok(again)
+        again.map(Settled::List)
     }
 
     /// The preliminary HSPs of database sequence `ordinal` at its hand-over: those of its search,
-    /// or those of its search again (`search_again`; `search`, the stage's kernel) on the sequence
-    /// read again (`database::search_again`). Every sequence handed over is one that NCBI's scan
-    /// reads, so what is counted again goes to the batch's count, to which the count of the
-    /// sequence's block is added after the scan (`ScanEnd::counted`).
+    /// or those of its search again, or a long one's chunks (`search_again`; `search`, the stage's
+    /// kernel). What is searched again is read again (`database::search_again`; of a long one that is
+    /// its length, its last byte, its stored masks and the letters of the chunks that are searched
+    /// again; with LOSAT_X_BNREAD=0 the whole sequence). Every sequence handed over is one that NCBI's scan reads, so what is
+    /// counted again goes to the batch's count, to which the count of the sequence's block is added
+    /// after the scan (`ScanEnd::counted`). An error of that read goes to `unread`.
+    #[allow(clippy::too_many_arguments)]
     fn hand_over<F>(
         &mut self,
         ordinal: u32,
         found: DbSequence,
         database: &database::BlastnDatabase,
         batch: &PrelimBatch<'_>,
+        unread: &FirstError,
         new_state: impl FnOnce() -> SubjectState,
         mut search: F,
-    ) -> Vec<PrelimHit>
+    ) -> Settled<Vec<PrelimHit>>
     where
         F: FnMut(&mut SubjectState, u32, BlastnSubjectRef<'_>) -> Option<Vec<PrelimHit>>,
     {
-        if self.error.is_some() {
+        if self.failed {
             // After a read error the search fails: what follows reports nothing.
-            return found.hits;
+            return Settled::List(found.hits);
         }
-        let again = self.search_again(
-            ordinal as usize,
-            found.chunks,
-            batch,
-            new_state,
-            |state, bytes| {
-                let extensions = batch.good_init_extends;
-                database::search_again(database, ordinal, bytes, extensions, |subject| {
-                    search(state, ordinal, subject)
-                })
-            },
-        );
+        let again = self.search_again(found.chunks, batch, new_state, |state, bytes| {
+            let extensions = batch.good_init_extends;
+            database::search_again(database, ordinal, bytes, extensions, |subject| {
+                search(state, ordinal, subject)
+            })
+        });
         match again {
-            Ok(None) => found.hits,
-            Ok(Some(hits)) => hits.unwrap_or_default(),
+            Ok(Settled::List(None)) => Settled::List(found.hits),
+            Ok(Settled::List(Some(hits))) => Settled::List(hits.unwrap_or_default()),
+            Ok(Settled::Apart(chunks)) => Settled::Apart(chunks),
             Err(read_error) => {
-                self.error = Some(read_error);
-                found.hits
+                self.failed = true;
+                note_first(unread, ordinal, read_error);
+                Settled::List(found.hits)
             }
         }
     }
@@ -232,7 +373,7 @@ struct UngappedStage<'a> {
     excluded: Option<crate::algorithm::common::database::FetchExcluded<'a>>,
     /// The first error of unpacking a database sequence (`BlastnDatabase::with_blastna`) or of
     /// its fetch (`database::fetch_refusal`): the one of the smallest ordinal stays.
-    error: std::sync::Mutex<Option<(u32, anyhow::Error)>>,
+    error: FirstError,
 }
 
 /// What the passes over a batch's subjects read of the batch, built once by `search_query_batch`
@@ -273,9 +414,8 @@ pub(super) struct SubjectPasses<'a> {
 
 impl SubjectPasses<'_> {
     /// The records of a subject set (none for a database). Their count is the number of subjects that
-    /// `search_subjects` searches and the number of lists into which the subject set's traceback pass
-    /// groups the kept HSPs (`prelim_hits_by_subject`); their titles name the subjects in LOSAT's debug
-    /// and trace lines (a database's sequences are "unknown" there).
+    /// `search_subjects` searches in the preliminary pass (the traceback pass takes those with a kept HSP,
+    /// `listed_prelim_hits`); their titles name the subjects in LOSAT's debug and trace lines (a database's sequences are "unknown" there).
     ///
     /// No NCBI counterpart: an accessor of LOSAT's subject set; NCBI reads each subject through a
     /// `BlastSeqSrc` (the loop of `BLAST_PreliminarySearchEngine` cited at the head of this module).
@@ -310,6 +450,12 @@ impl SubjectPasses<'_> {
         let (blastn_debug, blastn_trace_enabled) =
             (prelim_batch.blastn_debug, prelim_batch.blastn_trace_enabled);
         let (gap_scratch, subject_scratch) = state;
+        // EXPERIMENT (LOSAT_X_BNUNITS): the subject's search, the level-1 item of every driver
+        // (both arms of LOSAT_X_BNSTREAM, LOSAT_X_BNDBSTREAM and LOSAT_X_BNHANDANY, and the
+        // serial loop), counts its thread busy. Scheduling only; no NCBI counterpart.
+        let _x_busy = prelim_batch
+            .x_idle
+            .map(crate::utils::threading::XIdle::busy);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
         // With no valid context, NCBI does not search.
         if !any_valid_context {
@@ -319,8 +465,10 @@ impl SubjectPasses<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
         let s_len_full = subject.length;
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
-        // Made only for the debug and trace lines, which alone read it.
-        let s_id_trace = if blastn_debug || blastn_trace_enabled {
+        // Made only for the debug and trace lines, which alone read it; in the lib tests also
+        // for the tests' splits of LOSAT_X_BNUNITS, which find their subject by it
+        // (`x_bnunits::test_split`).
+        let s_id_trace = if blastn_debug || blastn_trace_enabled || cfg!(test) {
             self.subject_records().get(s_idx).map_or_else(
                 || "unknown".to_string(),
                 |record| subject_trace_id(record.title()),
@@ -440,14 +588,7 @@ impl SubjectPasses<'_> {
             }
             .search_subject::<UNGAPPED>(s_idx, subject, state, scan, prelim_source)
         } else {
-            let prelim_batch = PrelimBatch {
-                query_eff_searchsp: &subject_spaces,
-                cutoff_scores: &cutoffs.0,
-                hit_saving_cutoff_scores: &cutoffs.1,
-                x_dropoff_scores: &cutoffs.2,
-                reduced_cutoff_scores: &cutoffs.3,
-                ..*self.prelim_batch
-            };
+            let prelim_batch = self.prelim_batch_of(&cutoffs, &subject_spaces);
             let scan = scan.map(|scan| ScanBatch {
                 batch: &prelim_batch,
                 cutoff_scores: &cutoffs.0,
@@ -475,28 +616,106 @@ impl SubjectPasses<'_> {
         }
     }
 
+    /// The batch's `PrelimBatch` with a subject's own cutoffs and spaces.
+    fn prelim_batch_of<'b>(
+        &'b self,
+        cutoffs: &'b BatchCutoffs,
+        subject_spaces: &'b [i64],
+    ) -> PrelimBatch<'b> {
+        PrelimBatch {
+            query_eff_searchsp: subject_spaces,
+            cutoff_scores: &cutoffs.0,
+            hit_saving_cutoff_scores: &cutoffs.1,
+            x_dropoff_scores: &cutoffs.2,
+            reduced_cutoff_scores: &cutoffs.3,
+            ..*self.prelim_batch
+        }
+    }
+
+    /// The list of the long database sequence `ordinal` from its settled `chunks`: merged
+    /// (`prelim_subject::merge_settled`), reaped and, in an `-ungapped` search (`ungapped`), finished,
+    /// with the statistics of its search (`special_subject`'s where a sequence has its own). The
+    /// sequence is read again where that reads more than the chunks' lists: its length, and for an
+    /// `-ungapped` search its letters. An error of that read is returned.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:885-900,1480-1541
+    fn finish_database_sequence<const UNGAPPED: bool>(
+        &self,
+        database: &database::BlastnDatabase,
+        ungapped: Option<&UngappedStage<'_>>,
+        ordinal: u32,
+        chunks: Vec<diag_spec::KeptChunk>,
+    ) -> Result<Vec<PrelimHit>> {
+        let batch = self.prelim_batch;
+        let mut hits = prelim_subject::merge_settled::<UNGAPPED>(batch, ordinal as usize, chunks);
+        if hits.is_empty() {
+            return Ok(hits);
+        }
+        if self.special.is_none() && ungapped.is_none() {
+            prelim_subject::reap_prelim(batch, &mut hits);
+            return Ok(hits);
+        }
+        let mut bytes = Vec::new();
+        let extensions = batch.good_init_extends;
+        database::search_again(database, ordinal, &mut bytes, extensions, |subject| {
+            let mut finish = |passes: &SubjectPasses<'_>| {
+                prelim_subject::finish_prelim::<UNGAPPED>(passes.prelim_batch, subject, &mut hits);
+                if let Some(stage) = ungapped {
+                    let masks = &mut crate::seqdb::MaskBlock::default();
+                    passes.x_ungapped_database_stage(stage, ordinal, subject, masks, &mut hits);
+                }
+            };
+            match self.special {
+                None => finish(self),
+                Some(special) => {
+                    match (special.subject_statistics)(subject.length, special.option_spaces) {
+                        Ok((cutoffs, spaces)) => finish(&SubjectPasses {
+                            prelim_batch: &self.prelim_batch_of(&cutoffs, &spaces),
+                            ..*self
+                        }),
+                        // (The search of the sequence noted it, and found nothing.)
+                        Err(_) => hits.clear(),
+                    }
+                }
+            }
+        })?;
+        Ok(hits)
+    }
+
     /// One pass over the subjects in subject order: the preliminary stage gives each subject's
     /// preliminary HSPs (`kept` is `None`), the traceback saves the final HSPs of the kept
     /// preliminary HSPs in the final hit lists of `hitlist_size` subjects
     /// (`Blast_HSPResultsInsertHSPList`).
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1700-1707
+    /// The traceback visits the subjects with a kept HSP alone (`kept`, by OID), as the database's
+    /// does (`database::traceback_listed`) and as NCBI's reads the lists of its stream.
     /// Each subject's results go to `sink` in OID order, which fills the hit lists as NCBI's
     /// `Blast_HitListUpdate` does, one HSP list at a time. One thread hands each subject over as
     /// soon as it is searched, so only the HSPs the hit lists keep stay in memory. Two or more
     /// threads search all subjects of the batch and then hand them over, or, with
-    /// `LOSAT_X_BNSTREAM`, hand each subject over in OID order while they search the next ones;
-    /// the hand-over searches a subject again on the one-thread diagonal table when a worker's
-    /// search of it made other decisions (`OrdinalOwner::search_again`).
+    /// `LOSAT_X_BNSTREAM`, hand each subject over in OID order while they search the next ones
+    /// (with `LOSAT_X_BNHANDANY`, one of the threads hands over the results that are there; only
+    /// that one waits for the others' last results); the hand-over searches a subject, or a chunk of
+    /// a long one, again on the one-thread diagonal table when a worker's search of it made other
+    /// decisions (`OrdinalOwner::search_again`), and any thread then merges the chunks of a long one
+    /// (`ListSteps`).
     fn search_subjects<const UNGAPPED: bool>(
         &self,
-        kept: Option<&[Vec<PrelimHit>]>,
+        kept: Option<&[(u32, Vec<PrelimHit>)]>,
         scan: Option<&ScanBatch<'_>>,
         sink: &mut (dyn FnMut(usize, Option<SubjectHits>, Vec<PrelimHit>) + Send),
     ) {
         let use_parallel = self.prelim_batch.use_parallel;
         let new_state = || self.new_scratch();
-        let search_one = |state: &mut SubjectState, s_idx: usize| {
+        // The pass's items: every subject, or in the traceback those with a kept HSP.
+        let num_items = kept.map_or_else(|| self.subject_records().len(), <[_]>::len);
+        let subject_of = |item: usize| kept.map_or(item, |kept| kept[item].0 as usize);
+        let mut sink = |item: usize, hits: Option<SubjectHits>, prelim: Vec<PrelimHit>| {
+            sink(subject_of(item), hits, prelim);
+        };
+        let search_one = |state: &mut SubjectState, item: usize| {
+            let s_idx = subject_of(item);
             self.search_subject::<UNGAPPED>(
                 s_idx,
                 self.subjects
@@ -505,10 +724,9 @@ impl SubjectPasses<'_> {
                     .subject(s_idx),
                 state,
                 scan,
-                kept.map(|kept| &kept[s_idx]),
+                kept.map(|kept| &kept[item].1),
             )
         };
-        let num_subjects = self.subject_records().len();
         if use_parallel {
             #[cfg(all(
                 feature = "parallel",
@@ -525,49 +743,75 @@ impl SubjectPasses<'_> {
                 let unordered_hash =
                     scan.is_some_and(|scan| scan.window_size == 0 && !scan.use_array_indexing);
                 let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
-                let handed_over = Arc::clone(&owner.handed_over);
                 let new_worker_state = || {
                     let mut state = self.new_scratch();
                     if unordered_hash {
-                        state.1.diag_hash.begin_worker(&handed_over);
+                        state.1.diag_hash.begin_spec();
                     }
                     state
                 };
                 // A worker's subject with what its search hands over (no chunks on a table with the
-                // history). The first subject is searched on the one-thread table, which is new.
-                let search_worker = |state: &mut SubjectState, s_idx: usize| {
-                    let known = s_idx == 0 && state.1.diag_hash.begin_first();
-                    let found = search_one(state, s_idx);
+                // history). The first item of a scan pass is its first subject, which is searched on the
+                // one-thread table, which is new (the traceback pass has no scan and no such table).
+                let search_worker = |state: &mut SubjectState, item: usize| {
+                    let known = item == 0 && state.1.diag_hash.begin_first();
+                    let found = search_one(state, item);
                     (found, state.1.diag_hash.hand_over(known))
                 };
                 // The hand-over in subject order: a subject whose chunks make other decisions than
-                // the one-thread table's is searched again on that table.
-                let mut hand_over = |s_idx: usize,
-                                     (found, chunks): (
+                // the one-thread table's is searched again on that table; a long one's chunks are
+                // then merged by any thread.
+                let settle = |item: usize,
+                              (found, chunks): (
                     (Option<SubjectHits>, Vec<PrelimHit>),
                     diag_spec::HandOver,
                 )| {
-                    let (hits, prelim) = owner
+                    let settled = owner
                         .search_again(
-                            s_idx,
                             chunks,
                             self.prelim_batch,
                             || self.new_scratch(),
-                            |state, _| Ok(search_one(state, s_idx)),
+                            |state, _| Ok(search_one(state, item)),
                         )
-                        .expect("the search of a subject in memory reports no error")
-                        .unwrap_or(found);
-                    sink(s_idx, hits, prelim);
+                        .expect("the search of a subject in memory reports no error");
+                    match settled {
+                        Settled::List(again) => Settled::List(again.unwrap_or(found)),
+                        Settled::Apart(chunks) => Settled::Apart(chunks),
+                    }
+                };
+                let finish = |item: usize, chunks: Vec<diag_spec::KeptChunk>| {
+                    let (batch, s_idx) = (self.prelim_batch, subject_of(item));
+                    let mut prelim =
+                        prelim_subject::merge_settled::<UNGAPPED>(batch, s_idx, chunks);
+                    let prepared = self.subjects.prepared();
+                    let subject = prepared.expect("a subject set").subject(s_idx);
+                    if !prelim.is_empty() {
+                        prelim_subject::finish_prelim::<UNGAPPED>(batch, subject, &mut prelim);
+                    }
+                    (None, prelim)
+                };
+                let save = |item: usize, (hits, prelim)| sink(item, hits, prelim);
+                let mut hand_over = ListSteps {
+                    settle,
+                    finish,
+                    save,
                 };
                 if x_bnstream() {
                     crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", true);
                     let threads = self.prelim_batch.parallel_pool.threads().max(1);
                     let window = threads * X_BNSTREAM_SUBJECTS_PER_THREAD;
                     self.prelim_batch.parallel_pool.install(|| {
+                        // `assist` false: the `LOSAT_X_BNHANDANY=0` loop's owner and helpers run
+                        // pending jobs only with the batch's registry (EXPERIMENT
+                        // LOSAT_X_BNUNITS, stage D1); with LOSAT_X_BNHANDANY every thread that
+                        // waits runs pending jobs, as on the `-db` path, and with the registry
+                        // also before it claims a subject while a subject's chunk claims are
+                        // open (`x_bnunits::XUnits::claims_open`).
                         x_bnstream::search_in_order(
-                            num_subjects,
+                            num_items,
                             window,
                             false,
+                            self.prelim_batch.x_units,
                             &new_worker_state,
                             &search_worker,
                             &mut hand_over,
@@ -575,14 +819,13 @@ impl SubjectPasses<'_> {
                     });
                 } else {
                     let results: Vec<_> = self.prelim_batch.parallel_pool.install(|| {
-                        (0..num_subjects)
+                        (0..num_items)
                             .into_par_iter()
                             .map_init(new_worker_state, search_worker)
                             .collect()
                     });
-                    for (s_idx, found) in results.into_iter().enumerate() {
-                        hand_over(s_idx, found);
-                    }
+                    (self.prelim_batch.parallel_pool)
+                        .install(|| x_bnstream::hand_over_all(results, &mut hand_over));
                 }
             }
             #[cfg(any(
@@ -595,11 +838,21 @@ impl SubjectPasses<'_> {
         } else {
             if x_bnstream() {
                 crate::utils::xreach::x_reach!("LOSAT_X_BNSTREAM", false);
+                // No driver (one thread, one subject, or LOSAT_X_BNFEWSUBJ's serial subjects):
+                // this thread hands each subject over itself, with no owner and no other thread.
+                // Only a run that records reads the switch here.
+                #[cfg(all(
+                    feature = "parallel",
+                    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+                ))]
+                if crate::utils::xreach::recording() && x_bnstream::x_bn_hand_any() {
+                    crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", false);
+                }
             }
             let mut state = new_state();
-            for s_idx in 0..num_subjects {
-                let (hits, prelim) = search_one(&mut state, s_idx);
-                sink(s_idx, hits, prelim);
+            for item in 0..num_items {
+                let (hits, prelim) = search_one(&mut state, item);
+                sink(item, hits, prelim);
             }
         }
     }
@@ -630,10 +883,11 @@ impl SubjectPasses<'_> {
 
     /// The finish of a database sequence's HSP list in an `-ungapped` search (the other instance never
     /// calls it), when its HSP list is not empty only: a sequence that the fetch excludes
-    /// (`stage.excluded`) loses its HSPs unread; any other is unpacked (BLASTNA) from the block that
+    /// (`stage.excluded`) loses its HSPs unread; any other is unpacked (BLASTNA), where its HSPs lie
+    /// (`ungapped_subject_stage`, whose units of a long one run on the pool), from the block that
     /// it was searched in, or from the files where the block holds a part of it only
     /// (`subject.block`, `BlastnDatabase::with_blastna`; `masks` holds the masks of that block), and
-    /// re-evaluated there with the word cutoffs and spaces it was searched with
+    /// its HSPs are re-evaluated there with the word cutoffs and spaces it was searched with
     /// (`self.prelim_batch`: the batch's, or `special_subject`'s copy with the subject's own). A read
     /// error, or a header that the fetch cannot read (`database::fetch_refusal`), goes to
     /// `stage.error` (the one of the smallest ordinal stays) and the sequence has no HSPs.
@@ -658,6 +912,7 @@ impl SubjectPasses<'_> {
             prelim_reap,
             percent_identity,
             cutoff_scores,
+            parallel_pool,
             ..
         } = batch;
         if hits.is_empty() {
@@ -681,10 +936,12 @@ impl SubjectPasses<'_> {
             };
             stage
                 .database
-                .with_blastna(block, ordinal, self.db_hard_mask, masks, |s_blastna| {
+                .with_blastna(block, ordinal, self.db_hard_mask, masks, |letters| {
                     ungapped_subject_stage(
                         hits,
-                        TracedLetters::whole(s_blastna),
+                        letters.length(),
+                        &|from, to, out: &mut [u8]| letters.read(from, to, out),
+                        parallel_pool,
                         encoded_query_concat_blastna,
                         encoded_query_concat_nomask,
                         score_matrix,
@@ -692,19 +949,14 @@ impl SubjectPasses<'_> {
                         percent_identity,
                         |prelim| batch.evalue_of(prelim),
                         prelim_reap,
-                    );
+                    )?;
                     self.x_ungapped_query_coverage(hits);
+                    Ok(())
                 })
         });
         if let Err(error) = finished {
             hits.clear();
-            let mut first = stage.error.lock().expect("the error cell is not poisoned");
-            if first
-                .as_ref()
-                .is_none_or(|(smallest, _)| ordinal < *smallest)
-            {
-                *first = Some((ordinal, error));
-            }
+            note_first(&stage.error, ordinal, error);
         }
     }
 
@@ -820,11 +1072,12 @@ impl SubjectPasses<'_> {
                 // two-hit searches where they would not have no workers (`ScanBatch::one_table`).
                 let unordered_hash = scan.window_size == 0 && !scan.use_array_indexing;
                 let mut owner = OrdinalOwner::new(self.prelim_batch.window_size as i32);
-                let handed_over = Arc::clone(&owner.handed_over);
+                // The first sequence that the hand-over or a finish could not read again.
+                let unread = FirstError::default();
                 let new_scratch = |used: database::ScratchUse| {
                     let mut state = self.new_scratch();
                     if unordered_hash && used == database::ScratchUse::Worker {
-                        state.1.diag_hash.begin_worker(&handed_over);
+                        state.1.diag_hash.begin_spec();
                     }
                     state
                 };
@@ -871,10 +1124,10 @@ impl SubjectPasses<'_> {
                                 |$state: &mut SubjectState,
                                  $ordinal: u32,
                                  $subject: BlastnSubjectRef<'_>| {
-                                    // A table without `begin_worker` (a one-thread search's, a
-                                    // two-hit one, the diagonal array) hands nothing over: this
-                                    // test is all its search pays here.
-                                    if !$state.1.diag_hash.is_worker() {
+                                    // A table with the history (a one-thread search's), a two-hit
+                                    // one and the diagonal array hand nothing over: this test is
+                                    // all their search pays here.
+                                    if !$state.1.diag_hash.is_spec() {
                                         let (_, prelim_hits) = $search;
                                         return DbSequence::of_ordinal(prelim_hits);
                                     }
@@ -884,23 +1137,38 @@ impl SubjectPasses<'_> {
                                     DbSequence::of_worker(prelim_hits, &mut $state.1, known)
                                 },
                             ),
-                            &mut |ordinal: u32, found: DbSequence| {
-                                let prelim_hits = owner.hand_over(
-                                    ordinal,
-                                    found,
-                                    database,
-                                    self.prelim_batch,
-                                    || self.new_scratch(),
-                                    |$state: &mut SubjectState,
-                                     $ordinal: u32,
-                                     $subject: BlastnSubjectRef<'_>| {
-                                        let (_, prelim_hits) = $search;
-                                        Some(prelim_hits)
-                                    },
-                                );
-                                if !prelim_hits.is_empty() {
-                                    sink(ordinal as usize, prelim_hits);
-                                }
+                            &mut ListSteps {
+                                settle: |ordinal: u32, found: DbSequence| {
+                                    owner.hand_over(
+                                        ordinal,
+                                        found,
+                                        database,
+                                        self.prelim_batch,
+                                        &unread,
+                                        || self.new_scratch(),
+                                        |$state: &mut SubjectState,
+                                         $ordinal: u32,
+                                         $subject: BlastnSubjectRef<'_>| {
+                                            let (_, prelim_hits) = $search;
+                                            Some(prelim_hits)
+                                        },
+                                    )
+                                },
+                                finish: |ordinal: u32, chunks| {
+                                    let stage = ungapped.as_ref();
+                                    (self.finish_database_sequence::<UNGAPPED>(
+                                        database, stage, ordinal, chunks,
+                                    ))
+                                    .unwrap_or_else(|error| {
+                                        note_first(&unread, ordinal, error);
+                                        Vec::new()
+                                    })
+                                },
+                                save: |ordinal: u32, hits: Vec<PrelimHit>| {
+                                    if !hits.is_empty() {
+                                        sink(ordinal as usize, hits);
+                                    }
+                                },
                             },
                         )
                     };
@@ -1007,9 +1275,8 @@ impl SubjectPasses<'_> {
                 // sequences from `end` on (`ScanEnd`): nothing that their search noted counts, not
                 // a hit (`ScanEnd::counted`), a refusal, an error or a read.
                 let scanned = searched?;
-                // A sequence the hand-over could not read again (`OrdinalOwner::hand_over`), after the
-                // blocks' errors.
-                if let Some(error) = owner.error.take() {
+                // (after the blocks' errors)
+                if let Some((_, error)) = first_of(unread) {
                     return Err(error);
                 }
                 let end = scanned.stopped_at;
@@ -1040,11 +1307,7 @@ impl SubjectPasses<'_> {
                 }
                 // An ungapped search's first error of unpacking a sequence, after the
                 // blocks' own.
-                let first = stage
-                    .error
-                    .into_inner()
-                    .expect("the error cell is not poisoned");
-                match first {
+                match first_of(stage.error) {
                     Some((ordinal, error)) if end.is_none_or(|end| ordinal < end) => Err(error),
                     _ => Ok(()),
                 }
@@ -1061,10 +1324,16 @@ impl SubjectPasses<'_> {
         &self,
         prelim_lists: PrelimHitLists,
     ) -> Result<Vec<Option<BlastnHitList>>> {
+        // EXPERIMENT (LOSAT_X_BNUNITS): the seed stages have ended, so their scratches are freed
+        // here, as the subject scratches are at the end of the preliminary pass (memory placement
+        // only; no NCBI counterpart).
+        if let Some(units) = self.prelim_batch.x_units {
+            units.folds.clear();
+        }
         let (queries_ref, hitlist_size) = (self.prelim_batch.queries, self.hitlist_size);
         match self.subjects {
             SubjectSource::Prepared(_) => {
-                let kept = prelim_hits_by_subject(prelim_lists, self.subject_records().len());
+                let kept = listed_prelim_hits(prelim_lists);
                 let mut hit_lists: Vec<Option<BlastnHitList>> =
                     Vec::with_capacity(queries_ref.len());
                 hit_lists.resize_with(queries_ref.len(), || None);
@@ -1115,7 +1384,7 @@ impl SubjectPasses<'_> {
                     self.db_hard_mask,
                     parallel_pool,
                     use_parallel,
-                    &listed,
+                    listed,
                     &new_scratch,
                     &|state: &mut SubjectState,
                       ordinal: u32,
@@ -1196,3 +1465,11 @@ impl SubjectPasses<'_> {
         }
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[path = "subject_passes_tests.rs"]
+mod tests;

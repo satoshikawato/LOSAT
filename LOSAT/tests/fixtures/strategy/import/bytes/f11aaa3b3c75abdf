@@ -1,0 +1,184 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           4 sequences; 488 total letters
+
+
+
+Query= qp1 query protein one
+
+Length=140
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject alpha                                                      255     9e-94
+AB000002.1 subject gamma                                              194     5e-70
+AB000001.1 subject beta                                               188     5e-67
+s4 unnamed protein product                                            132     1e-45
+
+
+>s1 subject alpha
+Length=137
+
+ Score = 255 bits (652),  Expect = 9e-94, Method: Compositional matrix adjust.
+ Identities = 125/140 (89%), Positives = 128/140 (91%), Gaps = 3/140 (2%)
+
+Query  1    MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP  60
+            MWMEHSVLKA FAV RKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP
+Sbjct  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP  60
+
+Query  61   CNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDAN  120
+               WICWIPKE  TPGWW TDTLHM+EMGLWMHKYPKCMCVMVR TDQSLRHW+I  DAN
+Sbjct  61   ---WICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHWEINTDAN  117
+
+Query  121  FEKLKIFHYMVGHGRTASEG  140
+            FEKLKI H+MVGHGRTASEG
+Sbjct  118  FEKLKILHHMVGHGRTASEG  137
+
+
+>AB000002.1 subject gamma
+Length=102
+
+ Score = 194 bits (493),  Expect = 5e-70, Method: Compositional matrix adjust.
+ Identities = 95/104 (91%), Positives = 96/104 (92%), Gaps = 3/104 (3%)
+
+Query  1    MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP  60
+            MWMEHSVLKA FAV RKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP
+Sbjct  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP  60
+
+Query  61   CNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVR  104
+               WICWIPKE  TPGWW TDTLHM+EMGLWMHKYPKCMCVMVR
+Sbjct  61   ---WICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYPKCMCVMVR  101
+
+
+>AB000001.1 subject beta
+Length=142
+
+ Score = 188 bits (477),  Expect = 5e-67, Method: Compositional matrix adjust.
+ Identities = 100/143 (70%), Positives = 106/143 (74%), Gaps = 6/143 (4%)
+
+Query  2    WMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWP----ANMSWKVLMKYEFSSD  57
+            WMEHSVLKA+   LRKVMDDPKIRDGPMAVMK WE+YC+     ANMS  VLMKYEF S 
+Sbjct  2    WMEHSVLKADQLQLRKVMDDPKIRDGPMAVMKVWESYCFILHSIANMSAHVLMKYEFQSG  61
+
+Query  58   IHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMH  117
+            IHPCN W CWIPK MA PGW  TDTLH+SEMGLWMH  P  MC MVR T  +LRHWKI  
+Sbjct  62   IHPCNQWTCWIPKYMAVPGWCPTDTLHVSEMGLWMHCEP--MCHMVRETTHALRHWKINE  119
+
+Query  118  DANFEKLKIFHYMVGHGRTASEG  140
+              NFEKLK F Y V  GR A+EG
+Sbjct  120  ICNFEKLKAFPYQVPMGRAANEG  142
+
+
+>s4 unnamed protein product
+Length=107
+
+ Score = 132 bits (333),  Expect = 1e-45, Method: Compositional matrix adjust.
+ Identities = 71/109 (65%), Positives = 76/109 (70%), Gaps = 6/109 (6%)
+
+Query  36   ENYCWP----ANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLW  91
+            E+YC+     ANMS  VLMKYEF S IHPCN W CWIPK MA PGW  TDTLH+SEMGLW
+Sbjct  1    ESYCFILHSIANMSAHVLMKYEFQSGIHPCNQWTCWIPKYMAVPGWCPTDTLHVSEMGLW  60
+
+Query  92   MHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG  140
+            MH  P  MC MVR T  +LRHWKI    NFEKLK F Y V  GR A+EG
+Sbjct  61   MHCEP--MCHMVRETTHALRHWKINEICNFEKLKAFPYQVPMGRAANEG  107
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.135    0.500    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 46332
+
+
+Query= qp2 unrelated protein (no hits expected)
+
+Length=45
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject alpha                                                      12.7    2.7  
+AB000002.1 subject gamma                                              12.3    2.7  
+
+
+>s1 subject alpha
+Length=137
+
+ Score = 12.7 bits (21),  Expect = 2.7, Method: Compositional matrix adjust.
+ Identities = 4/6 (67%), Positives = 4/6 (67%), Gaps = 0/6 (0%)
+
+Query  33  WCNYFW  38
+           W NY W
+Sbjct  35  WENYCW  40
+
+
+ Score = 12.3 bits (20),  Expect = 3.3, Method: Compositional matrix adjust.
+ Identities = 3/9 (33%), Positives = 5/9 (56%), Gaps = 0/9 (0%)
+
+Query  24  LWKEHLTFQ  32
+           +W EH   +
+Sbjct  1   MWMEHSVLK  9
+
+
+>AB000002.1 subject gamma
+Length=102
+
+ Score = 12.3 bits (20),  Expect = 2.7, Method: Compositional matrix adjust.
+ Identities = 3/9 (33%), Positives = 5/9 (56%), Gaps = 0/9 (0%)
+
+Query  24  LWKEHLTFQ  32
+           +W EH   +
+Sbjct  1   MWMEHSVLK  9
+
+
+ Score = 12.3 bits (20),  Expect = 3.1, Method: Compositional matrix adjust.
+ Identities = 4/7 (57%), Positives = 4/7 (57%), Gaps = 0/7 (0%)
+
+Query  33  WCNYFWT  39
+           W NY W 
+Sbjct  35  WENYCWP  41
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.137    0.542    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13392
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 488
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

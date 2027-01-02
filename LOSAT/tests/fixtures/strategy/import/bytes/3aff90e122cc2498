@@ -1,0 +1,94 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 927 total letters
+
+
+
+Query= lcl|q1 query one
+
+Length=103
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Query_1 subject alpha                                                 147     3e-52
+s3 subject gamma                                                      140     1e-49
+Query_2 subject beta                                                  139     5e-49
+
+
+
+Query_1  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMsspssssspp  60
+Query_1  1         .......................................................  165
+s3       1    .............................................-----..........  165
+Query_2  1              ........................................----------  120
+Query_2  280  ....................                                          339
+
+Query_1  61   ssspsssssspssKYEFSSDIHPWICWIPKEQQTPGWWKTDTL  103
+Query_1  166  ...........................................  294
+s3       166  ...........................................  294
+Query_2  121  -------------..............................  210
+
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.511    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 21675
+
+
+Query= lcl|q2 query two
+
+Length=83
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Query_2 subject beta                                                  132     2e-46
+Query_1 subject alpha                                                 115     4e-40
+s3 subject gamma                                                      103     2e-35
+
+
+
+Query_2  1    DPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL  60
+Query_2  31   ............................................................  210
+Query_1  46   ............................................................  294
+                                            \                             
+                                            |                             
+                      SSPSSSSSPPSSSPSSSSSSPSS
+s3       61   .........................SSPSS..............................  294
+                                            \                             
+                                            |                             
+                           SSSPPSSSPSSSSSSPSS
+
+
+Lambda      K        H        a         alpha
+   0.320    0.137    0.540    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 17487
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 927
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

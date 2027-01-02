@@ -22,6 +22,7 @@ use crate::blastinput::packed_records::PackedSides;
 use crate::blastinput::query_batch::QueryReading;
 use crate::cli::Commands;
 use crate::report::archive::bioseq::SeqLocStrand;
+use crate::report::archive::read::import::ImportRun;
 
 /// Which input of a search a FASTA holds. The reader's flags and the generated local IDs
 /// (`Query_N`, `Subject_N`) depend on it.
@@ -775,14 +776,48 @@ impl<'c> SearchReading<'c> {
         }
     }
 
+    /// The reader of the input of `role`, for a caller that scans the input beside this reading
+    /// (LOSAT Web's `register_inputs`).
+    fn config(&self, role: Role) -> ReaderConfig {
+        let config = reader_config(self.program, role, self.files, self.data_loaders);
+        let parse_deflines = self.read_options.parse_deflines();
+        match role {
+            Role::Query => {
+                let config = config.with_parse_deflines(parse_deflines);
+                match strand_of(self.command) {
+                    Some(strand) => config.with_strand(strand),
+                    None => config,
+                }
+            }
+            Role::Subject => ImportRun::subject_config(self.import(), parse_deflines, config),
+        }
+    }
+
+    /// `config` of the query.
+    pub fn query_config(&self) -> ReaderConfig {
+        self.config(Role::Query)
+    }
+
+    /// `config` of the subject.
+    pub fn subject_config(&self) -> ReaderConfig {
+        self.config(Role::Subject)
+    }
+
+    fn import(&self) -> Option<&ImportRun> {
+        super::strategy::import_run(self.command)
+    }
+
     fn source<R: BytesReader>(&self, role: Role, reader: R) -> FastaInputSource<R, R::Growth> {
-        let config = reader_config(self.program, role, self.files, self.data_loaders)
-            .with_parse_deflines(self.read_options.parse_deflines());
-        let config = match strand_of(self.command) {
-            Some(strand) if role == Role::Query => config.with_strand(strand),
-            _ => config,
+        let config = self.config(role);
+        let mut source = match role {
+            Role::Query => FastaInputSource::from_reader(reader, config),
+            Role::Subject => ImportRun::subject_source(
+                self.import(),
+                self.read_options.parse_deflines(),
+                config,
+                |config| FastaInputSource::from_reader(reader, config),
+            ),
         };
-        let mut source = FastaInputSource::from_reader(reader, config);
         source.set_id_scope(self.scope.clone());
         source
     }
@@ -822,11 +857,20 @@ impl<'c> SearchReading<'c> {
 /// (`believed::duplicate_id`) of two records of one id. Records of two readings may join either
 /// (`InputRecords::subject`, `Inputs::new`).
 pub(super) fn subject_pair(program: Program, subjects: &[FastaRecord]) -> Result<bool, Error> {
-    use crate::blastinput::fasta_reader::believed::{duplicate_id, SeenIdSet};
+    use crate::blastinput::fasta_reader::believed::{
+        duplicate_id, SeenIdSet, UNDER_PARSE_DEFLINES,
+    };
     let name = program.reader_name();
     let mut seen = SeenIdSet::default();
     for believed in subjects.iter().filter_map(FastaRecord::believed) {
-        if let Some(refusal) = duplicate_id(&believed.ids, &mut seen, "subject", name, name) {
+        if let Some(refusal) = duplicate_id(
+            &believed.ids,
+            &mut seen,
+            "subject",
+            UNDER_PARSE_DEFLINES,
+            name,
+            name,
+        ) {
             return Err(Error::search(&refusal));
         }
     }

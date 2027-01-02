@@ -12,7 +12,7 @@ use crate::core::blast_encoding::{
     append_subject_ncbi2na_packed, encode_iupac_to_blastna_into, subject_ncbi2na_packed_len,
 };
 use crate::seqdb::volume::FENCE_SENTRY;
-use crate::seqdb::BasePieces;
+use crate::seqdb::{BasePieces, XStoredLetters};
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
@@ -285,15 +285,18 @@ impl<'a> SubjectLetters<'a> {
     }
 }
 
-/// EXPERIMENT (LOSAT_X_BNSTORE): the blastna letters of a packed subject in its traceback
-/// (`encode_iupac_to_blastna` of the record's letters), into `out`.
-pub(crate) fn x_blastna_into(store: &PackedNucleotide, out: &mut Vec<u8>) {
+/// EXPERIMENT (LOSAT_X_BNSTORE): the blastna letters of a packed subject
+/// (`encode_iupac_to_blastna` of the record's letters) for a reader of ranges of them, the
+/// `-ungapped` re-evaluation: its packed bases and runs have the form of a database's, so one
+/// decoder reads both (`seqdb::XStoredLetters`).
+pub(crate) fn x_stored_letters(store: &PackedNucleotide) -> XStoredLetters<'_> {
     BLASTNA_MADE.fetch_add(1, Ordering::Relaxed);
-    store.blastna_into(out);
+    XStoredLetters::held(store.packed(), store.len(), store.ambiguity_runs())
 }
 
-/// EXPERIMENT (LOSAT_X_BNSTORE): `x_blastna_into` decoded on the threads of `pool`
-/// (`PackedNucleotide::blastna_into_par`; on this thread without a pool).
+/// EXPERIMENT (LOSAT_X_BNSTORE): the blastna letters of a packed subject in its traceback
+/// (`encode_iupac_to_blastna` of the record's letters), into `out`, decoded on the threads of
+/// `pool` (`PackedNucleotide::blastna_into_par`; on this thread without a pool).
 pub(crate) fn x_blastna_into_pool(
     store: &PackedNucleotide,
     out: &mut Vec<u8>,
@@ -436,7 +439,8 @@ pub(crate) fn x_read_subject_stores<R: std::io::Read>(
 /// Subjects read packed, and the bytes their packed forms hold.
 static STORED_SUBJECTS: AtomicU64 = AtomicU64::new(0);
 static STORED_BYTES: AtomicU64 = AtomicU64::new(0);
-/// The times the blastna letters of a packed subject were made (its traceback).
+/// The times the blastna letters of a packed subject were made (its traceback, or the re-evaluation
+/// of its HSPs with `-ungapped`, once for all ranges of it).
 static BLASTNA_MADE: AtomicU64 = AtomicU64::new(0);
 /// The report rows whose subject letters were made from a packed subject (with `-db`, the reported
 /// sequences' stored data).

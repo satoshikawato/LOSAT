@@ -1,7 +1,8 @@
-//! EXPERIMENT (LOSAT_X_BNFEWSUBJ, a strict-set switch): a `-subject` search whose longest 5 Mb
-//! work unit is a large part of its letters searches its subjects one at a time, and a subject's
-//! batch of chunks the same way its chunks one at a time, each on the whole pool with the subject
-//! scan in strips (`x_pair_seed.rs`, PAIRPAR, LOSAT_X_PAIRPARDISC and
+//! EXPERIMENT (LOSAT_X_BNFEWSUBJ, a strict-set switch): the `=0` arm of LOSAT_X_BNUNITS, acting
+//! only with LOSAT_X_BNUNITS=0 (`on`) until that switch graduates. A `-subject` search whose
+//! longest 5 Mb work unit is a large part of its letters searches its subjects one at a time, and
+//! a subject's batch of chunks the same way its chunks one at a time, each on the whole pool with
+//! the subject scan in strips (`x_pair_seed.rs`, PAIRPAR, LOSAT_X_PAIRPARDISC and
 //! LOSAT_X_PAIRPARDISCARR).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1426
@@ -10,10 +11,9 @@
 //! Without the switch, a search of two subjects or more at two threads or more searches each
 //! subject as one task of the pool (`use_parallel`, `search_subjects`), and a subject of two
 //! chunks or more (`MAX_DBSEQ_LEN`) searches the chunks of each batch as tasks of the pool
-//! (`reuse_prelim_hits` false). The strips of the seed stage go to the pool's threads only for a
-//! chunk that one subject's owner searches by itself (`one_subject_owner`), so neither shape shares
-//! a chunk's scan: a dc-megablast task runs the strips stage on its own thread (LOSAT_X_BNDCONE),
-//! the other tasks the general loop. Before that stage ran in tasks, the Sakai
+//! (`reuse_prelim_hits` false). The strips of the seed stage ran only for a chunk that one
+//! subject's owner searched by itself (before LOSAT_X_BNUNITS, whose stages take any chunk with
+//! an idle thread to help), so neither shape had them: the Sakai
 //! genome against MG1655 and its 92 kb plasmid used two of 16 threads for MG1655's scan
 //! (dc-megablast 2.22 s against 0.53 s with MG1655 alone), and against EDL933 (5.53 Mb, two
 //! chunks) two threads too (line G `PROBE_1.md` #4).
@@ -61,10 +61,12 @@ use super::MAX_DBSEQ_LEN;
 
 // No NCBI counterpart: reads the LOSAT_X_BNFEWSUBJ switch once; it does not change any value NCBI
 // computes.
-/// EXPERIMENT (LOSAT_X_BNFEWSUBJ): a strict-set switch, on unless it is `0`.
+/// EXPERIMENT (LOSAT_X_BNFEWSUBJ): a strict-set switch, on unless it is `0`, that acts only with
+/// LOSAT_X_BNUNITS=0 (`x_bnunits::on`): with BNUNITS the subjects and chunks stay tasks of the
+/// pool and each chunk's stage takes the idle threads.
 pub(super) fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNFEWSUBJ"))
+    !super::x_bnunits::on() && *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNFEWSUBJ"))
 }
 
 /// No NCBI counterpart: the kind of seed stage whose strips' speed-up the rule uses (a row of
@@ -112,9 +114,10 @@ fn speedup_tenths(kind: Kind, threads: usize) -> u64 {
 
 // No NCBI counterpart: the shape of the search (scheduling); it changes no value NCBI computes.
 /// Whether work of `letters` letters whose longest unit has `longest` takes the one-subject shape
-/// on `threads` threads: `longest` x Ŝ(p) > `letters` (the switch on).
+/// on `threads` threads: `longest` x Ŝ(p) > `letters`. Its callers ask it only with the switch on
+/// (`x_strips`, which reads `on`), so the rule's tests run in either setting.
 fn serial(longest: usize, letters: usize, threads: usize, kind: Kind) -> bool {
-    on() && (longest as u64).saturating_mul(speedup_tenths(kind, threads))
+    (longest as u64).saturating_mul(speedup_tenths(kind, threads))
         > (letters as u64).saturating_mul(10)
 }
 

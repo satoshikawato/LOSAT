@@ -58,6 +58,7 @@ use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::threading::SearchPool;
 
 use super::traceback_subject::TracedLetters;
+use super::x_in_order::InOrder;
 use super::{BlastnSubjectRef, SubjectPacked};
 
 /// Bytes of the sequence file that one block of the preliminary stage holds at most
@@ -140,7 +141,7 @@ mod x_db_cut;
 mod x_db_stream;
 
 /// No NCBI counterpart (scheduling only): the heap bytes of a result of the preliminary stage
-/// while it waits for the owner of `x_db_stream.rs`'s window.
+/// while it waits to be handed over in `x_db_stream.rs`'s window.
 #[cfg_attr(
     not(all(
         feature = "parallel",
@@ -166,6 +167,19 @@ pub(super) trait KeptResult<T>: XWaitingBytes + Sized {
         allow(dead_code)
     )]
     fn end_of_block(scratch: &mut T) -> Option<Self>;
+
+    /// Whether it has work that needs no order, which any thread can do after the hand-over settled
+    /// it (`x_in_order::InOrder`).
+    #[cfg_attr(
+        not(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        )),
+        allow(dead_code)
+    )]
+    fn has_finish(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -316,7 +330,7 @@ impl StageBlock<'_> {
     }
 
     /// Whether a read of the deferred sequence's bytes failed (`record`): asked after a batch of
-    /// chunks on the pool.
+    /// chunks on the pool, and with the claims before a chunk's search and at each merge.
     #[cfg(any(
         test,
         all(
@@ -464,9 +478,9 @@ impl Drop for StageWindow<'_> {
 
 // No NCBI counterpart: counters of the summary line (`x_bn_read_print_summary`, LOSAT_X_STATS):
 // the reads of deferred sequences' bytes (`StageWindow::x_read`, LOSAT_X_BNREAD), and the windows
-// with a buffer at once (at most one a worker: a chunk's search runs no other chunk's job while it
-// waits) with their high, counted only where LOSAT_X_STATS is set (`xstats::on`); they change no
-// value NCBI computes.
+// with a buffer at once (one a worker, as a chunk's search runs no other chunk's job while it
+// waits, and one more for a subject whose merge searches a chunk again) with their high, counted
+// only where LOSAT_X_STATS is set (`xstats::on`); they change no value NCBI computes.
 static X_CHUNK_READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static X_CHUNK_BUFS_LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static X_CHUNK_BUFS_HIGH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -559,8 +573,8 @@ where
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1426
 /// Sequence `ordinal` read again, as a block of its own, and given to `search` as the preliminary
 /// stage gave it (`block_subject`): the hand-over in ordinal order searches a sequence again on
-/// the one-thread diagonal table when a worker's search of it made other decisions
-/// (`diag_spec.rs`). `bytes` is the block buffer of the one who searches again, and `extensions`
+/// the one-thread diagonal table, or a chunk of a long one, when a worker's search of it made other
+/// decisions, and the finish of a long one reads its letters (`diag_spec.rs`). `bytes` is the block buffer of the one who searches again, and `extensions`
 /// counts the initial hits that this search saves (`StageBlock::extensions`).
 pub(super) fn search_again<T>(
     database: &BlastnDatabase,
@@ -615,22 +629,11 @@ fn x_done_listed(stored: XListedLetters<'_>) {
     }
 }
 
-/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna` or `x_blastna_whole` back to
-/// `utils::x_mapped::X_BYTES`.
-fn x_done_bytes(mut bytes: Vec<u8>) {
+/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna_whole` back to `utils::x_mapped::X_BYTES`.
+pub(super) fn x_done_bytes(mut bytes: Vec<u8>) {
     if super::x_bn_mapped() {
         super::x_bn_mapped_reach(bytes.len());
         crate::utils::x_mapped::X_BYTES.give(&mut bytes);
-    }
-}
-
-/// `SequenceBlock::nucleotide_blastna(i)`, mapped with LOSAT_X_BNMAPPED (`x_done_bytes` gives the
-/// letters back).
-fn x_blastna(block: &SequenceBlock, i: usize) -> Result<Vec<u8>, SeqDbError> {
-    if super::x_bn_mapped() {
-        block.x_nucleotide_blastna_mapped(i)
-    } else {
-        block.nucleotide_blastna(i)
     }
 }
 
@@ -764,66 +767,90 @@ impl Overruns {
 #[derive(Default)]
 pub(super) struct SamLetterCache(RefCell<HashMap<u32, NucleotideAmbiguity>>);
 
+/// The letters of a database sequence in BLASTNA as an ungapped (`-ungapped`) search re-evaluates
+/// the sequence's HSPs on them (`BlastnDatabase::with_blastna`): decoded a range at a time, by any
+/// thread, with the masked letters of `-db_hard_mask`.
+pub(super) struct ReevaluationLetters<'a> {
+    stored: crate::seqdb::XStoredLetters<'a>,
+    /// The sequence's stored masks with `-db_hard_mask`, else none.
+    hard_masks: &'a [(u32, u32)],
+    /// `BlastnDatabase::program`.
+    program: &'static str,
+}
+
+impl ReevaluationLetters<'_> {
+    /// The number of letters of the sequence.
+    pub(super) fn length(&self) -> usize {
+        self.stored.length()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1707
+    /// The letters `[from, to)` of NCBI's fetch of the whole sequence into `letters`, every byte
+    /// written (`XStoredLetters::blastna_into`, then `mask_hard_letters`). A read error is the
+    /// preliminary search's.
+    pub(super) fn read(&self, from: usize, to: usize, letters: &mut [u8]) -> Result<()> {
+        self.stored
+            .blastna_into(from, to, letters)
+            .map_err(|error| search_read_error(error, self.program))?;
+        mask_hard_letters(letters, self.hard_masks, &[(from, to)], |at| at - from);
+        Ok(())
+    }
+}
+
 impl BlastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2645-2668
     // (`Blast_HSPListReevaluateUngapped`)
-    /// Calls `use_letters` with the letters of database sequence `ordinal` in BLASTNA, without
-    /// the sentinel bytes: the subject that an ungapped (`-ungapped`) search re-evaluates its
+    /// Calls `use_letters` with the letters of database sequence `ordinal` in BLASTNA
+    /// (`ReevaluationLetters`): the subject that an ungapped (`-ungapped`) search re-evaluates its
     /// HSPs on in the preliminary stage (NCBI gets the sequence again, unpacked, for a sequence
     /// whose HSP list is not empty), with `-db_hard_mask` (the algorithm `hard_mask`) its masked
     /// letters 'B' (`mask_hard_letters`; NCBI's fetch in BLASTNA applies the masks). NCBI's second
-    /// fetch reads the mapped volume again; the letters here come from the block that the sequence
-    /// was searched in (`block`, `x_stage_blastna`), and the masks from `masks`, which holds those
-    /// of the block since the search of the sequence (`seq_ranges_into`), so no file is read, but
-    /// for a sequence of which the block holds a part only. The letters stay in the kernel's buffer
-    /// with its sentinel bytes (no copy). A read error is the preliminary search's.
+    /// fetch reads the mapped volume again and unpacks all of it. The letters here are decoded in the
+    /// ranges that `use_letters` asks for, from the block that the sequence was searched in
+    /// (`block`), which holds the stored bytes and the ambiguity data of every sequence but a long
+    /// last one (`XStageBlock::x_holding`), and that one's from the files, as `x_read_listed` reads
+    /// it. The ambiguity runs are decoded once, here, and the masks come from `masks`, which holds
+    /// those of the block since the search of the sequence (`seq_ranges_into`). A read error is the
+    /// preliminary search's; damaged ambiguity data are found here, whatever the ranges, a failed
+    /// read of a long sequence's bytes where a range needs them.
     pub(super) fn with_blastna<T>(
         &self,
         block: &StageBlock<'_>,
         ordinal: u32,
         hard_mask: Option<i32>,
         masks: &mut MaskBlock,
-        use_letters: impl FnOnce(&[u8]) -> T,
+        use_letters: impl FnOnce(&ReevaluationLetters<'_>) -> Result<T>,
     ) -> Result<T> {
         let i = (ordinal - block.range.first_ordinal) as usize;
-        // The kernel's BLASTNA has a sentinel byte at each end.
-        let mut blastna = self
-            .x_stage_blastna(block, i, ordinal)
-            .map_err(|error| search_read_error(error, self.program))?;
-        let length = blastna.len() - 2;
-        if let Some(algo_id) = hard_mask {
-            let stored = self.stored_masks(
+        let read_error = |error| search_read_error(error, self.program);
+        let mut listed = None;
+        let stored = match block.read.x_holding(i) {
+            Some(sequences) => sequences.x_stored_letters(i),
+            None => {
+                let read = x_read_listed(&self.db, ordinal).map_err(read_error)?;
+                listed.insert(read).x_stored_letters()
+            }
+        }
+        .map_err(read_error)?;
+        let hard_masks = match hard_mask {
+            Some(algo_id) => self.stored_masks(
                 block.range,
                 ordinal,
                 algo_id,
                 masks,
                 shared::search_read_error_of,
-            )?;
-            mask_hard_letters(&mut blastna, stored, &[(0, length)], |at| 1 + at);
+            )?,
+            None => &[],
+        };
+        let result = use_letters(&ReevaluationLetters {
+            stored,
+            hard_masks,
+            program: self.program,
+        });
+        if let Some(listed) = listed {
+            x_done_listed(listed);
         }
-        let result = use_letters(&blastna[1..=length]);
-        x_done_bytes(blastna);
-        Ok(result)
-    }
-
-    /// The letters of sequence `i` of `block` (`ordinal`) in BLASTNA between two sentinel bytes
-    /// (`x_blastna`), for `with_blastna`: from the block, which holds the stored bytes and the
-    /// ambiguity data of every sequence but a long last one (`XStageBlock::x_holding`); that one's
-    /// from the files, as `x_read_listed` reads it.
-    fn x_stage_blastna(
-        &self,
-        block: &StageBlock<'_>,
-        i: usize,
-        ordinal: u32,
-    ) -> Result<Vec<u8>, SeqDbError> {
-        if let Some(sequences) = block.read.x_holding(i) {
-            return x_blastna(sequences, i);
-        }
-        let stored = x_read_listed(&self.db, ordinal)?;
-        let (length, runs) = stored.block().nucleotide_stored(0)?;
-        let blastna = stored.x_blastna_whole(super::x_bn_mapped(), length, &runs)?;
-        x_done_listed(stored);
-        Ok(blastna)
+        result
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:185
@@ -1716,6 +1743,9 @@ fn search_block<T, R>(
     let block = x_read_block(&database.db, range, bytes, &extensions).map_err(read_error)?;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
     let stopped = block.stopped_at_negative();
+    // EXPERIMENT (LOSAT_X_BNUNITS): scheduling only; no NCBI counterpart.
+    let of_many = crate::utils::threading::XItemOfMany::here();
+    of_many.set(block.len() > 1);
     for i in 0..block.len() {
         let ordinal = block.range.first_ordinal + i as u32;
         let subject = block_subject(&block, i).map_err(read_error)?;
@@ -1788,7 +1818,7 @@ where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
-    M: FnMut(u32, R) + Send,
+    M: InOrder<u32, R>,
 {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
     // A list that includes no OID leaves no block, but NCBI's multithreaded DB-split scan still
@@ -1857,6 +1887,50 @@ fn keep_end_of_block<T, R: KeptResult<T>>(
     }
 }
 
+/// No NCBI counterpart: what a worker of the parallel stage keeps of a block until its hand-over.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+struct KeptBlock<R> {
+    results: Vec<(u32, R)>,
+    end: ScanEnd,
+    /// Whether one of them has a finish (`KeptResult::has_finish`).
+    has_finish: bool,
+}
+
+/// Block `range` searched by `worker` (`search_block`), and what it keeps.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn search_kept<T, R: KeptResult<T>>(
+    database: &BlastnDatabase,
+    range: BlockRange,
+    worker: &mut XWorker<T>,
+    search: &impl Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R>,
+) -> Result<KeptBlock<R>> {
+    let XWorker { scratch, bytes } = worker;
+    let mut results = Vec::new();
+    let end = search_block(
+        database,
+        range,
+        bytes,
+        scratch,
+        search,
+        &mut |ordinal, result| {
+            results.push((ordinal, result));
+        },
+    )?;
+    keep_end_of_block(&mut results, scratch, &range);
+    let has_finish = results.iter().any(|(_, result)| result.has_finish());
+    Ok(KeptBlock {
+        results,
+        end,
+        has_finish,
+    })
+}
+
 // No NCBI counterpart (scheduling only): the rounds of LOSAT's parallel stage; the merges in
 // ordinal order are NCBI's one-thread order (blast_engine.c:1553-1554, cited above
 // `search_blocks`).
@@ -1882,7 +1956,7 @@ where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
-    M: FnMut(u32, R),
+    M: InOrder<u32, R>,
 {
     let db = &database.db;
     let round_blocks = pool.threads().saturating_mul(blocks_per_thread).max(1);
@@ -1900,41 +1974,22 @@ where
         if round.is_empty() {
             break;
         }
-        let found: Vec<Result<(Vec<(u32, R)>, ScanEnd)>> = pool.install(|| {
+        let found: Vec<Result<KeptBlock<R>>> = pool.install(|| {
             round
                 .par_iter()
                 .map_init(
                     || XWorker::new(new_scratch(ScratchUse::Worker)),
-                    |worker, &range| -> Result<(Vec<(u32, R)>, ScanEnd)> {
-                        let XWorker { scratch, bytes } = worker;
-                        let mut kept = Vec::new();
-                        let block_end = search_block(
-                            database,
-                            range,
-                            bytes,
-                            scratch,
-                            search,
-                            &mut |ordinal, result| {
-                                kept.push((ordinal, result));
-                            },
-                        )?;
-                        keep_end_of_block(&mut kept, scratch, &range);
-                        Ok((kept, block_end))
-                    },
+                    |worker, &range| search_kept(database, range, worker, search),
                 )
                 .collect()
         });
         // The sequences that keep nothing change no hit list, so the order of the
         // merges is the one-thread order.
-        for block_results in found {
-            let (kept, block_end) = block_results?;
-            for (ordinal, result) in kept {
-                merge(ordinal, result);
-            }
-            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
-            if end.extend(block_end) {
-                return Ok(end);
-            }
+        let mut blocks = x_db_stream::BlockSteps::new(merge);
+        pool.install(|| super::x_bnstream::hand_over_all(found, &mut blocks));
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+        if end.extend(blocks.end()?) {
+            return Ok(end);
         }
     }
     Ok(end)
@@ -1958,7 +2013,7 @@ where
     R: Send + KeptResult<T>,
     I: Fn(ScratchUse) -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
-    M: FnMut(u32, R) + Send,
+    M: InOrder<u32, R>,
 {
     let db = &database.db;
     #[cfg(all(
@@ -1995,6 +2050,12 @@ where
     ))]
     if x_db_stream::x_bn_db_stream() {
         crate::utils::xreach::x_reach!("LOSAT_X_BNDBSTREAM", false);
+        // No driver (one thread, a database of one sequence, or a search on one table,
+        // `ScanBatch::one_table`): this thread hands each block over itself, with no owner and no
+        // other thread. Only a run that records reads the switch here.
+        if crate::utils::xreach::recording() && super::x_bnstream::x_bn_hand_any() {
+            crate::utils::xreach::x_reach!("LOSAT_X_BNHANDANY", false);
+        }
     }
     #[cfg(any(
         not(feature = "parallel"),
@@ -2008,7 +2069,8 @@ where
     let mut end = ScanEnd::default();
     let mut next_ordinal = 0u32;
     while let Some(range) = cut.next_block(db, next_ordinal) {
-        let block_end = search_block(database, range, &mut bytes, &mut scratch, search, merge)?;
+        let mut keep = |ordinal: u32, result: R| merge.hand_over(ordinal, result);
+        let block_end = search_block(database, range, &mut bytes, &mut scratch, search, &mut keep)?;
         if end.extend(block_end) {
             break;
         }
@@ -2030,8 +2092,10 @@ where
 /// The traceback of a database search: the sequences of `listed` (their ordinal ids,
 /// ascending, with what the preliminary stage kept of each) read again one at a time in
 /// the worker that searches them (the stored 2-bit data and the BLASTNA letters with the
-/// ambiguity codes, `SequenceBlock::nucleotide_blastna`, dropped after the sequence), and
-/// what `traceback` returns of each, in the order of `listed`. With `parallel` the
+/// ambiguity codes, `XListedLetters::x_blastna_whole` or `x_blastna_ranges`, dropped after the
+/// sequence), and
+/// what `traceback` returns of each, in the order of `listed`; what was kept of a sequence is
+/// dropped when it is traced, while the results of all stay. With `parallel` the
 /// sequences are searched in parallel, and each takes a scratch that no worker holds (or makes
 /// one when none is idle) and gives it back when its traceback ends: the stage makes at most one
 /// scratch per worker (a worker that waits for other threads inside a sequence's traceback runs no
@@ -2093,9 +2157,12 @@ where
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1518-1521
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:91-96,599-603
 /// The parallel iterator gives each thread runs of neighbours in listed (ordinal id) order, as
-/// NCBI's guided OpenMP schedule over its batches, which are in that order, does. Handing out the
-/// heaviest first instead traces the largest sequences at the same time, whole decodes included:
-/// more memory, no time saved (measured 2026-12-26).
+/// NCBI's guided OpenMP schedule over its batches, which are in that order, does. A thread without
+/// one takes any sequence of another's run that is not begun (`with_max_len(1)`): without that, rayon
+/// stops cutting at about two runs per thread, and the thread with the run of the largest ones (the
+/// chromosomes, listed first) traced them one after another while the others waited. The sequences of
+/// that run can then be open at the same time, at most one per thread as before. Handing out the
+/// heaviest first took more memory and no less time than the runs (measured 2026-12-26).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn traceback_listed<T, P, R, I, K, S, G, L>(
     database: &BlastnDatabase,
@@ -2103,7 +2170,7 @@ pub(super) fn traceback_listed<T, P, R, I, K, S, G, L>(
     hard_mask: Option<i32>,
     pool: &SearchPool<'_>,
     parallel: bool,
-    listed: &[(u32, P)],
+    listed: Vec<(u32, P)>,
     new_scratch: &I,
     traceback: &K,
     spans: &S,
@@ -2112,7 +2179,7 @@ pub(super) fn traceback_listed<T, P, R, I, K, S, G, L>(
 ) -> Result<Vec<R>>
 where
     T: Send,
-    P: Sync,
+    P: Send + Sync,
     R: Send + std::fmt::Debug,
     I: Fn() -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R> + Sync + Send,
@@ -2319,12 +2386,13 @@ where
         };
         let found: Vec<Result<Option<Traced<R>>>> = pool.install(|| {
             listed
-                .par_iter()
+                .into_par_iter()
+                .with_max_len(1)
                 .map(|entry| {
                     // The lock is released before a new scratch is made.
                     let held = idle().pop();
                     let mut scratch = held.unwrap_or_else(new_scratch);
-                    let result = one(&mut scratch, entry);
+                    let result = one(&mut scratch, &entry);
                     idle().push(scratch);
                     result
                 })
@@ -2341,7 +2409,7 @@ where
     let mut scratch = new_scratch();
     let mut results = Vec::new();
     for entry in listed {
-        Traced::put(one(&mut scratch, entry)?, &mut results);
+        Traced::put(one(&mut scratch, &entry)?, &mut results);
     }
     Ok(results)
 }

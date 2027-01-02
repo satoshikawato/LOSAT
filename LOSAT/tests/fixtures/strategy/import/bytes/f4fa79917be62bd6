@@ -1,0 +1,243 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|q1 query one"
+                  }
+                }
+              },
+              title "lcl|q1 query one"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 240,
+              seq-data ncbi2na '3BA3A04F7BDE027BFD9EF6DB02F3A38D600D6E3AD63A7B
+CE02BEA0071E7A5A704EDFA02F78E03183DDF78CD4D6E8DE7A356020492156AFAE8016315E'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "Query_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">Query_1 subject alpha"
+                }
+              }
+            },
+            title "subject alpha"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 192,
+            seq-data ncbi2na 'BDE027BFD9EF6DB02F3A38D600D6E3AD63A7BCE02BEA0071
+E7A5A704EDFA02F78E03183DDF78CD4D6E8DE7A356020492'H
+          }
+        },
+        {
+          id {
+            swissprot {
+              accession "P12345"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">P12345 subject beta"
+                }
+              }
+            },
+            title "subject beta"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 240,
+            seq-data ncbi2na '3BA3A04F7BDE027BFD9EF6DB02F3A38D600D6E3AD63A7BCE
+02BEA0071E7A9E704EDFA02F78E03183DDF78CD4D6E8DE7A356020492156AFAE8016315E'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 94760
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 234
+          },
+          {
+            id str "blast_score",
+            value int 234
+          },
+          {
+            id str "e_value",
+            value real { 362660005724856, 10, -140 }
+          },
+          {
+            id str "bit_score",
+            value real { 43323631288078, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 238
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            swissprot {
+              accession "P12345"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            240
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 192
+          },
+          {
+            id str "blast_score",
+            value int 192
+          },
+          {
+            id str "e_value",
+            value real { 80755295601312, 10, -116 }
+          },
+          {
+            id str "bit_score",
+            value real { 355677027482589, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 192
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 805, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Query_1"
+          },
+          starts {
+            18,
+            0
+          },
+          lens {
+            192
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 94760",
+      "Effective search space used: 94760",
+      "Length adjustment: 10"
+    }
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [blastn] mt_mode cannot be overridden when using a
+ search strategy"
+    }
+  }
+}

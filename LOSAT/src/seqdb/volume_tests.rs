@@ -64,7 +64,7 @@ fn check(length: usize, runs: Vec<AmbiguityRun>, rng: &mut Random, ranges: usize
     ambiguity.ordered
 }
 
-/// The ambiguity loop of `nucleotide_blastna_in` over the whole sequence.
+/// The ambiguity loop of `nucleotide_blastna` over the whole sequence.
 fn whole_runs(runs: &[AmbiguityRun], seq: &mut [u8]) {
     let region_end = seq.len() as i64;
     for run in runs {
@@ -356,10 +356,12 @@ fn blastna_by_base(packed: &[u8], length: usize, rebuild: impl Fn(&mut [u8])) ->
 // The by-byte decode gives the bytes of NCBI's two passes (`blastna_by_base`), for the whole
 // sequence and for ranges that start and end inside a stored byte, with every stored byte
 // value, ordered and shuffled runs, runs of each code, offsets of 2^31 and more (negative as
-// NCBI's Int4) and runs past the end.
+// NCBI's Int4) and runs past the end. The reader of one range at a time (`XStoredLetters`) gives
+// the whole decode's bytes, whether or not it searches the runs of a range.
 #[test]
 fn the_by_byte_decode_equals_the_by_base_decode() {
     let mut rng = Random::xorshift(0x0DDB_1A5E_5BAD_5EED);
+    let (mut searched, mut walked, mut wrapped) = (0, 0, 0);
     for case in 0..600 {
         let mut length = 1 + rng.below(if case % 3 == 0 { 9 } else { 4000 }) as usize;
         let mut packed: Vec<u8> = (0..length.div_ceil(4))
@@ -388,6 +390,23 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
         if case % 2 == 0 {
             runs.sort_by_key(|run| run.offset);
         }
+        if matches!(case % 10, 2 | 5 | 7 | 9) {
+            // Runs in order inside the sequence or past its end, as NCBI writes them.
+            runs.sort_by_key(|run| run.offset);
+            let mut end = 0;
+            runs.retain(|run| {
+                let kept = run.offset >= end && run.offset < 0x8000_0000;
+                end = if kept { run.offset + run.length } else { end };
+                kept
+            });
+        }
+        if case % 10 == 2 {
+            runs.push(AmbiguityRun {
+                offset: u32::MAX - 9,
+                length: 30,
+                ncbi4na: 15,
+            });
+        }
         let by_base = blastna_by_base(&packed, length, |seq| whole_runs(&runs, seq));
         let mut by_byte = vec![0u8; length];
         super::x_blastna_by_byte(
@@ -400,6 +419,27 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
             false,
         );
         assert_eq!(by_byte, by_base, "case {case}, whole");
+        let stored = super::XStoredLetters::held(&packed, length, &runs);
+        if runs.len() > 1 {
+            *(if stored.ordered {
+                &mut searched
+            } else {
+                &mut walked
+            }) += 1;
+            // A run in order whose end, as NCBI's `Int4`, lies inside the sequence.
+            let over_the_start = |run: &AmbiguityRun| {
+                (run.offset as i32) < 0 && run.offset as i32 + run.length as i32 > 0
+            };
+            wrapped +=
+                usize::from(super::runs_in_order(&runs) && over_the_start(&runs[runs.len() - 1]));
+        }
+        for _ in 0..40 {
+            let from = rng.below(length as u64) as usize;
+            let to = from + rng.below((length - from).min(90) as u64 + 1) as usize;
+            let mut letters = vec![201u8; to - from];
+            stored.blastna_into(from, to, &mut letters).unwrap();
+            assert_eq!(letters, by_base[from..to], "case {case}, {from}..{to}");
+        }
         let mut ranges = Vec::new();
         let mut at = rng.below(7) as usize;
         while at < length {
@@ -420,6 +460,10 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
         super::x_blastna_by_byte(&packed, length, &runs, &ranges, &mut by_byte, |at| at, true);
         assert_eq!(by_byte, by_base, "case {case}, ranges {ranges:?}");
     }
+    assert!(
+        searched > 50 && walked > 50 && wrapped > 10,
+        "{searched} {walked} {wrapped}"
+    );
 }
 
 /// An old-format ambiguity entry (`decode_ambiguity_runs`): NCBI4na `code`, `length` bases (1

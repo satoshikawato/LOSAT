@@ -2670,16 +2670,17 @@ fn tabular_subject_ids(
         .collect()
 }
 
-/// The records of the call's `-subject` set as `-parse_deflines` reads them, by subject index (the
-/// set's one table, `FastaSubjects::parsed`); none for a database's listed titles, which parse
-/// their own, and without the option.
+/// The records of the call's `-subject` set by their Seq-ids, by subject index (the set's one
+/// table, `FastaSubjects::parsed`): under `-parse_deflines`, or of a search strategy's subjects of
+/// which one or more have ids of their own (`StrategySubjects`; `None` for the others). None for a
+/// database's listed titles, which parse their own, and for any other set.
 fn set_parsed<'a>(
     subject_source: BlastpSubjectSource<'a>,
     args: &ResolvedBlastpArgs,
     listed_titles: bool,
 ) -> &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>] {
     match subject_source.fasta() {
-        Some(set) if args.parse_deflines && !listed_titles => match args.shows_own_records() {
+        Some(set) if args.subject_ids_read && !listed_titles => match args.shows_own_records() {
             true => set.own_parsed(args.show_gis),
             false => set.parsed(args.show_gis),
         },
@@ -5282,11 +5283,12 @@ fn read_cli_subjects(
     // there (`read_subjects_held`). Records without residues (and intervals without letters) are
     // read without a message and reported when the formatter sets up the subjects
     // (`make_formatter`).
-    let mut subject_source = FastaInputSource::from_file(
-        subject_file,
+    let mut subject_source = crate::report::archive::read::import::ImportRun::subject_source(
+        args.import.as_ref(),
+        args.parse_deflines,
         ReaderConfig::subject(args.app.name(), true, settings.data_loaders)
-            .with_record_files(files)
-            .with_parse_deflines(args.parse_deflines),
+            .with_record_files(files),
+        |config| FastaInputSource::from_file(subject_file, config),
     );
     subject_source.set_id_scope(args.id_scope.clone());
     // Diagnostic (LOSAT_TIMING): the subject FASTA, read and coded, for the common line

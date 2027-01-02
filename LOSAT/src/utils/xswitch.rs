@@ -196,8 +196,8 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BNPVONCE` (the scan of a packed CSR table of 4^11 cells or fewer tests each word once,
 /// in the head's presence bits, `blastn/blast_engine/run.rs`) joined the set in the pull request
 /// that added it, after it was verified and timed with it on and off.
-/// `LOSAT_X_BNSCANTILE` (the serial scan of a packed CSR table tests each word in the head's bits
-/// with one branch per tile of words, `blastn/blast_engine/two_stage_scan.rs`) joined the set in the
+/// `LOSAT_X_BNSCANTILE` (the serial scan and the strip scan of a packed CSR table test each word in
+/// the head's bits with one branch per tile of words, `blastn/blast_engine/two_stage_scan.rs`) joined the set in the
 /// pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject that its owner
 /// searches while the pool has nothing else run per query on the pool,
@@ -337,6 +337,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNEXTFIRST",
     "LOSAT_X_BNFEWSUBJ",
     "LOSAT_X_BNFLANKS",
+    "LOSAT_X_BNHANDANY",
     "LOSAT_X_BNHITGROUP",
     "LOSAT_X_BNMAPPED",
     "LOSAT_X_BNPACKPAR",
@@ -354,6 +355,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNSTREAM",
     "LOSAT_X_BNTABPAR",
     "LOSAT_X_BNTBRANGE",
+    "LOSAT_X_BNUNITS",
     "LOSAT_X_BPCELL128",
     "LOSAT_X_BPCLUT",
     "LOSAT_X_BPDBCUT",

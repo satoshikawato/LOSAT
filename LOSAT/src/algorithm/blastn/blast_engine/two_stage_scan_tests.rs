@@ -1,3 +1,4 @@
+use super::super::x_bnunits::SplitAt;
 use super::*;
 use std::collections::VecDeque;
 
@@ -123,6 +124,7 @@ fn x_ring_scan(
         ranges,
         masked,
         select_mb_scan_kind(lut, scan_step, masked),
+        (),
         |s_off, s_range, k| {
             if (!pv_first || pv.has_hits(k)) && head.x_present(k as usize) {
                 words.keep(s_off, s_range, k);
@@ -146,10 +148,37 @@ fn x_tile_scan(
     ranges: &[(i32, i32)],
     masked: bool,
 ) -> (Left, usize) {
+    let (out, total, ()) = x_tile_scan_with(
+        two_stage,
+        head,
+        packed,
+        s_len,
+        word_length,
+        scan_step,
+        ranges,
+        masked,
+        (),
+    );
+    (out, total)
+}
+
+/// `x_tile_scan` with a split hook, and what the walk returned (LOSAT_X_BNUNITS).
+#[allow(clippy::too_many_arguments)]
+fn x_tile_scan_with<H: ScanHook>(
+    two_stage: &TwoStageLookup,
+    head: x_dc_csr::XPacked<'_>,
+    packed: &[u8],
+    s_len: usize,
+    word_length: usize,
+    scan_step: usize,
+    ranges: &[(i32, i32)],
+    masked: bool,
+    hook: H,
+) -> (Left, usize, H::Out) {
     let mut out = Vec::new();
     let mut total = 0usize;
     let mut emit = |w: W, e: usize| out.push((w, e, head.run_at(e).to_vec()));
-    x_scan_tiled(
+    let stop = x_scan_tiled(
         head,
         packed,
         s_len,
@@ -158,10 +187,11 @@ fn x_tile_scan(
         scan_step,
         ranges,
         masked,
+        hook,
         &mut total,
         &mut emit,
     );
-    (out, total)
+    (out, total, stop)
 }
 
 /// The words of a full tile of `x_scan_tiled`.
@@ -174,7 +204,8 @@ const TILE: usize = X_TILE;
 /// them), subjects unmasked and masked (scan ranges of every length, some shorter than a word, one
 /// at the subject's end, one past it), subjects of no word, a few words (the ring never fills) and of word counts
 /// that end inside a tile, most of them with words of empty cells while the ring fills; every word
-/// scanned is counted once. Each random subject has
+/// scanned is counted once; with a split hook the scan stops where the reference walk does and a
+/// scan from there hands over the rest. Each random subject has
 /// more words with hits than two tiles hold, so the two sides cannot agree by both finding nothing.
 #[test]
 fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
@@ -197,6 +228,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
         (12, &[28, 24], 900_000),
     ];
     let mut checked = 0usize;
+    let mut stops = 0usize;
     let mut past_end = 0usize;
     for &(lut, word_lengths, q_len) in &tables {
         let query = dna(q_len, &mut below);
@@ -300,6 +332,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     &ranges,
                     masked,
                     select_mb_scan_kind(lut, scan_step, masked),
+                    (),
                     |_, _, _| scanned += 1,
                 );
                 let what = format!("lut {lut} word {word_length} case {case} s_len {s_len}");
@@ -318,6 +351,55 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
                     );
                     assert_eq!(tiled, ring, "{what} pv_first {pv_first}");
                 }
+                // LOSAT_X_BNUNITS: the tile scan with a split hook stops where the walk of the
+                // words does, and the words before the stop and from it are the whole scan's.
+                for seg in [1 + below(200) as usize, TILE, 1 << 14] {
+                    let checks = scanned / seg + ranges.len();
+                    let at = below(checks as u64 + 2) as usize;
+                    let hook = |at, from| SplitAt {
+                        seg,
+                        at,
+                        from,
+                        checks: 0,
+                    };
+                    let walk_stop = scan_subject_kmers_with_ranges(
+                        &packed,
+                        s_len,
+                        word_length,
+                        lut,
+                        scan_step,
+                        &ranges,
+                        masked,
+                        select_mb_scan_kind(lut, scan_step, masked),
+                        hook(at, ScanPoint::START),
+                        |_, _, _| {},
+                    );
+                    let part = |hook| {
+                        x_tile_scan_with(
+                            &lookup,
+                            head,
+                            &packed,
+                            s_len,
+                            word_length,
+                            scan_step,
+                            &ranges,
+                            masked,
+                            hook,
+                        )
+                    };
+                    let (mut words, mut count, stop) = part(hook(at, ScanPoint::START));
+                    let what = format!("{what} seg {seg} at {at}");
+                    assert_eq!(stop, walk_stop, "{what}: the stop");
+                    if let Some(from) = stop {
+                        let (rest, rest_count, end) = part(hook(usize::MAX, from));
+                        assert_eq!(end, None, "{what}: the rest runs to its end");
+                        words.extend(rest);
+                        count += rest_count;
+                        stops += 1;
+                    }
+                    assert_eq!(count, total, "{what}: words counted");
+                    assert_eq!(words, tiled, "{what}");
+                }
                 for (w, _, run) in &tiled {
                     assert_eq!(
                         run.as_slice(),
@@ -333,6 +415,7 @@ fn the_tile_scan_hands_over_the_ring_scans_words_in_order() {
         }
     }
     assert!(checked > 10_000);
+    assert!(stops > 20, "{stops} stops");
     assert!(past_end > 0);
 }
 

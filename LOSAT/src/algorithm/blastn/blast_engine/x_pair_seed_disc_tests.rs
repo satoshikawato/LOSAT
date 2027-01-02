@@ -51,7 +51,7 @@ fn assert_strips(x: &Inputs<'_>, disc: &DiscTemplates, threads: usize, strips: u
     let t = disc.template_length;
     let (ranges, masked) = (x.subject_seq_ranges, x.subject_masked);
     // (a target of one strip cuts no range)
-    let whole = plan_strips(ranges, x.s_len, t, t, 1, masked, 1).len();
+    let whole = plan_strips(ranges, x.s_len, t, t, 1, masked, 1, ScanPoint::START).len();
     if threads == 1 {
         assert_eq!(strips, whole, "{at}: one thread");
     } else {
@@ -299,9 +299,12 @@ fn inputs<'a>(
         scan_range: 0,
         small_na_word: false,
         diagnostics: false,
-        one_subject_owner: true,
+        helpers: None,
         ranges_can_step_back: false,
         timing: None,
+        one_subject_owner: true,
+        s_id: "",
+        from: ScanPoint::START,
     }
 }
 
@@ -366,6 +369,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                     disc,
                     &c.seq_ranges,
                     c.masked,
+                    (),
                     |s_off, s_range, index, index2| {
                         lookup.for_each_hit(index, |q_off_1| {
                             if q_off_1 != 0 {
@@ -627,6 +631,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                                         scratch: &mut scratch,
                                         parts,
                                         latest: None,
+                                        helpers: None,
                                     });
                                     let stats =
                                         if lean == lean_on() && lists == seed_lean_on() {
@@ -721,6 +726,7 @@ fn disc_two_hit_array_stage_on_strips_equals_one_scan() {
                     disc,
                     &c.seq_ranges,
                     c.masked,
+                    (),
                     |s_off, s_range, index, index2| {
                         lookup.for_each_hit(index, |q_off_1| {
                             if q_off_1 != 0 {
@@ -930,7 +936,7 @@ fn scope_is_the_two_hit_discontiguous_stage() {
             let x = inputs(&c, &contiguous, 40, 40);
             let mut fold_scratch = PartScratch::default();
             let (mut levels, mut lens) = (Vec::new(), Vec::new());
-            assert!(!super::super::run(
+            let ran = super::super::run(
                 &x,
                 &mut hash,
                 DiagArray {
@@ -941,8 +947,13 @@ fn scope_is_the_two_hit_discontiguous_stage() {
                     size: 0,
                 },
                 &mut hits,
-                &mut fold_scratch
-            ));
+                FoldScratch {
+                    own: &mut fold_scratch,
+                    pool: None,
+                },
+                &mut DiagLatest::default(),
+            );
+            assert_eq!(ran, None);
             assert!(hits.is_empty());
             assert_eq!(hash.occupancy, 1);
         });
@@ -1036,6 +1047,7 @@ fn all_seeds(c: &Case, lookup: &TwoStageLookup, x: &Inputs<'_>) -> Vec<Seed> {
         disc,
         &c.seq_ranges,
         c.masked,
+        (),
         |s_off, s_range, index, index2| {
             lookup.for_each_hit(index, |q_off_1| {
                 if q_off_1 != 0 {
@@ -1304,7 +1316,8 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
 // offset as NCBI does (`advance_diag_table_offset`), from below a quarter of the largest Int4 past it, where it is
 // cleared (and the maps are emptied at the next stage's start). Outside the band (module comment
 // (v) of `x_dc_latest.rs`) the rejected seeds are the chains' too; the chunk's table is never read
-// or changed.
+// or changed. The chunks are then searched back to the first on the same scratch, whose maps hold
+// levels above each stage's bounds (LOSAT_X_BNUNITS: a scratch of another thread's stage).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1403,9 +1416,13 @@ fn disc_two_hit_stage_on_maps_gives_the_hits_of_the_chains() {
                             .unwrap();
                         pool.install(|| {
                             let mut scratch = PartScratch::default();
+                            let mut map = DiagLatest::default();
                             let mut table = plain_table(w, w as i32);
                             let before = hash_state(&table);
-                            for (chunk, &offset) in offsets.iter().enumerate() {
+                            // (the chunks in order, then back: the offset steps back, as when a
+                            // scratch comes from a stage on another thread's table, `PartPool`)
+                            let back = offsets.iter().enumerate().rev().skip(1);
+                            for (chunk, &offset) in offsets.iter().enumerate().chain(back) {
                                 let pieces = [1usize, 3 + case_no % 11, 0, 250 + 37 * k]
                                     [(k + chunk) % 4];
                                 scratch.x_pieces = Some(pieces);
@@ -1426,8 +1443,8 @@ fn disc_two_hit_stage_on_maps_gives_the_hits_of_the_chains() {
                                     &mut hits,
                                     None,
                                     false,
-                                    &mut scratch,
-                                    parts,
+                                    &mut map,
+                                    parts.map(|parts| (&mut scratch, parts)),
                                     bound0,
                                     lean,
                                     lists,
@@ -1664,8 +1681,13 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
                                 size: 0,
                             },
                             &mut stage_hits,
-                            &mut fold_scratch,
-                        );
+                            FoldScratch {
+                                own: &mut fold_scratch,
+                                pool: None,
+                            },
+                            &mut DiagLatest::default(),
+                        )
+                        .is_some();
                         assert_eq!(ran, on(), "{at} threads {threads}");
                         if ran {
                             assert_eq!(
@@ -1778,7 +1800,7 @@ fn diag_array<'t>(levels: &'t mut Vec<DiagStruct>, lens: &'t mut Vec<u8>) -> Dia
 
 /// The hits of the chunks `chunks` of `c` by the parent's `run` as a task of the pool this thread
 /// runs in has them (`one_subject_owner` false), one after another on one scratch, and the number
-/// of steps the owner's map of the scratch did in each chunk (0: the chunk was not folded on it; a
+/// of steps the thread's map did in each chunk (0: the chunk was not folded on it; a
 /// partitioned stage folds on the partitions' maps). `None` where `run` leaves a chunk to the
 /// general loop.
 #[cfg(all(
@@ -1797,7 +1819,7 @@ fn task_chunks(
     let (mut levels, mut lens) = (vec![DiagStruct::default(); length], vec![0u8; length]);
     let mut offset = w as i32;
     let mut hash = DiagHashTable::new(w as i32);
-    let mut scratch = PartScratch::default();
+    let (mut scratch, mut map) = (PartScratch::default(), DiagLatest::default());
     let mut all = Vec::new();
     for (ranges, masked) in chunks {
         (c.seq_ranges, c.masked) = (ranges.clone(), *masked);
@@ -1811,13 +1833,17 @@ fn task_chunks(
                 w,
             )
         };
-        scratch.latest.trace = Some(Vec::new());
+        map.trace = Some(Vec::new());
         let mut hits = Vec::new();
         let arr = diag_array(&mut levels, &mut lens);
-        if !run(&x, &mut hash, arr, &mut hits, &mut scratch) {
-            return None;
-        }
-        let steps = scratch.latest.trace.take().map_or(0, |trace| trace.len());
+        let fold = FoldScratch {
+            own: &mut scratch,
+            pool: None,
+        };
+        // (a chunk of a pool that no thread helps: this thread's own stage)
+        let ran = run(&x, &mut hash, arr, &mut hits, fold, &mut map)?;
+        assert_eq!(ran, ChunkStage::Alone);
+        let steps = map.trace.take().map_or(0, |trace| trace.len());
         all.push((hit_keys(&hits), steps));
         super::super::super::advance_diag_table_offset(
             &mut offset,
@@ -1951,6 +1977,7 @@ fn a_strip_with_more_seeds_than_the_list_gives_the_hits_of_the_reference() {
                 1,
                 false,
                 STRIPS_PER_THREAD * 4,
+                ScanPoint::START,
             );
             let mut strip = Vec::new();
             scan_strip_disc(&x, lookup.disc().unwrap(), &jobs[1], &mut strip);
@@ -2740,7 +2767,16 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
             subject_seq_ranges: &whole,
             ..inputs(&c, &lookup, 0, 40)
         };
-        let full = plan_strips(&whole, s_len, template_length, template_length, 1, false, 1);
+        let full = plan_strips(
+            &whole,
+            s_len,
+            template_length,
+            template_length,
+            1,
+            false,
+            1,
+            ScanPoint::START,
+        );
         assert_eq!(full.len(), 1);
         let full = full[0];
         let hits = csr_hit_words(&x, disc, full.start, full.end);
@@ -2840,6 +2876,475 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
         );
     }
     assert!(stops.iter().all(|&n| n > 0), "stops {stops:?}");
+}
+
+// EXPERIMENT (LOSAT_X_BNUNITS): the two-hit stage from a point where the reference scan stopped
+// (`Inputs::from`), on the table (or the diagonal array) and hits the reference scan left before
+// that point (its pairs up to the stop folded serially), leaves the table (every cell), its level
+// bounds and the hits (element by element, in order) of the reference scan of the whole chunk,
+// and counts the seeds after the point (`x_pair_seed`'s test of the same name, for the template
+// tables, whose walk is the kernel's: template length for both lengths, step 1, on the CSR of
+// LOSAT_X_DCCSR). Points: the checks of walks in segments of 64 and 16,384 grid points
+// (`stop_checks`); unmasked and masked subjects, ranges out of order (their walk steps back).
+// Entries: `run` on 2 and 4 threads (from a later point as after the reference scan: on the table;
+// from the chunk's start on the maps where the ranges ascend: the hits); `seed_stage_latest`
+// after the prefix on a thread's map (`run_stages`), on 2 threads on that map and partitioned, whose
+// maps take over its live entries (the hits), with
+// a control: the same fold on a map that took nothing misses or adds a hit at some points;
+// `stage_of` (the instance `seed_stage` picks) on 2 and 3 threads and partitioned,
+// with and without LOSAT_X_FOLDLEAN and LOSAT_X_DCSEEDLEAN's lists; the diagonal array's
+// `seed_stage_array` and `run` (LOSAT_X_PAIRPARDISCARR). A plan that dropped the point's own
+// words, or kept a range before the point, changes the seeds the stage counts.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn stage_from_a_stop_point_completes_the_reference_scan() {
+    use super::super::super::x_bnunits::SplitAt;
+    use super::super::tests::{range_layouts, stop_checks, walk_ranges};
+    let mut rng = Lcg(0xD15C_B4A1_5EED);
+    let mut taken = 0usize;
+    let mut untaken_differs = 0usize;
+    let mut stops = 0usize;
+    for (case_no, (word_size, word_type, template_length)) in [
+        (11usize, DiscWordType::Coding, 16usize),
+        (12, DiscWordType::Optimal, 18),
+        (11, DiscWordType::TwoTemplates, 21),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let q_len = 1500 + rng.below(2400) as usize;
+        let c = make_case_with(&mut rng, 30_000, q_len);
+        let lookup = build_disc_mb_lookup(
+            &ctx_refs(&c),
+            &c.offsets,
+            word_size,
+            template_length,
+            word_type,
+            &c.masks,
+            c.concat.len(),
+        );
+        let disc = lookup.disc().expect("a discontiguous table");
+        let window_size = 40;
+        let mut length = 1usize;
+        while length < c.concat.len() + window_size {
+            length <<= 1;
+        }
+        for (li, (seq_ranges, masked)) in range_layouts(rng.next(), c.s_len).iter().enumerate() {
+            let masked = *masked;
+            let diag_offset = 37 + rng.below(1000) as isize;
+            let x = Inputs {
+                subject_seq_ranges: seq_ranges,
+                subject_masked: masked,
+                ..inputs(&c, &lookup, diag_offset, window_size)
+            };
+            let ascend = latest_ranges_ascend(&x, template_length);
+            // (the batch decides it from the masks: `PrelimBatch::ranges_can_step_back`)
+            let x = Inputs {
+                ranges_can_step_back: !ascend,
+                ..x
+            };
+            let x_arr = Inputs {
+                use_array_indexing: true,
+                ..x
+            };
+            assert!(in_scope(&x) && in_scope_array(&x_arr));
+            let new_hash = || {
+                let mut h = DiagHashTable::new(window_size as i32);
+                h.offset = diag_offset as i32;
+                h
+            };
+            // the pairs of the reference scan of the chunk with `hook`, and where it stopped
+            let scan = |hook: SplitAt| {
+                let mut seeds = Vec::new();
+                let stop = scan_subject_disc_words_with_ranges(
+                    &c.packed,
+                    c.s_len,
+                    disc,
+                    seq_ranges,
+                    masked,
+                    hook,
+                    |s_off, s_range, index, index2| {
+                        lookup.for_each_hit(index, |q_off_1| {
+                            if q_off_1 != 0 {
+                                seed_of_pair(&x, q_off_1 as usize - 1, s_off, s_range, &mut seeds);
+                            }
+                        });
+                        if let Some(index2) = index2 {
+                            lookup.for_each_hit2(index2, |q_off_1| {
+                                seed_of_pair(&x, q_off_1 as usize - 1, s_off, s_range, &mut seeds);
+                            });
+                        }
+                    },
+                );
+                (seeds, stop)
+            };
+            let fold_hash = |seeds: &[Seed], hash: &mut DiagHashTable, hits: &mut Vec<_>| {
+                fold_serial(
+                    false,
+                    &x,
+                    seeds,
+                    hash,
+                    hits,
+                    &mut 0,
+                    &mut FoldCounts::default(),
+                );
+            };
+            let fold_array = |seeds: &[Seed],
+                              levels: &mut Vec<DiagStruct>,
+                              lens: &mut Vec<u8>,
+                              hits: &mut Vec<_>| {
+                fold_two_hit_array::<false>(
+                    &x_arr,
+                    seeds,
+                    &mut DiagArray {
+                        levels,
+                        lens,
+                        length: length as isize,
+                        mask: length as isize - 1,
+                        size: length,
+                    },
+                    hits,
+                    None,
+                    &mut 0,
+                    &mut FoldCounts::default(),
+                );
+            };
+            let key = |h: &UngappedHit| {
+                (
+                    h.context_idx,
+                    h.seed_q_off,
+                    h.seed_s_off,
+                    h.k1,
+                    h.k2,
+                    h.ordinal,
+                )
+            };
+            let array_state = |levels: &[DiagStruct], lens: &[u8]| {
+                (
+                    levels
+                        .iter()
+                        .map(|d| (d.last_hit, d.flag))
+                        .collect::<Vec<_>>(),
+                    lens.to_vec(),
+                )
+            };
+            // the reference: one scan of the chunk (a hook that never stops: `x_bnunits`'s tests
+            // show its words are those of `()`), its pairs folded serially on the table and on
+            // the array
+            let (seeds, end) = scan(SplitAt {
+                seg: usize::MAX,
+                at: usize::MAX,
+                from: ScanPoint::START,
+                checks: 0,
+            });
+            assert_eq!(end, None);
+            let mut reference = new_hash();
+            let mut reference_hits = Vec::new();
+            fold_hash(&seeds, &mut reference, &mut reference_hits);
+            assert!(
+                reference_hits.len() > 3,
+                "case {case_no} layout {li}: {} hits",
+                reference_hits.len()
+            );
+            let want = (
+                reference_hits.iter().map(key).collect::<Vec<_>>(),
+                hash_state(&reference),
+                reference.max_level.clone(),
+            );
+            let (mut ref_levels, mut ref_lens) =
+                (vec![DiagStruct::default(); length], vec![0u8; length]);
+            let mut ref_array_hits = Vec::new();
+            fold_array(&seeds, &mut ref_levels, &mut ref_lens, &mut ref_array_hits);
+            let want_array = (
+                ref_array_hits.iter().map(key).collect::<Vec<_>>(),
+                array_state(&ref_levels, &ref_lens),
+            );
+            let walk = walk_ranges(
+                seq_ranges,
+                c.s_len,
+                template_length,
+                template_length,
+                masked,
+            );
+            for seg in [64usize, 1 << 14] {
+                for j in stop_checks(&walk, 1, seg, rng.next()) {
+                    let (prefix, stop) = scan(SplitAt {
+                        seg,
+                        at: j,
+                        from: ScanPoint::START,
+                        checks: 0,
+                    });
+                    let p = stop.expect("a check below the walk's count stops it");
+                    stops += 1;
+                    let mut prefix_hash = new_hash();
+                    let mut prefix_hits = Vec::new();
+                    // as the reference fold
+                    fold_two_hit::<false, false>(
+                        &x,
+                        &prefix,
+                        &mut prefix_hash,
+                        &mut prefix_hits,
+                        None,
+                        &mut 0,
+                        &mut FoldCounts::default(),
+                        &mut part::PartOut::default(),
+                        &[],
+                    );
+                    let xp = Inputs { from: p, ..x };
+                    let rest = (seeds.len() - prefix.len()) as u64;
+                    let at = format!(
+                        "case {case_no} template {template_length} layout {li} seg {seg} check {j} from {p:?}"
+                    );
+                    let check = |hash: &DiagHashTable, hits: &[UngappedHit], what: &str| {
+                        assert_eq!(
+                            hits.iter().map(key).collect::<Vec<_>>(),
+                            want.0,
+                            "{at} {what}: hits"
+                        );
+                        assert_eq!(hash_state(hash), want.1, "{at} {what}: table");
+                        assert_eq!(hash.max_level, want.2, "{at} {what}: level bounds");
+                    };
+                    for threads in [2usize, 4] {
+                        let pool = rayon::ThreadPoolBuilder::new()
+                            .num_threads(threads)
+                            .build()
+                            .unwrap();
+                        let mut hash = super::super::copy_hash(&prefix_hash);
+                        let mut hits = prefix_hits.clone();
+                        let on_maps = p == ScanPoint::START && ascend && latest_on();
+                        let (mut arr_levels, mut arr_lens) = (Vec::new(), Vec::new());
+                        let ran = pool.install(|| {
+                            let ran = run(
+                                &xp,
+                                &mut hash,
+                                DiagArray {
+                                    levels: &mut arr_levels,
+                                    lens: &mut arr_lens,
+                                    length: 0,
+                                    mask: 0,
+                                    size: 0,
+                                },
+                                &mut hits,
+                                FoldScratch {
+                                    own: &mut PartScratch::default(),
+                                    pool: None,
+                                },
+                                &mut DiagLatest::default(),
+                            );
+                            ran.is_some()
+                        });
+                        assert_eq!(ran, on(), "{at} threads {threads}");
+                        if !ran {
+                            continue;
+                        }
+                        if on_maps {
+                            // a stage of the whole chunk: on the maps, which leave the table alone
+                            assert_eq!(
+                                hits.iter().map(key).collect::<Vec<_>>(),
+                                want.0,
+                                "{at}: hits"
+                            );
+                            assert_eq!(hash_state(&hash), hash_state(&prefix_hash), "{at}: table");
+                        } else {
+                            check(&hash, &hits, &format!("run threads {threads}"));
+                        }
+                    }
+                    if ascend {
+                        let bound0 = latest_bound(&xp).expect("a chunk with bounds");
+                        // the prefix on this thread's map, as the stage on one thread leaves it
+                        let mut alone_hits = Vec::new();
+                        let alone = |hits: &mut Vec<UngappedHit>| {
+                            let mut map = DiagLatest::default();
+                            map.begin(latest_bound(&x).expect("a chunk with bounds"));
+                            fold_two_hit_latest::<false, true>(
+                                &x,
+                                &prefix,
+                                &mut map,
+                                hits,
+                                None,
+                                &mut 0,
+                                &mut FoldCounts::default(),
+                                &mut part::PartOut::default(),
+                                &[],
+                            );
+                            map
+                        };
+                        alone(&mut alone_hits).each_live(bound0, |_, _, _| taken += 1);
+                        assert_eq!(
+                            alone_hits.iter().map(key).collect::<Vec<_>>(),
+                            prefix_hits.iter().map(key).collect::<Vec<_>>(),
+                            "{at}: the prefix's hits"
+                        );
+                        for (lean, lists, threads, parts) in [
+                            (true, true, 2usize, None),
+                            (false, false, 2, None),
+                            (true, true, 3, Some(3usize)),
+                            (false, false, 2, Some(5)),
+                        ] {
+                            let pool = rayon::ThreadPoolBuilder::new()
+                                .num_threads(threads)
+                                .build()
+                                .unwrap();
+                            let mut hash = super::super::copy_hash(&prefix_hash);
+                            let mut hits = Vec::new();
+                            let mut map = alone(&mut hits);
+                            let mut scratch = PartScratch::default();
+                            let stats = pool.install(|| {
+                                seed_stage_latest(
+                                    &xp,
+                                    disc,
+                                    threads,
+                                    &mut hash,
+                                    &mut hits,
+                                    None,
+                                    false,
+                                    &mut map,
+                                    parts.map(|parts| (&mut scratch, parts)),
+                                    bound0,
+                                    lean,
+                                    lists,
+                                )
+                            });
+                            let what = format!(
+                                "maps lean {lean} lists {lists} threads {threads} parts {parts:?}"
+                            );
+                            assert_eq!(stats.counts.seeds, rest, "{at} {what}: seeds");
+                            assert_eq!(
+                                hits.iter().map(key).collect::<Vec<_>>(),
+                                want.0,
+                                "{at} {what}: hits"
+                            );
+                            assert!(
+                                hash_state(&hash) == hash_state(&prefix_hash),
+                                "{at} {what}: the table changed"
+                            );
+                        }
+                        // the control: the rest folded on a map that took nothing over
+                        let mut map = DiagLatest::default();
+                        map.begin(bound0);
+                        let mut hits = prefix_hits.clone();
+                        fold_two_hit_latest::<false, true>(
+                            &xp,
+                            &seeds[prefix.len()..],
+                            &mut map,
+                            &mut hits,
+                            None,
+                            &mut 0,
+                            &mut FoldCounts::default(),
+                            &mut part::PartOut::default(),
+                            &[],
+                        );
+                        untaken_differs +=
+                            usize::from(hits.iter().map(key).collect::<Vec<_>>() != want.0);
+                    }
+                    for (lean, lists, threads, parts) in [
+                        (false, false, 2usize, 0usize),
+                        (true, false, 2, 2),
+                        (false, true, 3, 3),
+                        (true, true, 3, 5),
+                        (true, true, 2, 0),
+                        (true, true, 3, 3),
+                    ] {
+                        let pool = rayon::ThreadPoolBuilder::new()
+                            .num_threads(threads)
+                            .build()
+                            .unwrap();
+                        let mut hash = super::super::copy_hash(&prefix_hash);
+                        let mut hits = prefix_hits.clone();
+                        let mut scratch = PartScratch::default();
+                        let stats = pool.install(|| {
+                            stage_of(
+                                lean,
+                                lists,
+                                &xp,
+                                disc,
+                                threads,
+                                &mut hash,
+                                &mut hits,
+                                (parts > 0).then_some(part::FoldPart {
+                                    scratch: &mut scratch,
+                                    parts,
+                                    latest: None,
+                                    helpers: None,
+                                }),
+                            )
+                        });
+                        let what =
+                            format!("lean {lean} lists {lists} threads {threads} parts {parts}");
+                        assert_eq!(stats.counts.seeds, rest, "{at} {what}: seeds");
+                        check(&hash, &hits, &what);
+                    }
+                    // the diagonal array: the prefix folded on it, then the stage from `p`
+                    let (mut pre_levels, mut pre_lens) =
+                        (vec![DiagStruct::default(); length], vec![0u8; length]);
+                    let mut pre_array_hits = Vec::new();
+                    fold_array(&prefix, &mut pre_levels, &mut pre_lens, &mut pre_array_hits);
+                    let xp_arr = Inputs { from: p, ..x_arr };
+                    for (threads, through_run) in [(2usize, false), (3, false), (2, true)] {
+                        let pool = rayon::ThreadPoolBuilder::new()
+                            .num_threads(threads)
+                            .build()
+                            .unwrap();
+                        let (mut levels, mut lens) = (pre_levels.clone(), pre_lens.clone());
+                        let mut hits = pre_array_hits.clone();
+                        let arr = DiagArray {
+                            levels: &mut levels,
+                            lens: &mut lens,
+                            length: length as isize,
+                            mask: length as isize - 1,
+                            size: length,
+                        };
+                        let what = format!("array threads {threads} run {through_run}");
+                        if through_run {
+                            let ran = pool.install(|| {
+                                run(
+                                    &xp_arr,
+                                    &mut new_hash(),
+                                    arr,
+                                    &mut hits,
+                                    FoldScratch {
+                                        own: &mut PartScratch::default(),
+                                        pool: None,
+                                    },
+                                    &mut DiagLatest::default(),
+                                )
+                                .is_some()
+                            });
+                            assert_eq!(ran, arr_on(), "{at} {what}");
+                            if !ran {
+                                continue;
+                            }
+                        } else {
+                            let mut arr = arr;
+                            let stats = pool.install(|| {
+                                seed_stage_array(
+                                    &xp_arr, disc, threads, &mut arr, &mut hits, None, false,
+                                )
+                            });
+                            assert_eq!(stats.counts.seeds, rest, "{at} {what}: seeds");
+                        }
+                        assert_eq!(
+                            hits.iter().map(key).collect::<Vec<_>>(),
+                            want_array.0,
+                            "{at} {what}: hits"
+                        );
+                        assert!(
+                            array_state(&levels, &lens) == want_array.1,
+                            "{at} {what}: the diagonal arrays differ"
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(stops > 50, "{stops} stops");
+    assert!(
+        taken > 0 && untaken_differs > 0,
+        "{taken} live cells at the stops, {untaken_differs} stops where they decide a hit"
+    );
 }
 
 // The block scan of LOSAT_X_DCEMITHOIST (`x_dc_emit.rs`) against `scan_strip_disc_ref`.

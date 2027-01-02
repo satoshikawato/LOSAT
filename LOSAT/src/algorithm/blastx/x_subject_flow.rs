@@ -37,6 +37,7 @@ use crate::algorithm::blastx::{
     subjects::Subjects,
 };
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::XBuildBoard;
+use crate::utils::xahead::with_helpers;
 use anyhow::Result;
 use std::sync::OnceLock;
 
@@ -400,10 +401,10 @@ pub(super) fn run(
     };
     let x_t = super::super::x_timing::lap();
     let mut own = super::x_bx_mem::XScratch::Borrowed(diagonals);
-    let result = crate::utils::xahead::with_helpers(Some(&ahead), helper_tables, &compute, || {
+    let result = with_helpers(Some(&ahead), helper_tables, &compute, || {
         for task in 0..tasks {
             ahead.announce(task, tasks, |_| true);
-            let (kept, error) = match ahead.take(task, &mut own, &compute) {
+            let (kept, error) = match ahead.take_or(task, &mut own, &compute, || false) {
                 Some(value) => value,
                 None => compute(task, &mut own),
             };
@@ -718,12 +719,12 @@ pub(super) fn run_chunks(
         .collect();
     let x_t = super::super::x_timing::lap();
     let mut own = XCrossScratch::Owned(0, None);
-    let result = crate::utils::xahead::with_helpers(Some(&ahead), scratches, &compute, || {
+    let result = with_helpers(Some(&ahead), scratches, &compute, || {
         for (c, chunk) in chunks.iter().enumerate() {
             sink.chunk_start(chunk)?;
             // The tasks offered are this chunk's only (`x_announce_until`), so that no thread
             // waits for a setup this thread does not make yet (this thread too takes offered tasks
-            // while it waits for one, `Ahead::take`); the indexes left below `first` (the tasks of
+            // while it waits for one, `Ahead::take_or`); the indexes left below `first` (the tasks of
             // a chunk without a valid context not yet offered) are closed.
             let (first, end) = (c * tasks, (c + 1) * tasks);
             let offer = |at: usize| ahead.x_announce_until(at, end, total, |index| index >= first);
@@ -734,7 +735,7 @@ pub(super) fn run_chunks(
             for task in 0..tasks {
                 let index = first + task;
                 offer(index);
-                let (kept, error) = match ahead.take(index, &mut own, &compute) {
+                let (kept, error) = match ahead.take_or(index, &mut own, &compute, || false) {
                     Some(value) => value,
                     None => compute(index, &mut own),
                 };

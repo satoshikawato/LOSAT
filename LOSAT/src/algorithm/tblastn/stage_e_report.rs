@@ -35,7 +35,7 @@ use crate::utils::seg::SegParams;
 /// The subject set as the reports name it.
 pub(super) enum ShownSubjects<'a> {
     /// `-subject`: `User specified sequence set (Input: PATH)`; the records are the whole set,
-    /// and `parsed` the ones whose ids `-parse_deflines` read (empty without the option).
+    /// and `parsed` the ones with ids of their own (`ImportRun::subject_ids_read`; else empty).
     Fasta {
         path: &'a Path,
         parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -123,8 +123,8 @@ impl ShownSubjects<'_> {
         }
     }
 
-    /// The reported database sequences with parsed Seq-ids by rank, or the records whose ids
-    /// `-parse_deflines` read by index (empty without them).
+    /// The reported database sequences with parsed Seq-ids by rank, or the records with ids of
+    /// their own by index (empty without them).
     pub(super) fn parsed_subjects(
         &self,
     ) -> &[Option<Arc<crate::report::db_subject::ParsedSubject>>] {
@@ -146,7 +146,7 @@ impl ShownSubjects<'_> {
 
 impl<'a> ShownSubjects<'a> {
     /// The reported database sequence of rank `rank` when it has parsed Seq-ids, or the record
-    /// of index `rank` whose ids `-parse_deflines` read.
+    /// of index `rank` when it has ids of its own.
     pub(super) fn parsed_subject(
         &self,
         rank: usize,
@@ -616,7 +616,7 @@ pub(super) fn render(
     // 4, `FormatRefusal`: it fails the call, or that format alone;
     // `query_bioseq::refuse_pairwise_formats`, line RG item X7-2h, review RV2H-1 A-F5): of what
     // the description lines show (`common::database::refuse_described_lines`, line RG-KB item 12
-    // review 1; of the `-subject` records whose ids `-parse_deflines` read,
+    // review 1; of the `-subject` records with ids of their own,
     // `refuse_described_records`, review 2, as the refusal of their titles,
     // `db_subject::check_pairwise_records`). The records shown in one hit
     // (`db_subject::joins_in_hit`) show one description line, that of the copy with the lowest

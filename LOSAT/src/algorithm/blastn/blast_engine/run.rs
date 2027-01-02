@@ -123,8 +123,29 @@ mod x_pair_seed;
 #[path = "x_few_subj.rs"]
 mod x_few_subj;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
+// EXPERIMENT (LOSAT_X_BNUNITS): the walk of a chunk's scan ranges in segments, with a hook that may
+// stop it before a segment and start a later walk there (`ScanHook`: `()`, the reference walk, or
+// `Split` where a thread became idle).
+#[path = "x_bnunits.rs"]
+mod x_bnunits;
+
+// The steps of a hand-over in item order (`x_in_order::InOrder`). A build without threads calls one of
+// them.
+#[cfg_attr(
+    not(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )),
+    allow(dead_code)
+)]
+#[path = "x_in_order.rs"]
+mod x_in_order;
+
 // EXPERIMENT (LOSAT_X_BNSTREAM): the subjects of a subject set searched by the pool threads in
-// OID order with a bounded window of results that the owner hands over in OID order.
+// OID order with a bounded window of results handed over in OID order (by the owner with
+// LOSAT_X_BNHANDANY=0, else by one of the threads, at first the one that calls the pass,
+// `x_bnstream::Window::hands_over`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -394,6 +415,12 @@ pub fn x_diag_lv_print_summary() {
 /// counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_tb_range_print_summary() {
     database::x_tb_range_print_summary();
+}
+
+/// EXPERIMENT (LOSAT_X_BNUNITS, LOSAT_X_STATS): the summary line `main` prints at exit. No NCBI
+/// counterpart: it prints counters and changes no value NCBI computes.
+pub fn x_bnunits_print_summary() {
+    x_bnunits::print_summary();
 }
 
 /// LOSAT_X_STATS: the summary line of the second scans of `diag_spec.rs`, which `main` prints at exit.
@@ -972,9 +999,10 @@ struct DiagHashTable {
     // (`diag_spec.rs`): its chains in the order their cells were made, and what the check in
     // ordinal order needs of the chunk. `None` for every other search (NCBI's table).
     spec: Option<Box<diag_spec::Spec>>,
-    // No NCBI counterpart: a worker's table, what the hand-over in ordinal order shares with it
-    // (`diag_spec.rs`, `take_over`). `None` on every other table.
-    handed_over: Option<std::sync::Arc<diag_spec::HandedOver>>,
+    // No NCBI counterpart: what the pool found in the chunks of a long sequence, not merged yet
+    // (`diag_spec.rs`): on a worker's table from their search to the sequence's hand-over, and on the
+    // hand-over's table until they are settled. Empty at every other time.
+    apart: Vec<diag_spec::KeptChunk>,
 }
 
 impl DiagHashTable {
@@ -993,7 +1021,7 @@ impl DiagHashTable {
             window,
             max_level,
             spec: None,
-            handed_over: None,
+            apart: Vec::new(),
         }
     }
 
@@ -1014,8 +1042,8 @@ impl DiagHashTable {
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
     /// (`s_BlastDiagHashInsert`).
-    /// `insert_history` on any table: a seed loop calls it on one searched without the one-thread
-    /// history (`diag_spec.rs`).
+    /// `insert_history` on any table: a seed loop or a one-hit strips fold calls it on one searched
+    /// without the one-thread history (`diag_spec.rs`).
     #[inline(never)]
     pub(super) fn insert_plain(
         &mut self,
@@ -2733,7 +2761,12 @@ fn scan_subject_kmers_with_offsets<G>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1674
-fn scan_subject_kmers_with_ranges<F>(
+/// Scans a subject's ranges for the words of a lookup table of width `lut_word_length`; calls
+/// `on_kmer(s_off, s_range, kmer)` for every word in NCBI's order, `s_range` the end of the word's
+/// scan range plus `lut_word_length`. EXPERIMENT (LOSAT_X_BNUNITS): the ranges are walked with
+/// `hook` (`x_bnunits::x_scan_segments`; `()`: NCBI's walk, one call of the range's kernel per
+/// range).
+fn scan_subject_kmers_with_ranges<F, H: x_bnunits::ScanHook>(
     packed: &[u8],
     subject_len: usize,
     word_length: usize,
@@ -2742,12 +2775,14 @@ fn scan_subject_kmers_with_ranges<F>(
     seq_ranges: &[(i32, i32)],
     subject_masked: bool,
     mb_scan_kind: Option<MbScanSubjectKind>,
+    mut hook: H,
     mut on_kmer: F,
-) where
+) -> H::Out
+where
     F: FnMut(usize, usize, u64),
 {
     if seq_ranges.is_empty() {
-        return;
+        return H::out(None);
     }
 
     let scan_range = first_scan_range(
@@ -2758,15 +2793,18 @@ fn scan_subject_kmers_with_ranges<F>(
         subject_masked,
     );
 
+    let hook = &mut hook;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1635-1676
-    match mb_scan_kind {
-        Some(MbScanSubjectKind::Any) => scan_subject_kmers_with_offsets(
+    let stop = match mb_scan_kind {
+        Some(MbScanSubjectKind::Any) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_any(
                     packed,
                     subject_len,
@@ -2782,13 +2820,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan9_1) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan9_1) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_9_1(
                     packed,
                     subject_len,
@@ -2802,13 +2842,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan9_2) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan9_2) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_9_2(
                     packed,
                     subject_len,
@@ -2822,13 +2864,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan10_1) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan10_1) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_10_1(
                     packed,
                     subject_len,
@@ -2842,13 +2886,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan10_2) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan10_2) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_10_2(
                     packed,
                     subject_len,
@@ -2862,13 +2908,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan10_3) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan10_3) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_10_3(
                     packed,
                     subject_len,
@@ -2882,13 +2930,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan11_1Mod4) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan11_1Mod4) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_11_1mod4(
                     packed,
                     subject_len,
@@ -2902,13 +2952,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan11_2Mod4) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan11_2Mod4) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_11_2mod4(
                     packed,
                     subject_len,
@@ -2922,13 +2974,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        Some(MbScanSubjectKind::Scan11_3Mod4) => scan_subject_kmers_with_offsets(
+        Some(MbScanSubjectKind::Scan11_3Mod4) => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range_mb_11_3mod4(
                     packed,
                     subject_len,
@@ -2942,13 +2996,15 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-        None => scan_subject_kmers_with_offsets(
+        None => x_bnunits::x_scan_segments(
             seq_ranges,
             word_length,
             lut_word_length,
             scan_range,
-            |start, end| {
-                let s_range = end.saturating_add(lut_word_length);
+            scan_step,
+            hook,
+            |start, end, range_end| {
+                let s_range = range_end.saturating_add(lut_word_length);
                 scan_subject_kmers_range(
                     packed,
                     subject_len,
@@ -2964,27 +3020,32 @@ fn scan_subject_kmers_with_ranges<F>(
                 );
             },
         ),
-    }
+    };
+    H::out(stop)
 }
 
 /// Scans a subject for the discontiguous words of a discontiguous megablast table, with
 /// the template length as both the word length and the lookup word length; calls
-/// `on_word(s_off, s_range, index, index2)` for every word in NCBI's order.
+/// `on_word(s_off, s_range, index, index2)` for every word in NCBI's order. EXPERIMENT
+/// (LOSAT_X_BNUNITS): the ranges are walked with `hook` (`x_bnunits::x_scan_segments`, step 1;
+/// `()`: NCBI's walk).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1624-1634
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1647-1684
-fn scan_subject_disc_words_with_ranges<F>(
+fn scan_subject_disc_words_with_ranges<F, H: x_bnunits::ScanHook>(
     packed: &[u8],
     subject_len: usize,
     disc: &DiscTemplates,
     seq_ranges: &[(i32, i32)],
     subject_masked: bool,
+    mut hook: H,
     mut on_word: F,
-) where
+) -> H::Out
+where
     F: FnMut(usize, usize, u64, Option<u64>),
 {
     if seq_ranges.is_empty() {
-        return;
+        return H::out(None);
     }
     let template_length = disc.template_length;
     let scan_range = first_scan_range(
@@ -2995,13 +3056,15 @@ fn scan_subject_disc_words_with_ranges<F>(
         subject_masked,
     );
     let kind = choose_disc_scan_subject(disc.template_type, disc.two_templates);
-    scan_subject_kmers_with_offsets(
+    let stop = x_bnunits::x_scan_segments(
         seq_ranges,
         template_length,
         template_length,
         scan_range,
-        |start, end| {
-            let s_range = end.saturating_add(template_length);
+        1,
+        &mut hook,
+        |start, end, range_end| {
+            let s_range = range_end.saturating_add(template_length);
             disc_word_scan_subject(
                 kind,
                 packed,
@@ -3015,6 +3078,7 @@ fn scan_subject_disc_words_with_ranges<F>(
             );
         },
     );
+    H::out(stop)
 }
 
 /// Structure to hold ungapped hit data for batch processing
@@ -3185,16 +3249,15 @@ impl UngappedHit {
 /// `0`): the large per-subject buffers of BLASTN (the
 /// blocks and sequences read from a database and their BLASTNA letters, `database.rs`; megablast's
 /// one-byte copy of a chunk on its first fenced greedy call, `alignment/x_greedy_prelim.rs`
-/// `XPrelimChunkCopy`, made in `prelim_subject.rs`; the
-/// ungapped hits of a subject as the seed stages push them, `x_push_ungapped`, and the scratch of
-/// their stable sort by score (LOSAT_X_BNSORTINPLACE at `0`), outside the per-query groups of
-/// `LOSAT_X_QGROUPPAR` and the merge of the
-/// folded strips, `x_pair_seed_part.rs`) are kept in buffers that glibc maps
-/// from 1 MiB on, so that they are returned when they are dropped instead of staying in the
-/// arena of the worker thread that freed them; the database's buffers and the chunk copies (when
-/// the chunk's gapped stage ends) and the sort's scratch go to shared pools
-/// (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so that the next thread that needs
-/// one takes it with its pages resident. A worker of the preliminary stage
+/// `XPrelimChunkCopy`, made in `prelim_subject.rs`; the ungapped hits of a subject as the seed stages
+/// push them, `x_push_ungapped`, and as the merge of the folded strips puts them together,
+/// `x_pair_seed_part.rs`; the scratch of their stable sort by score (LOSAT_X_BNSORTINPLACE at `0`),
+/// but not in the per-query groups of `LOSAT_X_QGROUPPAR`; and the destinations of their grouping by
+/// query, `x_qgroup_par::group_in_place`) are kept in buffers that glibc maps from 1 MiB on, so that
+/// they are returned when they are dropped instead of staying in the arena of the worker thread that
+/// freed them; the database's buffers and the chunk copies (when the chunk's gapped stage ends) and
+/// the sort's scratch go to shared pools (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so
+/// that the next thread that needs one takes it with its pages resident. A worker of the preliminary stage
 /// reads its blocks below 1 MiB into one buffer that it keeps from one block to the next, only its
 /// bytes past those of the last block zeroed (`database.rs` `x_read_block`; a block of 1 MiB or
 /// more, one long sequence, and one job's bytes of a longer one, `StageWindow`, take a buffer of
@@ -3252,20 +3315,23 @@ const X_PV_ONCE_MAX_BITS: usize = 1 << 20;
 /// `pair_extend::extend_offset_pairs` looks up a hit's context later than at the hit's start: where
 /// the table's lookup width is below the word size, after the hit is extended to its word, and where
 /// it is the word size, before the ungapped extension, as NCBI does (na_ungapped.c:728-733,897-903),
-/// so a hit that is dropped earlier costs no lookup. The words and every value are the same.
+/// so a hit that is dropped earlier costs no lookup. The strips' scan (`x_pair_seed::seed_of_pair_in`)
+/// does the first of the two. The words and every value are the same.
 pub(super) fn x_bn_ext_first() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNEXTFIRST"))
 }
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNSCANTILE, in the strict set: on unless it is `0`)
-/// the serial scan of a contiguous table laid out as packed CSR (`two_stage_scan`) tests each word
+/// the scan of a contiguous table laid out as packed CSR (the serial one, `two_stage_scan`, and the
+/// strips' of PAIRPAR, `x_pair_seed::scan_strip_tiled`) tests each word
 /// in the head's bits with one branch per tile of words (`two_stage_scan::x_scan_tiled`): the word's
 /// bit is shifted into the tile's mask, so the reads of the bits of the words that follow (a random
 /// read of a 4 MiB head for 4^12 cells) go on while it is out. The words, their order, runs and
 /// every value are the same. `packed`: the table's head is packed (`x_reach!` marks the packed
-/// heads' scans, own side, and the scans of other heads and of tables with chains, reference side,
-/// when the run records, `ScanBatch::x_reach_recording`: a test for every chunk, no call).
+/// heads' scans, own side, and the serial scans of other heads and of tables with chains, reference
+/// side, when the run records, `ScanBatch::x_reach_recording`: a test for every chunk, no call; the
+/// strips' scan of a packed head asks `x_bn_scan_tile_on` and marks the own side itself).
 #[inline]
 fn x_bn_scan_tile(scan: &prelim_subject::ScanBatch<'_>, packed: bool) -> bool {
     let on = scan.x_scan_tile;
@@ -3285,8 +3351,7 @@ fn x_bn_scan_tile_on() -> bool {
 /// `x_tb_range_min` bases in the ranges of its HSPs only, as NCBI's partial fetch does: a
 /// database's sequence that is not damaged (its ambiguity runs' offsets do not decrease and its
 /// ambiguity data are not shorter than their count; `database::traceback_listed`), and a record of
-/// `-subject` (`traceback_subject::trace_record`; also where an `-ungapped` search re-evaluates its
-/// HSPs, `prelim_subject::finish_ungapped_prelim`).
+/// `-subject` (`traceback_subject::trace_record`).
 pub(super) fn x_bn_tb_range() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNTBRANGE"))
@@ -3419,10 +3484,10 @@ fn x_grow_ungapped(hits: &mut Vec<UngappedHit>) -> bool {
 
 /// No NCBI counterpart: room for `additional` more hits in a list of initial hits, which the
 /// caller has checked fit (`hits.len() + additional <= X_HITS_MAX`): `Vec::reserve`, or with
-/// `mapped` (LOSAT_X_BNMAPPED, the seed stages' pushes, `x_grow_ungapped`)
+/// `mapped` (LOSAT_X_BNMAPPED: the seed stages' pushes, `x_grow_ungapped`, and the merge of the
+/// folded strips, `x_pair_seed_part.rs`)
 /// `x_mapped::x_reserve_mapped`, whose doubling is cut at the bound, so that the list's capacity
-/// never passes it (a push at the bound then reaches `x_grow_ungapped`). The merge of the folded
-/// strips (`x_pair_seed_part.rs`) grows its list as `Vec` does (`mapped` false).
+/// never passes it (a push at the bound then reaches `x_grow_ungapped`).
 fn x_reserve_ungapped(hits: &mut Vec<UngappedHit>, additional: usize, mapped: bool) {
     let max = x_hits_max();
     let need = hits.len().saturating_add(additional);
@@ -3760,6 +3825,106 @@ fn prelim_subject_best_hit(combined: &mut Vec<PrelimHit>, query_lengths: &[usize
     });
 }
 
+/// Cuts `hits`, the HSPs of the subject chunk at `offset`, down before they wait for their merge:
+/// drops each HSP that the best-hit filter after that merge (`prelim_subject_best_hit`) removes
+/// whatever the chunks before it hold. That is an HSP B after a better HSP A (no tie) of its
+/// context whose query range holds B's, where neither starts in the overlap with the chunk before.
+///
+/// Exact: the merge changes neither and puts A before B. If A is kept when its turn comes, it
+/// removes B; what removed A before that turn has A's range within its own widened one, so B's too,
+/// and removed B in the same turn. So B is gone before its own turn and removes nothing. Here no
+/// range is widened: an HSP within a widened range is not always within that of what removes the
+/// better one. The filter's widened ranges start at 0 or later, so a B that starts below 0 stays.
+///
+/// The merge's swaps (`strip_to_front`) move HSPs outside the overlap too, which decides the order
+/// of ties. Returns the order of the HSPs that are left after the swaps of the whole list, empty
+/// where that is their order in `hits`.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2537-2580,2890-2945
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn drop_contained_prelim_hits(
+    hits: &mut Vec<PrelimHit>,
+    offset: usize,
+    chunk_overlap_size: usize,
+) -> Vec<u32> {
+    let in_strip = |hsp: &PrelimHit| starts_in_overlap(hsp, offset, chunk_overlap_size);
+    // The query ranges so far that no other one holds: context and start, to end and place in
+    // `hits`. Within a context the ends ascend with the starts.
+    let mut ranges = std::collections::BTreeMap::<(u32, i32), (i32, usize)>::new();
+    let mut dropped = vec![false; hits.len()];
+    for (index, hsp) in hits.iter().enumerate() {
+        if in_strip(hsp) {
+            continue;
+        }
+        let (context, end) = (hsp.context_idx, hsp.prelim_qe);
+        let start = (context, hsp.prelim_qs);
+        let before = ranges.range((context, i32::MIN)..=start).next_back();
+        if let Some((_, &(_, better))) = before.filter(|(_, (widest, _))| *widest >= end) {
+            dropped[index] =
+                hsp.prelim_qs >= 0 && score_compare_prelim_hits(&hits[better], hsp).is_lt();
+            continue;
+        }
+        while let Some((&held, _)) = (ranges.range(start..).next())
+            .filter(|(held, (held_end, _))| held.0 == context && *held_end <= end)
+        {
+            ranges.remove(&held);
+        }
+        ranges.insert(start, (end, index));
+    }
+    if !dropped.contains(&true) {
+        return Vec::new();
+    }
+
+    // (NCBI counts a list's HSPs in an `Int4`.)
+    let mut order: Vec<u32> = (0..hits.len() as u32).collect();
+    strip_to_front(&mut order, |&index| in_strip(&hits[index as usize]));
+    order.retain(|&index| !dropped[index as usize]);
+    let mut left = 0;
+    let places: Vec<u32> = (dropped.iter())
+        .map(|&dropped| {
+            let place = left;
+            left += u32::from(!dropped);
+            place
+        })
+        .collect();
+    for index in &mut order {
+        *index = places[*index as usize];
+    }
+    let mut marks = dropped.iter();
+    hits.retain(|_| marks.next() == Some(&false));
+    if order.is_sorted() {
+        return Vec::new();
+    }
+    order.shrink_to_fit();
+    order
+}
+
+/// Whether an HSP of the subject chunk at `offset` starts in its overlap with the chunk before it,
+/// so that the merge of the two lists compares it with that one's.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2901-2910
+fn starts_in_overlap(hsp: &PrelimHit, offset: usize, chunk_overlap_size: usize) -> bool {
+    hsp.prelim_ss < offset.saturating_add(chunk_overlap_size)
+}
+
+/// Puts the HSPs of a list that are `in_strip` first, in their order, with swaps that reorder the
+/// others. Returns how many they are.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2890-2945
+fn strip_to_front<T>(list: &mut [T], in_strip: impl Fn(&T) -> bool) -> usize {
+    let mut hspcnt = 0;
+    for index in 0..list.len() {
+        if in_strip(&list[index]) {
+            list.swap(hspcnt, index);
+            hspcnt += 1;
+        }
+    }
+    hspcnt
+}
+
 /// Where the second of two preliminary HSP lists continues the first: the start of a subject
 /// chunk, or the offsets of a query chunk's contexts (plus and minus strand; `Blast_HSPListsMerge`
 /// takes a negative `contexts_per_query` for the subject).
@@ -3795,7 +3960,7 @@ fn merge_prelim_hit_lists(
             if combined_side {
                 hsp.prelim_se > offset
             } else {
-                hsp.prelim_ss < offset.saturating_add(chunk_overlap_size)
+                starts_in_overlap(hsp, offset, chunk_overlap_size)
             }
         }
         HspListSplit::Query { offsets } => {
@@ -3812,20 +3977,8 @@ fn merge_prelim_hit_lists(
             }
         }
     };
-    let mut hspcnt1 = 0usize;
-    for index1 in 0..combined.len() {
-        if in_strip(&combined[index1], true) {
-            combined.swap(hspcnt1, index1);
-            hspcnt1 += 1;
-        }
-    }
-    let mut hspcnt2 = 0usize;
-    for index2 in 0..incoming.len() {
-        if in_strip(&incoming[index2], false) {
-            incoming.swap(hspcnt2, index2);
-            hspcnt2 += 1;
-        }
-    }
+    let hspcnt1 = strip_to_front(combined, |hsp| in_strip(hsp, true));
+    let hspcnt2 = strip_to_front(&mut incoming, |hsp| in_strip(hsp, false));
 
     if hspcnt1 > 0 && hspcnt2 > 0 {
         let mut deleted = vec![false; incoming.len()];
@@ -4188,46 +4341,39 @@ impl PrelimHitCollector {
     }
 }
 
-/// The preliminary HSPs that the traceback reads, for each subject: the kept lists of the
-/// queries, a query after another. NCBI's `BlastHSPStreamClose` sorts the kept lists by
-/// subject, and the traceback reads each subject's lists (`BlastHSPStreamBatchRead`); the
-/// traceback of one query's list does not depend on the lists of the other queries.
+/// The preliminary HSPs that the traceback reads: the subjects or database sequences with a kept
+/// HSP, ascending, each with the kept lists of the queries, a query after another. NCBI's
+/// `BlastHSPStreamClose` sorts the kept lists by subject, and the traceback reads each subject's
+/// lists (`BlastHSPStreamBatchRead`); the traceback of one query's list does not depend on the
+/// lists of the other queries. Each subject's list is made at its size: it is not copied again as
+/// it grows, and no room past its end is held through the traceback.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203
-fn prelim_hits_by_subject(hit_lists: PrelimHitLists, num_subjects: usize) -> Vec<Vec<PrelimHit>> {
-    // No NCBI counterpart: each subject's list is made at its size, so that it is not copied as it
-    // grows (with one subject, every kept HSP of the batch was copied again at each doubling).
-    let mut sizes = vec![0usize; num_subjects];
-    for list in hit_lists
-        .iter()
-        .flatten()
-        .flat_map(|hit_list| &hit_list.hsplist_array)
-    {
-        sizes[list.oid as usize] += list.hsps.len();
-    }
-    let mut by_subject: Vec<Vec<PrelimHit>> = sizes.into_iter().map(Vec::with_capacity).collect();
-    for hit_list in hit_lists.into_iter().flatten() {
-        for list in hit_list.hsplist_array {
-            by_subject[list.oid as usize].extend(list.hsps);
-        }
-    }
-    by_subject
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:196-203
-/// `prelim_hits_by_subject` for a database: the ordinal ids of the kept lists, ascending,
-/// each with its kept HSPs in the same order (the lists of the queries, a query after
-/// another), so that the traceback reads only these sequences
-/// (`database::traceback_listed`).
 fn listed_prelim_hits(hit_lists: PrelimHitLists) -> Vec<(u32, Vec<PrelimHit>)> {
-    let mut by_subject: std::collections::BTreeMap<u32, Vec<PrelimHit>> =
-        std::collections::BTreeMap::new();
-    for hit_list in hit_lists.into_iter().flatten() {
-        for list in hit_list.hsplist_array {
-            by_subject.entry(list.oid).or_default().extend(list.hsps);
+    // (NCBI's stream holds lists of kept HSPs only: a subject without one is not in it)
+    let mut lists: Vec<PrelimHspList> = hit_lists
+        .into_iter()
+        .flatten()
+        .flat_map(|hit_list| hit_list.hsplist_array)
+        .filter(|list| !list.hsps.is_empty())
+        .collect();
+    // (stable: a subject's lists stay in the order of their queries)
+    lists.sort_by_key(|list| list.oid);
+    let mut listed: Vec<(u32, Vec<PrelimHit>)> = Vec::new();
+    let mut lists = lists.into_iter();
+    while let Some(PrelimHspList { oid, mut hsps, .. }) = lists.next() {
+        let others = lists.as_slice().iter().take_while(|list| list.oid == oid);
+        let (count, more) = others.fold((0, 0), |(count, sum), list| {
+            (count + 1, sum + list.hsps.len())
+        });
+        hsps.reserve_exact(more);
+        for other in lists.by_ref().take(count) {
+            hsps.extend(other.hsps);
         }
+        hsps.shrink_to_fit();
+        listed.push((oid, hsps));
     }
-    by_subject.into_iter().collect()
+    listed
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
@@ -4276,10 +4422,14 @@ struct SubjectScratch {
     // tables and buffers of the partitioned fold of the strips paths. A partitioned stage on the
     // chains copies `diag_hash` into the partition tables, so no table content carries over from
     // one stage to the next; with LOSAT_X_DCLATEST the stages on the maps copy no table, and the
-    // maps (each partition's and the owner's, `PartState::latest`, `PartScratch::latest`) carry
-    // their entries from stage to stage, dead at the next stage's start (`DiagLatest::begin`).
-    // Empty while the switch is off. No NCBI counterpart.
+    // partitions' maps (`PartState::latest`) carry their entries from stage to stage, dead at the
+    // next stage's start (`DiagLatest::begin`).
+    // Empty with the switch off or a batch's `x_pair_seed::PartPool`. No NCBI counterpart.
     x_pair_fold: x_pair_seed::PartScratch,
+    // EXPERIMENT (LOSAT_X_DCLATEST, `x_dc_latest.rs`): this thread's map of the latest inserts, for
+    // the stages it folds alone; its entries are carried as the partitions' maps carry theirs.
+    // No NCBI counterpart.
+    x_dc_latest: x_pair_seed::DiagLatest,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
     diag_table_offset: i32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:109-157
@@ -4321,6 +4471,7 @@ impl SubjectScratch {
             diag_hash: DiagHashTable::new(window_size as i32),
             // No NCBI counterpart: empty until a partitioned stage runs (LOSAT_X_PAIRPARFOLD).
             x_pair_fold: x_pair_seed::PartScratch::default(),
+            x_dc_latest: x_pair_seed::DiagLatest::default(),
             diag_table_offset: window_size as i32,
             neg: None,
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041
@@ -7092,11 +7243,12 @@ fn read_cli_subjects(
     // NCBI reads the records one at a time, writes each one's messages as it reads it, and
     // checks each one's range after reading it: a range that starts past the end of a
     // record stops the reading there (`read_subjects`).
-    let mut subject_source = FastaInputSource::from_file(
-        subject_file,
+    let mut subject_source = crate::report::archive::read::import::ImportRun::subject_source(
+        args.import.as_ref(),
+        args.parse_deflines,
         ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_record_files(files)
-            .with_parse_deflines(args.parse_deflines),
+            .with_record_files(files),
+        |config| FastaInputSource::from_file(subject_file, config),
     );
     subject_source.set_id_scope(args.id_scope.clone());
     // EXPERIMENT (LOSAT_X_BNSTORE): without a subject range, each record's letters are packed as
@@ -9103,15 +9255,15 @@ enum Subjects<'a> {
 
 /// The steps of NCBI's preliminary stage that finish the HSP list of one subject of an ungapped
 /// (`-ungapped`) search (`Blast_HSPListReevaluateUngapped`, the e-values, the reap by the
-/// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity codes
-/// of the subject (`s_letters`, without sentinel bytes: whole, or pieces that hold every HSP),
-/// the ones below the word cutoff of their context or the `-perc_identity` are deleted, the list
-/// is sorted by score again, and the ones above the e-value are deleted. The e-value is
-/// `evalue_of` the HSP, which depends on its context and score only: an HSP that comes out of the
-/// re-evaluation with the score it had keeps the one that the reap before this finish gave it
-/// (`prelim_subject::reap_prelim`), where NCBI computes every one again. The reap by the query
-/// coverage (`-qcov_hsp_perc`) follows it, where the subject's HSPs are given to the collector
-/// (`ungapped_reap_query_coverage`).
+/// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity
+/// codes of the subject, the ones below the
+/// word cutoff of their context or the `-perc_identity` are deleted, the list is sorted by
+/// score again, and the ones above the e-value are deleted. The e-value is `evalue_of` the HSP,
+/// which depends on its context and score only: an HSP that comes out of the re-evaluation with
+/// the score it had keeps the one that the reap before this finish gave it
+/// (`prelim_subject::reap_prelim`), where NCBI computes every one again. The reap by the
+/// query coverage (`-qcov_hsp_perc`) follows it, where the subject's HSPs are given to the
+/// collector (`ungapped_reap_query_coverage`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2609-2737
 ///
@@ -9126,30 +9278,44 @@ enum Subjects<'a> {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2708-2716
 /// The identities are counted in the concatenated letters without masks (`query_concat_nomask`,
 /// NCBI's `sequence_nomask`) from the same start (`&query[q_off]`, c++/src/algo/blast/core/blast_hits.c:764).
+///
+/// No NCBI counterpart for the units (NCBI unpacks the whole subject and walks the list on one
+/// thread): an HSP reads the letters of its own range alone, from `prelim_ss` on and cut at the
+/// subject's end, so the work is cut by place on the subject, of `subject_length` letters. A unit is
+/// the HSPs that start in one stretch of `MAX_DBSEQ_LEN` letters (the length of the chunks they were
+/// found in); it has `letters` write the subject's BLASTNA letters where its HSPs lie, one run of near
+/// HSPs after another (`letters(from, to, out)`), and nothing else of the subject is unpacked. One
+/// unit (every subject of at most that length) is done here; the units of a longer
+/// subject run on the threads of `pool` (`ungapped_units`), and what they keep stays in the list's
+/// order. Each HSP is decided by itself, so the list is that of the walk over the whole subject. The
+/// error returned is the one of the first unit, by place, whose letters could not be read; the HSPs
+/// are then to be dropped. This function holds no lock while it waits for its units. Its caller may
+/// hold that of the pass's hand-over (`x_bnstream.rs`) meanwhile: no unit takes that lock, nor does
+/// another job of the pool that the waiting thread may run.
 #[allow(clippy::too_many_arguments)]
-fn ungapped_subject_stage(
+fn ungapped_subject_stage<E: Send>(
     hits: &mut Vec<PrelimHit>,
-    s_letters: TracedLetters<'_>,
+    subject_length: usize,
+    letters: &(impl Fn(usize, usize, &mut [u8]) -> std::result::Result<(), E> + Sync),
+    pool: &crate::utils::threading::SearchPool<'_>,
     query_concat: &[u8],
     query_concat_nomask: &[u8],
     score_matrix: &[i32; 256],
     word_cutoffs: &[i32],
     percent_identity: f64,
-    evalue_of: impl Fn(&PrelimHit) -> f64,
+    evalue_of: impl Fn(&PrelimHit) -> f64 + Sync,
     reap: PrelimReap,
-) {
-    hits.retain_mut(|hit| {
+) -> std::result::Result<(), E> {
+    // Re-evaluates `hit` on `s_blastna`, the subject's letters from letter `first` on, up to the
+    // HSP's end or the subject's. Returns whether the HSP stays.
+    let reevaluate = |hit: &mut PrelimHit, s_blastna: &[u8], first: usize| -> bool {
         let context_idx = hit.context_idx as usize;
         let context_start = hit.query_context_offset as isize;
-        // The re-evaluation reads and leaves the HSP inside its ends.
-        let (s_blastna, s_first) = s_letters
-            .around(hit.prelim_ss, hit.prelim_se)
-            .expect("the letters hold every HSP");
         let Some(reevaluated) = ungapped::reevaluate_with_ambiguities_ungapped(
             query_concat,
             s_blastna,
             (context_start + hit.prelim_qs as isize) as usize,
-            hit.prelim_ss - s_first,
+            hit.prelim_ss - first,
             (hit.prelim_qe - hit.prelim_qs) as usize,
             word_cutoffs[context_idx],
             score_matrix,
@@ -9164,8 +9330,8 @@ fn ungapped_subject_stage(
         hit.prelim_score = reevaluated.score;
         hit.prelim_qs = (reevaluated.q_offset as isize - context_start) as i32;
         hit.prelim_qe = (reevaluated.q_end as isize - context_start) as i32;
-        hit.prelim_ss = s_first + reevaluated.s_offset;
-        hit.prelim_se = s_first + reevaluated.s_end;
+        hit.prelim_ss = first + reevaluated.s_offset;
+        hit.prelim_se = first + reevaluated.s_end;
         let align_length = (hit.prelim_qe - hit.prelim_qs) as usize;
         let identities = ungapped::count_identities_ungapped(
             query_concat_nomask,
@@ -9190,9 +9356,89 @@ fn ungapped_subject_stage(
             "an HSP with the score it had keeps the e-value of that score"
         );
         !deleted
-    });
+    };
+    // The HSPs of a unit, in the order of their letters: a run of them that lie at most `RUN_GAP`
+    // letters apart is decoded at once, and nothing between two runs is. A buffer holds one run; it is
+    // of the heap, which has free room by now (a mapped one of `X_BYTES` took 2.5 MiB more max RSS
+    // for two E. coli genomes on one thread).
+    let one_unit = |unit: &mut [UngappedHsp<'_>], buffer: &mut Vec<u8>| {
+        unit.sort_unstable_by_key(|(hit, _)| hit.prelim_ss);
+        let mut rest = unit;
+        while let Some((first, _)) = rest.first() {
+            let (from, mut to) = letters_read(first, subject_length);
+            let run = rest.iter().take_while(|(hit, _)| {
+                let read = letters_read(hit, subject_length);
+                let near = read.0 <= to + RUN_GAP;
+                to = if near { to.max(read.1) } else { to };
+                near
+            });
+            let (run, after) = rest.split_at_mut(run.count());
+            buffer.resize(to - from, 0);
+            letters(from, to, buffer)?;
+            for (hit, stays) in run {
+                **stays = reevaluate(hit, buffer, from);
+            }
+            rest = after;
+        }
+        Ok(())
+    };
+    let mut stays = vec![false; hits.len()];
+    let mut units: Vec<Vec<UngappedHsp<'_>>> = Vec::new();
+    for (hit, stays) in hits.iter_mut().zip(&mut stays) {
+        let unit = hit.prelim_ss / MAX_DBSEQ_LEN;
+        if units.len() <= unit {
+            units.resize_with(unit + 1, Vec::new);
+        }
+        units[unit].push((hit, stays));
+    }
+    units.retain(|unit| !unit.is_empty());
+    ungapped_units(units, pool, &|mut unit, buffer| one_unit(&mut unit, buffer))?;
+    let mut stays = stays.into_iter();
+    hits.retain(|_| stays.next() == Some(true));
     sort_prelim_hits_by_score(hits);
     reap.reap(hits, |hit| hit.prelim_evalue);
+    Ok(())
+}
+
+/// An HSP of `ungapped_subject_stage`'s list, and whether it stays there.
+type UngappedHsp<'h> = (&'h mut PrelimHit, &'h mut bool);
+
+/// The letters between two HSPs that `ungapped_subject_stage` decodes with them: about as many as are
+/// decoded in the time of one more read of a database's file.
+const RUN_GAP: usize = 1 << 10;
+
+/// The letters `[from, to)` of a subject of `length` letters that the re-evaluation of `hit` reads,
+/// cut at the subject's end as `ungapped::reevaluate_with_ambiguities_ungapped` cuts it.
+fn letters_read(hit: &PrelimHit, length: usize) -> (usize, usize) {
+    let end = hit.prelim_ss + (hit.prelim_qe - hit.prelim_qs) as usize;
+    (hit.prelim_ss, end.min(length).max(hit.prelim_ss))
+}
+
+/// No NCBI counterpart (scheduling only): `run` on each of `units` with a buffer for its letters:
+/// each a job of its own on the threads of `pool`, with a buffer of its own (so a thread holds one at a
+/// time), or, for one unit or without threads, one after another with one buffer. The error is the
+/// first one in the order of `units`.
+fn ungapped_units<U: Send, E: Send>(
+    units: Vec<U>,
+    pool: &crate::utils::threading::SearchPool<'_>,
+    run: &(impl Fn(U, &mut Vec<u8>) -> std::result::Result<(), E> + Sync),
+) -> std::result::Result<(), E> {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if units.len() > 1 && pool.enabled() {
+        use rayon::prelude::*;
+        let done: Vec<std::result::Result<(), E>> = pool.install(|| {
+            (units.into_par_iter().with_max_len(1))
+                .map(|unit| run(unit, &mut Vec::new()))
+                .collect()
+        });
+        return done.into_iter().collect();
+    }
+    let _ = pool;
+    let mut buffer = Vec::new();
+    (units.into_iter()).try_for_each(|unit| run(unit, &mut buffer))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1542-1547
@@ -11768,7 +12014,11 @@ fn write_reports_untimed(
     } else {
         Vec::new()
     };
-    let records_parsed = if args.parse_deflines && reported.is_none() {
+    let records_parsed = if crate::report::archive::read::import::ImportRun::subject_ids_read(
+        args.import.as_ref(),
+        args.parse_deflines,
+    ) && reported.is_none()
+    {
         crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
             subject_letters
                 .records()
@@ -13172,6 +13422,17 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // The initial hits that the word finder saved in every subject chunk of the batch; they
     // size the next batch.
     let good_init_extends = std::sync::atomic::AtomicU64::new(0);
+    // EXPERIMENT (LOSAT_X_BNUNITS): the batch's registry (`x_bnunits::XUnits`) and the idle
+    // count it holds (`utils::threading::XIdle`), for a search on a pool of two threads or more;
+    // none with `=0` (`x_bnunits::on`). The registry is attached to the batch's pool, so that the
+    // passes over the subjects find it (`x_db_stream`). Scheduling only; no NCBI counterpart.
+    let x_units =
+        (parallel_pool.enabled() && x_bnunits::on()).then(|| x_bnunits::XUnits::new(num_threads));
+    let x_units_pool = x_units
+        .as_ref()
+        .map(|units| parallel_pool.x_with_ext(units));
+    let parallel_pool = x_units_pool.as_ref().unwrap_or(parallel_pool);
+    let x_idle = x_units.as_ref().map(x_bnunits::XUnits::idle);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321 (cited at
     // `SubjectScratch::db_masks`)
     // A database search with `-db_soft_mask` or `-db_hard_mask` (the formatter's `ResolvedMask`):
@@ -13261,6 +13522,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         num_threads,
         parallel_pool,
         x_qgroup_batch,
+        x_idle,
+        x_units: x_units.as_ref(),
         x_ahead_window,
         x_greedy_spec,
         #[cfg(all(
@@ -13343,6 +13606,8 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         num_threads,
         parallel_pool,
         x_qgroup_batch,
+        x_idle,
+        x_units: x_units.as_ref(),
         progress_bar: &progress_bar,
         debug_mode,
         blastn_debug,

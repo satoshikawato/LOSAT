@@ -29,7 +29,7 @@ use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::Value;
 use crate::seqid::label::{bioseq_fasta, fasta};
 use crate::seqid::mask_handle::{handle_fasta_is_own, handle_tree, mask_handle_key};
-use crate::seqid::model::{ObjectId, ParsedSeqId};
+use crate::seqid::model::ParsedSeqId;
 use crate::sequence::FastaLines;
 
 use super::request::{self, Bioseq, Walked};
@@ -163,13 +163,19 @@ const WIDTH: u32 = 70;
 /// (`archive::ArchiveRequest::subjects`), not the records read from this text. NCBI searches the
 /// Bioseqs' own letters, as the program reads a subject's (`protein`): the errors of that read are
 /// NCBI's (`check_setup_letters`), and letters that the reader of this text would read in another
-/// way are refused (`check_subject_letters`), as are ids that it would
-/// (`subject_ids_text`) and the id of one of the run's queries (`generated_query`; `queries`: see
-/// there). The text goes into `text`.
+/// way are refused (`check_subject_letters`), as are ids that it would (`subject_ids_text`). The
+/// text goes into `text`.
+///
+/// A subject may have the id `Query_N` that NCBI's reader gives a query of a run without
+/// `-parse_deflines`; the reports show the subject's own record. NCBI BLAST+ 2.17.0 looks the hit up
+/// by that id in a scope that holds the query too, and shows the query's ids, title and letters, or
+/// stops (`blastx`, `tblastn`): a bug (`PD-LOSAT-NCBI-DEFECTS.d/`), not ported.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:838
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1588
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:470-482
 pub fn render_subjects(
     bioseqs: &[V<'_>],
     protein: bool,
-    queries: GeneratedQueries,
     mut text: Text,
 ) -> Result<Rendered, RenderError> {
     for value in bioseqs {
@@ -196,12 +202,6 @@ pub fn render_subjects(
         let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
         text.extend(b">")?;
         text.extend(&subject_ids_text(&ids, protein)?)?;
-        if let Some(id) = ids.iter().find(|id| queries.have(id)) {
-            return Err(RenderError::Unsupported(format!(
-                "a subject Bioseq of the Seq-id {}, which NCBI BLAST+ gives a query of the run,",
-                fasta_string(id)
-            )));
-        }
         let own = descriptors
             .fasta_reader
             .and_then(request::fasta_reader_defline)
@@ -221,94 +221,47 @@ pub fn render_subjects(
     text.finish()
 }
 
-/// The queries of a run whose ids NCBI's reader generates (`lcl|Query_N`, N from 1: a run without
-/// `-parse_deflines`), which its scope holds beside the subject Bioseqs of a strategy.
-#[derive(Clone, Copy, Debug)]
-pub enum GeneratedQueries {
-    /// None: `-parse_deflines` reads the queries' own ids, which the `-subject` reader's scope
-    /// compares with the subjects' (`seqid::id_scope::IdScope`).
-    None,
-    /// The strategy's queries, this many.
-    Count(usize),
-    /// Queries that the import does not read (`-query` of the command line).
-    Unknown,
-}
-
-impl GeneratedQueries {
-    /// Whether the id of one of the queries is `id`, as Seq-id handles compare local ids (without
-    /// case). NCBI BLAST+ 2.17.0 then shows the query's title for the subject.
-    fn have(self, id: &ParsedSeqId) -> bool {
-        let count = match self {
-            GeneratedQueries::None => return false,
-            GeneratedQueries::Count(count) => count,
-            GeneratedQueries::Unknown => usize::MAX,
-        };
-        let ParsedSeqId::Local(ObjectId::Str(name)) = id else {
-            return false;
-        };
-        let Some((prefix, number)) = name.split_at_checked(b"Query_".len()) else {
-            return false;
-        };
-        prefix.eq_ignore_ascii_case(b"Query_")
-            && !number.starts_with(b"0")
-            && number.iter().all(u8::is_ascii_digit)
-            && std::str::from_utf8(number)
-                .ok()
-                .and_then(|number| number.parse::<usize>().ok())
-                .is_some_and(|number| (1..=count).contains(&number))
-    }
-}
-
-/// The ids `ids` of a subject Bioseq as the first word of its definition line (each as
-/// `CSeq_id::AsFastaString`, with a `|` between), from which the program's `-subject` reader,
-/// of proteins (`protein`) or nucleotides, makes the same ids (`parse_believed_defline`, which reads
-/// them here). Ids that it would read in another way are refused: a local id with a space, a `|` or
-/// the form of a range, a local string id of digits (read as a number), an id with an empty part.
-/// NCBI's reader makes none of them, so no file that NCBI BLAST+ or LOSAT wrote holds one.
+/// The ids `ids` of a subject Bioseq as the first word of its definition line, from which the
+/// program's `-subject` reader, of proteins (`protein`) or nucleotides, makes the same ids
+/// (`parse_believed_defline`, which reads them here): each as `CSeq_id::AsFastaString`, with a `|`
+/// between, or the accession alone where the reader made the id of one (`P12345`, a `swissprot` id
+/// without the release that `sp|` and `tr|` give). Ids that it would read in another way are refused:
+/// a local id with a space, a `|` or the form of a range, a local string id of digits (read as a
+/// number), an id with an empty part. NCBI's reader makes none of them, so no file that NCBI BLAST+ or
+/// LOSAT wrote holds one.
 fn subject_ids_text(ids: &[ParsedSeqId], protein: bool) -> Result<Vec<u8>, RenderError> {
     use crate::blastinput::fasta_reader::believed::parse_believed_defline;
-    let mut line = vec![b'>'];
-    for (at, id) in ids.iter().enumerate() {
-        if at > 0 && line.last() != Some(&b'|') {
-            line.push(b'|');
+    let reads_back = |word: &[u8]| {
+        let line = [b">", word].concat();
+        parse_believed_defline(&line, protein, "", 0, &mut |_| {}).is_ok_and(|read| {
+            read.range.is_none() && read.ids == ids && read.title_search == line.len()
+        })
+    };
+    let mut word = Vec::new();
+    for id in ids {
+        if !matches!(word.last(), None | Some(b'|')) {
+            word.push(b'|');
         }
-        fasta(id, &mut line);
+        fasta(id, &mut word);
     }
-    let same = parse_believed_defline(&line, protein, "", 0, &mut |_| {}).is_ok_and(|read| {
-        read.range.is_none() && read.ids == ids && read.title_search == line.len()
-    });
-    line.remove(0);
-    if same {
-        Ok(line)
-    } else {
-        Err(RenderError::Unsupported(format!(
-            "a subject Bioseq of the Seq-id {}, which a FASTA definition line gives as another id,",
-            String::from_utf8_lossy(&line)
-        )))
+    if reads_back(&word) {
+        return Ok(word);
     }
-}
-
-/// The FASTA text of `id` (`CSeq_id::AsFastaString`).
-fn fasta_string(id: &ParsedSeqId) -> String {
-    let mut text = Vec::new();
-    fasta(id, &mut text);
-    String::from_utf8_lossy(&text).into_owned()
-}
-
-/// The number of Bioseqs of a `bioseq-set` of queries (`set`): NCBI's reader generates the ids
-/// `Query_1` to `Query_<number>` for them.
-pub fn query_count(set: V<'_>) -> usize {
-    bioseq_count(set.field(member::bioseq_set::SEQ_SET).items())
-}
-
-/// The number of Bioseqs of `entries`.
-fn bioseq_count<'a>(entries: impl Iterator<Item = V<'a>>) -> usize {
-    let mut count = 0usize;
-    let Ok(()) = request::walk_entries(entries, |entry, _| {
-        count += usize::from(matches!(entry, Walked::Seq(_)));
-        Ok::<(), Infallible>(())
-    });
-    count
+    if let [id] = ids {
+        if let Some(accession) = id.textseq().and_then(|text| text.accession.as_ref()) {
+            let mut bare = accession.clone();
+            if let Some(version) = id.textseq().and_then(|text| text.version) {
+                bare.extend_from_slice(format!(".{version}").as_bytes());
+            }
+            if reads_back(&bare) {
+                return Ok(bare);
+            }
+        }
+    }
+    Err(RenderError::Unsupported(format!(
+        "a subject Bioseq of the Seq-id {}, which a FASTA definition line gives as another id,",
+        String::from_utf8_lossy(&word)
+    )))
 }
 
 /// The line that NCBI's FASTA reader made a Bioseq from (`own_line`), and where in it the text
@@ -629,7 +582,12 @@ fn entry_bioseqs<'a>(
 ) -> Result<(Vec<QueryBioseq<'a>>, QueryEntryRule), RenderError> {
     // The Bioseqs are held in one block of their number: none grown and copied as they are read,
     // none larger than they need.
-    let mut queries = Vec::with_capacity(bioseq_count(std::iter::once(entry)));
+    let mut count = 0usize;
+    let Ok(()) = request::walk_entries(std::iter::once(entry), |entry, _| {
+        count += usize::from(matches!(entry, Walked::Seq(_)));
+        Ok::<(), Infallible>(())
+    });
+    let mut queries = Vec::with_capacity(count);
     let mut rule = QueryEntryRule::default();
     let mut set_ids = SetIds::default();
     // The descriptors of the sets above the entry walked, outermost first.

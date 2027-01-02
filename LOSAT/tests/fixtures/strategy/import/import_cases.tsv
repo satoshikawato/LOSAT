@@ -38,7 +38,11 @@
 # <program>.sub_ids.ss, NCBI's -parse_deflines exports of arch_q.fna (blastp, tblastn: arch_bp_q.faa) of
 # tests/fasta/outfmt11 and in/s_ids_n.fna (blastp, blastx: in/s_ids_p.faa), whose subjects keep the ids of their
 # deflines (a bare word, gb, gi with gb, and one without a title), imported with and without -parse_deflines,
-# official build, frozen 2027-01-02). A row with {out}, a new file that -out names (O.*.out*,
+# official build, frozen 2027-01-02; the rows I.<program>.sub_query_id.*: <program>.sub_query_id.ss, NCBI's
+# -parse_deflines exports of in/q_own_n.fna (blastp, tblastn: in/q_own_p.faa) and in/s_query_id_n.fna (blastp, blastx:
+# in/s_query_id_p.faa), whose subjects are `Query_1`, NCBI's id of the query of the import, and `P12345`, an accession
+# alone: the first is listed as itself (PD-LOSAT-NCBI-DEFECTS.d/, a strategy's subject named like a query), the bytes are
+# NCBI's for the id Qxery_1, put back as Query_1, official build, frozen 2027-01-02). A row with {out}, a new file that -out names (O.*.out*,
 # E.*.out): the out column is that file, "absent" where the run makes none, and the standard output is empty. A
 # row with {log}, a new file that -logfile names (E.*.log): the err column is that file, and the standard error
 # is empty. The rows O.*.only.* give no input besides the strategy file, so tests/library_strategy.rs runs them
@@ -1203,3 +1207,23 @@ I.tblastx.sub_ids.f6	tblastx	-import_search_strategy {ss}/tblastx.sub_ids.ss -ou
 I.tblastx.sub_ids.pd.f6	tblastx	-import_search_strategy {ss}/tblastx.sub_ids.ss -outfmt 6 -parse_deflines	0	bf77c6bf281a4637	d6dbca01209bf9a6
 I.tblastx.sub_ids.f11	tblastx	-import_search_strategy {ss}/tblastx.sub_ids.ss -outfmt 11	0	919d0608a4dca03e	d6dbca01209bf9a6
 I.tblastx.sub_ids.pd.f11	tblastx	-import_search_strategy {ss}/tblastx.sub_ids.ss -outfmt 11 -parse_deflines	0	03b94dc0fa28996b	d6dbca01209bf9a6
+I.blastn.sub_query_id.alone	blastn	-import_search_strategy {ss}/blastn.sub_query_id.ss	0	0367e216345b2bdf	c7d9e175b47ef7bc
+I.blastn.sub_query_id.f6ids	blastn	-import_search_strategy {ss}/blastn.sub_query_id.ss -outfmt 6%20sseqid%20sacc%20saccver%20sallseqid%20stitle%20slen%20pident	0	a9b755e98be6a0a1	c7d9e175b47ef7bc
+I.blastn.sub_query_id.f5	blastn	-import_search_strategy {ss}/blastn.sub_query_id.ss -outfmt 5	0	d35ee5d536cb572d	c7d9e175b47ef7bc
+I.blastn.sub_query_id.f11	blastn	-import_search_strategy {ss}/blastn.sub_query_id.ss -outfmt 11	0	f4fa79917be62bd6	c7d9e175b47ef7bc
+I.blastp.sub_query_id.alone	blastp	-import_search_strategy {ss}/blastp.sub_query_id.ss	0	8e681bd12ff19cfb	1fc42b53917c7075
+I.blastp.sub_query_id.f6ids	blastp	-import_search_strategy {ss}/blastp.sub_query_id.ss -outfmt 6%20sseqid%20sacc%20saccver%20sallseqid%20stitle%20slen%20pident	0	30afcd7eb396bb1b	1fc42b53917c7075
+I.blastp.sub_query_id.f5	blastp	-import_search_strategy {ss}/blastp.sub_query_id.ss -outfmt 5	0	329ac6345fa90c12	1fc42b53917c7075
+I.blastp.sub_query_id.f11	blastp	-import_search_strategy {ss}/blastp.sub_query_id.ss -outfmt 11	0	be0ae4b875093d1f	1fc42b53917c7075
+I.blastx.sub_query_id.alone	blastx	-import_search_strategy {ss}/blastx.sub_query_id.ss	0	ad8ef7bb6317056c	570c01346c395517
+I.blastx.sub_query_id.f6ids	blastx	-import_search_strategy {ss}/blastx.sub_query_id.ss -outfmt 6%20sseqid%20sacc%20saccver%20sallseqid%20stitle%20slen%20pident	0	ed7ccb2c2b7e2e5f	570c01346c395517
+I.blastx.sub_query_id.f5	blastx	-import_search_strategy {ss}/blastx.sub_query_id.ss -outfmt 5	0	ff6283c14afb1f8d	570c01346c395517
+I.blastx.sub_query_id.f11	blastx	-import_search_strategy {ss}/blastx.sub_query_id.ss -outfmt 11	0	b4d3cfe44581a491	570c01346c395517
+I.tblastn.sub_query_id.alone	tblastn	-import_search_strategy {ss}/tblastn.sub_query_id.ss	0	1f31ac368dd9b059	ce435f6509352102
+I.tblastn.sub_query_id.f6ids	tblastn	-import_search_strategy {ss}/tblastn.sub_query_id.ss -outfmt 6%20sseqid%20sacc%20saccver%20sallseqid%20stitle%20slen%20pident	0	69b4ebbd035726f0	ce435f6509352102
+I.tblastn.sub_query_id.f5	tblastn	-import_search_strategy {ss}/tblastn.sub_query_id.ss -outfmt 5	0	51e15987de2b9a44	ce435f6509352102
+I.tblastn.sub_query_id.f11	tblastn	-import_search_strategy {ss}/tblastn.sub_query_id.ss -outfmt 11	0	9d9e9575bbea13a3	ce435f6509352102
+I.tblastx.sub_query_id.alone	tblastx	-import_search_strategy {ss}/tblastx.sub_query_id.ss	0	f675029b2511f97b	d6dbca01209bf9a6
+I.tblastx.sub_query_id.f6ids	tblastx	-import_search_strategy {ss}/tblastx.sub_query_id.ss -outfmt 6%20sseqid%20sacc%20saccver%20sallseqid%20stitle%20slen%20pident	0	6953881c4ebcf8f2	d6dbca01209bf9a6
+I.tblastx.sub_query_id.f5	tblastx	-import_search_strategy {ss}/tblastx.sub_query_id.ss -outfmt 5	0	53c1695500289c39	d6dbca01209bf9a6
+I.tblastx.sub_query_id.f11	tblastx	-import_search_strategy {ss}/tblastx.sub_query_id.ss -outfmt 11	0	e05b793ea82e5e86	d6dbca01209bf9a6

@@ -20,7 +20,7 @@ const C_ROWS: usize = 52;
 const Y_ROWS: usize = 33;
 
 /// The rows `I.*.f11` and `B.*.f11` whose options give no input.
-const F11_ROWS: usize = 48;
+const F11_ROWS: usize = 53;
 
 /// The rows `D.*` whose options give no input: three of each program.
 const D_ROWS: usize = 15;

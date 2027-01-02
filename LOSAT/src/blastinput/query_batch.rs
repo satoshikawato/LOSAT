@@ -267,6 +267,18 @@ pub(crate) struct BatchCount {
     met_before: bool,
 }
 
+/// The ids by which a query record of `length` letters meets the other queries of its scope. None
+/// for a record without letters in `program` PSIBLAST, whose batch is the next query with letters
+/// and the records without letters before it: each has a report of its own (`-phi_pattern`,
+/// `phi_hooks::PhiBatch`), and no other query is read in it.
+fn scope_ids<'r>(
+    program: &str,
+    believed: Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>,
+    length: usize,
+) -> Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds> {
+    believed.filter(|_| length > 0 || program != "PSIBLAST")
+}
+
 impl BatchCount {
     /// The count of a search whose scopes are `scopes` (`None` without `-parse_deflines`, whose
     /// records count their own letters).
@@ -309,7 +321,7 @@ impl BatchCount {
         skipped: bool,
     ) -> usize {
         let own = if skipped { 0 } else { length };
-        let Some(believed) = believed else {
+        let Some(believed) = scope_ids(self.program, believed, length) else {
             return own;
         };
         let meets = self
@@ -3410,7 +3422,12 @@ impl QueryScopes {
         let mut holds_first = false;
         let mut lead: BatchLead<'r> = None;
         let mut first_id = None;
-        let records = records.into_iter();
+        let program = self.program;
+        let records = records
+            .into_iter()
+            .map(move |(believed, length, is_searched)| {
+                (scope_ids(program, believed, length), length, is_searched)
+            });
         let batch_records = records.clone();
         // The letters of the batch's records: in one block of their number for a new scope (of one
         // batch), by doubling for the run's (review 3 of line XT item X7-2a-1, N3).

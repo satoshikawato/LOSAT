@@ -162,13 +162,12 @@ pub(crate) struct BlastpXml<'a> {
 /// them as one report (`XmlQuery::joins_held`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct XmlResult {
-    /// The call's query whose result it is (its batch's first, `phi_hooks::PhiBatch::first`):
+    /// The call's query whose result it is:
     /// the run's scopes (`BlastpXml::query_scopes`), its warnings and its reads are that query's.
     pub query: usize,
-    /// The end of the call's queries whose warnings come before the result: its batch's end.
+    /// The end of the call's queries whose warnings come before the result: one past it.
     pub warned: usize,
-    /// The batch's query with letters (`phi_hooks::PhiBatch::searched`), whose reads every result
-    /// of the batch reads (`QueryWarnings::enter_phi_batch`).
+    /// The query, whose reads each of its results reads (`QueryWarnings::enter_phi_batch`).
     pub searched: usize,
 }
 

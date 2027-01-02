@@ -104,17 +104,12 @@ pub(super) fn phi_karlin(args: &ResolvedBlastpArgs) -> Result<stats::PhiKarlin, 
 
 /// The searches of the call's queries and what the preliminary stage gathers for the traceback.
 pub(super) struct PhiCall {
-    /// Each query's search, by query: `None` for a query without letters (its batch is searched
-    /// as its query with letters, `PhiBatch`), and for every query where NCBI's table has no
+    /// Each query's search, by query: `None` for a query without letters, and for every query where NCBI's table has no
     /// Karlin block (`no_statistics`). A query whose letters give blastp no Karlin block (all `X`)
     /// is searched: PHI-BLAST's score block is the table's (`s_PHIScoreBlkFill`).
     pub(super) searches: Vec<Option<PhiSearch>>,
-    /// The call's query batches, each the result set of one report (`PhiBatch`).
+    /// The call's queries, each with its report (`PhiBatch`).
     pub(super) batches: Vec<PhiBatch>,
-    /// By query, the letters that the reports read for a query whose results NCBI reports under
-    /// its batch's first query without letters (`PhiBatch::shows_gaps`): a gap character at each
-    /// of its positions; `None` for the others (`ShownQueries::of`).
-    pub(super) shown_gaps: Vec<Option<Box<[u8]>>>,
     /// The pattern hits of the scanned subjects (NCBI's `Int8` `lookup_hits`; the traceback reads
     /// them as an `Int4`, `num_patterns_db`).
     lookup_hits: AtomicI64,
@@ -141,83 +136,74 @@ pub(super) struct PhiCall {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:263-281
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:303-360
-/// A query batch of PHI-BLAST's call: the queries without letters that psiblast's reader puts
-/// before the next query with letters, and that query (`read_psiblast_query_batches` with
-/// CLocalBlast's rule). NCBI searches the batch as one query (a context without letters shares
-/// the offset of the next, so the occurrences are the lettered query's own), puts every HSP in
-/// context 0, and makes each occurrence's result with the batch's first query: its Seq-id, its
-/// length and Bioseq for the rows (`PhiBlastResults2SeqAlign_OMF`), the statistics of its context
-/// for the footer (`BuildBlastAncillaryData`), and result `i` carries the messages of the batch's
-/// query `i` (`BlastBuildSearchResultSet`).
+/// A query of PHI-BLAST's call with its report: its own id, title, length, letters, messages and
+/// hits. psiblast's reader puts the queries without letters before the next query with letters into
+/// that query's batch (`read_psiblast_query_batches`), which NCBI searches as one query: it gives
+/// the hits of the query with letters to the batch's first query
+/// (`PhiBlastResults2SeqAlign_OMF`: `query.GetSeq_loc(0)`, `GetSeqLength(0)`), a bug that LOSAT
+/// does not copy (`PD-LOSAT-NCBI-DEFECTS`). Here a query without letters has a report without
+/// hits, and the one with letters is searched and reported as alone in its batch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PhiBatch {
-    /// The batch's queries; the first heads its report.
-    pub(super) queries: std::ops::Range<usize>,
-    /// The batch's query with letters (its last), whose search and hit lists the report shows.
-    pub(super) searched: usize,
+    /// The query.
+    pub(super) query: usize,
+    /// The queries of the reader's batch: NCBI writes an error of the batch's setup once for each
+    /// (`batch_error`).
+    set_up_with: usize,
 }
 
 impl PhiBatch {
-    /// The query that heads the batch's report.
-    pub(super) fn first(&self) -> usize {
-        self.queries.start
-    }
-
-    /// Whether the report shows the rows of `searched` with the letters of a first query without
-    /// letters: a gap character at each position (`PhiCall::shown_gaps`).
-    pub(super) fn shows_gaps(&self) -> bool {
-        self.searched != self.queries.start
+    /// The query as the range that the writers' posts take (`QueryWarnings::phi_batch`).
+    pub(super) fn queries(&self) -> std::ops::Range<usize> {
+        self.query..self.query + 1
     }
 }
 
-/// The batches of the call's queries `query_batches` (call-local), each with its query with
-/// letters (`PhiBatch`): the last query of the batch that has letters, or its last query.
-fn phi_batches(
-    query_batches: &[seq_range::RangedBatch],
-    query_frames: &[Vec<QueryFrame>],
-) -> Vec<PhiBatch> {
+/// The queries of the call's batches `query_batches` (call-local), each with its report.
+fn phi_batches(query_batches: &[seq_range::RangedBatch]) -> Vec<PhiBatch> {
     query_batches
         .iter()
-        .filter(|batch| !batch.searched.is_empty())
-        .map(|batch| PhiBatch {
-            queries: batch.searched.clone(),
-            searched: batch
-                .searched
-                .clone()
-                .rev()
-                .find(|&query| query_frames[query][0].aa_len > 0)
-                .unwrap_or(batch.searched.end - 1),
+        .flat_map(|batch| {
+            batch.searched.clone().map(|query| PhiBatch {
+                query,
+                set_up_with: batch.searched.len(),
+            })
         })
         .collect()
 }
 
 impl PhiCall {
-    /// The batch whose report query `q_idx` heads, `None` for a query that heads none.
+    /// Query `q_idx` with its report.
     pub(super) fn batch_at(&self, q_idx: usize) -> Option<&PhiBatch> {
         let at = self
             .batches
-            .binary_search_by_key(&q_idx, PhiBatch::first)
+            .binary_search_by_key(&q_idx, |batch| batch.query)
             .ok()?;
         Some(&self.batches[at])
     }
 
-    /// The batch's search, `None` where nothing is searched (`no_statistics`).
+    /// The query's search, `None` for a query without letters and where nothing is searched
+    /// (`no_statistics`).
     pub(super) fn search_of(&self, batch: &PhiBatch) -> Option<&PhiSearch> {
-        self.searches.get(batch.searched).and_then(Option::as_ref)
+        self.searches.get(batch.query).and_then(Option::as_ref)
     }
 
-    /// The query of each result of the batch, whose Seq-id and title the result's report shows:
-    /// the batch's first for each occurrence of its search (`PhiBlastResults2SeqAlign_OMF`), or,
-    /// where nothing is searched (`no_statistics`), each query of the batch for a result of its own
-    /// without a Seq-align set (NCBI BLAST+ 2.17.0 `PS/tmp/fix8a/ncbi5/er.first.p250.7`).
+    /// Whether the query's result has no Seq-align set: NCBI's table has no Karlin block
+    /// (`no_statistics`), so nothing is searched. A query without letters has an empty one.
+    pub(super) fn has_no_set(&self) -> bool {
+        self.no_statistics.is_some()
+    }
+
+    /// The query of each of its results: one result for each occurrence of its search, or one
+    /// without hits.
     pub(super) fn result_queries(&self, batch: &PhiBatch) -> Vec<usize> {
-        match self.search_of(batch) {
-            Some(search) => vec![batch.first(); search.occurrences.len()],
-            None => batch.queries.clone().collect(),
-        }
+        let results = self
+            .search_of(batch)
+            .map_or(1, |search| search.occurrences.len());
+        vec![batch.query; results]
     }
 
-    /// The footer of the batch's report (`x_PrintOneQueryFooter` of its first query's context).
+    /// The footer of the query's report (`x_PrintOneQueryFooter` of its context).
     pub(super) fn footer(
         &self,
         batch: &PhiBatch,
@@ -225,20 +211,19 @@ impl PhiCall {
         use crate::report::pairwise::psiblast_round::phi_round::PhiFooter;
         if self.no_statistics.is_some() {
             PhiFooter::NoStatistics
-        } else if batch.shows_gaps() {
+        } else if self.search_of(batch).is_none() {
             PhiFooter::NoLetters
         } else {
             PhiFooter::Searched
         }
     }
 
-    /// The query whose messages each result of the batch carries (`BlastBuildSearchResultSet`
-    /// gives result `i` the messages of the search's query `i`): the batch's query `i`, `None`
-    /// for a result past the batch's last query (an occurrence after the first of a batch of one
-    /// query carries none, NCBI BLAST+ 2.17.0 `PS/ps8b/fix1/ncbi/o2.5`).
+    /// The query whose messages each of the query's results carries (`BlastBuildSearchResultSet`
+    /// gives result `i` the messages of the search's query `i`): its own for the first, `None` for
+    /// an occurrence after it (NCBI BLAST+ 2.17.0 `PS/ps8b/fix1/ncbi/o2.5`).
     pub(super) fn message_queries(&self, batch: &PhiBatch) -> Vec<Option<usize>> {
         (0..self.result_queries(batch).len())
-            .map(|result| Some(batch.queries.start + result).filter(|q| batch.queries.contains(q)))
+            .map(|result| (result == 0).then_some(batch.query))
             .collect()
     }
 
@@ -331,7 +316,7 @@ impl PhiCall {
             if lengths.is_some() {
                 // The positions that outfmt 0 writes (`report::phi_round`'s `PhiQueryInfo`).
                 positions.push((
-                    batch.first(),
+                    batch.query,
                     search
                         .occurrences
                         .iter()
@@ -339,11 +324,11 @@ impl PhiCall {
                         .collect(),
                 ));
             }
-            for (occurrence, list) in self.occurrence_lists(batch.searched).iter().enumerate() {
+            for (occurrence, list) in self.occurrence_lists(batch.query).iter().enumerate() {
                 if list.is_none() {
                     continue;
                 }
-                let part = rows_of_lists(std::slice::from_ref(list), batch.searched)?;
+                let part = rows_of_lists(std::slice::from_ref(list), batch.query)?;
                 debug_assert_eq!(part.len(), list_hsps(list), "one row per HSP (`first_hsp`)");
                 if let (Some((searched, range_length)), Some(result_queries)) =
                     (lengths, result_queries.as_ref())
@@ -484,7 +469,7 @@ impl PhiCall {
             if self.search_of(earlier).is_none() {
                 continue;
             }
-            let lists = self.occurrence_lists(earlier.searched);
+            let lists = self.occurrence_lists(earlier.query);
             if std::ptr::eq(earlier, batch) {
                 return first + lists.iter().take(occurrence).map(list_hsps).sum::<usize>();
             }
@@ -493,14 +478,11 @@ impl PhiCall {
         first
     }
 
-    /// Every query's occurrence lists, and the letters of the queries that a report shows with its
-    /// batch's first query (`shown_gaps`, which `ShownQueries::of_shown` reads): the shift into the
+    /// Every query's occurrence lists: the shift into the
     /// records' coordinates and the holders' recount (`report_prep::HeldLetters::recounted`), after
     /// `split_occurrences` and `remap_subject_past_end`.
-    pub(super) fn occurrences_mut(
-        &mut self,
-    ) -> (&mut [Vec<Option<BlastpHitList>>], &[Option<Box<[u8]>>]) {
-        (&mut self.occurrence_lists[..], &self.shown_gaps[..])
+    pub(super) fn occurrences_mut(&mut self) -> &mut [Vec<Option<BlastpHitList>>] {
+        &mut self.occurrence_lists[..]
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1639
@@ -528,7 +510,7 @@ impl PhiCall {
         shown_subjects: super::ShownSubjects<'_>,
         encoded_subjects: &[EncodedProtein],
     ) {
-        let queries = super::ShownQueries::of_shown(query_records, args, &self.shown_gaps);
+        let queries = super::ShownQueries::of(query_records, args);
         let matrix = args.scoring.matrix;
         let subject_records = shown_subjects.records();
         for occ_lists in &mut self.occurrence_lists {
@@ -596,7 +578,7 @@ pub(super) fn phi_call(
         return Ok(None);
     }
     let karlin = phi_karlin(args);
-    let batches = phi_batches(query_batches, query_frames);
+    let batches = phi_batches(query_batches);
     let start = phi_start(args, query_frames, batches, karlin, db_length, db_num_seqs)?;
     match start {
         PhiStart::Search(call) => Ok(Some(call)),
@@ -700,11 +682,10 @@ pub(super) fn first_batch(
         Ok(pattern) => pattern,
         Err(text) => return Ok(PhiBatchStart::Error(text)),
     };
-    // The batch's query with letters (`PhiBatch::searched`).
+    // The batch's query with letters.
     if let Some(frame) = frames.iter().rev().map(|f| &f[0]).find(|f| f.aa_len > 0) {
         let (letters, segments) = pattern_letters(frame);
-        let first_length = frames[0][0].aa_len;
-        if let Err(error) = engine::occurrences(pattern, letters, &segments, first_length) {
+        if let Err(error) = engine::occurrences(pattern, letters, &segments) {
             return Ok(PhiBatchStart::Error(occurrences_error(
                 pattern,
                 error,
@@ -721,7 +702,7 @@ pub(super) fn first_batch(
 /// The setup of each query of the call: NCBI's errors of the pattern (`PhiError::Ncbi`) and of
 /// the occurrences of each batch's query with letters (`PhiSetupError`), LOSAT's refusals of the
 /// query's scan, or the searches. A query without letters is not set up (its batch's query with
-/// letters is, `PhiBatch`). `db_length` and `db_num_seqs` are the database's (`-dbsize` replaces
+/// letters is). `db_length` and `db_num_seqs` are the database's (`-dbsize` replaces
 /// the length). The Karlin block of NCBI's table, or its message where there is none, is the
 /// caller's (`phi_karlin`); without it the queries' occurrences are found for their errors alone.
 ///
@@ -737,7 +718,7 @@ pub(super) fn phi_start(
     db_length: i64,
     db_num_seqs: i64,
 ) -> Result<PhiStart> {
-    let first_queries = batches.first().map_or(1, |batch| batch.queries.len());
+    let first_queries = batches.first().map_or(1, |batch| batch.set_up_with);
     let pattern = match compiled_pattern(args, first_queries)? {
         Ok(pattern) => pattern,
         Err(text) => return Ok(PhiStart::EngineError { query: 0, text }),
@@ -747,7 +728,7 @@ pub(super) fn phi_start(
     let mut searches = Vec::with_capacity(query_frames.len());
     for (query, frames) in query_frames.iter().enumerate() {
         let frame = &frames[0];
-        // A query without letters: its batch is its query with letters' search.
+        // A query without letters has a report without hits (`PhiBatch`).
         if frame.aa_len == 0 {
             searches.push(None);
             continue;
@@ -755,16 +736,14 @@ pub(super) fn phi_start(
         let (letters, segments) = pattern_letters(frame);
         let batch = batches
             .iter()
-            .find(|batch| batch.queries.contains(&query))
+            .find(|batch| batch.query == query)
             .expect("every query is in a batch");
-        let first_length = query_frames[batch.first()][0].aa_len;
         // Without NCBI's Karlin block the query is set up for its errors alone.
         let set_up = match &karlin {
             Ok(karlin) => engine::setup(&PhiSetup {
                 pattern: std::sync::Arc::clone(pattern),
                 query: letters,
                 segments: &segments,
-                first_length,
                 score: &score,
                 karlin: *karlin,
                 db_length,
@@ -776,37 +755,27 @@ pub(super) fn phi_start(
                 x_drop_final_bits: args.x_drop_final_bits,
             })
             .map(Some),
-            Err(_) => engine::occurrences(pattern, letters, &segments, first_length).map(|_| None),
+            Err(_) => engine::occurrences(pattern, letters, &segments).map(|_| None),
         };
         match set_up {
             Ok(search) => searches.push(search),
             Err(error) => {
-                let text = occurrences_error(pattern, error, batch.queries.len())?;
+                let text = occurrences_error(pattern, error, batch.set_up_with)?;
                 return Ok(PhiStart::EngineError { query, text });
             }
         }
     }
-    // psiblast's `-sum_stats true`: each batch's search links with its first query's context.
+    // psiblast's `-sum_stats true`.
     if args.sum_stats {
-        for batch in &batches {
-            if let Some(Some(search)) = searches.get_mut(batch.searched) {
-                search.link = Some(phi_link(
-                    args,
-                    search,
-                    query_frames[batch.first()][0].aa_len,
-                ));
+        for (search, frames) in searches.iter_mut().zip(query_frames) {
+            if let Some(search) = search {
+                search.link = Some(phi_link(args, search, frames[0].aa_len));
             }
         }
-    }
-    let mut shown_gaps = vec![None; query_frames.len()];
-    for batch in batches.iter().filter(|batch| batch.shows_gaps()) {
-        shown_gaps[batch.searched] =
-            Some(vec![b'-'; query_frames[batch.searched][0].aa_len].into_boxed_slice());
     }
     Ok(PhiStart::Search(PhiCall {
         searches,
         batches,
-        shown_gaps,
         lookup_hits: AtomicI64::new(0),
         refusal: Mutex::new(None),
         no_statistics: karlin.err(),
@@ -818,14 +787,13 @@ pub(super) fn phi_start(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:625-646
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-873
-/// psiblast's `-sum_stats true` for the search `search` of a batch whose first query has
-/// `first_length` letters (`engine::PhiLink`): the preliminary stage's linking parameters with the
+/// psiblast's `-sum_stats true` for the search `search` of a query of `length` letters (`engine::PhiLink`): the preliminary stage's linking parameters with the
 /// smallest cutoff of the initial words as the small-gap cutoff (`stats::word_cutoff`), the PHI
 /// block's context of the batch's first query (`stats::link_context`: every PHI HSP is in context
 /// 0), and `-evalue` as the preliminary e-value.
 #[cold]
 #[inline(never)]
-fn phi_link(args: &ResolvedBlastpArgs, search: &PhiSearch, first_length: usize) -> PhiLink {
+fn phi_link(args: &ResolvedBlastpArgs, search: &PhiSearch, length: usize) -> PhiLink {
     PhiLink {
         params: crate::core::link_hsps::EvenGapLinkParams::preliminary(stats::word_cutoff(
             args.gap_trigger_bits,
@@ -834,7 +802,7 @@ fn phi_link(args: &ResolvedBlastpArgs, search: &PhiSearch, first_length: usize) 
         )),
         context: stats::link_context(
             &search.karlin,
-            first_length,
+            length,
             search.pattern.min_match_length,
             search.search_space,
         ),

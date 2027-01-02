@@ -6367,9 +6367,9 @@ impl HeldLetters {
             });
         }
         let is_phi = phi.is_some();
-        let (occurrences, phi_shown) = match phi {
+        let occurrences = match phi {
             Some(phi) => phi.occurrences_mut(),
-            None => (&mut [][..], &[][..]),
+            None => &mut [][..],
         };
         let lists = std::iter::once(&*hit_lists).chain(occurrences.iter().map(Vec::as_slice));
         let held = Self::holders(
@@ -6385,7 +6385,7 @@ impl HeldLetters {
             own,
         };
         let letters = (
-            ShownQueries::of_shown(query_records, args, phi_shown),
+            ShownQueries::of(query_records, args),
             subjects,
             args.shown_matrix(),
         );
@@ -7029,7 +7029,7 @@ pub(super) fn read_shown_residues(
         };
         // The query test of `recount_shown_identities`.
         let query_recounted: Vec<bool> = if residues == database::XShownResidues::WithO {
-            let queries = ShownQueries::of(query_records, args, phi);
+            let queries = ShownQueries::of(query_records, args);
             (0..query_records.len())
                 .map(|q_idx| queries.letters(q_idx).is_some_and(ShownLetters::recounted))
                 .collect()
@@ -8230,7 +8230,7 @@ pub(super) fn report_values<'a>(
             (setup.phi.is_some(), args.rps_search.is_some()),
             hit_lists,
             (
-                ShownQueries::of(query_records, args, setup.phi),
+                ShownQueries::of(query_records, args),
                 shown_subjects,
                 args.shown_matrix(),
             ),

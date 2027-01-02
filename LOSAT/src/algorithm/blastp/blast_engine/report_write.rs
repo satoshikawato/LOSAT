@@ -1229,16 +1229,16 @@ fn write_phi_xml(
     let record_masks = query_record_masks(query_frames, &ranges.query_input.placements);
     let mut document = crate::report::blast_xml::BlastXmlWriter::new(queries_before);
     for (batch_index, batch) in phi.call.batches.iter().enumerate() {
-        // The batch's posts here; its results read the subjects of its query with letters.
+        // The query's posts here, before its results.
         let mut batch_warnings = QueryWarnings::phi_batch(
             warnings.as_mut(),
-            batch.queries.clone(),
-            batch.searched,
+            batch.queries(),
+            batch.query,
             &mut *writer,
         )?;
         let search = phi.call.search_of(batch);
         let occ_lists = match search {
-            Some(_) => phi.call.occurrence_lists(batch.searched),
+            Some(_) => phi.call.occurrence_lists(batch.query),
             None => &[][..],
         };
         let result_queries = phi.call.result_queries(batch);
@@ -1276,7 +1276,7 @@ fn write_phi_xml(
             searched_lengths: &lengths,
             placements: &placements,
         };
-        // The statistics of the batch's first query's context, as its footer
+        // The statistics of the query's context, as its footer
         // (`PhiCall::footer`): none without NCBI's Karlin block or letters in that context.
         let footer = phi.call.footer(batch);
         let stats = result_queries
@@ -1297,7 +1297,7 @@ fn write_phi_xml(
         let message_queries = phi.call.message_queries(batch);
         let message_records: Vec<FastaRecord> = message_queries
             .iter()
-            .map(|&q_idx| query_records[q_idx.unwrap_or(batch.first())].clone())
+            .map(|&q_idx| query_records[q_idx.unwrap_or(batch.query)].clone())
             .collect();
         let masks = result_queries
             .iter()
@@ -1323,7 +1323,7 @@ fn write_phi_xml(
             masks,
             searched: result_queries
                 .iter()
-                .map(|&q_idx| search.is_some() && xml.searched[q_idx])
+                .map(|&q_idx| !phi.call.has_no_set() && xml.searched[q_idx])
                 .collect(),
             epilog: xml.epilog && last,
             stops: xml.stops && last,
@@ -1331,7 +1331,7 @@ fn write_phi_xml(
             results: None,
             ..*xml
         };
-        let searched = batch.searched;
+        let searched = batch.query;
         let entry_rows = |window: Range<usize>| -> Result<Vec<PairwiseHit>> {
             let mut all = Vec::new();
             for index in window {
@@ -1582,12 +1582,12 @@ pub(super) fn write_xml2_round_end(
 #[derive(Default)]
 struct PhiXmlResults {
     results: Vec<blast_xml::XmlResult>,
-    /// The record, length and masks of the query each result shows (its batch's first).
+    /// The record, length and masks of the query each result shows .
     records: Vec<FastaRecord>,
     lengths: Vec<usize>,
     masks: Vec<Vec<crate::report::blast_xml::QueryMask>>,
     /// The result's hit list (`PhiCall::occurrence_lists`; none for a result without a Seq-align
-    /// set) and the batch's searched query, whose values make its rows (`PhiBatch::searched`).
+    /// set) and the query, whose values make its rows.
     lists: Vec<Option<BlastpHitList>>,
     searched_queries: Vec<usize>,
     stats: Vec<XmlStats>,
@@ -1605,16 +1605,13 @@ struct PhiXmlResults {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:546-549
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:1112-1115
 /// psiblast `-phi_pattern` with outfmt 13 to 16 (item PS15b-4): the results of PHI-BLAST's call
-/// `phi` as the formatter takes them, a batch after another (`PhiCall::result_queries`): one per
-/// pattern occurrence of the batch's searched query, each shown as the batch's first query (its
-/// record `query_records`, length `query_lengths` and masks `masks`: NCBI gives every result the
-/// masks of the batch's first), or, where nothing is searched (`PhiCall::no_statistics`), one per
-/// query without a Seq-align set. Result `i` carries the messages of the batch's query `i`
-/// (`PhiCall::message_queries`, `PhiPairwise::messages`). Every result's statistics are those of
-/// the batch's context 0: the pattern's least match length (NCBI keeps it as the context's length adjustment, `hsp-len`), the
-/// pattern's search space and the table's Karlin block (`kappa`, `lambda`, `entropy`); the -1
-/// blocks and zeros where that context is not valid (a first query without letters,
-/// `PhiBatch::shows_gaps`) or nothing is searched.
+/// `phi` as the formatter takes them, a query after another (`PhiCall::result_queries`): one for
+/// each pattern occurrence of the query, or one without hits, with the query's record
+/// `query_records`, length `query_lengths` and masks `masks`. The first carries the query's
+/// messages (`PhiCall::message_queries`, `PhiPairwise::messages`). The statistics are those of
+/// the query's context: the pattern's least match length (NCBI keeps it as the context's length
+/// adjustment, `hsp-len`), the pattern's search space and the table's Karlin block (`kappa`,
+/// `lambda`, `entropy`); the -1 blocks and zeros where the query is not searched.
 #[cold]
 #[inline(never)]
 fn phi_xml_results(
@@ -1628,11 +1625,11 @@ fn phi_xml_results(
     for batch in &call.batches {
         let search = call.search_of(batch);
         let lists = match search {
-            Some(_) => call.occurrence_lists(batch.searched),
+            Some(_) => call.occurrence_lists(batch.query),
             None => &[][..],
         };
         let stats = match search {
-            Some(search) if !batch.shows_gaps() => XmlStats {
+            Some(search) => XmlStats {
                 // A searched query holds the pattern, so its least match length is below the
                 // query's letters (`phi_search::engine`): an `Int4`.
                 hsp_len: i32::try_from(search.pattern.min_match_length).unwrap_or(i32::MAX),
@@ -1643,19 +1640,19 @@ fn phi_xml_results(
             },
             _ => XmlStats::NONE,
         };
-        let first = batch.first();
+        let first = batch.query;
         let message_queries = call.message_queries(batch);
         for (index, query) in call.result_queries(batch).into_iter().enumerate() {
             out.results.push(blast_xml::XmlResult {
                 query,
-                warned: batch.queries.end,
-                searched: batch.searched,
+                warned: batch.query + 1,
+                searched: batch.query,
             });
             out.records.push(query_records[query].clone());
             out.lengths.push(query_lengths[query]);
             out.masks.push(masks[first].clone());
             out.lists.push(lists.get(index).cloned().flatten());
-            out.searched_queries.push(batch.searched);
+            out.searched_queries.push(batch.query);
             out.stats.push(stats);
             out.messages.push(
                 message_queries[index]
@@ -1665,7 +1662,7 @@ fn phi_xml_results(
             );
             out.message_records
                 .push(query_records[message_queries[index].unwrap_or(first)].clone());
-            out.searched.push(search.is_some());
+            out.searched.push(!call.has_no_set());
         }
     }
     out
@@ -2071,7 +2068,7 @@ pub(super) fn write_pairwise(
                 anchored::AnchoredSequences {
                     own_records: args.shows_own_records(),
                     contexts: report_contexts,
-                    queries: ShownQueries::of(query_records, args, None),
+                    queries: ShownQueries::of(query_records, args),
                     query_placements: &ranges.query_input.placements,
                     subjects,
                     shown_subjects,
@@ -2236,7 +2233,7 @@ fn write_phi_window(
     let report_sequences = anchored::AnchoredSequences {
         own_records: args.shows_own_records(),
         contexts: report_contexts,
-        queries: ShownQueries::of(query_records, args, None),
+        queries: ShownQueries::of(query_records, args),
         query_placements: &ranges.query_input.placements,
         subjects,
         shown_subjects,
@@ -2250,20 +2247,19 @@ fn write_phi_window(
     };
     use crate::report::pairwise::psiblast_round::phi_round;
     for q_idx in window {
-        // A batch's report is headed by its first query (`PhiBatch`).
         let Some(batch) = phi.call.batch_at(q_idx) else {
             continue;
         };
-        // Without NCBI's Karlin block no query is searched (`PhiCall::no_statistics`): the
-        // report has no pattern block and no hits.
+        // A query without letters, and every query without NCBI's Karlin block
+        // (`PhiCall::no_statistics`), is not searched: no pattern block and no hits.
         let search = phi.call.search_of(batch);
         let occurrences = search.map_or(&[][..], |search| &search.occurrences[..]);
-        let occ_lists = phi.call.occurrence_lists(batch.searched);
+        let occ_lists = phi.call.occurrence_lists(batch.query);
         let mut occurrence_hits = Vec::with_capacity(occurrences.len());
         for occurrence in 0..occurrences.len() {
             let mut rows = match occ_lists.get(occurrence) {
                 Some(slot @ Some(_)) => {
-                    (phi.rows_of_lists)(std::slice::from_ref(slot), batch.searched)?
+                    (phi.rows_of_lists)(std::slice::from_ref(slot), batch.query)?
                 }
                 _ => Vec::new(),
             };
@@ -2285,11 +2281,11 @@ fn write_phi_window(
                 .map(|occurrence| (occurrence.offset as u32, occurrence.length as u32))
                 .collect(),
         });
-        // The batch's posts here; its results read the subjects of its query with letters.
+        // The query's posts here, before its results.
         let mut batch_warnings = QueryWarnings::phi_batch(
             warnings.as_mut(),
-            batch.queries.clone(),
-            batch.searched,
+            batch.queries(),
+            batch.query,
             &mut *writer,
         )?;
         // The report numbers the batch's HSPs from 0; the call's hit list has the batches before
@@ -2297,7 +2293,7 @@ fn write_phi_window(
         FormatProbe::from_hsp(probe.as_mut(), phi.call.first_hsp(batch, 0), |probe| {
             phi_round::write_phi_round_report(
                 &occurrence_hits,
-                batch.first(),
+                batch.query,
                 &phi.call.result_warnings(batch, phi.result_warnings),
                 info.as_ref(),
                 phi.call.footer(batch),
@@ -2626,24 +2622,23 @@ pub(super) fn write_custom_tabular(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
     // PHI-BLAST (`-phi_pattern`): each batch's messages (`PhiCall::result_warnings`), then the
     // tabular report of each of its occurrences in turn (`write_phi_text`), each as a report of
-    // its own (the values of the batch's first query repeated for each of its occurrences, the
-    // rows its query with letters', `PhiBatch`; without NCBI's Karlin block one result without a
+    // its own (without NCBI's Karlin block one result without a
     // Seq-align set); outfmt 7's last line counts 0 queries (outfmt 20's line of the field names
     // came before the search, `write_pairwise_prologs`). The formatter of each occurrence writes
     // its taxonomy warning and its rows' texts.
     if let Some(phi) = phi.as_ref() {
         for (batch_index, batch) in phi.call.batches.iter().enumerate() {
-            // The batch's posts here; its results read the subjects of its query with letters.
+            // The query's posts here, before its results.
             let mut batch_warnings = QueryWarnings::phi_batch(
                 warnings.as_mut(),
-                batch.queries.clone(),
-                batch.searched,
+                batch.queries(),
+                batch.query,
                 &mut writer,
             )?;
             writer.write_all(&phi.call.result_warnings(batch, phi.result_warnings))?;
-            let searched = batch.searched;
+            let searched = batch.query;
             let result_queries = phi.call.result_queries(batch);
-            let unsearched = phi.call.search_of(batch).is_none();
+            let unsearched = phi.call.has_no_set();
             let occ_lists = if unsearched {
                 &[][..]
             } else {
@@ -2790,15 +2785,15 @@ fn phi_tax_batches(phi: &PhiPairwise<'_>) -> Vec<tabular::PhiTaxBatch> {
         .batches
         .iter()
         .map(|batch| {
-            let unsearched = phi.call.search_of(batch).is_none();
+            let unsearched = phi.call.has_no_set();
             let occ_lists = if unsearched {
                 &[][..]
             } else {
-                phi.call.occurrence_lists(batch.searched)
+                phi.call.occurrence_lists(batch.query)
             };
             tabular::PhiTaxBatch {
-                queries: batch.queries.clone(),
-                searched: batch.searched,
+                queries: batch.queries(),
+                searched: batch.query,
                 messages: phi.call.result_warnings(batch, phi.result_warnings),
                 results: phi
                     .call
@@ -2839,9 +2834,8 @@ fn stopped_subject(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2034-2067
 /// psiblast `-phi_pattern` (item PS8a): outfmt 6 and 7 of the `std` fields, the tabular report
-/// of each query occurrence of each batch in turn (`write_blastp_tabular_hit_lists` of the
-/// occurrence's part of the list of the batch's query with letters, `PhiCall::occurrence_lists`,
-/// under the id and title of the batch's first query, `PhiBatch`; outfmt 7 with its whole header
+/// of each occurrence of each query in turn (`write_blastp_tabular_hit_lists` of the
+/// occurrence's part of the query's list, `PhiCall::occurrence_lists`; outfmt 7 with its whole header
 /// each time), then outfmt 7's last line, whose count of the formatted queries PHI-BLAST's report
 /// leaves at 0. Each batch's messages come first (`PhiCall::result_warnings`). Without NCBI's
 /// Karlin block nothing is searched (`PhiCall::no_statistics`): each batch has one result without
@@ -2867,34 +2861,18 @@ pub(super) fn write_phi_text(
     } = *view;
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     for batch in &phi.batches {
-        // The batch's posts here; its results read the subjects of its query with letters.
-        let mut batch_warnings = QueryWarnings::phi_batch(
-            warnings.as_mut(),
-            batch.queries.clone(),
-            batch.searched,
-            &mut writer,
-        )?;
+        // The query's posts here, before its results.
+        let mut batch_warnings =
+            QueryWarnings::phi_batch(warnings.as_mut(), batch.queries(), batch.query, &mut writer)?;
         writer.write_all(&phi.result_warnings(batch, result_warnings))?;
-        let no_set = phi.search_of(batch).is_none();
+        let no_set = phi.has_no_set();
         let occ_lists = if no_set {
             &[][..]
         } else {
-            phi.occurrence_lists(batch.searched)
+            phi.occurrence_lists(batch.query)
         };
         for (occurrence, q_idx) in phi.result_queries(batch).into_iter().enumerate() {
-            let rewritten;
             let part: &[Option<BlastpHitList>] = match occ_lists.get(occurrence) {
-                Some(Some(list)) if batch.shows_gaps() => {
-                    // The rows' query is the batch's first (its id), whose letters they show.
-                    let mut copy = list.clone();
-                    for hsp_list in &mut copy.hsplist_array {
-                        for hsp in &mut hsp_list.hsps {
-                            hsp.q_idx = q_idx as u32;
-                        }
-                    }
-                    rewritten = [Some(copy)];
-                    &rewritten
-                }
                 Some(slot) => std::slice::from_ref(slot),
                 None => &[None],
             };
@@ -2912,10 +2890,8 @@ pub(super) fn write_phi_text(
                     subject_ids,
                     subject_accessions,
                     (view.listed_titles.as_ref(), view.subject_seen),
-                    // The holders of the pairs of the batch's query with letters, whose
-                    // lists the pairs read (`HeldLetters::batch_pairs`), though the rows' query
-                    // is the batch's first (line DBID hlb 2c, review rv2c S1).
-                    (view.hit_loads, view.held, Some(batch.searched)),
+                    // The holders of the pairs of the query (`HeldLetters::batch_pairs`).
+                    (view.hit_loads, view.held, Some(batch.query)),
                     &[no_set],
                     None,
                     context,

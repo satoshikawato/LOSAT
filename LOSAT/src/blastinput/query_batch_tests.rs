@@ -1477,6 +1477,36 @@ fn a_phi_batch_holds_the_queries_without_letters_before_the_next() {
     );
 }
 
+// psiblast `-phi_pattern` with one round and `-parse_deflines`: a record without letters is no
+// other query's, whose ids it shares (`q1` and `Q1` are one id for NCBI's scope), against a
+// database (one batch) as with `-subject` or outfmt 5 (the run).
+#[test]
+fn a_psiblast_record_without_letters_shares_its_id_with_no_query() {
+    use super::{PsiblastPhi, QueryReading, QueryScopes};
+    use crate::blastinput::seq_range::QueryInput;
+    let starts = |fasta: &[u8], subject, xml| {
+        let records = parsed_records(fasta);
+        let batches = super::read_psiblast_query_batches(
+            &records,
+            &records,
+            &QueryInput::whole(&records),
+            QueryReading::Records,
+            QueryScopes::of_search(true, subject, xml, "PSIBLAST"),
+            PsiblastPhi::Local,
+        );
+        assert!(batches.stop.is_none(), "{:?}", batches.stop);
+        batches.starts
+    };
+    for (subject, xml) in [(false, false), (false, true), (true, false), (true, true)] {
+        let lettered = starts(b">q1 a\n>Q1 b\nMKAG\n>q2 c\nMKA\n", subject, xml);
+        assert_eq!(lettered, [(0, 0), (2, 2)]);
+        let both_empty = starts(b">q1 a\n>Q1 b\n>q2 c\nMKA\n", subject, xml);
+        assert_eq!(both_empty, [(0, 0)]);
+        let after = starts(b">q1 a\nMKAG\n>Q1 b\n>q2 c\nMKA\n", subject, xml);
+        assert_eq!(after, [(0, 0), (1, 1)]);
+    }
+}
+
 #[test]
 fn the_query_that_reaches_the_batch_size_stays_in_the_batch() {
     assert_eq!(next_query_batch_end(&[19_999, 2, 1], 0, 20_000), 2);

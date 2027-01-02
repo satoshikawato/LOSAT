@@ -111,6 +111,11 @@ The oracle is NCBI BLAST+ 2.17.0 `psiblast ... -num_threads 1`.
   `db.phi.varlen.*` rows (PR #1654 R3): `ps8_varlen_q1.faa` / `ps8_varlen_s1.faa` and `ps8_varlen_q2.faa` /
   `ps8_varlen_s2.faa` with `tests/fixtures/phi/cx12c.pat` (`C-x(1,2)-C`), exercising variable-length pattern
   hits starting at the same offset (`CACC`) under `-culling_limit` and `-best_hit_*`.
+- `phi_empty_*.faa` (line RG-ID, phi-empty-query-report; rows `db.phi.own.*` of `psiblast.phi.tsv`): PHI-BLAST queries
+  beside records without letters. `phi_empty_two.faa`: two such records after the first of three queries. With `-parse_deflines`:
+  `phi_empty_ids.faa`: `q1` without letters, then `Q1` and `q2`; `phi_empty_ids_mid.faa`: `q1`, `Q1` without letters, `q2`;
+  `phi_empty_equal.faa`: `gb|AAA00001.1|` without letters, the same id with letters, then `hB`; `phi_empty_dbid.faa`: a
+  record without letters with the id of a sequence of `tests/db_search/taxfilter/tfp`, then `hC` and `hB`.
 - `ps8a2_set_q.faa` and `ps8a2_set_s.faa` (line PS, PS8a-2; rows `db.phi.set.0` and `db.phi.ss.set.*` of
   `psiblast.phi.tsv`, pattern `tests/fixtures/phi/wcx2hw.pat` `W-C-x(2)-H-W`): a random 300-letter query (Python's
   `random.Random(7)`, letters without `W`) with the pattern at 51 (`WCAAHW`) and 251 (`WCKLHW`), and a subject of

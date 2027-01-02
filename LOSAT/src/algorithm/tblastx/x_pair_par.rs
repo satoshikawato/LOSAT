@@ -1955,18 +1955,18 @@ fn x_unit_width(group: &XGroup, chunk: &SubjectChunk) -> usize {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:259-310 and
 // c++/src/algo/blast/core/masksubj.inl:43-58
 /// The scan ranges of a unit, in the chunk's coordinates: the whole chunk, or with soft masks the
-/// chunk's ranges. They are handed out one at a time (`next_range`), and every scan call gets a
-/// list of that one range: the step to the next range, which NCBI takes inside the scan call, and
-/// the list stay out of the function that holds the hit loop and the extension, whose registers
-/// they took (the key table of the extension's walks was read from the stack at every letter: 1.6 %
-/// more instructions in that function without any mask). The hits and their order are the same;
-/// only a batch of hits ends with its range.
+/// chunk's ranges. The unit scans them one at a time (`next_range`), and every scan call gets a list
+/// of one range (`x_unit_seq_ranges`): NCBI takes the step to the next range inside the scan call,
+/// which put the list and that step into the function that holds the hit loop and the extensions and
+/// took registers there (the key table of the extensions' walks was read from the stack at every
+/// letter: 1.6 % more instructions in that function, without any mask). The hits and their order are
+/// NCBI's; only a batch of hits ends with its range.
 #[derive(Clone, Copy)]
 struct XUnitRanges<'a> {
     soft: Option<&'a [(i32, i32)]>,
     letters: usize,
     wordsize: i32,
-    /// NCBI's `scan_range` of the range given last; `None` before the first.
+    /// NCBI's `scan_range` at the start of the range given last; `None` before the first.
     at: Option<[i32; 3]>,
 }
 
@@ -1988,11 +1988,12 @@ impl<'a> XUnitRanges<'a> {
         }
     }
 
-    /// The next range that holds a word, from its left to the end of its last word: the first one
-    /// as `x_first_scan_range` starts the scan, the later ones by NCBI's step. Out of line (no NCBI
-    /// counterpart: code placement only, see the type).
+    /// The `scan_range` of the next range that holds a word, as the only range of a list (index 0):
+    /// the first one as `x_first_scan_range` starts the scan, the later ones by NCBI's step. Its
+    /// start is past its last word when no range is left. Out of line (no NCBI counterpart: code
+    /// placement only, see the type).
     #[inline(never)]
-    fn next_range(&mut self) -> Option<(i32, i32)> {
+    fn next_range(&mut self) -> [i32; 3] {
         let whole = [(0, self.letters as i32)];
         let ranges = self.soft.unwrap_or(&whole);
         let at = match self.at {
@@ -2004,8 +2005,16 @@ impl<'a> XUnitRanges<'a> {
             }
         };
         self.at = Some(at);
-        (at[1] <= at[2]).then_some((at[1], at[2] + self.wordsize))
+        [0, at[1], at[2]]
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:281-308
+/// The list of ranges a scan call of a unit on `chunk` gets: one range. The call reads the list's
+/// length only, as `scan_range` stands on its one entry (`XUnitRanges::next_range`).
+#[inline(always)]
+fn x_unit_seq_ranges(chunk: &SubjectChunk) -> [(i32, i32); 1] {
+    [(0, chunk.length as i32)]
 }
 
 /// The read-only values of the per-hit body (`x_hit`).
@@ -2759,6 +2768,7 @@ impl<M: TbxScore> XPairPar<M> {
             query_batch: inp.query_batch(),
         };
         let cells = XUnmasked::of(h.x_unit_lo(q_min), 0);
+        let seq_ranges = x_unit_seq_ranges(&chunk);
         let ranges = XUnitRanges::new(inp, unit0.f, &chunk);
         for (unit, sink) in chunk_units.iter().zip(sinks.iter_mut()) {
             for table in with_entries(unit.g) {
@@ -2773,28 +2783,27 @@ impl<M: TbxScore> XPairPar<M> {
                 }
                 // Every table scans the chunk from its start.
                 let mut ranges = ranges;
-                while let Some(range) = ranges.next_range() {
-                    let seq_ranges = [range];
-                    // Initialize `scan_range` to range index 0, start offset, and last word position.
-                    let mut scan_range: [i32; 3] = [0, range.0, range.1 - wordsize];
-                    // Scan batches until the current subject offset advances past the end bound.
-                    while scan_range[1] <= scan_range[2] {
-                        if !x_unit_batch::<S, XNoProbe, XUnmasked, _, false, false, false, 0>(
-                            table,
-                            subject,
-                            &seq_ranges,
-                            offset_array_size,
-                            &mut scan_range,
-                            scratch,
-                            cells,
-                            width,
-                            &h,
-                            sink,
-                            &mut XNoProbe,
-                        ) {
-                            // The reference's safety guard (`word_finder::scan_next_hits`).
-                            break;
-                        }
+                let mut scan_range = ranges.next_range();
+                // Scan batches until the current subject offset advances past the end bound.
+                while scan_range[1] <= scan_range[2] {
+                    if !x_unit_batch::<S, XNoProbe, XUnmasked, _, false, false, false, 0>(
+                        table,
+                        subject,
+                        &seq_ranges,
+                        offset_array_size,
+                        &mut scan_range,
+                        scratch,
+                        cells,
+                        width,
+                        &h,
+                        sink,
+                        &mut XNoProbe,
+                    ) {
+                        // The reference's safety guard (`word_finder::scan_next_hits`).
+                        break;
+                    }
+                    if scan_range[1] > scan_range[2] {
+                        scan_range = ranges.next_range();
                     }
                 }
             }
@@ -3473,30 +3482,30 @@ impl<M: TbxScore> XPairPar<M> {
         // (`x_unit_lo`). LOSAT_X_TBXUNITMASK: that value masked to the table's mask + 1 cells.
         let cells = C::of(h.x_unit_lo(group.q_min), mask);
 
+        let seq_ranges = x_unit_seq_ranges(&chunk);
         let mut ranges = XUnitRanges::new(inp, unit.f, &chunk);
-        while let Some(range) = ranges.next_range() {
-            let seq_ranges = [range];
-            // Initialize `scan_range` to range index 0, start offset, and last word position.
-            let mut scan_range: [i32; 3] = [0, range.0, range.1 - wordsize];
-            // Scan batches until the current subject offset advances past the end bound.
-            while scan_range[1] <= scan_range[2] {
-                // One batch per call (`x_unit_batch`: its own function on wasm32 only).
-                if !x_unit_batch::<S, P, C, _, PF, BF, STEP, SENT>(
-                    group,
-                    subject,
-                    &seq_ranges,
-                    offset_array_size,
-                    &mut scan_range,
-                    scratch,
-                    cells,
-                    width,
-                    &h,
-                    init_hsps,
-                    probe,
-                ) {
-                    // The reference's safety guard (`word_finder::scan_next_hits`).
-                    break;
-                }
+        let mut scan_range = ranges.next_range();
+        // Scan batches until the current subject offset advances past the end bound.
+        while scan_range[1] <= scan_range[2] {
+            // One batch per call (`x_unit_batch`: its own function on wasm32 only).
+            if !x_unit_batch::<S, P, C, _, PF, BF, STEP, SENT>(
+                group,
+                subject,
+                &seq_ranges,
+                offset_array_size,
+                &mut scan_range,
+                scratch,
+                cells,
+                width,
+                &h,
+                init_hsps,
+                probe,
+            ) {
+                // The reference's safety guard (`word_finder::scan_next_hits`).
+                break;
+            }
+            if scan_range[1] > scan_range[2] {
+                scan_range = ranges.next_range();
             }
         }
         probe.unit_end();

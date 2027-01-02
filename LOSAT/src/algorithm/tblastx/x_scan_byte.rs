@@ -1,6 +1,6 @@
 //! EXPERIMENT (LOSAT_X_TBNSCANBYTE): tblastn's lookup scan with the table indexes of a block of
 //! words made at once and their presence read from one byte per index, and the hits of a block
-//! copied with few capacity tests.
+//! copied after them.
 //!
 //! The module lives in tblastx, the lowest program that scans with it (tblastx's dense unit-group
 //! tables, LOSAT_X_TBXSCANBYTE; tblastn's units; blastx's direct loop), so that every caller reaches

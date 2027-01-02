@@ -30,9 +30,9 @@ export const NOWHERE: Place = () => undefined;
 /** A part of the page that the reader may be at, and the element that keeps its place while they are. */
 export interface PreferredPlace {
   /** The part of the page: the reader is at it while the pointer is over it, or the focus is in it. */
-  region: () => Element | undefined;
+  region: () => Element | null | undefined;
   /** What stays put, while it is on the screen. */
-  anchor: () => Element | undefined;
+  anchor: () => Element | null | undefined;
   /** The reader is at it by the pointer only (pointedPlace): its region is there while the pointer is over it. */
   pointed?: true;
 }
@@ -194,10 +194,10 @@ export function usePreferredPlace(place: PreferredPlace): void {
  * Alignments' Download is chosen, its list goes from under the pointer and the focus goes to Download, in the row, and
  * the line of the file's progress brings the row under the pointer (each file took the page 33 px up, 2027-01-01).
  */
-export function pointedPlace(row: () => Element | undefined): PreferredPlace {
+export function pointedPlace(row: () => Element | null | undefined): PreferredPlace {
   const region = () => {
     const element = row();
-    if (element === undefined || pointer === undefined) return undefined;
+    if (!element || pointer === undefined) return undefined;
     const { x, y, over } = pointer;
     return (over === undefined || element.contains(over)) && isIn(element, x, y) ? element : undefined;
   };
@@ -249,7 +249,7 @@ function placeAnchor(): Element | undefined {
     const anchor = place.anchor();
     if (anchor?.isConnected !== true) continue;
     const region = place.region();
-    if (region === undefined || !readerAt(region)) continue;
+    if (!region || !readerAt(region)) continue;
     if (onScreen(anchor)) return anchor;
   }
   return undefined;
@@ -271,9 +271,9 @@ function onScreen(element: Element): boolean {
  * change it was held for a row of buttons under the pointer (pointedPlace), whatever it was held for before: a click on a
  * subject's row holds it for the Descriptions first.
  */
-let above: (() => HTMLElement | undefined) | undefined;
+let above: (() => HTMLElement | null) | undefined;
 let held: { element: HTMLElement; width: number; pointed: boolean } | undefined;
-const isBelow = (anchor: Element | undefined, element: Element): boolean => (topOf(anchor) ?? -Infinity) > topOf(element)!;
+const isBelow = (anchor: Element | null | undefined, element: Element): boolean => (topOf(anchor) ?? -Infinity) > topOf(element)!;
 /** Whether the pointer rests over a place below `element` now, with its anchor on the screen, whatever the last act was. */
 function restsBelow(element: Element): boolean {
   if (pointer?.rests !== true) return false;
@@ -281,7 +281,7 @@ function restsBelow(element: Element): boolean {
   return [...preferred].some(({ place }) => {
     const anchor = place.anchor();
     const region = place.region();
-    return anchor !== undefined && region !== undefined && isBelow(anchor, element) && isIn(region, x, y) && onScreen(anchor);
+    return !!anchor && !!region && isBelow(anchor, element) && isIn(region, x, y) && onScreen(anchor);
   });
 }
 /**
@@ -290,11 +290,11 @@ function restsBelow(element: Element): boolean {
  */
 function holdAbove(anchor: Element | undefined): void {
   const element = above?.();
-  if (element === undefined) return;
+  if (!element) return;
   const readerBelow = anchor !== undefined && isBelow(anchor, element) && placeAnchor() === anchor;
   if (!readerBelow && !restsBelow(element)) return;
   const pointed = [...preferred].some(
-    ({ place }) => place.pointed === true && place.region() !== undefined && (anchor === undefined || anchor === place.anchor()),
+    ({ place }) => place.pointed === true && !!place.region() && (anchor === undefined || anchor === place.anchor()),
   );
   element.style.minHeight = `${element.getBoundingClientRect().height}px`;
   held = { element, width: window.innerWidth, pointed };
@@ -328,7 +328,7 @@ function endHoldOnceLeft(): void {
  * Holds the height of `element`, a text above the places, while the pointer or the focus is at one of them, from now
  * until the returned stop: until the pointer and the focus left them (endHoldOnceLeft), or the window has another width.
  */
-export function holdHeight(element: () => HTMLElement | undefined): () => void {
+export function holdHeight(element: () => HTMLElement | null): () => void {
   const onResize = () => held !== undefined && held.width !== window.innerWidth && endHold();
   above = element;
   window.addEventListener('resize', onResize);
@@ -341,7 +341,7 @@ export function holdHeight(element: () => HTMLElement | undefined): () => void {
   };
 }
 /** `holdHeight` for a component, from when it comes into the page until it leaves; another `of` (what the text is of) ends the hold. */
-export function useHeldHeight(element: () => HTMLElement | undefined, of: () => unknown): void {
+export function useHeldHeight(element: () => HTMLElement | null, of: () => unknown): void {
   let stop: (() => void) | undefined;
   onMounted(() => (stop = holdHeight(element)));
   onUnmounted(() => stop?.());
@@ -463,7 +463,7 @@ export function jumpTo(element: Element): void {
 }
 
 /** The top of `element` in the window, while it is in the page. */
-export function topOf(element: Element | undefined): number | undefined {
+export function topOf(element: Element | null | undefined): number | undefined {
   return element?.isConnected === true ? element.getBoundingClientRect().top : undefined;
 }
 /** The end of `element` in the window, while it is in the page. */

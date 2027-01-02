@@ -5,8 +5,11 @@ use std::io::Write;
 
 use anyhow::Result;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:47-49
-use crate::algorithm::{blastn, blastp, blastx, psiblast, tblastn, tblastx};
+use crate::algorithm::{
+    blastn, blastp, blastx, deltablast, psiblast, rpsblast, rpstblastn, tblastn, tblastx,
+};
 use crate::cli::{Cli, Commands};
+use crate::report::archive::read::import;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:407-410
 // NCBI builds one executable per application, each a `main` that runs its application's
@@ -382,72 +385,43 @@ fn run_main_entry() -> Result<()> {
     // `CATCH_ALL` posts it (`cli::post_native_error`).
     crate::cli::post_errors_in_run();
 
-    let command = import_strategy(cli.command, &start)?;
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
+    // NCBI's application layer reads its environment and registry files (`<program>.ini`, then
+    // `.ncbirc`) before the application's own code runs: LOSAT rejects the settings that change
+    // the output first, before any strategy, option or file of the run.
+    let settings = start.settings().map_err(anyhow::Error::msg)?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:606-628
+    // `RecoverSearchStrategy` at the start of a search program's run: the arguments of an
+    // `-import_search_strategy` become the import's (`import::apply`, the one import of the
+    // command line, the library API and LOSAT Web), which are another program's where the running
+    // program runs another's strategy. Its warnings go to the standard error; an error ends the
+    // run as the program's errors end it, with `-outfmt 11` after its error archive. Other
+    // arguments are returned as they are.
+    let command = ended(import::apply_in_run(
+        cli.command,
+        import::Source::File,
+        &mut std::io::stderr(),
+        import::ErrorArchiveTo::CommandLine,
+    ))?;
     match command {
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-281
         // Native serial search passes actual final results to the BLASTX formatter.
-        Commands::Blastx(args) => {
-            // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-180
-            // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:225-227
-            // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:251-255
-            // NCBI's application layer reads its environment and registry files before blastx's
-            // own code runs; LOSAT rejects the settings that change the output first, before any
-            // option or file of the run, and `native::run` runs with them.
-            let run = start
-                .settings()
-                .map_err(anyhow::Error::msg)
-                .and_then(|settings| blastx::BlastxArgs::run(args, settings));
-            if let Err(error) = run {
-                blastx::native::exit_on_native_error(&error);
-                return Err(error);
-            }
-        }
-        // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-175,225-227
+        Commands::Blastx(args) => ended(blastx::BlastxArgs::run(args, settings))?,
         Commands::Blastn(mut args) => {
             // The `@PG` line of SAM (outfmt 17) shows the command line.
             args.command_line = Some(crate::cli::command_line_bytes());
-            // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
-            // NCBI's application layer reads its environment and registry files before
-            // blastn's own code runs; LOSAT rejects the settings that change the output.
-            let settings = start.settings().map_err(anyhow::Error::msg)?;
-            if let Err(error) = blastn::run(args, settings) {
-                crate::cli::exit_on_native_error(&error);
-                return Err(error);
-            }
+            ended(blastn::run(args, settings))?;
         }
-        Commands::Blastp(args) => {
-            // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
-            // NCBI's application layer reads its environment and registry files before
-            // blastp's own code runs; LOSAT rejects the settings that change the output.
-            let settings = start.settings().map_err(anyhow::Error::msg)?;
-            if let Err(error) = blastp::run(args, settings) {
-                crate::cli::exit_on_native_error(&error);
-                return Err(error);
-            }
-        }
-        // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:225-227,252-255
+        Commands::Blastp(args) => ended(blastp::run(args, settings))?,
         Commands::Tblastx(mut args) => {
             // The `@PG` line of SAM (outfmt 17), which a TBLASTX strategy run by BLASTN's
             // application writes, shows the command line.
             args.command_line = Some(crate::cli::command_line_bytes());
-            // NCBI's application layer reads its environment and registry files before
-            // tblastx's own code runs (as for BLASTN); LOSAT rejects the settings that change
-            // the output.
-            let settings = start.settings().map_err(anyhow::Error::msg)?;
-            if let Err(error) = tblastx::run(args, settings) {
-                crate::cli::exit_on_native_error(&error);
-                return Err(error);
-            }
+            ended(tblastx::run(args, settings))?;
         }
-        // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:288-301:
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1322-1333
         Commands::Makedb(args) => {
-            // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1041
-            // makeblastdb is an NCBI application like the search programs: its application
-            // layer reads the same environment and registry files (`makeblastdb.ini`, then
-            // `.ncbirc`) before `Run`, and LOSAT rejects the settings that change the output.
-            // The data loaders the check reports are not used for a FASTA input.
-            let settings = start.settings().map_err(anyhow::Error::msg)?;
+            // The data loaders the settings report are not used for a FASTA input.
             crate::writedb::makeblastdb::check_registry_settings(
                 &args,
                 settings
@@ -474,70 +448,21 @@ fn run_main_entry() -> Result<()> {
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:583-585
         Commands::Psiblast(args) => {
-            // psiblast is an NCBI application as blastp: its application layer reads its
-            // environment and registry files (`psiblast.ini`, then `.ncbirc`) before its own
-            // code runs; LOSAT rejects the settings that change the output.
-            let settings = start.settings().map_err(anyhow::Error::msg)?;
-            // NCBI's argument object outlives `Run`: its `-out_ascii_pssm` stream writes what
-            // its buffer holds after the run's report, posts and error archive; a save of the
-            // run that failed, that write included, ends the run (`PssmVersions::end`).
-            let pssm_streams = args.pssm_versions.clone();
-            if let Err(error) = psiblast::run(args, settings).and_then(|()| pssm_streams.end()) {
-                crate::cli::exit_on_native_error_deleting(&error, pssm_streams);
-                return Err(error);
-            }
+            let streams = args.pssm_versions.clone();
+            ended_with_pssm(psiblast::run(args, settings), streams)?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:586-588
         Commands::Deltablast(args) => {
-            // deltablast is an NCBI application as psiblast: its application layer reads its
-            // environment and registry files (`deltablast.ini`, then `.ncbirc`) before its own
-            // code runs; LOSAT rejects the settings that change the output.
-            let settings = start.settings().map_err(anyhow::Error::msg)?;
-            // NCBI's argument object outlives `Run`: its `-out_ascii_pssm` stream writes what
-            // its buffer holds after the run's report, posts and error archive; a save of the
-            // run that failed, that write included, ends the run (`PssmVersions::end`).
-            let pssm_streams = args.pssm_versions.clone();
-            if let Err(error) =
-                crate::algorithm::deltablast::run(args, settings).and_then(|()| pssm_streams.end())
-            {
-                crate::cli::exit_on_native_error_deleting(&error, pssm_streams);
-                return Err(error);
-            }
+            let streams = args.pssm_versions.clone();
+            ended_with_pssm(deltablast::run(args, settings), streams)?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:324-328
-        Commands::Rpsblast(args) => {
-            // rpsblast is an NCBI application as blastp: its application layer reads its
-            // environment and registry files (`rpsblast.ini`, then `.ncbirc`) before its own
-            // code runs; LOSAT rejects the settings that change the output.
-            let settings = start.settings().map_err(anyhow::Error::msg)?;
-            if let Err(error) = crate::algorithm::rpsblast::run(args, settings) {
-                crate::cli::exit_on_native_error(&error);
-                return Err(error);
-            }
-        }
+        Commands::Rpsblast(args) => ended(rpsblast::run(args, settings))?,
         // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:319-322
-        Commands::Rpstblastn(args) => {
-            // rpstblastn is an NCBI application as blastx: its application layer reads its
-            // environment and registry files (`rpstblastn.ini`, then `.ncbirc`) before its own
-            // code runs; LOSAT rejects the settings that change the output, before its own
-            // refusals. BLASTX's driver runs with them (`native::run`).
-            let settings = start.settings().map_err(anyhow::Error::msg)?;
-            if let Err(error) = crate::algorithm::rpstblastn::run(args, settings) {
-                blastx::native::exit_on_native_error(&error);
-                return Err(error);
-            }
-        }
+        Commands::Rpstblastn(args) => ended(rpstblastn::run(args, settings))?,
         Commands::Rpsbproc(_) => unreachable!("rpsbproc runs on `ncbi_app`, above"),
-        Commands::Tblastn(args) => {
-            // NCBI's application layer reads its environment and registry files before
-            // tblastn's own code runs (as for BLASTN); LOSAT rejects the settings that change
-            // the output.
-            let settings = start.settings().map_err(anyhow::Error::msg)?;
-            if let Err(error) = tblastn::TblastnArgs::run(args, settings) {
-                crate::cli::exit_on_native_error(&error);
-                return Err(error);
-            }
-        }
+        // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:288-301
+        Commands::Tblastn(args) => ended(tblastn::TblastnArgs::run(args, settings))?,
     }
     // Diagnostics (LOSAT_X_STATS, LOSAT_TIMING, LOSAT_X_REACH and the others of `utils/xexit.rs`):
     // the reports of the run's end, written only where a variable asks for one. No NCBI
@@ -546,43 +471,24 @@ fn run_main_entry() -> Result<()> {
     Ok(())
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:606-628
-/// `RecoverSearchStrategy` at the start of a search program's run, after the application's
-/// settings: the arguments of an `-import_search_strategy` become the import's
-/// (`import::apply`, the one import of the command line, the library API and LOSAT Web), which
-/// are another program's where the running program runs another's strategy. Its warnings go to
-/// the standard error; an error ends the run as the running program's errors end it, with
-/// `-outfmt 11` after its error archive (`import::apply_in_run`). Other arguments are returned as
-/// they are.
-fn import_strategy(
-    command: Commands,
-    start: &crate::blastinput::ncbi_environment::ApplicationStart,
-) -> Result<Commands> {
-    let blastx = matches!(command, Commands::Blastx(_));
-    let end = |error: anyhow::Error| {
-        if blastx {
-            blastx::native::exit_on_native_error(&error);
-        } else {
-            crate::cli::exit_on_native_error(&error);
-        }
-        error
-    };
-    if !crate::report::archive::read::import::imports(&command) {
-        return Ok(command);
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-180
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:225-227
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:251-255
+/// The end of a search program's run, or of its import: an error that NCBI's `CATCH_ALL` ends the
+/// run with ends the process here (`cli::exit_on_native_error`); LOSAT's refusals are returned.
+fn ended<T>(result: Result<T>) -> Result<T> {
+    result.inspect_err(crate::cli::exit_on_native_error)
+}
+
+/// `ended` of psiblast and deltablast. NCBI's argument object outlives `Run`: its
+/// `-out_ascii_pssm` stream writes what its buffer holds after the run's report, posts and error
+/// archive; a save of the run that failed, that write included, ends the run (`PssmVersions::end`).
+fn ended_with_pssm(result: Result<()>, streams: psiblast::pssm::PssmVersions) -> Result<()> {
+    let result = result.and_then(|()| streams.end());
+    if let Err(error) = &result {
+        crate::cli::exit_on_native_error_deleting(error, streams);
     }
-    // The application's settings come first, as for any run of the program.
-    let settings = start.settings().map_err(anyhow::Error::msg);
-    if let Err(error) = settings {
-        return Err(if blastx { end(error) } else { error });
-    }
-    use crate::report::archive::read::import::{apply_in_run, ErrorArchiveTo, Source};
-    apply_in_run(
-        command,
-        Source::File,
-        &mut std::io::stderr(),
-        ErrorArchiveTo::CommandLine,
-    )
-    .map_err(end)
+    result
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:972-977 (cited at

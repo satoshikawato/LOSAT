@@ -21,7 +21,7 @@ Sequences producing significant alignments:                          (Bits)  Val
 
 subject alpha MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLM      167     6e-61
 AB000001.1 subject beta                                               147     7e-53
-unnamed protein product                                               144     9e-52
+subject delta                                                         144     9e-52
 s3 subject gamma MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLM   134     3e-48
 
 
@@ -75,7 +75,7 @@ Query  188  QIHGWI  171
 Sbjct  57   DIHPWI  62
 
 
-> unnamed protein product
+> subject delta
 Length=68
 
  Score = 144 bits (362),  Expect = 9e-52, Method: Compositional matrix adjust.

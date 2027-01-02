@@ -132,7 +132,7 @@ A5A704EDFA02F78E03183DDF78CD4D6E8DE7A356020492'H
       },
       {
         id {
-          local str "Subject_2"
+          local str "Subject_4"
         },
         descr {
           user {
@@ -140,10 +140,11 @@ A5A704EDFA02F78E03183DDF78CD4D6E8DE7A356020492'H
             data {
               {
                 label str "DefLine",
-                data str ">"
+                data str ">Subject_4 subject delta"
               }
             }
-          }
+          },
+          title "subject delta"
         },
         inst {
           repr raw,

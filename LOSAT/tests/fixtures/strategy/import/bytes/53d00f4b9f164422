@@ -15,7 +15,7 @@
           <subjects>Subject_1</subjects>
           <subjects>AB000001.1</subjects>
           <subjects>s3</subjects>
-          <subjects>Subject_2</subjects>
+          <subjects>Subject_4</subjects>
         </Target>
       </search-target>
       <params>
@@ -171,8 +171,8 @@
                   <num>2</num>
                   <description>
                     <HitDescr>
-                      <id>Subject_2</id>
-                      <title></title>
+                      <id>subject</id>
+                      <title>subject delta</title>
                     </HitDescr>
                   </description>
                   <len>204</len>

@@ -20,7 +20,7 @@ Length=240
 Sequences producing significant alignments:                          (Bits)  Value  N
 
 subject alpha ATGTGGATGGAACATTCTGTTCTGAAAGCT                          217     8e-62  1
-                                                                      188     7e-53  1
+subject delta                                                         188     7e-53  1
 AB000001.1 subject beta                                               188     7e-53  1
 s3 subject gamma ATGTGGATGGAACATTCTGTTCTGAAAGCT                       170     1e-47  1
 
@@ -106,7 +106,7 @@ Query  234  YP  239
 Sbjct  234  YP  239
 
 
-> 
+> subject delta
 Length=204
 
  Score = 188 bits (404),  Expect = 7e-53

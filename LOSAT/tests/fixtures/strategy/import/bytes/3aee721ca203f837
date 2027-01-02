@@ -2,15 +2,15 @@
 "BlastOutput2": [
 {
     "report": {
-      "program": "blastp",
-      "version": "BLASTP 2.17.0+",
+      "program": "tblastn",
+      "version": "TBLASTN 2.17.0+",
       "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
       "search_target": {
         "subjects": [
           "Subject_1",
           "AB000001.1",
           "s3",
-          "Subject_2"
+          "Subject_4"
         ]
       },
       "params": {
@@ -18,8 +18,9 @@
         "expect": 10,
         "gap_open": 11,
         "gap_extend": 1,
-        "filter": "F",
-        "cbs": 2
+        "filter": "L;",
+        "cbs": 2,
+        "db_gencode": 1
       },
       "results": {
         "bl2seq": [
@@ -33,22 +34,23 @@
                 "description": [
                   {
                     "id": "subject",
-                    "title": "subject alpha MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLM"
+                    "title": "subject alpha ATGTGGATGGAACATTCTGTTCTGAAAGCT"
                   }
                 ],
-                "len": 80,
+                "len": 240,
                 "hsps": [
                   {
                     "num": 1,
                     "bit_score": 167.548,
                     "score": 423,
-                    "evalue": 5.79732e-61,
+                    "evalue": 6.44147e-61,
                     "identity": 80,
                     "positive": 80,
                     "query_from": 1,
                     "query_to": 80,
                     "hit_from": 1,
-                    "hit_to": 80,
+                    "hit_to": 240,
+                    "hit_frame": 1,
                     "align_len": 80,
                     "gaps": 0,
                     "qseq": "MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL",
@@ -66,19 +68,20 @@
                     "title": "subject beta"
                   }
                 ],
-                "len": 70,
+                "len": 210,
                 "hsps": [
                   {
                     "num": 1,
                     "bit_score": 147.132,
                     "score": 370,
-                    "evalue": 5.96026e-53,
+                    "evalue": 6.62251e-53,
                     "identity": 70,
                     "positive": 70,
                     "query_from": 1,
                     "query_to": 70,
                     "hit_from": 1,
-                    "hit_to": 70,
+                    "hit_to": 210,
+                    "hit_frame": 1,
                     "align_len": 70,
                     "gaps": 0,
                     "qseq": "MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQ",
@@ -91,23 +94,24 @@
                 "num": 3,
                 "description": [
                   {
-                    "id": "unnamed",
-                    "title": "unnamed protein product"
+                    "id": "subject",
+                    "title": "subject delta"
                   }
                 ],
-                "len": 68,
+                "len": 204,
                 "hsps": [
                   {
                     "num": 1,
                     "bit_score": 144.05,
                     "score": 362,
-                    "evalue": 8.21924e-52,
+                    "evalue": 9.13249e-52,
                     "identity": 68,
                     "positive": 68,
                     "query_from": 13,
                     "query_to": 80,
                     "hit_from": 1,
-                    "hit_to": 68,
+                    "hit_to": 204,
+                    "hit_frame": 1,
                     "align_len": 68,
                     "gaps": 0,
                     "qseq": "AVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL",
@@ -121,22 +125,23 @@
                 "description": [
                   {
                     "id": "s3",
-                    "title": "subject gamma MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLM"
+                    "title": "subject gamma ATGTGGATGGAACATTCTGTTCTGAAAGCT"
                   }
                 ],
-                "len": 64,
+                "len": 192,
                 "hsps": [
                   {
                     "num": 1,
                     "bit_score": 134.806,
                     "score": 338,
-                    "evalue": 3.14056e-48,
+                    "evalue": 3.48951e-48,
                     "identity": 64,
                     "positive": 64,
                     "query_from": 7,
                     "query_to": 70,
                     "hit_from": 1,
-                    "hit_to": 64,
+                    "hit_to": 192,
+                    "hit_frame": 1,
                     "align_len": 64,
                     "gaps": 0,
                     "qseq": "VLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQ",

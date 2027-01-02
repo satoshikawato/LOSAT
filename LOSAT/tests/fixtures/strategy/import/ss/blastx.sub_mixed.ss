@@ -135,7 +135,7 @@ DIHPWICWIPKEQQ"
       },
       {
         id {
-          local str "Subject_2"
+          local str "Subject_4"
         },
         descr {
           user {
@@ -143,10 +143,11 @@ DIHPWICWIPKEQQ"
             data {
               {
                 label str "DefLine",
-                data str ">"
+                data str ">Subject_4 subject delta"
               }
             }
-          }
+          },
+          title "subject delta"
         },
         inst {
           repr raw,

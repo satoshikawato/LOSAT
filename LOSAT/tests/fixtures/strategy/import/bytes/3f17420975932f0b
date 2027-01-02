@@ -21,7 +21,7 @@ Sequences producing significant alignments:                          (Bits)  Val
 
 subject alpha ATGTGGATGGAACATTCTGTTCTGAAAGCT                          167     6e-61
 AB000001.1 subject beta                                               147     7e-53
-                                                                      144     9e-52
+subject delta                                                         144     9e-52
 s3 subject gamma ATGTGGATGGAACATTCTGTTCTGAAAGCT                       134     3e-48
 
 
@@ -57,7 +57,7 @@ Query  61   WICWIPKEQQ  70
 Sbjct  181  WICWIPKEQQ  210
 
 
-> 
+> subject delta
 Length=204
 
  Score = 144 bits (362),  Expect = 9e-52, Method: Compositional matrix adjust.

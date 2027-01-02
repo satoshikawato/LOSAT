@@ -7,15 +7,15 @@
 <BlastOutput2>
   <report>
     <Report>
-      <program>blastx</program>
-      <version>BLASTX 2.17.0+</version>
+      <program>tblastn</program>
+      <version>TBLASTN 2.17.0+</version>
       <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
       <search-target>
         <Target>
           <subjects>Subject_1</subjects>
           <subjects>AB000001.1</subjects>
           <subjects>s3</subjects>
-          <subjects>Subject_2</subjects>
+          <subjects>Subject_4</subjects>
         </Target>
       </search-target>
       <params>
@@ -26,7 +26,7 @@
           <gap-extend>1</gap-extend>
           <filter>L;</filter>
           <cbs>2</cbs>
-          <query-gencode>1</query-gencode>
+          <db-gencode>1</db-gencode>
         </Parameters>
       </params>
       <results>
@@ -34,24 +34,18 @@
           <bl2seq>
             <Search>
               <query-id>Query_1</query-id>
-              <query-title>lcl|q1 query one ATGTGGATGGAACATTCTGTTCTGAAAGCT</query-title>
-              <query-len>240</query-len>
-              <query-masking>
-                <Range>
-                  <from>14</from>
-                  <to>50</to>
-                </Range>
-              </query-masking>
+              <query-title>lcl|q1 query one MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLM</query-title>
+              <query-len>80</query-len>
               <hits>
                 <Hit>
                   <num>1</num>
                   <description>
                     <HitDescr>
                       <id>subject</id>
-                      <title>subject alpha MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLM</title>
+                      <title>subject alpha ATGTGGATGGAACATTCTGTTCTGAAAGCT</title>
                     </HitDescr>
                   </description>
-                  <len>80</len>
+                  <len>240</len>
                   <hsps>
                     <Hsp>
                       <num>1</num>
@@ -61,33 +55,15 @@
                       <identity>80</identity>
                       <positive>80</positive>
                       <query-from>1</query-from>
-                      <query-to>240</query-to>
-                      <query-frame>1</query-frame>
+                      <query-to>80</query-to>
                       <hit-from>1</hit-from>
-                      <hit-to>80</hit-to>
+                      <hit-to>240</hit-to>
+                      <hit-frame>1</hit-frame>
                       <align-len>80</align-len>
                       <gaps>0</gaps>
                       <qseq>MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL</qseq>
                       <hseq>MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL</hseq>
                       <midline>MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL</midline>
-                    </Hsp>
-                    <Hsp>
-                      <num>2</num>
-                      <bit-score>13.0826</bit-score>
-                      <score>22</score>
-                      <evalue>1.73199</evalue>
-                      <identity>4</identity>
-                      <positive>4</positive>
-                      <query-from>171</query-from>
-                      <query-to>188</query-to>
-                      <query-frame>-2</query-frame>
-                      <hit-from>57</hit-from>
-                      <hit-to>62</hit-to>
-                      <align-len>6</align-len>
-                      <gaps>0</gaps>
-                      <qseq>QIHGWI</qseq>
-                      <hseq>DIHPWI</hseq>
-                      <midline> IH WI</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -100,7 +76,7 @@
                       <title>subject beta</title>
                     </HitDescr>
                   </description>
-                  <len>70</len>
+                  <len>210</len>
                   <hsps>
                     <Hsp>
                       <num>1</num>
@@ -110,33 +86,15 @@
                       <identity>70</identity>
                       <positive>70</positive>
                       <query-from>1</query-from>
-                      <query-to>210</query-to>
-                      <query-frame>1</query-frame>
+                      <query-to>70</query-to>
                       <hit-from>1</hit-from>
-                      <hit-to>70</hit-to>
+                      <hit-to>210</hit-to>
+                      <hit-frame>1</hit-frame>
                       <align-len>70</align-len>
                       <gaps>0</gaps>
                       <qseq>MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQ</qseq>
                       <hseq>MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQ</hseq>
                       <midline>MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQ</midline>
-                    </Hsp>
-                    <Hsp>
-                      <num>2</num>
-                      <bit-score>13.4678</bit-score>
-                      <score>23</score>
-                      <evalue>1.59234</evalue>
-                      <identity>4</identity>
-                      <positive>4</positive>
-                      <query-from>171</query-from>
-                      <query-to>188</query-to>
-                      <query-frame>-2</query-frame>
-                      <hit-from>57</hit-from>
-                      <hit-to>62</hit-to>
-                      <align-len>6</align-len>
-                      <gaps>0</gaps>
-                      <qseq>QIHGWI</qseq>
-                      <hseq>DIHPWI</hseq>
-                      <midline> IH WI</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -144,11 +102,11 @@
                   <num>3</num>
                   <description>
                     <HitDescr>
-                      <id>unnamed</id>
-                      <title>unnamed protein product</title>
+                      <id>subject</id>
+                      <title>subject delta</title>
                     </HitDescr>
                   </description>
-                  <len>68</len>
+                  <len>204</len>
                   <hsps>
                     <Hsp>
                       <num>1</num>
@@ -157,34 +115,16 @@
                       <evalue>9.13249e-52</evalue>
                       <identity>68</identity>
                       <positive>68</positive>
-                      <query-from>37</query-from>
-                      <query-to>240</query-to>
-                      <query-frame>1</query-frame>
+                      <query-from>13</query-from>
+                      <query-to>80</query-to>
                       <hit-from>1</hit-from>
-                      <hit-to>68</hit-to>
+                      <hit-to>204</hit-to>
+                      <hit-frame>1</hit-frame>
                       <align-len>68</align-len>
                       <gaps>0</gaps>
                       <qseq>AVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL</qseq>
                       <hseq>AVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL</hseq>
                       <midline>AVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL</midline>
-                    </Hsp>
-                    <Hsp>
-                      <num>2</num>
-                      <bit-score>13.4678</bit-score>
-                      <score>23</score>
-                      <evalue>1.6162</evalue>
-                      <identity>4</identity>
-                      <positive>4</positive>
-                      <query-from>171</query-from>
-                      <query-to>188</query-to>
-                      <query-frame>-2</query-frame>
-                      <hit-from>45</hit-from>
-                      <hit-to>50</hit-to>
-                      <align-len>6</align-len>
-                      <gaps>0</gaps>
-                      <qseq>QIHGWI</qseq>
-                      <hseq>DIHPWI</hseq>
-                      <midline> IH WI</midline>
                     </Hsp>
                   </hsps>
                 </Hit>
@@ -193,10 +133,10 @@
                   <description>
                     <HitDescr>
                       <id>s3</id>
-                      <title>subject gamma MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLM</title>
+                      <title>subject gamma ATGTGGATGGAACATTCTGTTCTGAAAGCT</title>
                     </HitDescr>
                   </description>
-                  <len>64</len>
+                  <len>192</len>
                   <hsps>
                     <Hsp>
                       <num>1</num>
@@ -205,34 +145,16 @@
                       <evalue>3.48951e-48</evalue>
                       <identity>64</identity>
                       <positive>64</positive>
-                      <query-from>19</query-from>
-                      <query-to>210</query-to>
-                      <query-frame>1</query-frame>
+                      <query-from>7</query-from>
+                      <query-to>70</query-to>
                       <hit-from>1</hit-from>
-                      <hit-to>64</hit-to>
+                      <hit-to>192</hit-to>
+                      <hit-frame>1</hit-frame>
                       <align-len>64</align-len>
                       <gaps>0</gaps>
                       <qseq>VLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQ</qseq>
                       <hseq>VLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQ</hseq>
                       <midline>VLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPKEQQ</midline>
-                    </Hsp>
-                    <Hsp>
-                      <num>2</num>
-                      <bit-score>13.4678</bit-score>
-                      <score>23</score>
-                      <evalue>1.38148</evalue>
-                      <identity>4</identity>
-                      <positive>4</positive>
-                      <query-from>171</query-from>
-                      <query-to>188</query-to>
-                      <query-frame>-2</query-frame>
-                      <hit-from>51</hit-from>
-                      <hit-to>56</hit-to>
-                      <align-len>6</align-len>
-                      <gaps>0</gaps>
-                      <qseq>QIHGWI</qseq>
-                      <hseq>DIHPWI</hseq>
-                      <midline> IH WI</midline>
                     </Hsp>
                   </hsps>
                 </Hit>

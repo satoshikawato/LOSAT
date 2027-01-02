@@ -20,7 +20,7 @@ Sequences producing significant alignments:                          (Bits)  Val
 
 subject alpha ATGTGGATGGAACATTCTGTTCTGAAAGCT                          444     3e-129
 AB000001.1 subject beta                                               388     2e-112
-                                                                      377     3e-109
+subject delta                                                         377     3e-109
 s3 subject gamma ATGTGGATGGAACATTCTGTTCTGAAAGCT                       355     2e-102
 
 
@@ -72,7 +72,7 @@ Query  181  TGGATCTGCTGGATCCCGAAAGAACAGCAG  210
 Sbjct  181  TGGATCTGCTGGATCCCGAAAGAACAGCAG  210
 
 
-> 
+> subject delta
 Length=204
 
  Score = 377 bits (204),  Expect = 3e-109

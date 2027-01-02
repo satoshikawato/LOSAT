@@ -795,10 +795,9 @@ What runs per target:
   instruction (`LOSAT_X_MBFILL`) and every other cache hint of x86_64 (`utils/x_hint.rs`), but not the hint of blastp's
   diagonal entries;
   the codons of packed subjects 64 at a time (`LOSAT_X_TBNXLATE128`; 16 on wasm32);
-  the vector forms of the scan on presence bytes, as with AVX2: for every table of tblastn's units and of
-  blastx's direct loop (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, with `LOSAT_X_LISTSTEP`, `LOSAT_X_COPYHOLD` and
-  `LOSAT_X_COPYTWO`; little-endian only), but not for tblastx's tables of
-  the full backbone, which keep NCBI's loop (`LOSAT_X_TBXSCANBYTE`);
+  the vector forms of the scan on presence bytes, as with AVX2: for every table of tblastn's units, of
+  blastx's direct loop and of tblastx's units (`LOSAT_X_TBNSCANBYTE`, `LOSAT_X_BXSCANBYTE`, `LOSAT_X_TBXSCANBYTE`, with
+  `LOSAT_X_LISTSTEP`, `LOSAT_X_COPYHOLD` and `LOSAT_X_COPYTWO`; little-endian only);
   the block scan of tblastn's and blastx's compressed tables of word sizes 5 to 7 (`LOSAT_X_CLUTBLOCK`; little-endian only),
   as with AVX2;
   the Dekker product is
@@ -7532,9 +7531,12 @@ Scheduling (each value computed by one thread with the original function; order 
   on the room the earlier ranges of the call left, so every call returns NCBI's pairs and scan range
   (test `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects` against `s_blast_aa_scan_subject`:
   TBLASTX tables, subjects of one or many ranges, offset arrays down to the longest chain). The
-  offset arrays get three entries more while the switch is on. Only a table whose presence bits
-  are set in fewer than half of its backbone cells is scanned this way (`x_scan_bf_for`, decided once
-  per unit group and once per reference batch): the table of a translated query of more than about
+  offset arrays get three entries more while the switch is on. The unit path's tables of 3-letter words are
+  not scanned this way where the CPU has the vector forms of the scan on presence bytes (`LOSAT_X_TBXSCANBYTE`, which
+  takes every one of them since 2027-01-02): what follows is about `-word_size 2` and `4`, CPUs without those
+  forms, `LOSAT_X_TBXSCANBYTE=0` and the reference frame loop, and the times below are from before. Only a table
+  whose presence bits are set in fewer than half of its backbone cells is scanned this way (`x_scan_bf_for`, decided
+  once per unit group and once per reference batch): the table of a translated query of more than about
   60 kb holds every word of the 25 common letters, its bit is set at nearly every subject word, the
   branch is predicted, and the list only adds work (0.4-0.8 % slower on those tables). Timed on the
   workstation (perf-si-20261012 session SCANBF-1, node 1, one binary, without and with the variable
@@ -7553,7 +7555,8 @@ Scheduling (each value computed by one thread with the original function; order 
   the branch-free scans of blastp / blastx / tblastx join the set once each shows no loss).
 - `LOSAT_X_TBXCELLCOPY=1` TBLASTX, TBLASTN, BLASTX (speed; in the strict set from the pull request that added it,
   2027-01-01, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_copy_block`): wherever a compacted group table of
-  TBLASTX's unit path is scanned (the tables of short queries), and, since 2027-01-02, in the branch-free scan of a table of
+  TBLASTX's unit path is scanned (the tables of short queries at `-word_size 2` and `4`; at 3 only where the scan on
+  presence bytes does not take them, `LOSAT_X_TBXSCANBYTE`), and, since 2027-01-02, in the branch-free scan of a table of
   the full backbone (`tblastx/x_aascan_bf.rs` `x_scan_one_range_bf`: TBLASTN's units and BLASTX's direct loop
   where the scan on presence bytes does not run, that is at `-word_size 2` and `4`, and at 3 for tables that are not
   sparse on CPUs without its vector forms (for BLASTX on x86-64 and wasm32 only the tables `LOSAT_X_BXDIAG`'s fused loop
@@ -7590,21 +7593,33 @@ Scheduling (each value computed by one thread with the original function; order 
   (a second dev arm x0.99 to 1.01). Max RSS x0.992 to 1.010.
 - `LOSAT_X_TBXSCANBYTE=1` TBLASTX (speed; in the strict set from the pull request that added it,
   2026-11-16, on by default; `=0` turns it off; `tblastx/x_scan_bf.rs` `x_scan_subject_byte`): the
-  unit path's group tables of the full backbone, those `LOSAT_X_TBXSCANBF` leaves to NCBI's loop
-  (presence bits in half or more of the backbone cells, `x_scan_bf_for`), are scanned with tblastn's
+  unit path's group tables of 3-letter words, of short and long queries alike (`x_group_on_bytes`), are scanned with tblastn's
   scan on presence bytes (`LOSAT_X_TBNSCANBYTE`, `tblastx/x_scan_byte.rs` `x_scan_one_range_byte`,
   exactness argument in its header): the table indexes of a block of 256 words made 16 at a time from
   the letters, candidates listed from a presence vector of one byte per index (32 KB per group table,
-  made once the query batch's tables are built and freed with the table), and each candidate copied
+  made once the query batch's tables are built, in the memory regions of those tables, and freed with them), and each candidate copied
   once, NCBI's room test kept where the block could fill the offset array and from a block's first overflow chain on
   (`LOSAT_X_COPYTWO`). NCBI's range walk (`s_BlastAaScanSubject`, `blast_aascan.c:48-131`) is kept around
   it, so every call returns NCBI's pairs and scan range (test
   `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`, byte arm, against
   `s_blast_aa_scan_subject`). The offset arrays get `X_SCAN_BYTE_SLACK` (20) entries more while the
   switch is on. CPUs with AVX2 and POPCNT, and wasm32 since perf/spd-tbn-kwasm, 2026-12-31 (`x_scan_bf::x_tbx_scan_byte`):
-  elsewhere, and for the tables the branch-free scan takes, the scan before. aarch64 has the vector forms but keeps NCBI's loop here: on Linux
-  arm64 runners (Neoverse-N2, one core, 2026-12-31, same output) searches with the vector forms took x1.02-1.03 of the
-  time with it on AP027131 x AP027133, x1.02 with gencode 4 and x1.01-1.02 on AP027131 x EDL933. On WebAssembly
+  and little-endian aarch64 since 2027-01-02; elsewhere the scan before. Until 2027-01-02 a table with presence bits in
+  fewer than half of its cells was compacted and scanned by the branch-free loop (`LOSAT_X_TBXSCANBF`) on every CPU,
+  and aarch64 kept NCBI's loop for the others. A table of this scan is not compacted: a word's cell is found by its
+  index, not by the rank of its presence bit, and the empty cells are not read.
+  Wall time of the change, one thread, GitHub's runners (arm64: Neoverse N2 and V3; x86-64: AMD EPYC 9V45 and 9V74, Intel
+  Xeon 6973P-C, 6975P-C and Platinum 8573C), 2027-01-02, paired rounds against dev 9a18c81b0c, every output the same
+  bytes (a second dev arm x0.98 to 1.01): one query of 300 bases against E. coli EDL933 x0.88 on arm64 and x0.80 on
+  x86-64, against the fly genome x0.79 and x0.72 to 0.76; 1,500 bases x0.91 and x0.88, x0.87 to 0.88 and x0.83 to 0.86;
+  five queries of 1,500 bases x0.95 to 0.97 and x0.91 to 0.92, x0.92 to 0.94 and x0.88 to 0.89. Tables that were already
+  scanned this way on x86-64 (10 queries of 1,000 bases, one of 10,000 and longer) take x0.98 to 1.01 there; on arm64 10
+  and 50 queries of 1,000 bases x0.84 to 0.91, 200 of 300 x0.82 to 0.83, one of 10,000 x0.91 to 0.92, of 30,000 x0.98 to
+  0.99, AP027131 x EDL933 x0.96 to 0.97, x AP027133 x0.99, with gencode 4 x0.98 to 1.00. Max RSS x0.995 to 1.005 on
+  arm64 and x0.995 to 1.012 on x86-64.
+  The arm64 measurement that had kept NCBI's loop (Neoverse-N2, 2026-12-31: x1.02-1.03 of its time on AP027131 x
+  AP027133, x1.02 with gencode 4, x1.01-1.02 on AP027131 x EDL933) is from before the two-step copy
+  (`LOSAT_X_COPYTWO`). On WebAssembly
   (2026-12-31 and 2027-01-01; the build and the way of `LOSAT_X_TBNSCANBYTE`'s entry, `-evalue 1e-5`, same output) wall
   x0.917 with a 20-kb query x MG1655, x0.959 with a 100-kb query x AP027133 and x0.987 and x0.985 on AP027131 x MG1655;
   with the same table and the subject whose words have about twice as many hits, AP027131 x AP027133, x1.007 (5 rounds)

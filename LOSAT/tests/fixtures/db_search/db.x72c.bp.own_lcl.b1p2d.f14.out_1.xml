@@ -67,18 +67,19 @@
                   <description>
                     <HitDescr>
                       <id>kco1</id>
-                      <title>q own_lcl pos2</title>
+                      <accession>kco1</accession>
+                      <title>kc12c own_lcl subject</title>
                     </HitDescr>
                   </description>
-                  <len>320</len>
+                  <len>120</len>
                   <hsps>
                     <Hsp>
                       <num>1</num>
                       <bit-score>263.077</bit-score>
                       <score>671</score>
                       <evalue>3.75656e-93</evalue>
-                      <identity>3</identity>
-                      <positive>17</positive>
+                      <identity>120</identity>
+                      <positive>120</positive>
                       <query-from>201</query-from>
                       <query-to>320</query-to>
                       <hit-from>1</hit-from>
@@ -86,8 +87,8 @@
                       <align-len>120</align-len>
                       <gaps>0</gaps>
                       <qseq>IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW</qseq>
-                      <hseq>QFSPMAFKTTLWDPVSGESIAFAVCDNNGDDNKVESTYDFERATQLHQIWSNNTPHAFQMCQSLNRKITGTSVPGRHLDPGAIGRIIGRRDSGDSQEGDNPDSEDHRVATSHNRREESTC</hseq>
-                      <midline>        T      + +   F++              D       +++                             +       + ++    +      +              +   </midline>
+                      <hseq>IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW</hseq>
+                      <midline>IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSWIFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW</midline>
                     </Hsp>
                   </hsps>
                 </Hit>

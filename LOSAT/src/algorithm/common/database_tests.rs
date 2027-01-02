@@ -3595,9 +3595,8 @@ fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
 // form): what NCBI's run reads of a subject that a query reports (`rank_read`): nothing in a batch
 // that the run does not reach, whatever its prefetch or its loads would read (the CLI test of a
 // run restricted by a taxid list,
-// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, and the row
-// `db.runend.bp.nva.6s` tell Never from SeqAligns too:
-// `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
+// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, tells Never
+// from SeqAligns too: `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
 // reads it; the Seq-aligns alone where neither does.
 #[test]
 fn a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing() {
@@ -3885,8 +3884,8 @@ fn only_copies_of_one_record_are_one_hit() {
         let (mut titles, mut records) = (std::collections::BTreeMap::new(), OwnRecords::default());
         for &(ordinal, title) in read {
             let subject = std::sync::Arc::new(one_line_subject("gb|E00001.1|", title));
-            let run = (&titles, &mut records);
-            let title = into_own(&db, run, ordinal, subject, "tblastx").unwrap();
+            let read = |first: u32| titled_parsed(&titles, first as usize);
+            let title = into_own(&db, (&read, &mut records), ordinal, subject, "tblastx").unwrap();
             titles.insert(ordinal, title);
         }
         titles

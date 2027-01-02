@@ -39,8 +39,8 @@ mod blastdbcmd_several_names;
 mod blastdbcmd_taxonomy_damaged;
 #[path = "../blastn_mb_index_fixtures.rs"]
 mod blastn_mb_index_fixtures;
-#[path = "../blastx_library_db_hold.rs"]
-mod blastx_library_db_hold;
+#[path = "../blastx_library_db_stop.rs"]
+mod blastx_library_db_stop;
 #[path = "../cleanup_blastdb_volumes_fixtures.rs"]
 mod cleanup_blastdb_volumes_fixtures;
 #[path = "../cli_smoke.rs"]
@@ -231,6 +231,8 @@ mod rps_cell_check;
 mod rps_pair;
 #[path = "../rps_pipeline.rs"]
 mod rps_pipeline;
+#[path = "../rps_ranges.rs"]
+mod rps_ranges;
 #[path = "../rps_score_check.rs"]
 mod rps_score_check;
 #[path = "../rps_seg_once.rs"]

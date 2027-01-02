@@ -203,10 +203,8 @@ fn outputs<'a>(
     formats: Vec<(&'a str, OutputSink<'a>)>,
     diagnostics: &'a mut Vec<u8>,
 ) -> ReportOutputs<'a> {
-    ReportOutputs {
-        other_outfmts: &[],
-        html_posts: None,
-        formats: formats
+    ReportOutputs::of(
+        formats
             .into_iter()
             .map(|(outfmt, sink)| FormatOutput {
                 outfmt: outfmt.as_bytes(),
@@ -215,10 +213,7 @@ fn outputs<'a>(
             })
             .collect(),
         diagnostics,
-        later_warnings: None,
-        hits: None,
-        observer: None,
-    }
+    )
 }
 
 // The file of a `File` sink is created at the run's first write or flush to it (BLASTP's block

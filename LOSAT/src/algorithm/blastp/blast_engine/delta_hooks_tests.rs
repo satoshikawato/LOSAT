@@ -75,7 +75,7 @@ fn the_domain_search_reads_the_runs_old_fsc() {
 /// where the refusal says that it looks for none would read its own log.
 #[test]
 fn the_domain_database_looks_names_up_with_shown_domain_hits_where_the_run_does() {
-    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    use crate::api::local_blast::{OutputSink, ReportOutputs};
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let rpsdb = tests.join("db_search/delta/deltatest");
     let settings = crate::blastinput::ncbi_environment::ApplicationSettings {
@@ -113,19 +113,8 @@ fn the_domain_database_looks_names_up_with_shown_domain_hits_where_the_run_does(
         };
         let resolved = args.resolve().unwrap();
         let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
-        let outputs = ReportOutputs {
-            formats: vec![FormatOutput {
-                outfmt: outfmt.as_bytes(),
-                sink: OutputSink::Writer(&mut report),
-                refusal: FormatRefusal::FailsCall,
-            }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-            other_outfmts: &[],
-            html_posts: None,
-        };
+        let outputs =
+            ReportOutputs::single(outfmt, OutputSink::Writer(&mut report), &mut diagnostics);
         let looks_up = super::super::looks_tax_names_up(&args, &resolved, &outputs);
         let delta = resolved.delta.as_deref().expect("deltablast's run");
         delta.set_settings(settings.clone(), looks_up);
@@ -453,27 +442,18 @@ fn search(
     query: &[crate::blastinput::fasta_reader::FastaRecord],
     ordinal: usize,
 ) -> Searched {
-    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    use crate::api::local_blast::{OutputSink, ReportOutputs};
     let words = [argv, &["-outfmt", outfmt]].concat();
     let args = deltablast(&words, &run.domain, ordinal);
     let posts = Posts::default();
     let (mut report, mut stream) = (Vec::new(), posts.clone());
     let mut later = LaterBatch(posts.clone());
     let mut outputs = ReportOutputs {
-        formats: vec![FormatOutput {
-            outfmt: outfmt.as_bytes(),
-            sink: OutputSink::Writer(&mut report),
-            refusal: FormatRefusal::FailsCall,
-        }],
-        diagnostics: &mut stream,
-        later_warnings: None,
-        hits: None,
         observer: match ordinal {
             0 => None,
             _ => Some(&mut later),
         },
-        other_outfmts: &[],
-        html_posts: None,
+        ..ReportOutputs::single(outfmt, OutputSink::Writer(&mut report), &mut stream)
     };
     let end = crate::api::QueryEnd::Input;
     let subject = args.subject.as_deref().map(records);

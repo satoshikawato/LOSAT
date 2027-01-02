@@ -81,9 +81,8 @@ Blast4-archive ::= {
         },
         {
           id {
-            local str "AB12",
-            genbank {
-              name "AB12"
+            pir {
+              accession "AB12"
             }
           },
           descr {
@@ -92,11 +91,11 @@ Blast4-archive ::= {
               data {
                 {
                   label str "DefLine",
-                  data str ">lcl|AB12|gb||AB12 name rec"
+                  data str ">pir|AB12| pir rec"
                 }
               }
             },
-            title "name rec"
+            title "pir rec"
           },
           inst {
             repr raw,
@@ -499,9 +498,8 @@ Blast4-archive ::= {
         },
         {
           id {
-            local str "AB12",
-            genbank {
-              name "AB12"
+            pir {
+              accession "AB12"
             }
           },
           descr {
@@ -510,11 +508,11 @@ Blast4-archive ::= {
               data {
                 {
                   label str "DefLine",
-                  data str ">lcl|AB12|gb||AB12 name rec"
+                  data str ">pir|AB12| pir rec"
                 }
               }
             },
-            title "name rec"
+            title "pir rec"
           },
           inst {
             repr raw,

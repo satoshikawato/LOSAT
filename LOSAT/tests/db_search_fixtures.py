@@ -102,7 +102,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   frozen bytes are NCBI's run of the same search with ids that meet nothing, the old ids put back (ncbi_own.py;
   `freeze_own`). `own-proof` runs plain `ncbi` rows this way and compares with their frozen bytes.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-changed: TEXT`: the frozen bytes are NCBI's run of the row after
-  the change that TEXT names, for a row that the judge above cannot run; `freeze` keeps them (`changed_input`).
+  the change that TEXT names, for a row that the judge above cannot run; `freeze` keeps them (`changed_input`). A
+  `losat-rejection` row can have it beside `ncbi-first: N bytes`: its stdout is the first N bytes of that run.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-pident` (`counted_row`): NCBI's `nident`, the only column of the
   alignment, is a 0 that is no count; stdout is compared with NCBI's run with `pident` as a further, last column,
   <row_id>.pident.out, without that column (`counted_stdout`); <row_id>.out stays NCBI's run of the row. The SHA-256 of
@@ -1871,6 +1872,9 @@ def freeze(args: argparse.Namespace) -> int:
             continue
         command = [str(ncbi_bin / row["program"]), *search_argv(row), "-num_threads", "1"]
         own_stdout = bool(row["stdout_bytes"]) and not near_row_id(row)
+        if row["kind"] in ("ncbi", "losat-rejection") and not near_row_id(row) and changed_input(row) is not None:
+            print(f"{row['row_id']}\tkept: NCBI's run of a changed input ({changed_input(row)})")
+            continue
         if row["kind"] == "losat-rejection" and xinclude.wants_files(row) and not near_row_id(row):
             rejection_files(row, command, env)
             continue
@@ -1909,9 +1913,6 @@ def freeze(args: argparse.Namespace) -> int:
                 print(f"{row['row_id']}\tncbi_rc={run.returncode}\tstdout={len(out)} (rejection row: stdout only)")
             continue
         if row["kind"] != "ncbi" or near_row_id(row):
-            continue
-        if changed_input(row) is not None:
-            print(f"{row['row_id']}\tkept: NCBI's run of a changed input ({changed_input(row)})")
             continue
         if copies_cell(row) is not None:
             freeze_copies(row, args.ncbi_bin, env)
@@ -2509,7 +2510,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
         if status_differs(run.returncode, int(row["rc"]), library):
             problems.append(f"exit {run.returncode}, expected {row['rc']}")
         # Both paths write the same bytes before a refusal (the library writes to its writers as the
-        # command line does, BLASTX's XML documents through `blast_xml::documents_may_refuse`, and
+        # command line does, and
         # keeps what was written before an error, `api::run`): none for most rows; what NCBI wrote
         # before its failing step for the others, whose stdout cells hold NCBI's frozen stdout or a
         # near row's (blastx's `db.x2g.*` and the refusals after the outfmt 0-4 prolog that BLASTP,

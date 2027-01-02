@@ -127,10 +127,8 @@ fn unsupported_formats_fail_before_searching() {
     // (AIRR) is igblastn's alone (BLASTN writes 1 to 4 since line RG T3b).
     for outfmt in ["19", "6 delim=; qseqid staxids", "abc"] {
         let (mut valid, mut invalid, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![
+        let mut outputs = ReportOutputs::of(
+            vec![
                 FormatOutput {
                     outfmt: b"6",
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
@@ -142,11 +140,8 @@ fn unsupported_formats_fail_before_searching() {
                     sink: OutputSink::Writer(&mut invalid),
                 },
             ],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+            &mut diagnostics,
+        );
         let result = run_local_blastn(
             inputs.args(&[]),
             &queries,
@@ -181,23 +176,7 @@ fn formats_needing_different_hit_list_sizes_are_refused() {
     let attempt = |formats: &[&str], extra: &[&str]| {
         let mut sinks: Vec<Vec<u8>> = formats.iter().map(|_| Vec::new()).collect();
         let mut diagnostics = Vec::new();
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: formats
-                .iter()
-                .zip(sinks.iter_mut())
-                .map(|(outfmt, sink)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(sink),
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs = ReportOutputs::several(formats, &mut sinks, &mut diagnostics);
         let result = run_local_blastn(
             inputs.args(extra),
             &queries,
@@ -380,19 +359,8 @@ fn subject_ids_of_subject_titles_follow_get_seq_id_list() {
     );
     for outfmt in ["6", "7"] {
         let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![FormatOutput {
-                outfmt: outfmt.as_bytes(),
-                refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                sink: OutputSink::Writer(&mut output),
-            }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs =
+            ReportOutputs::single(outfmt, OutputSink::Writer(&mut output), &mut diagnostics);
         let error = run_local_blastn(
             inputs.args(&[]),
             &queries,
@@ -446,23 +414,7 @@ fn run_local_outputs(
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
     let result = {
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: formats
-                .iter()
-                .zip(sinks.iter_mut())
-                .map(|(outfmt, sink)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(sink),
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs = ReportOutputs::several(formats, &mut sinks, &mut diagnostics);
         run_local_blastn(
             inputs.args(extra),
             &queries,
@@ -506,19 +458,8 @@ fn a_word_size_below_four_is_ncbis_core_error() {
         args.word_size = Some(word);
         let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
         let result = {
-            let mut outputs = ReportOutputs {
-                other_outfmts: &[],
-                html_posts: None,
-                formats: vec![FormatOutput {
-                    outfmt: b"6",
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut sink),
-                }],
-                diagnostics: &mut diagnostics,
-                later_warnings: None,
-                hits: None,
-                observer: None,
-            };
+            let mut outputs =
+                ReportOutputs::single("6", OutputSink::Writer(&mut sink), &mut diagnostics);
             run_local_blastn(
                 args,
                 &queries,
@@ -588,19 +529,8 @@ fn hand_set_template_lookup_and_task_are_refused() {
         set(&mut args);
         let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
         let result = {
-            let mut outputs = ReportOutputs {
-                other_outfmts: &[],
-                html_posts: None,
-                formats: vec![FormatOutput {
-                    outfmt: b"6",
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut sink),
-                }],
-                diagnostics: &mut diagnostics,
-                later_warnings: None,
-                hits: None,
-                observer: None,
-            };
+            let mut outputs =
+                ReportOutputs::single("6", OutputSink::Writer(&mut sink), &mut diagnostics);
             run_local_blastn(
                 args,
                 &queries,
@@ -619,19 +549,8 @@ fn hand_set_template_lookup_and_task_are_refused() {
     args.task = "blastz".into();
     let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
     let result = {
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![FormatOutput {
-                outfmt: b"6",
-                refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                sink: OutputSink::Writer(&mut sink),
-            }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs =
+            ReportOutputs::single("6", OutputSink::Writer(&mut sink), &mut diagnostics);
         super::support::search_database_alone(
             crate::cli::Commands::Blastn(args),
             &queries,
@@ -887,17 +806,9 @@ fn blastn_batches_are_those_of_the_search_of_all_queries() {
         {
             let mut on_hits = |_| {};
             let mut outputs = ReportOutputs {
-                other_outfmts: &[],
-                html_posts: None,
-                formats: vec![FormatOutput {
-                    outfmt: b"6",
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut report),
-                }],
-                diagnostics: &mut diagnostics,
-                later_warnings: None,
                 hits: Some(&mut on_hits),
                 observer: Some(&mut extensions),
+                ..ReportOutputs::single("6", OutputSink::Writer(&mut report), &mut diagnostics)
             };
             run_local_blastn(
                 args,
@@ -964,10 +875,8 @@ fn an_outfmt_0_refusal_of_a_parse_deflines_record_fails_outfmt_0_alone_or_the_ca
     let refusal = "description id longer than 65 bytes";
     for alone in [true, false] {
         let (mut six, mut zero, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![
+        let mut outputs = ReportOutputs::of(
+            vec![
                 FormatOutput {
                     outfmt: b"6",
                     sink: OutputSink::Writer(&mut six),
@@ -983,11 +892,8 @@ fn an_outfmt_0_refusal_of_a_parse_deflines_record_fails_outfmt_0_alone_or_the_ca
                     },
                 },
             ],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+            &mut diagnostics,
+        );
         let result = run_local_blastn(
             args(),
             &queries,

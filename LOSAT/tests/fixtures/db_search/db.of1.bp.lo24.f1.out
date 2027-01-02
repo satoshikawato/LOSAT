@@ -32,11 +32,10 @@ lo24 copies                                                           96.3    5e
 
 
 lo24  1    VTRFLYYCEKKMNGFEIRVKYGHMHQGNGLKECFRWKFAVIKMWHSHTTWDMGS  54
-lo24  96    ..Y.C..TA.I.-----------------------------------------  107
-                                                                 
-                                                                 
-                                                                 D
-lo24  109               ..TH.S.IT.........G..L....S.....A...PE.    147
+lo24  96    ..Y.C..TA.I...TH.S.IT.........G..L....S.....A...PE.    147
+                        \                                        
+                        |                                        
+                        D
 lo24  186  ............P........K.......K....I.................    240
                                                  \               
                                                  |               

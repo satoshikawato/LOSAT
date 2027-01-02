@@ -1,4 +1,5 @@
 use super::*;
+use crate::seqdb::BlockLister;
 use crate::utils::random_tests::Random;
 
 fn filter_of(num_oids: u32, included: &[u32]) -> OidFilter {
@@ -355,6 +356,20 @@ fn restricted_oids_are_ncbis_on_the_tx_fixture() {
                     listed,
                     "{line} within {max_bytes}, runs of {entries}"
                 );
+                // The offsets the lister gives for each block are the index's.
+                let mut lister = BlockLister::with_most(entries);
+                for &range in &listed {
+                    let got = lister.next(&db, range.first_ordinal, max_bytes);
+                    assert_eq!(got, Some(range), "{line} within {max_bytes}");
+                    assert_eq!(
+                        lister.offsets(&db, range).unwrap().as_ref(),
+                        db.volumes[range.volume]
+                            .index()
+                            .sequence_offsets(range.first, range.end)
+                            .unwrap(),
+                        "{line} within {max_bytes}, runs of {entries}"
+                    );
+                }
             }
         }
         checked += 1;

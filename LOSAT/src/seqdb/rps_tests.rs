@@ -2,6 +2,7 @@ use super::exercise_tests::profile_bounds;
 use super::*;
 use crate::algorithm::rps_search::score_check::LOWEST_SCORE;
 use crate::ncbi_app::files::LineEnds;
+use crate::utils::random_tests::Random;
 
 /// A temporary directory of this test (tests of one binary run in parallel).
 fn scratch(name: &str) -> crate::utils::test_dir::TempDir {
@@ -478,14 +479,7 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
         k: 0.134,
         h: 0.4012,
     };
-    // Marsaglia's xorshift64.
-    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut random = move |below: u64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        state % below
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     let dir = scratch("freq-info");
     // Of the 80 profiles of each alphabet, this generator's ratios give a negative mean score or
     // no usable score range (the given block stays), so matrix information, for all 80 of 26
@@ -496,10 +490,10 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
         for _ in 0..20 {
             let base = write_volume(&dir, alphabet, AUX);
             let mut freq = vec![RPS_MAGIC_NUM_28, 2, 0, 4, 7];
-            freq.extend((0..7 * 28).map(|_| match random(8) {
+            freq.extend((0..7 * 28).map(|_| match random.below(8) {
                 0 => 0,
-                1 => random(200_000) as i32,
-                _ => random(100_000_000) as i32,
+                1 => random.below(200_000),
+                _ => random.below(100_000_000),
             }));
             let file = words(&freq);
             std::fs::write(base.with_extension("freq"), &file).unwrap();
@@ -507,7 +501,7 @@ fn the_redos_matrix_information_from_the_freq_bytes_is_that_of_the_copied_rows()
             let mut bytes = Vec::new();
             for (start, count) in [(0, 7), (4, 4), (2, 3), (6, 1)] {
                 // Letters of NCBIstdaa from A to Y, X among them.
-                let query: Vec<u8> = (0..count).map(|_| random(22) as u8 + 1).collect();
+                let query: Vec<u8> = (0..count).map(|_| random.below(22) + 1).collect();
                 let copied = copied_freq_rows(&file, alphabet, start, count);
                 let rows = files.freq_ratios(start, count, &mut bytes).unwrap();
                 let rows = rows.unwrap();
@@ -1155,9 +1149,8 @@ fn a_cell_that_no_scan_can_read_is_refused_at_the_opening() {
     assert_eq!(files.pv()[0], 1 << 5);
 }
 
-/// A volume of two profiles of 140,000 and 100 letters (140,102 rows: 69 buckets, so two groups
-/// of `RPS_GROUP_BUCKETS`) whose table holds the given cells' hits (word, hits in the cell's
-/// order), the long lists in the overflow array.
+/// A volume of two profiles of 140,000 and 100 letters (140,102 rows: 69 buckets) whose table holds
+/// the given cells' hits (word, hits in the cell's order), the long lists in the overflow array.
 pub(crate) fn write_wide_volume(dir: &Path, cell_hits: &[(usize, &[i32])]) -> PathBuf {
     let base = dir.join("wide");
     let (a, b) = (140_000usize, 100usize);
@@ -1185,140 +1178,103 @@ pub(crate) fn write_wide_volume(dir: &Path, cell_hits: &[(usize, &[i32])]) -> Pa
     base
 }
 
-// PS12m: the walk of `check_cell` (`hits_in_rows_and_groups`) and the regroup's test
-// (`list_is_grouped`) are one predicate: they agree on random cells, ordered and not, in
-// a cell's head and run, with entries in and out of the rows.
+// The walk of `check_cell` (`hits_in_rows_and_order`) and the test of `sort_cells`
+// (`list_is_ascending`) are one predicate: they agree on random cells, ordered and not, in a cell's
+// head and run, with entries in and out of the rows.
 #[test]
-fn the_check_walk_and_the_regroup_test_agree_on_grouped_cells() {
-    let mut state = 12345u64;
-    let mut next = move || {
-        state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (state >> 33) as u32
-    };
-    let (mut grouped, mut ungrouped) = (0, 0);
+fn the_check_walk_and_the_sorts_test_agree_on_ascending_cells() {
+    let mut random = Random::lcg(12345);
+    let (mut ascending, mut unordered) = (0, 0);
     for case in 0..4_000 {
-        let len = 1 + next() as usize % 40;
+        let len = 1 + random.below(40);
         let rows = 140_000u32;
-        let mut list: Vec<i32> = (0..len).map(|_| 2 + (next() % (rows - 2)) as i32).collect();
+        let mut list: Vec<i32> = (0..len)
+            .map(|_| 2 + random.below(rows - 2) as i32)
+            .collect();
         if case % 3 != 0 {
-            // Ascending by group (what makeprofiledb writes), the order inside a group free.
-            list.sort_by_key(|&entry| entry_group(entry, RPS_GROUP_BUCKETS));
+            list.sort_unstable();
+        }
+        if case % 5 == 0 {
+            // One drop, or none, between any two neighbors.
+            let at = random.below(len);
+            list.swap(at, (at + 1) % len);
         }
         if case % 11 == 0 {
             list[len / 2] = 1; // a hit outside the rows
         }
-        let split = 1.min(len);
+        let split = random.below(4).min(len);
         let (head, run) = list.split_at(split);
-        let mut walk_ungrouped = false;
-        let in_rows = hits_in_rows_and_groups(head, run, rows - 2, &mut walk_ungrouped);
+        let mut walk_unordered = false;
+        let in_rows = hits_in_rows_and_order(head, run, rows - 2, &mut walk_unordered);
         assert_eq!(in_rows, list.iter().all(|&e| (2..rows as i32).contains(&e)));
-        assert_eq!(
-            !walk_ungrouped,
-            list_is_grouped(head, run, RPS_GROUP_BUCKETS),
-            "{list:?}"
-        );
-        if walk_ungrouped {
-            ungrouped += 1;
+        assert_eq!(!walk_unordered, list_is_ascending(head, run), "{list:?}");
+        assert_eq!(!walk_unordered, list.is_sorted(), "{list:?}");
+        if walk_unordered {
+            unordered += 1;
         } else {
-            grouped += 1;
+            ascending += 1;
         }
     }
-    assert!(grouped > 500 && ungrouped > 500, "{grouped} {ungrouped}");
+    assert!(
+        ascending > 500 && unordered > 500,
+        "{ascending} {unordered}"
+    );
 }
 
-// PS12m: the groups of a cell's hits (entry - 2, per 2,048 rows, per 64 buckets) are
-// non-decreasing in every table that makeprofiledb writes; a table that lists a cell otherwise
-// is regrouped by a stable sort of the cell (the hits of one group keep their order), the copy
-// read in place of the file's cells and overflow array; the other cells, and the cells whose
-// buckets are unordered inside a group, are not touched, and grouped files are not copied.
+// The hits of a cell are ascending in every table that makeprofiledb writes; a table that lists a
+// cell otherwise is read as a copy whose cells are, in place of the file's cells and overflow array;
+// the other cells are not touched, and files whose cells are ascending are not copied.
 #[test]
-fn cells_not_in_groups_of_buckets_are_regrouped_stably() {
-    let dir = scratch("regroup");
-    const G1: i32 = 2 + 65 * 2048; // the first entry of bucket 65: group 1
-                                   // Group 1 is entries from 2 + 64 * 2048 = 131,074.
+fn cells_not_in_ascending_order_are_sorted_in_a_copy() {
+    let dir = scratch("sorted");
+    const G1: i32 = 2 + 65 * 2048;
     let drop_in_cell = [G1 + 5, 10];
     let drop_after_first = [G1 + 5, 10, 20, G1 + 7]; // the drop is between the cell and the run
     let drop_in_run = [10, G1, 20, G1 + 9, 30];
-    let grouped = [10, 20, G1];
-    let unordered_in_group = [3000, 10, 2500, 40_000, G1, G1 + 1]; // buckets drop, groups do not
+    let ascending = [10, 20, G1];
+    let long = [10, 2500, 3000, 3000, G1, G1 + 1];
     let cells: [(usize, &[i32]); 5] = [
         (5, &drop_in_cell),
         (9, &drop_in_run),
-        (11, &grouped),
-        (13, &unordered_in_group),
+        (11, &ascending),
+        (13, &long),
         (15, &drop_after_first),
     ];
     let base = write_wide_volume(&dir, &cells);
     let lengths = [140_000, 100];
     let files = RpsVolumeFiles::open(&base, &lengths).unwrap();
-    for (word, grouped) in [(5, false), (9, false), (11, true), (13, true), (15, false)] {
-        assert_eq!(files.check_cell(word), Ok(grouped), "word {word}");
+    for (word, ascending) in [(5, false), (9, false), (11, true), (13, true), (15, false)] {
+        assert_eq!(files.check_cell(word), Ok(ascending), "word {word}");
     }
-    let (cells, overflow) = files.grouped_table().unwrap();
+    let (cells, overflow) = files.sorted_table().unwrap();
     assert_eq!(cells[5], [2, 10, G1 + 5, 0]);
-    // The long list: 10 20 30 (group 0), then G1 and G1 + 9 in their order.
-    assert_eq!(&cells[9][..2], &[5, 10]);
-    let (head, run) = cell_hits(&cells[9], overflow).unwrap();
-    assert_eq!((head, run), (&[10][..], &[20, 30, G1, G1 + 9][..]));
+    let list = |word: usize| {
+        let (head, run) = cell_hits(&cells[word], overflow).unwrap();
+        assert_eq!(cells[word][0] as usize, head.len() + run.len());
+        (head.to_vec(), run.to_vec())
+    };
+    assert_eq!(list(9), (vec![10], vec![20, 30, G1, G1 + 9]));
     assert_eq!(cells[11], [3, 10, 20, G1]);
-    // Unordered buckets inside group 0 stay as they are.
-    let (head, run) = cell_hits(&cells[13], overflow).unwrap();
-    assert_eq!(
-        (head, run),
-        (&[3000][..], &[10, 2500, 40_000, G1, G1 + 1][..])
-    );
-    // The drop between the cell's first hit and the run's first.
-    let (head, run) = cell_hits(&cells[15], overflow).unwrap();
-    assert_eq!((head, run), (&[10][..], &[20, G1 + 5, G1 + 7][..]));
+    assert_eq!(cells[13], files.file_table().0[13]);
+    assert_eq!(list(13), (vec![10], long[1..].to_vec()));
+    assert_eq!(list(15), (vec![10], vec![20, G1 + 5, G1 + 7]));
     // Made once, and the file's own table stays as it is beside it.
-    let again = files.grouped_table().unwrap();
+    let again = files.sorted_table().unwrap();
     assert_eq!(again.0.as_ptr(), cells.as_ptr());
     let (cells, _) = files.file_table();
     assert_eq!(cells[5], [2, G1 + 5, 10, 0]);
     assert_eq!(files.check_cell(5), Ok(false));
     drop(files);
-    // A table whose cells are grouped (a bucket drop inside a group is not a drop) is read in place.
-    let cells: [(usize, &[i32]); 2] = [
-        (9, &[10, 20, 3000, 2500, 40_000]),
-        (13, &unordered_in_group),
-    ];
+    let cells: [(usize, &[i32]); 2] = [(9, &[10, 20, 2500, 3000, 40_000]), (13, &long)];
     let base = write_wide_volume(&dir, &cells);
     let files = RpsVolumeFiles::open(&base, &lengths).unwrap();
     assert_eq!(
         (files.check_cell(9), files.check_cell(13)),
         (Ok(true), Ok(true))
     );
-    let (cells, _) = files.grouped_table().unwrap();
+    let (cells, _) = files.sorted_table().unwrap();
     assert_eq!(cells.as_ptr(), files.file_table().0.as_ptr());
     assert_eq!(cells[9][1], 10);
-}
-
-// The sort of one cell: stable, so a group's hits keep the order they had, and idempotent on
-// a grouped list; the regrouping works at any group size.
-#[test]
-fn a_cells_hits_are_sorted_by_group_and_keep_their_order_inside_one() {
-    // Buckets (entry - 2) / 2048: 2, 0, 1, 0, 2, 1, 0.
-    let original = [5000, 12, 2100, 30, 5001, 2050, 20];
-    for (group_buckets, sorted) in [
-        (1, [12, 30, 20, 2100, 2050, 5000, 5001]),
-        (2, [12, 2100, 30, 2050, 20, 5000, 5001]),
-    ] {
-        let mut hits = original;
-        assert!(!list_is_grouped(&hits[..1], &hits[1..], group_buckets));
-        regroup_cell(&mut hits, group_buckets);
-        assert_eq!(hits, sorted, "{group_buckets} buckets a group");
-        assert!(list_is_grouped(&hits[..1], &hits[1..], group_buckets));
-        let again = hits;
-        regroup_cell(&mut hits, group_buckets);
-        assert_eq!(hits, again);
-    }
-    assert_eq!(q_off_bucket(entry_q_off(2)), 0);
-    assert_eq!(q_off_bucket(entry_q_off(2049)), 0);
-    assert_eq!(q_off_bucket(entry_q_off(2050)), 1);
-    assert_eq!(entry_group(2 + 64 * 2048, 64), 1);
-    assert_eq!(entry_group(1 + 64 * 2048, 64), 0);
 }
 
 #[test]

@@ -30,21 +30,21 @@ Sequences producing significant alignments:                          (Bits)  Val
 NP_300000.1 xtitle copied record                                      197     6e-71
 NP_300001.1 ytitle equal letters                                      197     6e-71
 NP_300000.1 xtitle copied record                                      197     6e-71
-NP_300000.1 xtitle copied record                                      197     6e-71
+AB300000.1 htitle held in X's line                                    197     6e-71
 
 
 
 Query_1      1   LSCSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQRTLYGWIVTRAERKGYRQGEEVVMQQ  60
 NP_300000.1  1   ..........W...................W...................W.........  60
 NP_300000.1  1   ..........W...................W...................W.........  60
-NP_300000.1  1   ..........W...................W...................W.........  60
 NP_300001.1  1   ..........W...................W...................W.........  60
+AB300000.1   1   ..........W...................W...................W.........  60
 
 Query_1      61  VDQKRCQKDNTMTNPCMEPRNGLSTTRPWGRQQEGHWGRP  100
 NP_300000.1  61  ..........W...................W.........  100
 NP_300000.1  61  ..........W...................W.........  100
-NP_300000.1  61  ..........W...................W.........  100
 NP_300001.1  61  ..........W...................W.........  100
+AB300000.1   61  ..........W...................W.........  100
 
 
 Lambda      K        H        a         alpha

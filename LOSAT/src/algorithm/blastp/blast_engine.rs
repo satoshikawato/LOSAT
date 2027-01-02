@@ -12995,25 +12995,6 @@ fn write_posts_as_made(
 // RG item X7-2h, review RV2H-1 A3). The one predicate of every program.
 pub(crate) use crate::api::local_blast::formats_all_failed;
 
-/// Whether a live XML2 or JSON report (outfmt 13 to 16) is among the call's formats
-/// `requested_formats`, and whether a live report of another format is: a format that failed alone
-/// (`FormatRefusal::refused` of its output in `outputs`, 1:1) writes nothing, so it is not beside
-/// the others (line RG item X7-2h, review RV2H-1 A3).
-fn live_reports(
-    requested_formats: &[BlastpReport],
-    outputs: &[crate::api::local_blast::FormatOutput<'_>],
-) -> (bool, bool) {
-    let (mut xml2, mut others) = (false, false);
-    for (format, output) in requested_formats.iter().zip(outputs) {
-        match format {
-            _ if output.refusal.refused() => {}
-            BlastpReport::Xml2(_) => xml2 = true,
-            _ => others = true,
-        }
-    }
-    (xml2, others)
-}
-
 /// The searched queries that a call's walk of NCBI's scope (`query_bioseq::SeenRun`) reads, by
 /// their number in the run (`query_scopes`, whose first is the call's `first`): `record(query)`
 /// of each, and the queries that the call has (`SeenRun::known`, ending `usize::MAX` where they
@@ -13056,47 +13037,6 @@ fn seen_queries<'a: 'r, 'r>(
         Some(crate::report::query_bioseq::QueryRecordRef::of(found).with_source(source))
     };
     (record, known)
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
-/// The found queries' finds that the reports of a call read (`finding`, `prefetch_call`), where
-/// the call's queries are dropped from NCBI's scope before its XML2 and JSON reports (`dropped`,
-/// `report_write::xml2_query_dropped`) and which of its formats are live (`live_reports`: a live
-/// XML2 or JSON report, and a live report of another format). An XML2 or JSON report made after
-/// NCBI dropped the call's query from its scope finds no query for a subject: its `Hit` and rows
-/// show the database's sequence (`blast_xml::SubjectNameCache::hit` of no query; probes
-/// `m.*.p2*.f13`-`f16` of line RG item X7-2c, NCBI BLAST+ 2.17.0), so the call reads no find.
-/// The rows are the call's record sets', which the formats of one scope's notes share (outfmt 5
-/// of a call that keeps the run's scope apart reads a set of its own,
-/// `report_prep::format_record_sets`), and BLAST XML (outfmt 5) writes the found query's: LOSAT
-/// makes no set of the database's letters for XML2 and JSON beside them, and refuses such a call
-/// with another live format. BLAST XML is the one other format that shares such a call, a
-/// psiblast library call's (`api::run::search_groups` gives psiblast's outfmt 5 and 13 to 16 one
-/// search apart from the others, `BlastpApp::list_cut`); the command line writes one format per
-/// call, and deltablast has no library call (review 30 of line RG item X7-2c, E3). A format that
-/// failed alone before reads no rows, so both must still be live (line RG item X7-2h, review
-/// RV2H-1 A3). The finds of a `-subject` search (`CallFinds::listed` is `None`) stay as they are.
-/// `app`: the program's name in the refusal.
-fn finding_after_drop<'f, 't>(
-    finds: Option<report_prep::CallFinds<'f, 't>>,
-    dropped: bool,
-    (xml2_live, others_live): (bool, bool),
-    app: &str,
-) -> Result<Option<report_prep::CallFinds<'f, 't>>> {
-    let of_database = finds.is_some_and(|finds| finds.listed().is_some());
-    if !of_database || !dropped || !xml2_live {
-        return Ok(finds);
-    }
-    if others_live {
-        anyhow::bail!(
-            "-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope finds a query for a \
-             reported database sequence: the XML2 and JSON reports of {app}'s FASTA queries \
-             against a database show that sequence's letters, which NCBI BLAST+ makes after it \
-             drops the query from its scope, where the other reports show the query's; this is \
-             not supported by LOSAT's {app}"
-        );
-    }
-    Ok(None)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
@@ -15570,17 +15510,12 @@ fn prefetch_call<'a>(
     // And the found queries' letters, which the reports read where the scope of a query finds
     // its Bioseq for a subject (line RG item X7-2b, `ListedTitles::found_at`).
     // With whether that Bioseq is the call's query itself, whose query-anchored section has it on
-    // both rows; asked only where the scope finds some (`finds_queries`; `finding_after_drop`).
+    // both rows; asked only where the scope finds some (`finds_queries`).
     // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`),
     // with its Seq-align id as a database subject's (`alignment_id`):
     // the finds that the models asked before the reports (`report_prep::CallFinds`).
     let subject_finds = (subject_found, records_parsed);
-    let finds = finding_after_drop(
-        report_prep::CallFinds::of(listed_titles.as_ref(), subject_finds, finds_queries),
-        dropped,
-        live_reports(requested_formats, &outputs.formats),
-        args.program_name(),
-    )?;
+    let finds = report_prep::CallFinds::of(listed_titles.as_ref(), subject_finds, finds_queries);
     // Those of each record set's scope (`set_scopes`, `CallFinds::found_at_in`): the call's
     // above for one batch's, the run's notes for outfmt 5's set of a call that keeps them apart,
     // asked only where that scope finds some.

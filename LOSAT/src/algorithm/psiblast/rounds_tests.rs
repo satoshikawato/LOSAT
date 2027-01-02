@@ -116,7 +116,6 @@ fn round_io(total: u32, done: u32, save_last: bool) -> PsiRoundIo {
             save_last: plan.save_last,
             request: plan.request,
             query_id: None,
-            fasta_query: true,
             silent: false,
             pssm_letters: None,
             first_round_ancillary: None,

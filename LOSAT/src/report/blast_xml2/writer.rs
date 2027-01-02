@@ -464,7 +464,6 @@ where
                 enc: &mut *enc,
                 run,
                 params,
-                query_unloaded: params.query_dropped,
                 masks,
                 scratch: &mut *scratch,
                 hits: 0,
@@ -600,9 +599,6 @@ struct Xml2Hits<'a, 'p, E> {
     enc: &'a mut E,
     run: &'a XmlRun<'a>,
     params: &'a Xml2Run,
-    /// The scope gets no Bioseq for the query that it dropped (`Xml2Run::query_dropped`, not
-    /// `XmlQuery::found`): every `Hsp` is the `catch`'s, as for a subject that it does not get.
-    query_unloaded: bool,
     masks: &'a [crate::report::blast_xml::QueryMask],
     scratch: &'a mut Scratch,
     hits: i32,
@@ -703,7 +699,7 @@ impl<E: Xml2Encoder> HitWrite for Xml2Hits<'_, '_, E> {
                 masks: self.masks,
                 scratch: &mut *self.scratch,
                 hsps: 0,
-                unloaded: hit.unloaded || self.query_unloaded,
+                unloaded: hit.unloaded,
             };
             hsps(&mut HspSink::new(&mut writer))?;
         }
@@ -747,9 +743,8 @@ struct Xml2Hsps<'a, E> {
     masks: &'a [crate::report::blast_xml::QueryMask],
     scratch: &'a mut Scratch,
     hsps: i32,
-    /// The scope gets no Bioseq for the hit's subject (`XmlHit::unloaded`) or for the query
-    /// (`Xml2Hits::query_unloaded`): each `Hsp` is the `catch`'s
-    /// (`blast_xml::writer::write_caught_hsp`).
+    /// The scope gets no Bioseq for the hit's subject (`XmlHit::unloaded`): each `Hsp` is the
+    /// `catch`'s (`blast_xml::writer::write_caught_hsp`).
     unloaded: bool,
 }
 
@@ -1461,10 +1456,6 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
 
     fn holds_back(&self) -> bool {
         self.document.holds_back()
-    }
-
-    fn drops_queries(&self) -> bool {
-        self.params.query_dropped
     }
 
     fn unwritten(&mut self, out: &mut Vec<u8>, joins_held: bool) -> Result<()> {

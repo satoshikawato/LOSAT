@@ -146,7 +146,7 @@ fn each_report_of_a_call_is_its_formats_alone() {
             &format!("{options:?}"),
         );
     }
-    // The XML formats, which NCBI writes after it dropped the batch's queries from its scope.
+    // The XML formats: outfmt 5 writes each report at once, 15 and 16 hold it.
     let query = records(&["q_two.faa"]);
     each_report_is_its_formats_alone(
         &search(&["-show_domain_hits"]),

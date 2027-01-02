@@ -7301,8 +7301,7 @@ fn blastp_xml_failing_query(
 ///
 /// These refusals (`check_held_xml2_reports`) are those formats' own (line RG item X7-2h, review
 /// RV2H-1 A3): they fail the call, or those formats alone, and the others go on
-/// (`query_bioseq::refuse_xml2_formats`). A refused check sets no dropped queries, which only the
-/// refused formats would read.
+/// (`query_bioseq::refuse_xml2_formats`).
 #[cold]
 #[inline(never)]
 fn refuse_held_xml2_reports(
@@ -7328,13 +7327,7 @@ fn refuse_held_xml2_reports(
     if !xml2 || !crate::report::blast_xml2::reports_held(false, iterative) {
         return Ok(());
     }
-    match check_held_xml2_reports(
-        args,
-        iterative,
-        (database, domain),
-        searched_queries,
-        batches,
-    ) {
+    match check_held_xml2_reports(args, (database, domain), searched_queries, batches) {
         Ok(()) => Ok(()),
         Err(refusal) => {
             crate::report::query_bioseq::refuse_xml2_formats(&mut outputs.formats, refusal)
@@ -7343,13 +7336,11 @@ fn refuse_held_xml2_reports(
 }
 
 /// The refusals of `refuse_held_xml2_reports` for a call with XML2 or JSON formats, over the
-/// database `database` and deltablast's domain database `domain` (`iterative`: the program type
-/// of those reports), and the run's dropped queries, set where none is refused.
+/// database `database` and deltablast's domain database `domain`.
 #[cold]
 #[inline(never)]
 fn check_held_xml2_reports(
     args: &ResolvedBlastpArgs,
-    iterative: bool,
     (database, domain): (&database::BlastpDatabase, Option<&database::BlastpDatabase>),
     searched_queries: &[FastaRecord],
     batches: &crate::blastinput::query_batch::QueryBatches,
@@ -7373,14 +7364,6 @@ fn check_held_xml2_reports(
              the batch's prefetch); this is not supported by LOSAT's {}",
             args.program_name()
         );
-    }
-    if !crate::report::blast_xml2::queries_dropped(
-        false,
-        iterative,
-        args.psi_search.is_none(),
-        true,
-    ) {
-        return Ok(());
     }
     if rounds {
         let searched = &searched_queries[..batches.searched_done.min(searched_queries.len())];
@@ -7465,18 +7448,6 @@ fn blastp_query_scopes(
         args.psi_search.is_some(),
         query_records,
     );
-    // The XML2 and JSON reports that NCBI makes after it drops their queries (psiblast's and
-    // deltablast's against a database).
-    let made_after_drop = outputs.formats.iter().any(|format| {
-        format
-            .report_format()
-            .and_then(crate::report::blast_xml2::Xml2Kind::of)
-            .is_some()
-    }) && report_write::xml2_query_dropped(
-        args,
-        database.is_some(),
-        (args.psi_search.is_none(), true),
-    );
     crate::blastinput::query_batch::QueryScopes::of_search(
         believed_queries,
         database.is_none(),
@@ -7493,17 +7464,6 @@ fn blastp_query_scopes(
             .with_query_range(args.query_range)
             .with_xml_matrix_failure(blastp_xml_matrix_failure(args, outputs, database.is_some()))
             .with_batch_starts(database.is_some())
-            // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
-            // scope alone, also where BLAST XML gives the call the run's scope (a library call of
-            // psiblast or deltablast), and so do the description lines beside outfmt 5 of a
-            // database search: the batches keep their keys only in such calls.
-            .with_batch_keys(
-                made_after_drop
-                    || (database.is_some()
-                        && crate::blastinput::query_batch::outfmts_describe_beside_xml(
-                            outputs.formats.iter().map(|format| format.outfmt),
-                        )),
-            )
     })
 }
 
@@ -7892,8 +7852,7 @@ fn search_after_formatter(
                 &mut outputs.formats,
             )?;
         }
-        // psiblast's XML2 and JSON reports against a database are held, and those of FASTA
-        // queries made after NCBI drops each query from its scope (`refuse_held_xml2_reports`).
+        // psiblast's XML2 and JSON reports against a database are held (`refuse_held_xml2_reports`).
         if args.app == BlastpApp::Psiblast {
             refuse_held_xml2_reports(&args, outputs, database, None, &searched_queries, &batches)?;
             // A call whose formats all failed alone there ends before the search, where each
@@ -11107,13 +11066,6 @@ pub(super) struct ScopeRecords<'a> {
     /// `seq_range::QueryInput::skipped`; `report_prep::BatchScopes::skipped_records`).
     pub(super) skipped: &'a [bool],
     pub(super) in_pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
-    /// The queries whose XML2 and JSON report the calls make after NCBI's loop drops the batch
-    /// from the scope (`ResetScopeHistory`, before the first later result that does not join the
-    /// held report, or the epilog, makes it): the queries of the batch's last report
-    /// (`DroppedRun`, the batch's trailing joined run), for the calls of that report; `None` for
-    /// calls that another query's report follows in the batch, whose reports NCBI makes at that
-    /// query's first result (`blast_xml2::queries_dropped`, `psi_round::search_delta_batch`).
-    pub(super) dropped: Option<crate::blastinput::query_batch::DroppedRun>,
 }
 
 /// The domain search's results handed to a `-show_domain_hits` formatting call
@@ -11126,9 +11078,9 @@ struct DomainResults<'a> {
     /// The effective lengths of the call's query where the domain search moved them
     /// (`delta_hooks::DeltaRun::cdd_domains`).
     moved_lengths: Option<crate::stats::setup::ContextEffLengths>,
-    /// Whether the section's query is in its batch's trailing joined run
-    /// (`QueryBatches::dropped_run`): no later section of the batch makes the XML2 or JSON report
-    /// that holds the section's result (`BlastpReports::held_report_unmade`).
+    /// Whether the section's result is in the held report of its batch's last query
+    /// (`QueryBatches::in_last_report`): no later section of the batch makes the XML2 or JSON
+    /// report that holds it (`BlastpReports::held_report_unmade`).
     batch_last: bool,
     /// The texts of the loads of the `-db` `Hit`s of the report that the section's arrival makes
     /// (`psi_round::section_db_arrivals`), for the section's writer.
@@ -11469,35 +11421,6 @@ impl<'a> BlastpReports<'a> {
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
-    /// Whether NCBI makes the report held at the call's end after its loop drops the call's batch
-    /// from the scope (`ResetScopeHistory`; the first later result that does not join the
-    /// report, or the epilog, makes it): where the call's batches are its own (no
-    /// `scope_records`), or its query is in its batch's last report (`ScopeRecords::dropped`, the
-    /// batch's trailing joined run). The one rule of the documents' query records
-    /// (`blast_xml2::queries_dropped`, `report_write::xml2_call_queries`) and of the walk that
-    /// makes the report's bytes (`CallReads::dropped`), both where the loop of queries resets the
-    /// scope (`fasta_queries`).
-    fn made_after_drop(&self, ranges: &BlastpRanges<'_>) -> bool {
-        self.scope_records.is_none_or(|scope| {
-            scope
-                .dropped
-                .is_some_and(|run| run.contains(ranges.searched_base))
-        })
-    }
-
-    /// Whether the call's queries are FASTA queries, which NCBI's loop of queries adds to the
-    /// scope and drops from it after their batch (`ResetScopeHistory`): the run's own queries
-    /// (`args`), and a psiblast or deltablast round's query as its run gives it
-    /// (`PsiRoundIo::fasta_query`: a round's `args` carry the PSSM it searches); not psiblast's
-    /// PSSM query of `-in_pssm` or `-in_msa`, which the rounds' epilog makes in the last round's
-    /// scope. The one answer of the document's query records (`report_write::xml2_call_queries`)
-    /// and of the walk that makes the held report's bytes (`CallReads::dropped`).
-    fn fasta_queries(&self, args: &ResolvedBlastpArgs) -> bool {
-        self.psi_round
-            .map_or(args.psi_search.is_none(), |io| io.fasta_query)
-    }
-
     /// The reports of a call of the preliminary stage only (`PrelimOnly`): none (the call of the
     /// whole query or of all queries writes them, and the archive). `x_prolog`: an error of the
     /// call's search is written after the outfmt 0 prolog (`preliminary_search_error`).
@@ -11584,7 +11507,7 @@ impl<'a> BlastpReports<'a> {
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417,490-491
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2399
     /// Whether NCBI never makes the XML2 or JSON report that holds the call's result: a domain
-    /// section with rounds (`DomainPrefetch::None`) in its batch's trailing joined run
+    /// section with rounds (`DomainPrefetch::None`) in the report of its batch's last query
     /// (`DomainResults::batch_last`), where the read of `PRE_FETCH_SEQS_LIMIT` at the batch's
     /// round 1 prefetch, which comes next, ends the run (`psi_round::phase_error`). Its scope
     /// then never asks the domain database's loader for the section's subjects.

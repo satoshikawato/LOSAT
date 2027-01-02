@@ -165,8 +165,7 @@ fn psiblast_writes_ncbis_xml2_and_json_of_a_subject_search() {
 }
 
 // One FASTA query, three rounds, `-db tests/db_search/paja` (rows `db.ps15b4.f.tk.it3.13` to
-// `.16`): the query's report is made after NCBI drops the query from its scope (its Seq-loc's id,
-// no title, each Hsp without rows). Outfmt 13 and 14 are a ZIP archive on stream 4: NCBI's side
+// `.16`): the query's report has its title, and each Hsp its coordinates and rows. Outfmt 13 and 14 are a ZIP archive on stream 4: NCBI's side
 // files, named as the CLI names them for `-out results`, and NCBI's master file
 // (`results.json` / `results.xml`), which lists them by those names. The documents name the
 // database as the argv does (`search_target`); `database_run` gives the run the absolute path of

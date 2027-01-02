@@ -718,7 +718,6 @@ impl Document {
                     // blast_formatter's queries stay in its scope: its loop resets no scope, and
                     // `PrintOneResultSet` resets it only for a remote search (`-rid`, or a
                     // database read from NCBI's servers).
-                    query_dropped: false,
                 };
                 let out_opt = (!args.out_path.as_os_str().is_empty()
                     && args.out_path.as_os_str() != "-")

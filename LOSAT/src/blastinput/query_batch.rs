@@ -197,32 +197,6 @@ pub(crate) fn outfmts_have_both_spans<O: AsRef<[u8]>>(
     xml && other
 }
 
-/// Whether the `-outfmt` values `outfmts` of one call of a database search have a description
-/// table (outfmt 0 to 4, whose scope holds one batch) beside outfmt 5, whose scope is the run's
-/// (`QueryScopes::with_batch_keys`: the description lines look a display id up in the reporting
-/// batch's scope alone).
-pub(crate) fn outfmts_describe_beside_xml<O: AsRef<[u8]>>(
-    outfmts: impl IntoIterator<Item = O>,
-) -> bool {
-    use crate::blastinput::app::{parse_formatting_string, ReportFormat};
-    let (mut xml, mut described) = (false, false);
-    for outfmt in outfmts {
-        match parse_formatting_string(outfmt).map(|choice| ReportFormat::from_number(choice.number))
-        {
-            Ok(Some(ReportFormat::Xml)) => xml = true,
-            Ok(Some(
-                ReportFormat::Pairwise
-                | ReportFormat::QueryAnchoredIdentities
-                | ReportFormat::QueryAnchoredNoIdentities
-                | ReportFormat::FlatQueryAnchoredIdentities
-                | ReportFormat::FlatQueryAnchoredNoIdentities,
-            )) => described = true,
-            _ => {}
-        }
-    }
-    xml && described
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163 (cited at
 // `seq_range::next_ranged_batch_end`)
 /// NCBI's reader's count of the query records into its batches under `-parse_deflines`
@@ -1095,11 +1069,6 @@ pub(crate) struct QueryScopes {
     adding: QueryScope,
     /// The first searched query of each scope.
     starts: Vec<usize>,
-    /// With `QueryScopeSpan::Run`, where the call also writes outfmt 13 to 16 reports that NCBI
-    /// makes after it drops their queries, or the description lines (outfmt 0 to 4) of a database
-    /// search (`with_batch_keys`): each batch's first searched query and the keys of its records'
-    /// ids alone, the scope of one batch that NCBI's formatter of those formats keeps.
-    batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
     /// With `QueryScopeSpan::Run`: each batch's first searched query and the number of its first
     /// record in the scope (`batch_items`).
     batch_starts: Vec<(usize, usize)>,
@@ -2200,7 +2169,6 @@ impl QueryScopes {
             finished: Vec::new(),
             adding: QueryScope::default(),
             starts: Vec::new(),
-            batch_keys: None,
             batch_starts: Vec::new(),
             tells_batches: false,
             whole_run: None,
@@ -2301,19 +2269,6 @@ impl QueryScopes {
     /// anything of their repeated records' letters are marked (`ScopeRefusal::xml_takes`).
     pub(crate) fn with_xml_matrix_failure(mut self, failure: Option<XmlMatrixFailure>) -> Self {
         self.xml_matrix = failure;
-        self
-    }
-
-    /// With `keep` and the run's span (`QueryScopeSpan::Run`, where the call also writes BLAST
-    /// XML): each batch keeps the keys of its records' ids alone, the scope of one batch
-    /// of an outfmt 13 to 16 report that NCBI makes after it drops its queries
-    /// (`report::blast_xml2::queries_dropped`), and of the description lines (outfmt 0 to 4) of a
-    /// database search beside outfmt 5 (`outfmts_describe_beside_xml`). Nothing reads these keys
-    /// any more: every hit is written as its own record.
-    pub(crate) fn with_batch_keys(mut self, keep: bool) -> Self {
-        if keep && self.span == QueryScopeSpan::Run {
-            self.batch_keys = Some(Vec::new());
-        }
         self
     }
 
@@ -2747,20 +2702,6 @@ impl QueryScopes {
             QueryScopeSpan::Run => {
                 scope.index.settle();
                 self.batch_starts.push((first_searched, before));
-                if let Some(batch_keys) = self.batch_keys.as_mut() {
-                    let batch = crate::seqid::relation::QueryIndex::of_shown(
-                        batch_records
-                            .clone()
-                            .enumerate()
-                            .filter_map(|(place, (believed, _, _))| {
-                                Some((before + place, believed?))
-                            })
-                            .flat_map(|(item, believed)| {
-                                believed.ids.iter().map(move |id| (item, id))
-                            }),
-                    );
-                    batch_keys.push((first_searched, batch.finish()));
-                }
             }
             // A scope of one batch takes no more records: its keys alone stay for `of_query`, and
             // its records' letters go before the batch's search (review 1 of line XT item X7-2a-1,
@@ -3491,87 +3432,24 @@ impl QueryBatches {
         lead
     }
 
+    /// Whether the result of the searched query `query` is in the held report of its batch's last
+    /// query (`held_lead`): no later result of the batch makes that report.
+    pub(crate) fn in_last_report(&self, query: usize) -> bool {
+        query >= self.held_lead(self.searched_span(query).end - 1)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:466-540
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2394
     /// With rounds (deltablast's `-num_iterations 0`, whose batches hold several queries), whether
     /// the first query's later rounds, which NCBI formats after the round 1 of every query of the
     /// batch of the searched queries `span`, join the held report that the batch's round 1s end
-    /// with (`dropped_run`): where the first query's Seq-id matches that report's lead's
-    /// (`held_lead` of the batch's last query, `QueryScopes::first_matches_lead`), as the whole
-    /// batch's first query of a run that starts there (R7c3 cells `a1`-`a8`) or the batch's first
-    /// query before a run of another query (cells `b1`-`b4`). That report then holds them and is
-    /// made after NCBI drops the batch; else the later rounds make it in the scope and lead their
-    /// own.
+    /// with: where the first query's Seq-id matches that report's lead's (`held_lead` of the
+    /// batch's last query, `QueryScopes::first_matches_lead`), as the whole batch's first query of
+    /// a run that starts there (R7c3 cells `a1`-`a8`) or the batch's first query before a run of
+    /// another query (cells `b1`-`b4`). That report then holds them; else the later rounds lead
+    /// their own.
     pub(crate) fn rounds_join(&self, span: std::ops::Range<usize>) -> bool {
         span.len() > 1 && QueryScopes::first_matches_lead(self.query_scopes.as_ref(), span.start)
-    }
-
-    /// With rounds, the queries whose round 1 is in the report that ends the batch of several
-    /// searched queries `span` (the `ScopeRecords::dropped` of each round 1's call), as the batch's
-    /// first query's round 1 decides (`first_aligned`: whether it has alignments, `None` before
-    /// its outcome): the batch's trailing joined run (`dropped_run`) where that query has no later
-    /// round or its later rounds join the run's report (`rounds_join`); else none, as its later
-    /// rounds make that report in NCBI's scope and end the batch with a report of their own.
-    pub(crate) fn rounds_dropped_run(
-        &self,
-        span: std::ops::Range<usize>,
-        first_aligned: Option<bool>,
-    ) -> Option<DroppedRun> {
-        match first_aligned {
-            Some(false) => Some(self.dropped_run(span)),
-            _ if self.rounds_join(span.clone()) => Some(self.dropped_run(span)),
-            _ => None,
-        }
-    }
-
-    /// The `DroppedRun` of the batch of the searched queries `span` (not empty): from the first of
-    /// its queries whose results the held report of its last query holds (`held_lead`, the
-    /// batch's first where that report starts in an earlier batch) to its end.
-    pub(crate) fn dropped_run(&self, span: std::ops::Range<usize>) -> DroppedRun {
-        DroppedRun {
-            start: self.held_lead(span.end - 1).max(span.start),
-            end: span.end,
-        }
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2394
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291
-/// The searched queries of a batch whose results NCBI's XML2 and JSON formatter shows in the held
-/// report that it makes after it dropped the batch from its scope (`ResetScopeHistory`; the next
-/// batch's first result that does not join the report, or the epilog, makes it): the batch's
-/// trailing joined run (`QueryBatches::dropped_run`), a run of one query where its last query's
-/// result joins no result of the batch before it. Each result of the run is formatted after the
-/// drop: the scope is asked for the Seq-align's query id, its own Seq-loc id
-/// (`blast_engine::refuse_held_xml2_reports`), and the report shows the id, title and length of
-/// its first query (`QueryBatches::held_lead`). A result that joins a held report of an earlier
-/// batch while its own batch is in NCBI's scope is not in it (the query of its `Hsp`s is its own
-/// record, R7c cell `k1_unv_ref_f15`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct DroppedRun {
-    start: usize,
-    end: usize,
-}
-
-impl DroppedRun {
-    /// The run of the one searched query `query` (deltablast's batch with rounds: its first
-    /// query's later rounds end it, in the report of its batch's round 1s where
-    /// `QueryBatches::rounds_join`).
-    pub(crate) fn one(query: usize) -> Self {
-        Self {
-            start: query,
-            end: query + 1,
-        }
-    }
-
-    /// The run's searched queries.
-    pub(crate) fn queries(self) -> std::ops::Range<usize> {
-        self.start..self.end
-    }
-
-    /// Whether the run holds the searched query `query`.
-    pub(crate) fn contains(self, query: usize) -> bool {
-        self.queries().contains(&query)
     }
 }
 

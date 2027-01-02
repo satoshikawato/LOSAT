@@ -20,9 +20,7 @@ pub use framing::{
 };
 #[cfg(test)]
 pub use framing::{NoSideFiles, SideFiles};
-pub use records::{
-    queries_dropped, reports_held, subject_name, subject_names, Xml2Run, Xml2Target,
-};
+pub use records::{reports_held, subject_name, subject_names, Xml2Run, Xml2Target};
 pub(crate) use writer::is_string_element;
 pub use writer::Xml2Writer;
 

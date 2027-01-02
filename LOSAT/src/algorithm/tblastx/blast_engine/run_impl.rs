@@ -3980,9 +3980,7 @@ fn add_batch_to_scopes(
 /// NCBI's set-up of a batch reads (the run's query range, `-query_loc` or an imported strategy's;
 /// `-strand minus`: `ScopeRefusal`, `RepeatQuery`) and the run's XML failure for its matrix name
 /// (`xml_matrix`). Beside outfmt 5, the other formats of a database search keep one batch's
-/// scope: outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`), and the
-/// description lines look a display id up in their batch's scope alone
-/// (`QueryScopes::with_batch_keys`).
+/// scope: outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`).
 fn tblastx_query_scopes(
     args: &TblastxArgs,
     query_runs: &QueryRuns<'_>,
@@ -3990,7 +3988,7 @@ fn tblastx_query_scopes(
     outputs: &ReportOutputs<'_>,
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
 ) -> Option<QueryScopes> {
-    use crate::blastinput::query_batch::{outfmts_describe_beside_xml, outfmts_have_xml};
+    use crate::blastinput::query_batch::outfmts_have_xml;
     let outfmts = || outputs.formats.iter().map(|format| format.outfmt);
     let xml = args.parse_deflines && outfmts_have_xml(outfmts());
     let strand = crate::algorithm::blastn::args::QueryStrand::from_option(&args.strand);
@@ -4007,7 +4005,6 @@ fn tblastx_query_scopes(
         .with_strand(strand)
         .with_xml_matrix_failure(xml_matrix)
         .with_batch_starts(!subject_records)
-        .with_batch_keys(!subject_records && outfmts_describe_beside_xml(outfmts()))
     })
 }
 

@@ -3329,20 +3329,22 @@ fn scoped_batches(fasta: &[u8], batch: usize) -> super::QueryBatches {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2394
-/// `QueryBatches::dropped_run` and `held_lead` of `fasta` read in batches of `batch` records
-/// (`-parse_deflines`): for each batch, its trailing joined run, and the first query of the held
-/// report of each query.
-fn dropped_runs(fasta: &[u8], batch: usize) -> (Vec<std::ops::Range<usize>>, Vec<usize>) {
+/// `QueryBatches::in_last_report` and `held_lead` of `fasta` read in batches of `batch` records
+/// (`-parse_deflines`): for each batch, its queries in the held report of its last query, and the
+/// first query of the held report of each query.
+fn last_reports(fasta: &[u8], batch: usize) -> (Vec<std::ops::Range<usize>>, Vec<usize>) {
     let records = parsed_records(fasta);
     let batches = scoped_batches(fasta, batch);
     let runs = batches
         .starts
         .iter()
         .map(|&(_, first)| {
-            let run = batches.dropped_run(batches.searched_span(first));
-            assert!((0..records.len())
-                .all(|query| run.contains(query) == run.queries().contains(&query)));
-            run.queries()
+            let span = batches.searched_span(first);
+            let start = (span.clone())
+                .find(|&query| batches.in_last_report(query))
+                .expect("the batch's last query");
+            assert!((start..span.end).all(|query| batches.in_last_report(query)));
+            start..span.end
         })
         .collect();
     let leads = (0..records.len())
@@ -3353,43 +3355,42 @@ fn dropped_runs(fasta: &[u8], batch: usize) -> (Vec<std::ops::Range<usize>>, Vec
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2363-2394
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:141-156
-/// R7a defect C (line RG-XT item X7-2c, R7c): the XML2 and JSON report that NCBI makes after it
-/// dropped a batch holds the batch's trailing run of results whose Seq-ids match the run's first
-/// (`held_ids_match`), so every query of that run is written after the drop with the run's first as
-/// the report's query: runs of 1, 2 and 3 queries, a query of another Seq-id between, other forms of
+/// R7a defect C (line RG-XT item X7-2c, R7c): the XML2 and JSON report that is held at the end of a
+/// batch holds the batch's trailing run of results whose Seq-ids match the run's first
+/// (`held_ids_match`), with the run's first as the report's query: runs of 1, 2 and 3 queries, a query of another Seq-id between, other forms of
 /// one accession, each of which leads a report (`PD-LOSAT-NCBI-DEFECTS #2558`), and a run whose
 /// first is in an earlier batch.
 #[test]
 fn a_batch_ends_with_the_trailing_run_of_queries_that_join_one_held_report() {
     // A run of one: the last query's Seq-id is not the one before it.
     let one: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000002.1| b\nMKV\n";
-    assert_eq!(dropped_runs(one, 2), (vec![1..2], vec![0, 1]));
+    assert_eq!(last_reports(one, 2), (vec![1..2], vec![0, 1]));
     // A run of two: the Seq-id of the query before it.
     let two: &[u8] =
         b">ref|NP_000002.1| a\nMKV\n>ref|NP_000001.1| b\nMKV\n>ref|NP_000001.1| c\nMKV\n";
-    assert_eq!(dropped_runs(two, 3), (vec![1..3], vec![0, 1, 1]));
+    assert_eq!(last_reports(two, 3), (vec![1..3], vec![0, 1, 1]));
     // A run of three, the whole batch.
     let three: &[u8] =
         b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001.1| b\nMKV\n>ref|NP_000001.1| c\nMKV\n";
-    assert_eq!(dropped_runs(three, 3), (vec![0..3], vec![0, 0, 0]));
+    assert_eq!(last_reports(three, 3), (vec![0..3], vec![0, 0, 0]));
     // A query of another Seq-id between: the third matches the first, but leads its own report.
     let between: &[u8] =
         b">ref|NP_000001.1| a\nMKV\n>ref|NP_000002.1| b\nMKV\n>ref|NP_000001.1| c\nMKV\n";
-    assert_eq!(dropped_runs(between, 3), (vec![2..3], vec![0, 1, 2]));
+    assert_eq!(last_reports(between, 3), (vec![2..3], vec![0, 1, 2]));
     // Another version or none: each is a sequence of its own, where NCBI joins the first two.
     let other_version: &[u8] =
         b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001| b\nMKV\n>ref|NP_000001.2| c\nMKV\n";
-    assert_eq!(dropped_runs(other_version, 3), (vec![2..3], vec![0, 1, 2]));
+    assert_eq!(last_reports(other_version, 3), (vec![2..3], vec![0, 1, 2]));
     // Batches of one: the second batch's query joins the held report of the first's, whose run
     // is the batch's one query, under the first query's report.
     let pair: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001.1| b\nMKV\n";
-    assert_eq!(dropped_runs(pair, 1), (vec![0..1, 1..2], vec![0, 0]));
+    assert_eq!(last_reports(pair, 1), (vec![0..1, 1..2], vec![0, 0]));
     // Batches [a b] [c d]: c joins the report of a, which the first batch's end held; d, of another
     // Seq-id, is the second batch's run.
     let across: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001.1| b\nMKV\n\
         >ref|NP_000001.1| c\nMKV\n>ref|NP_000002.1| d\nMKV\n";
     assert_eq!(
-        dropped_runs(across, 2),
+        last_reports(across, 2),
         (vec![0..2, 3..4], vec![0, 0, 0, 3])
     );
 }
@@ -3409,41 +3410,22 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
     let whole: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001.1| b\nMKV\n";
     let mut batches = scoped_batches(whole, 2);
     assert!(batches.rounds_join(0..2));
-    assert_eq!(batches.dropped_run(0..2).queries(), 0..2);
     // Without `-parse_deflines` (no scopes), each query's generated local id is its own.
     let scopes = batches.query_scopes.take();
     assert!(!batches.rounds_join(0..2));
-    assert_eq!(batches.rounds_dropped_run(0..2, Some(true)), None);
     batches.query_scopes = scopes;
-    // Every round 1 is in the report, with or without the first query's later rounds.
-    let run = Some(batches.dropped_run(0..2));
-    for first_aligned in [None, Some(true), Some(false)] {
-        assert_eq!(batches.rounds_dropped_run(0..2, first_aligned), run);
-    }
     // [ref|A.1|, lcl|x, ref|A.1|] (`qL1`): the run is its lead, the third, alone, whose Seq-id the
     // first query's matches; the report shows that first query, not the lead.
     let later_lead: &[u8] = b">ref|NP_000001.1| a\nMKV\n>lcl|x b\nMKV\n>ref|NP_000001.1| c\nMKV\n";
     let batches = scoped_batches(later_lead, 3);
     assert!(batches.rounds_join(0..3));
-    assert_eq!(batches.dropped_run(0..3).queries(), 2..3);
     assert_eq!(batches.held_lead(2), 2);
-    assert_eq!(
-        batches.rounds_dropped_run(0..3, Some(true)),
-        Some(batches.dropped_run(0..3))
-    );
     // [lcl|x, ref|A.1|, ref|A.1|] (`qT`): the first query's Seq-id is another; its later rounds
     // lead their own report.
     let other_first: &[u8] = b">lcl|x a\nMKV\n>ref|NP_000001.1| b\nMKV\n>ref|NP_000001.1| c\nMKV\n";
     let batches = scoped_batches(other_first, 3);
     assert!(!batches.rounds_join(0..3));
-    assert_eq!(batches.dropped_run(0..3).queries(), 1..3);
-    // The later rounds make the run's report in the scope, unless there are none.
-    assert_eq!(batches.rounds_dropped_run(0..3, None), None);
-    assert_eq!(batches.rounds_dropped_run(0..3, Some(true)), None);
-    assert_eq!(
-        batches.rounds_dropped_run(0..3, Some(false)),
-        Some(batches.dropped_run(0..3))
-    );
+    assert_eq!(batches.held_lead(2), 1);
     // Batches [lcl|y, ref|A.1|] [ref|A.1|, ref|A.1|]: the second batch joins the report of its lead
     // in the first batch, which the report shows (`k1`'s form); the second batch's first
     // query matches that lead, so its later rounds join that report too.
@@ -3452,7 +3434,6 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
     let batches = scoped_batches(earlier_lead, 2);
     assert!(!batches.rounds_join(0..2));
     assert!(batches.rounds_join(2..4));
-    assert_eq!(batches.dropped_run(2..4).queries(), 2..4);
     assert_eq!(batches.held_lead(3), 1);
     // A batch of one query: its later rounds follow its round 1 without `rounds_join`.
     let one: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001.1| b\nMKV\n";

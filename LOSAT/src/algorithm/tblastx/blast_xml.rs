@@ -154,7 +154,6 @@ pub(crate) fn xml2_run(run: &TblastxReportRun<'_>) -> Xml2Run {
         query_gencode: Some(i32::from(run.args.query_gencode)),
         db_gencode: Some(i32::from(run.args.db_gencode)),
         program_type: None,
-        query_dropped: false,
     }
 }
 
@@ -436,8 +435,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
                     .map(|hsp| hsp.hit.s_idx)
                     .min()
                     .unwrap_or(s_idx);
-                let (subject, subject_record_length) =
-                    cache.hit(Some(q_idx), named as usize, program)?;
+                let (subject, subject_record_length) = cache.hit(q_idx, named as usize, program)?;
                 let hit = XmlHit::of(subject, subject_record_length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time

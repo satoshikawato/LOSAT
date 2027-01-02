@@ -265,31 +265,6 @@ fn own_message(
     xml_message(&message_id, warnings, has_hits)
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:584-595
-/// The `QueryText` of a query that NCBI's formatter has dropped from its scope when it makes the
-/// query's XML2 or JSON report (`blast_xml2::Xml2Run::query_dropped`): the handle of its Seq-loc's
-/// id is not found, so the catch names it by that id (`fasta_id`, the record's `local_id` or the
-/// best of the ids that `-parse_deflines` read of its own record,
-/// `FastaRecord::seq_loc_believed`) with no title; its message is its result's
-/// (`own_message`), which names the query with `warning_title`: the record's title, or that of
-/// the PSSM's Bioseq that the search read ([`query_texts_with_warning_title`]). NCBI generates no
-/// title of the record, so none is refused (`Refusal`).
-pub fn dropped_query_text(
-    record: &crate::blastinput::fasta_reader::FastaRecord,
-    warning_title: &[u8],
-    warnings: &[String],
-    has_hits: bool,
-) -> QueryText {
-    QueryText {
-        title: Vec::new(),
-        message: own_message(record.warning_id(), warning_title, warnings, has_hits),
-        id: Some(fasta_id(
-            record.local_id.as_bytes(),
-            record.seq_loc_believed(),
-        )),
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-719
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2413
 /// The `QueryText` of a query whose result NCBI's XML family formats show with the id, title and

@@ -188,9 +188,6 @@ fn write_documents<W: StructuredXml>(
         results.last().map_or(0, |last| last.warned)
     });
     let holds_back = xml.only_xml2 && document.holds_back();
-    // A report made after NCBI's formatter dropped the queries from its scope finds no query for
-    // a subject: its `Hit`s show the database's sequences (`SubjectNameCache::hit`).
-    let drops = document.drops_queries();
     let held_start = match xml.results {
         None => crate::blastinput::query_batch::held_start_of(xml.query_scopes, hit_lists.len()),
         Some(_) => {
@@ -210,45 +207,27 @@ fn write_documents<W: StructuredXml>(
                 .any(|hsp_list| !hsp_list.hsps.is_empty())
         })
     };
-    // A query that NCBI's formatter dropped from its scope is named by its Seq-loc's id, with no
-    // title generated (`StructuredXml::drops_queries`).
-    let dropped_text = |record, warnings: &[String], has_hits| {
-        names::dropped_query_text(
-            record,
-            xml.warning_title.unwrap_or(&record.title),
-            warnings,
-            has_hits,
-        )
-    };
-    let mut texts = if drops {
-        xml.queries.records[..reports]
-            .iter()
-            .enumerate()
-            .map(|(q_idx, record)| dropped_text(record, &xml.messages[q_idx], has_hits(q_idx)))
-            .collect()
-    } else {
-        names::query_texts_with_warning_title(
-            program,
-            &xml.queries.records[..reports],
-            true,
-            &xml.messages,
-            xml.warning_title,
-            xml.query_titles,
-            has_hits,
-            |q_idx| {
-                crate::blastinput::query_batch::names_unshown_in(
-                    xml.query_scopes,
-                    if reports < hit_lists.len() {
-                        query_of(reports)
-                    } else {
-                        queries
-                    },
-                    holds_back,
-                    query_of(q_idx),
-                )
-            },
-        )?
-    };
+    let mut texts = names::query_texts_with_warning_title(
+        program,
+        &xml.queries.records[..reports],
+        true,
+        &xml.messages,
+        xml.warning_title,
+        xml.query_titles,
+        has_hits,
+        |q_idx| {
+            crate::blastinput::query_batch::names_unshown_in(
+                xml.query_scopes,
+                if reports < hit_lists.len() {
+                    query_of(reports)
+                } else {
+                    queries
+                },
+                holds_back,
+                query_of(q_idx),
+            )
+        },
+    )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-293,370-381
     // The texts of the earlier queries of their batch that the results show from before the call
     // (`XmlShow::before`: a deltablast batch's queries, each reported by a call of its own, show
@@ -273,21 +252,17 @@ fn write_documents<W: StructuredXml>(
             xml.run_queries,
         )
         .context("the earlier query that a result shows is not among the run's searched queries")?;
-        let text = if drops {
-            dropped_text(record, &[], true)
-        } else {
-            names::query_text(
-                program,
-                record.local_id.as_bytes(),
-                record.warning_id(),
-                record.believed(),
-                record.seq_loc_believed(),
-                &record.title,
-                true,
-                &[],
-                true,
-            )?
-        };
+        let text = names::query_text(
+            program,
+            record.local_id.as_bytes(),
+            record.warning_id(),
+            record.believed(),
+            record.seq_loc_believed(),
+            &record.title,
+            true,
+            &[],
+            true,
+        )?;
         before_texts.push((before, record, text));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
@@ -465,7 +440,7 @@ fn write_documents<W: StructuredXml>(
             );
             for range in ranges {
                 let s_idx = named_subject(&xml.subjects, &lists[range.clone()]);
-                let (subject, length) = subjects.hit(Some(q_idx), s_idx, program)?;
+                let (subject, length) = subjects.hit(q_idx, s_idx, program)?;
                 let hit = XmlHit::of(subject, length);
                 if xml.held_hits {
                     if posting && hit.lookup_throws.is_none() {
@@ -595,7 +570,7 @@ pub(crate) fn write_hsp(
     check_query_rows(query_other_coding)?;
     let row = row.context(ROWS_END)?;
     let identities = read_num_ident(row.seqalign_num_ident, program_type);
-    // NCBI's `catch` writes an HSP whose alignment the scope does not read (a dropped query's) with
+    // NCBI's `catch` writes an HSP whose subject the scope does not load (`XmlHit::unloaded`) with
     // the Seq-align's scores and the engine's count of identities.
     if hsps.unaligned([XmlHsp::unaligned(
         hsp.raw_score,

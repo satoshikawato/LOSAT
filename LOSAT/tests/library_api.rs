@@ -4992,8 +4992,8 @@ fn a_database_fails_as_on_the_command_line() {
 /// X7-2c, `prefetch_call`): the query `lcl|kco1` is a database sequence's id (`kb12c/kcp`,
 /// `-parse_deflines`, the inputs of the frozen row `db.x72c.ps.own_lcl.p2d.f15`). NCBI's scope finds
 /// that query for the reported sequence in BLAST XML, and not in the XML2 and JSON reports, which it
-/// makes after it drops the query. LOSAT shows the database's sequence in each (line RG-ID E6), and
-/// every format of these calls is that of a call of it alone. The library can request several formats
+/// makes after it drops the query. LOSAT shows the query and the database's sequence each as itself
+/// in all of them (line RG-ID E6), and every format of these calls is that of a call of it alone. The library can request several formats
 /// in one call (the command line writes one stream per call, so no row reaches this).
 #[test]
 fn a_psiblast_call_with_xml2_and_another_format_writes_each_format_alone_for_a_found_query() {
@@ -5605,8 +5605,8 @@ fn split_row(
 
 /// A psiblast call of two queries that writes XML2 or JSON with BLAST XML from one search (line RG
 /// item X7-2c, review 31 C2-1): NCBI makes the XML2 and JSON report of the first query after it drops
-/// it, with the second query's batch alone in its scope, and BLAST XML with both. Each format is
-/// written as the call of that format alone.
+/// it, with the second query's batch alone in its scope, and BLAST XML with both. LOSAT writes each
+/// format as the call of that format alone.
 #[test]
 fn a_psiblast_call_of_two_queries_with_xml2_and_blast_xml_writes_each_format_alone() {
     let db = engine_tests("db_search/kb12c/kcp");

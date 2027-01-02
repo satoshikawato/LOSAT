@@ -349,9 +349,8 @@ impl FastaRecord {
     /// but a repeated query, whose `believed` holds the earlier record's ids (the Bioseq that the
     /// scope finds, whose ids its reports show) and whose own are `RecordSource::own_ids`. The
     /// one producer of the query's Seq-loc id: the Seq-aligns', the archive's, and the one NCBI's
-    /// formatter asks its scope for (`RecordNames::seq_id`, `archive_seq_loc`,
-    /// `blast_xml::names::dropped_query_text`), and the one that NCBI's warnings name
-    /// (`RecordNames::warning_id`).
+    /// formatter asks its scope for (`RecordNames::seq_id`, `archive_seq_loc`), and the one that
+    /// NCBI's warnings name (`RecordNames::warning_id`).
     pub fn seq_loc_believed(&self) -> Option<&believed::BelievedIds> {
         match self.source.as_deref()?.own_ids() {
             Some(own) => own.filter(|ids| ids.shown),

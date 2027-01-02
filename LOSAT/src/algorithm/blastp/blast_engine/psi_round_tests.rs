@@ -224,7 +224,6 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         xml2_carries: &carries,
         record_hits: &record_hits,
         apart: &[],
-        followed: false,
         prefetch: super::super::DomainPrefetch::Batch(0),
         batch_others: super::super::BatchOthers::default(),
     };
@@ -246,7 +245,6 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         end: 1,
         skipped: &[],
         in_pssm: None,
-        dropped: None,
     };
     let reports = section.reports(&batches, &[], scope_records, &[]);
     assert!(reports.psi_round.is_none());
@@ -331,47 +329,6 @@ fn the_pssm_reads_the_subjects_own_letters() {
     assert_eq!(read(0), Some(ncbistdaa_letters(b"KLMNPQ")));
     assert_eq!(read(1), Some(ncbistdaa_letters(b"RSTV")));
     assert_eq!((keys.record(0), keys.record(1)), (0, 1));
-}
-
-// PS15b-5 (rows `k6.AB.q12.it0.*`, `k5.*.q12.it0.*.pd.*`): deltablast's batch [q1, q2] with rounds.
-// q1's round-1 report is held to q2's round 1, which makes it in the batch's scope (NCBI writes
-// q1's subject A there, whose id the batch's one prefetch also registered for q2's subject B on
-// B's second line); only q1's later round, made after the batch's drop, writes B for A. Every
-// round-1 call's prefetch walk (`CallReads::dropped`) and its report take one answer
-// (`round_one_scope`): q1's call none at its prefetch, before its outcome (`None`), and none at its
-// report; q2's call none where q1's round 1 has alignments (q1's later rounds end the batch),
-// else the drop (q2's round 1 ends it).
-#[test]
-fn a_deltablast_batchs_first_round_one_is_made_in_the_batchs_scope() {
-    use crate::blastinput::query_batch::{DroppedRun, QueryBatches};
-    // Two queries of other Seq-ids in one batch (no scopes: no result joins another's report).
-    let batches = QueryBatches {
-        warnings: vec![Vec::new(); 2],
-        input_done: 2,
-        searched_done: 2,
-        starts: vec![(0, 0)],
-        stop: None,
-        stop_batch: None,
-        query_scopes: None,
-        scope_refusal: false,
-        stop_set_up: None,
-        xml_refusals: Vec::new(),
-    };
-    let scope = super::super::ScopeRecords {
-        records: &[],
-        start: 0,
-        end: 2,
-        skipped: &[],
-        in_pssm: None,
-        dropped: Some(DroppedRun::one(0)),
-    };
-    let dropped = |alone, first| round_one_scope(scope, (&batches, alone, 0..2), first).dropped;
-    assert_eq!(dropped(false, None), None);
-    assert_eq!(dropped(false, Some(true)), None);
-    assert_eq!(dropped(false, Some(false)), Some(DroppedRun::one(1)));
-    // One round or one query: the run's answer.
-    assert_eq!(dropped(true, None), Some(DroppedRun::one(0)));
-    assert_eq!(dropped(true, Some(false)), Some(DroppedRun::one(0)));
 }
 
 /// What `run_queries` does at the end of a query's line apart of the formats `line` of `outputs`

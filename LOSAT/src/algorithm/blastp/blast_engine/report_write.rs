@@ -1103,12 +1103,7 @@ fn write_xml_of<const PHI: bool>(
         Some(kind) => {
             let mut document = crate::report::blast_xml2::Xml2Writer::for_run(
                 kind,
-                blastp_xml2_run(
-                    args,
-                    database.is_some(),
-                    subject_records,
-                    xml2_call_queries(args, reports, ranges),
-                ),
+                blastp_xml2_run(args, database.is_some(), subject_records),
                 args.out.as_deref(),
                 side_sink.as_ref(),
             );
@@ -1305,16 +1300,12 @@ fn write_phi_xml(
 /// What the XML2 and JSON documents of blastp's, psiblast's and rpsblast's run need beyond outfmt
 /// 5's (`blast_xml2::Xml2Run`): the search's target (a `database`, else the `-subject` records
 /// `subject_records`), the gap costs of a gapped search, `cbs` when the composition-based
-/// statistics are on (blastxml2_format.cpp:531-546), psiblast's iterative search
-/// (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's), and whether NCBI's formatter dropped
-/// its queries (`blast_xml2::queries_dropped`; `fasta_queries`: not the PSSM's query of `-in_pssm`
-/// or `-in_msa`; `last_of_batch`: the call's report is made after NCBI drops its batch, a query of
-/// the batch's trailing joined run, `BlastpReports::made_after_drop`).
+/// statistics are on (blastxml2_format.cpp:531-546), and psiblast's iterative search
+/// (`ResolvedBlastpArgs::xml2_program_type`: not PHI-BLAST's).
 pub(super) fn blastp_xml2_run(
     args: &ResolvedBlastpArgs,
     database: bool,
     subject_records: &[FastaRecord],
-    queries: (bool, bool),
 ) -> crate::report::blast_xml2::Xml2Run {
     let program_type = args.xml2_program_type();
     crate::report::blast_xml2::Xml2Run {
@@ -1345,55 +1336,18 @@ pub(super) fn blastp_xml2_run(
         query_gencode: None,
         db_gencode: None,
         program_type,
-        query_dropped: xml2_query_dropped(args, database, queries),
     }
-}
-
-/// `Xml2Run::query_dropped` of `blastp_xml2_run`'s inputs (`blast_xml2::queries_dropped`): the
-/// one rule of the call's XML2 and JSON reports, of the rows that they read (`prefetch_call`: no
-/// query found for a subject there) and of the epilog's scope.
-pub(super) fn xml2_query_dropped(
-    args: &ResolvedBlastpArgs,
-    database: bool,
-    (fasta_queries, last_of_batch): (bool, bool),
-) -> bool {
-    crate::report::blast_xml2::queries_dropped(
-        !database,
-        args.xml2_program_type()
-            .is_some_and(crate::report::record::ProgramType::is_iterative),
-        fasta_queries,
-        last_of_batch,
-    )
-}
-
-/// The call's queries as `blastp_xml2_run` reads them: whether they are FASTA queries (a psiblast
-/// round's query is its run's: a FASTA query, or the PSSM's of `-in_pssm` and `-in_msa`; a later
-/// round searches a PSSM of either, `BlastpReports::fasta_queries`), and whether the call's report
-/// is made after NCBI drops its batch, where it is in the batch's last report
-/// (`BlastpReports::made_after_drop`).
-pub(super) fn xml2_call_queries(
-    args: &ResolvedBlastpArgs,
-    reports: &BlastpReports<'_>,
-    ranges: &BlastpRanges<'_>,
-) -> (bool, bool) {
-    (reports.fasta_queries(args), reports.made_after_drop(ranges))
-}
-
-/// The query of the run's epilog, as `blastp_xml2_run` reads it: the run's query (a FASTA query,
-/// not psiblast's PSSM query of `-in_pssm` or `-in_msa`), the last of its batch.
-pub(super) fn epilog_query(args: &ResolvedBlastpArgs) -> (bool, bool) {
-    (args.psi_search.is_none(), true)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513,533-559
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
 /// Whether the scope is reset after each batch of the run's queries (`ResetScopeHistory`,
-/// `psi_round::run_queries`): where they are FASTA queries (`epilog_query`), read by the loop of
+/// `psi_round::run_queries`): where they are FASTA queries, read by the loop of
 /// queries whose step resets it whatever the search, `-phi_pattern`'s too; psiblast's PSSM query
 /// of `-in_pssm` or `-in_msa` is added to the scope outside that loop and never reset, so the
 /// rounds' epilog makes its held report in the last round's scope.
 pub(super) fn scope_reset_after_batch(args: &ResolvedBlastpArgs) -> bool {
-    epilog_query(args).0
+    args.psi_search.is_none()
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:562

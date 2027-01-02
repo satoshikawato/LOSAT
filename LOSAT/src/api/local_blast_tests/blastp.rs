@@ -3115,17 +3115,17 @@ fn a_format_that_fails_alone_gets_no_round_end_of_the_formats_that_stay() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
-// psiblast's XML2 and JSON reports are held, and NCBI makes them after it drops their query from its
-// scope: LOSAT writes each `Hit` as itself, also where a database sequence has the query's id
-// (`x72c/m1b`, `x72c/c3p`) or the id that LOSAT generates for a query (`x72c/g2`). In one call each
-// format writes as its command line alone, in any order, and the next query's report too.
+// psiblast's XML2 and JSON reports are held until the next query's: LOSAT writes the query and each
+// `Hit` as itself, also where a database sequence has the query's id (`x72c/m1b`, `x72c/c3p`) or
+// the id that LOSAT generates for a query (`x72c/g2`). In one call each format writes as its command
+// line alone, in any order, and the next query's report too.
 #[test]
-fn psiblasts_held_reports_of_a_dropped_query_are_written_as_alone() {
+fn psiblasts_held_reports_are_written_as_alone() {
     let one = "tests/db_search/x72c/ab_lcl_q.faa";
     let mut records =
         std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(one)).expect("the query");
     records.extend_from_slice(b"\n>lcl|zz next q\nKTPAIRLLDKAKIPYELH\n");
-    let two = TempFasta(temp_path("dropped_query_then_another.fa"));
+    let two = TempFasta(temp_path("held_query_then_another.fa"));
     std::fs::write(&two.0, records).expect("write the two queries");
     let two = two.0.to_str().expect("a UTF-8 path");
     let other = "tests/db_search/x72c/qc_then_other.faa";

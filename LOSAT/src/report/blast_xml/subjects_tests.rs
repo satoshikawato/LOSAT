@@ -294,8 +294,8 @@ fn a_subject_record_s_xml_ids_put_the_title_s_first_word_for_an_lcl_subject_id_a
 // `HitDescr` has an accession) or where NCBI's exact weak rule takes it (the unversioned
 // `gb|AAQ00002|` of the database for the query `gb|AAQ00002.1|`: the frozen NCBI 2.17.0 row
 // `db.x72c.ps.weak_unver.p1d.f5` shows the query's id, title and length with the accession
-// without the version); the sequence that no query is found for, a query of another call and a
-// report made after NCBI dropped the queries show the sequence's own.
+// without the version); the sequence that no query is found for and a query of another call show
+// the sequence's own.
 #[test]
 fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names() {
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
@@ -381,7 +381,7 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
     let mut cache = SubjectNameCache::new(&subjects);
     // Found by the Seq-align id itself: the query's id, accession without the version, title and
     // length.
-    let (names, length) = cache.hit(Some(0), 0, "BLASTP").unwrap();
+    let (names, length) = cache.hit(0, 0, "BLASTP").unwrap();
     assert_eq!(
         (
             &names.id[..],
@@ -405,7 +405,7 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
     );
     // Found weakly (the exact rule of the pair holds): the query's, not the database's, with the
     // accession without the version (row `db.x72c.ps.weak_unver.p1d.f5`: `Hit_accession`).
-    let (names, length) = cache.hit(Some(1), 1, "BLASTP").unwrap();
+    let (names, length) = cache.hit(1, 1, "BLASTP").unwrap();
     assert_eq!(
         (
             &names.id[..],
@@ -421,24 +421,21 @@ fn the_hit_of_a_query_found_by_its_own_or_a_weak_id_has_the_query_bioseqs_names(
         )
     );
     // A call's other query, and a sequence that no scope finds a query for, show the sequence's
-    // own; so does a report made after the queries were dropped.
-    for (query, s_idx) in [(Some(1), 0), (Some(0), 1), (Some(0), 2), (Some(2), 0)] {
+    // own.
+    for (query, s_idx) in [(1, 0), (0, 1), (0, 2), (2, 0)] {
         let (names, length) = cache.hit(query, s_idx, "BLASTP").unwrap();
         assert_eq!(
             (&names.title[..], length),
             (&b"db title"[..], 200),
-            "{query:?} {s_idx}"
+            "{query} {s_idx}"
         );
     }
-    let (names, length) = cache.hit(None, 0, "BLASTP").unwrap();
-    assert_eq!((&names.title[..], length), (&b"db title"[..], 200));
 }
 
 // Line RG-XT item X7-6 (step 2): the `Hit` of a `-subject` record whose Seq-align id NCBI's scope
 // finds as a query has the query Bioseq's names and length (`XmlSubjects::found` by the subject
 // index as the ordinal, as a database sequence's by its ordinal id); another record, another
-// query's report, a report made after NCBI dropped the queries and a search without a find (the
-// default) show the record's own.
+// query's report and a search without a find (the default) show the record's own.
 #[test]
 fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
@@ -457,7 +454,7 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
     assert!(own.found(0, 1).is_none());
     let mut own_cache = SubjectNameCache::new(&own);
     let own_names = |cache: &mut SubjectNameCache<'_, '_>, s_idx: usize| {
-        let (names, length) = cache.hit(Some(0), s_idx, "BLASTN").unwrap();
+        let (names, length) = cache.hit(0, s_idx, "BLASTN").unwrap();
         (names.id.clone(), names.title.clone(), length)
     };
     let (own_one, own_two) = (own_names(&mut own_cache, 0), own_names(&mut own_cache, 1));
@@ -508,19 +505,14 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
         seen.of(0, 1).unwrap()
     ));
     let mut cache = SubjectNameCache::new(&found);
-    let (names, length) = cache.hit(Some(0), 1, "BLASTN").unwrap();
+    let (names, length) = cache.hit(0, 1, "BLASTN").unwrap();
     assert_eq!(
         (&names.id[..], &names.title[..], length),
         (&b"gb|AAQ00002.1|"[..], &b"query title"[..], 148)
     );
-    // Another record, another query, a report without the queries: the record's own.
+    // Another record, another query: the record's own.
     assert_eq!(own_names(&mut cache, 0), own_one);
-    let (names, length) = cache.hit(Some(1), 1, "BLASTN").unwrap();
-    assert_eq!(
-        (&names.id, &names.title, length),
-        (&own_two.0, &own_two.1, own_two.2)
-    );
-    let (names, length) = cache.hit(None, 1, "BLASTN").unwrap();
+    let (names, length) = cache.hit(1, 1, "BLASTN").unwrap();
     assert_eq!(
         (&names.id, &names.title, length),
         (&own_two.0, &own_two.1, own_two.2)

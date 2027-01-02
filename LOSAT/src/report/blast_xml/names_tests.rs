@@ -251,9 +251,8 @@ fn a_query_text_made_alone_is_the_one_made_with_the_others() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:584-595
 /// The catch names a repeat's view (`query_batch::RepeatQuery::set_up_view`; line RG-XT item
 /// X7-2c, R7a defect A) by the id of its Seq-loc, its own record's best
-/// (`FastaRecord::seq_loc_believed`), not the earlier record's that the scope finds: where NCBI's
-/// formatter dropped it from its scope (`dropped_query_text`) and where its title throws
-/// (`query_text`, whose title is generated from the earlier record's ids, `believed`).
+/// (`FastaRecord::seq_loc_believed`), not the earlier record's that the scope finds, where its title
+/// throws (`query_text`, whose title is generated from the earlier record's ids, `believed`).
 #[test]
 fn the_catch_names_a_repeats_view_by_its_own_seq_loc_id() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
@@ -272,9 +271,6 @@ fn the_catch_names_a_repeats_view_by_its_own_seq_loc_id() {
         first_length: 6,
     }
     .set_up_view(&mut view, &first, false);
-    let dropped = |record| dropped_query_text(record, &[], &[], true).id.unwrap();
-    assert_eq!(dropped(&view), b"ref|NP_1.1|");
-    assert_eq!(dropped(&first), b"gb|A1.1|");
     let thrown = |record: &crate::blastinput::fasta_reader::FastaRecord| {
         query_text(
             "BLASTP",

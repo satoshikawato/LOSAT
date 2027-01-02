@@ -294,7 +294,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
                     .filter_map(|list| Some((list.hsps.first()?.s_idx, list.oid)))
                     .min()
                     .context("a BLASTN hit without an HSP")?;
-                let (subject, length) = subjects.hit(Some(q_idx), named as usize, program)?;
+                let (subject, length) = subjects.hit(q_idx, named as usize, program)?;
                 let hit = XmlHit::of(subject, length);
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.

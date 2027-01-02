@@ -271,6 +271,9 @@ fn a_strategys_subjects_of_matching_ids_are_two_hits() {
         let strategy = fixtures().join(format!("ss/{program}.sub_ids.ss"));
         let text = std::fs::read_to_string(strategy).expect("the strategy");
         assert_eq!(text.matches("local str \"s1\"").count(), 1, "{program}");
+        // A hit of a record with a GI has the GI as its id, which matches no accession.
+        assert_eq!(text.matches("gi 12,").count(), 1, "{program}");
+        let text = text.replace("gi 12,", "");
         for (option, outfmt) in [("", "0"), ("", "5"), (" -parse_deflines", "0")] {
             let report = |accession: &str| {
                 let edited = files.join(format!("{program}.{accession}.ss"));

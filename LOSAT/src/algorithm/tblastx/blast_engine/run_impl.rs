@@ -2679,7 +2679,7 @@ fn write_tblastx_outputs(
         .iter()
         .map(|format| report::output_format(format.outfmt))
         .collect();
-    // The records of a subject set whose ids `-parse_deflines` read, by subject index.
+    // The records of a subject set with ids of their own, by subject index.
     let records_parsed = if crate::report::archive::read::import::ImportRun::subject_ids_read(
         args.import.as_ref(),
         args.parse_deflines,

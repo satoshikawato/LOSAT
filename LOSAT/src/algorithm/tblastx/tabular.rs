@@ -146,7 +146,7 @@ pub(super) fn write_tblastx_tabular(
         }
         _ => Vec::new(),
     };
-    // The records of a subject set whose ids `-parse_deflines` read, by subject index.
+    // The records of a subject set with ids of their own, by subject index.
     let records_parsed = if crate::report::archive::read::import::ImportRun::subject_ids_read(
         run.args.import.as_ref(),
         run.args.parse_deflines,

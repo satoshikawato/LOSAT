@@ -616,7 +616,7 @@ pub(super) fn render(
     // 4, `FormatRefusal`: it fails the call, or that format alone;
     // `query_bioseq::refuse_pairwise_formats`, line RG item X7-2h, review RV2H-1 A-F5): of what
     // the description lines show (`common::database::refuse_described_lines`, line RG-KB item 12
-    // review 1; of the `-subject` records whose ids `-parse_deflines` read,
+    // review 1; of the `-subject` records with ids of their own,
     // `refuse_described_records`, review 2, as the refusal of their titles,
     // `db_subject::check_pairwise_records`). The records shown in one hit
     // (`db_subject::joins_in_hit`) show one description line, that of the copy with the lowest

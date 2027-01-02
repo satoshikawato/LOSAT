@@ -125,6 +125,10 @@ there: `psiblast` and `deltablast` use the same formatters. The rest of this ent
 - Right value: NCBI with other ids. Each profile is a domain and gives its own columns; hits on one profile, and on copies of it, are
   trimmed as in NCBI. LOSAT refused these searches before, and those with patent ids that NCBI orders by their addresses in memory: such
   domains are now ordered by their place in the database.
+- A profile whose id the lookup does not find is used as itself too. NCBI's runs of 2027-01-03: `gnl|PIG|abc` in `-rpsdb` ends the search
+  with exit status 255 (rows `db.dlz.pig.*`), and a hit profile that `FIRST_OID`, `LAST_OID` or `OIDLIST` of a `-rpsdb` alias file leaves
+  out, which the RPS search does not ask (section 10 of `2709.md`), ends it with signal 11. LOSAT refused the second case before; now the
+  report is the one without `FIRST_OID` (45 runs).
 
 ### 7. PHI-BLAST: the stars of the pattern stand on the query's row alone (`-outfmt 0` to `4`)
 

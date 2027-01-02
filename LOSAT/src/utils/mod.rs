@@ -53,6 +53,10 @@ pub(crate) mod test_dir;
 // make their inputs with (`random_tests::Random`).
 #[cfg(test)]
 pub(crate) mod random_tests;
+// No NCBI counterpart: test plumbing; the reader of the recorded cases that the tests keep in
+// `LOSAT/tests/unit/*_cases/*.tsv` (`case_file_tests::CaseFile`).
+#[cfg(test)]
+pub(crate) mod case_file_tests;
 // No NCBI counterpart: test plumbing; a test thread's wait for a step of another thread, which
 // gives up only after a minute and then fails the test (`thread_wait_tests::Signal`), for the
 // thread-loop tests.

@@ -770,7 +770,7 @@ pub(super) fn render(
             xml_is_xml2,
             xml_only_xml2,
             // The taxids and names are those of every such format; the messages are each one's.
-            (format_names.iter().map(|names| &names.xml_taxa))
+            (format_names.iter().map(|names| &*names.xml_taxa))
                 .find(|taxa| !taxa.taxids.is_empty())
                 .unwrap_or(&Default::default()),
             pssm,

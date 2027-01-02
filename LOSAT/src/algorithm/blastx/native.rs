@@ -1629,14 +1629,12 @@ pub(super) fn format_reads(
             // (`ReportFormat::places_subject_reads`).
             let places = first_report.is_some_and(ReportFormat::places_subject_reads);
             // A field list with a plural name and the organism report look every taxid up, taxid
-            // 0 too, and the XML2 and JSON `Hit`s each taxid that is not 0: the first such row,
-            // report line or `Hit` opens the taxonomy database after its read
+            // 0 too, and one with a singular name and the XML2 and JSON `Hit`s each taxid that is
+            // not 0: the first such row, report line or `Hit` opens the taxonomy database after its read
             // (`common::database::RowLookups`).
-            let row_lookups = crate::algorithm::common::database::RowLookups::of_first_format(
+            let row_lookups = crate::algorithm::common::database::RowLookups::of_format(
                 first_report,
-                options
-                    .tabular
-                    .is_some_and(|spec| spec.looks_up_every_taxid()),
+                options.tabular,
             );
             reported.fetch_by_query(
                 database,

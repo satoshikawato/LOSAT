@@ -9862,10 +9862,11 @@ impl TaxdbRun {
             own_runs,
             scope_read: _,
         } = std::mem::take(self);
-        // A later batch is searched for one format (`api::batches`), which has no other answer.
+        // A later batch is searched for one format (`api::batches`), which has no run of its own
+        // beside the call's.
         debug_assert!(
             !later_batch || (own_runs.into_inner()).expect("the own runs").is_empty(),
-            "a later batch of a call of several formats: the other answers' runs go on there"
+            "a later batch of a call of several formats: the formats' own runs go on there"
         );
         let opening_before = if later_batch {
             OpeningBefore {
@@ -9992,8 +9993,8 @@ impl TaxdbRun {
     /// What the lookups of the run have done at a query block's start: the record of its
     /// lookups, the rows' texts, the loads' texts left out, whether the run's handle handed over the
     /// texts of opening and gave the warning of a short `taxdb.btd`, the run's records of loads (`loaded`, which the
-    /// calls of the block search note, EXPERIMENT LOSAT_X_BPQBLOCK), and the same of the runs of
-    /// the other answers' formats ([`TaxdbRun::as_own_run`]) ([`TaxdbMark`]).
+    /// calls of the block search note, EXPERIMENT LOSAT_X_BPQBLOCK), and the same of the formats'
+    /// own runs ([`TaxdbRun::as_own_run`]) ([`TaxdbMark`]).
     /// [`TaxdbRun::restore`] goes back to it, as [`TaxdbRun::restart`] goes back to the run's
     /// start, for the search again of the block's batches before a failed one: their prefetch and
     /// reports write the texts of the lookups that the blocks before did not make, as the first
@@ -10387,9 +10388,10 @@ impl TaxdbRun {
         self.prefetch_texts(db).can_post() || self.load_throws(db)
     }
 
-    /// Whether no load of this run and no lookup of its rows can post anything or fail: the
-    /// taxonomy database is absent or sound (one whose loads throw does not open), and no reader
-    /// met a UTF8String header so far. Once false it stays false.
+    /// Whether no load of this run can post anything or fail and no lookup of its rows can post
+    /// anything (LOSAT may refuse a name that a row looks up): the taxonomy database is absent or
+    /// sound (one whose loads throw does not open), and no reader met a UTF8String header so far.
+    /// Once false it stays false.
     pub(crate) fn reads_are_silent(&self, db: &SeqDb) -> bool {
         let texts = self.prefetch_texts(db);
         !texts.can_post() && !texts.open_failed && !db.scope_utf8_seen()
@@ -12085,6 +12087,8 @@ impl CopyReads {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:819-838 (cited above)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:605-618 (`x_SetTaxInfo`: no
+// lookup of taxid 0, one of every other for a singular name)
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:380-386 (the `Hit`
 // asks `CSeqDB::GetTaxInfo` for each taxid that is not 0)
 /// Which rows of a report look their subject's taxid up in the taxonomy database themselves,
@@ -12097,24 +12101,27 @@ pub(crate) enum RowLookups {
     None,
     /// Every row, taxid 0 too: a tabular report with a plural name, the organism report.
     Every,
-    /// A row whose subject has a taxid that is not 0: the `Hit` of the XML2 and JSON formats
-    /// (outfmt 13 to 16; a negative taxid too, which no load asks for).
+    /// A row whose subject has a taxid that is not 0, a negative one too, which no load asks for:
+    /// a tabular report with a singular name and no plural one (`x_SetTaxInfo`), the `Hit` of the
+    /// XML2 and JSON formats (outfmt 13 to 16).
     Taxids,
 }
 
 impl RowLookups {
-    /// The rows of the first format `first` that look a taxid up, of a tabular report whose
-    /// field list has a plural name (`plural_names`, `TabularSpec::looks_up_every_taxid`, the
-    /// organism report included): the plural names, or the XML2 and JSON `Hit`s.
-    pub(crate) fn of_first_format(
-        first: Option<crate::blastinput::app::ReportFormat>,
-        plural_names: bool,
+    /// The rows of the report `report` that look a taxid up; `table`: the fields of a tabular
+    /// report with a field list (`TabularSpec::looks_up_every_taxid`, the organism report
+    /// included, `TabularSpec::has_singular_names`).
+    pub(crate) fn of_format(
+        report: Option<crate::blastinput::app::ReportFormat>,
+        table: Option<&crate::report::tabular::TabularSpec>,
     ) -> Self {
         use crate::blastinput::app::ReportFormat;
-        if plural_names {
+        if table.is_some_and(|spec| spec.looks_up_every_taxid()) {
             RowLookups::Every
+        } else if table.is_some_and(|spec| spec.has_singular_names()) {
+            RowLookups::Taxids
         } else if matches!(
-            first,
+            report,
             Some(
                 ReportFormat::Json | ReportFormat::Xml2 | ReportFormat::JsonS | ReportFormat::Xml2S
             )
@@ -12818,8 +12825,8 @@ pub(crate) struct XmlReportsBefore<'a> {
 // `report::query_warnings::ReadCursor::cut`)
 /// The outfmt 5 reports of a call's queries that NCBI's XML stream cuts before their first `Hit`
 /// (`report::blast_xml::names::iteration_cut_before_hits` of the query's record, at its
-/// `Iteration_query-ID` or `Iteration_query-def`), where outfmt 5 is the first format; none for
-/// any other first format. Such a report makes none of its loads: the one answer to whether a
+/// `Iteration_query-ID` or `Iteration_query-def`), where the reading format is outfmt 5, the call's first or
+/// one in a run of its own (`common::format_runs`); none for any other. Such a report makes none of its loads: the one answer to whether a
 /// report before a stopping batch loaded its subjects, for the run's record of the batches'
 /// loads ([`LoadedBefore`]'s `cuts`) and for the texts that the loads not made leave
 /// ([`XmlReportsBefore`], `report::query_warnings::LoadTexts::left_before`), so that one stop
@@ -12830,11 +12837,11 @@ pub(crate) struct XmlCuts<'a> {
 }
 
 impl<'a> XmlCuts<'a> {
-    /// The cuts where outfmt 5 is the first format (`xml_first`): `cut(query)` by query of the
+    /// The cuts where the reading format is outfmt 5 (`xml`): `cut(query)` by query of the
     /// call (the predicate of the query's record); else none.
-    pub(crate) fn of(xml_first: bool, cut: &'a dyn Fn(usize) -> bool) -> Self {
+    pub(crate) fn of(xml: bool, cut: &'a dyn Fn(usize) -> bool) -> Self {
         Self {
-            cut: xml_first.then_some(cut),
+            cut: xml.then_some(cut),
         }
     }
 

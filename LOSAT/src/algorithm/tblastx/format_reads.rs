@@ -1,9 +1,11 @@
 //! What each format of a call reads for its report, as the run alone of that format does.
 
+use std::sync::Arc;
+
 use anyhow::Result;
 
 use crate::algorithm::common::database::{self as shared, CopyReads};
-use crate::algorithm::common::format_runs::{AloneReads, OwnRuns, RowReads};
+use crate::algorithm::common::format_runs::{AloneReads, HitTaxa, OwnRuns, RowReads};
 use crate::algorithm::tblastx::args::TblastxArgs;
 use crate::algorithm::tblastx::blast_engine::TblastxHsp;
 use crate::algorithm::tblastx::database::{
@@ -13,6 +15,7 @@ use crate::algorithm::tblastx::report::{self, TblastxOutputFormat};
 use crate::api::local_blast::FormatOutput;
 use crate::blastinput::app::ReportFormat;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::query_batch::{xml_report_cut, QueryScopesFrom};
 use crate::report::diag_log::Posts;
 use crate::report::pairwise::{PairwiseReading, PairwiseView};
 use crate::report::query_warnings::QueryReads;
@@ -23,8 +26,9 @@ use crate::utils::genetic_code::GeneticCode;
 #[derive(Default)]
 pub(crate) struct FormatNames {
     /// `-db`, XML2 and JSON: the taxid of each reported sequence by rank and what the taxonomy
-    /// database says about it (empty for the other formats).
-    pub(crate) xml_taxa: XmlTaxa,
+    /// database says about it (empty for the other formats; of several such formats, one read of
+    /// them where `HitTaxa` shares it).
+    pub(crate) xml_taxa: Arc<XmlTaxa>,
     /// A custom tabular report: the names that its rows look up (`TblastxDatabase::tabular_names`;
     /// of a `-subject` search's organism report, in the run's database); `None`: every lookup fails
     /// (no name field, no `taxdb.bti`, `-subject`).
@@ -43,6 +47,7 @@ pub(super) fn names_of_formats(
     hits: &[TblastxHsp],
     taxonomy: &[TabularTaxonomy],
 ) -> Result<Vec<FormatNames>> {
+    let mut hit_taxa = HitTaxa::default();
     (formats.iter_mut().enumerate())
         .map(|(index, format)| {
             if format.refusal.refused() {
@@ -55,7 +60,7 @@ pub(super) fn names_of_formats(
             );
             let own = runs.own_run(index).filter(|_| looks_up);
             let names = in_own_run(database.map(|(database, _)| database), own, || {
-                names_of(args, database, output, hits, taxonomy)
+                names_of(args, database, output, (hits, taxonomy), &mut hit_taxa)
             });
             names.or_else(|error| {
                 format.refusal.check(Err(error))?;
@@ -65,18 +70,21 @@ pub(super) fn names_of_formats(
         .collect()
 }
 
-/// The [`FormatNames`] of the format `output`.
+/// The [`FormatNames`] of the format `output`; `hit_taxa`: what the XML2 and JSON formats before it
+/// read.
 fn names_of(
     args: &TblastxArgs,
     database: Option<(&TblastxDatabase, &ReportedSubjects)>,
     output: TblastxOutputFormat,
-    hits: &[TblastxHsp],
-    taxonomy: &[TabularTaxonomy],
+    (hits, taxonomy): (&[TblastxHsp], &[TabularTaxonomy]),
+    hit_taxa: &mut HitTaxa<XmlTaxa>,
 ) -> Result<FormatNames> {
     let mut names = FormatNames::default();
     match (output, database) {
         (TblastxOutputFormat::Xml2(_), Some((database, reported))) => {
-            names.xml_taxa = database.read_taxids(reported, hits)?;
+            names.xml_taxa = hit_taxa.read(database.taxdb_run(), || {
+                database.read_taxids(reported, hits)
+            })?;
         }
         (TblastxOutputFormat::CustomTabular(spec), Some((database, _))) => {
             names.tabular = database.tabular_names(spec, taxonomy)?;
@@ -151,8 +159,8 @@ fn reads_of(format: Option<&FormatOutput<'_>>) -> (AloneReads, RowReads) {
         spec.subject_fetch(crate::blastinput::app::Program::Tblastx)
     });
     // A custom tabular report with a plural name looks every taxid of its rows up, taxid 0 too, and
-    // the XML2 and JSON `Hit`s each taxid that is not 0, which the prefetch does not: the rows of a
-    // batch with hits may open the taxonomy database before a later batch's prefetch
+    // one with a singular name and the XML2 and JSON `Hit`s each taxid that is not 0, a negative one
+    // too, which the prefetch does not: the rows of a batch with hits may open the taxonomy database before a later batch's prefetch
     // (`RowReads::lookups`).
     (alone, RowReads::of(report, table, fetch))
 }
@@ -209,6 +217,8 @@ pub(super) struct BatchReads<'a> {
     /// The number of its first query in the run, and its queries.
     pub(super) start: usize,
     pub(super) queries: &'a [FastaRecord],
+    /// How the run's batches show each query's result (`-parse_deflines`), from `start`.
+    pub(super) query_scopes: Option<QueryScopesFrom<'a>>,
     /// The genetic codes of the queries and the database.
     pub(super) codes: (&'a GeneticCode, &'a GeneticCode),
 }
@@ -248,9 +258,10 @@ impl FormatsReads {
         }
     }
 
-    /// The texts of the first format's reads of the batch.
+    /// The texts of the first format's reads of the batch. Those of an outfmt 5 report that NCBI's
+    /// XML stream cuts before its hits are its writer's to leave out (`ReadCursor::cut`).
     pub(super) fn first_texts(&self, batch: &BatchReads<'_>) -> Result<BatchTexts> {
-        batch.texts(&self.first)
+        batch.texts(&self.first, shared::XmlCuts::of(false, &|_| false))
     }
 
     /// The texts of the reads of the batch that each run alone makes, to `warnings`, the posts of
@@ -265,12 +276,16 @@ impl FormatsReads {
     ) -> Result<()> {
         let span = batch.start..batch.start + batch.queries.len();
         let run = batch.database.taxdb_run();
+        let cut = |query: usize| {
+            let (scopes, query) = (batch.query_scopes, query - batch.start);
+            xml_report_cut(scopes, query, (batch.queries, None), false, None)
+        };
         self.runs
-            .read_batch(run, &span, formats, warnings, |format| {
+            .read_batch(run, &span, &cut, formats, warnings, |format, cuts| {
                 let reads = self.own[format].as_ref().expect("a run of its own");
                 // The search's reads come before the batch's loads, in every format's run.
                 shared::Utf8Read::reach(utf8, &span, &batch.database.db);
-                let texts = batch.texts(reads)?;
+                let texts = batch.texts(reads, cuts)?;
                 let mut posts = vec![Posts::new(); span.len()];
                 posts[0].append(&texts.prefetch);
                 for (query, reads) in posts.iter_mut().zip(texts.placed) {
@@ -288,8 +303,9 @@ impl<'a> BatchReads<'a> {
     /// The texts of the reads `reads` of the batch. Before the reports of a batch NCBI fetches
     /// every subject that the batch reports, and with `taxdb.bti` on the search path the taxonomy
     /// database writes its messages there (the texts of opening it at the run's first lookup, a
-    /// volume's lookup of a taxid once per run). Without `taxdb.bti` no lookup is made.
-    fn texts(&self, reads: &FormatReads) -> Result<BatchTexts> {
+    /// volume's lookup of a taxid once per run). Without `taxdb.bti` no lookup is made. A report
+    /// that `cuts` (by query of the run) cuts reads nothing one by one.
+    fn texts(&self, reads: &FormatReads, cuts: shared::XmlCuts<'_>) -> Result<BatchTexts> {
         let BatchReads {
             database,
             titles,
@@ -336,7 +352,10 @@ impl<'a> BatchReads<'a> {
         if read.one_by_one && (taxdb_found || database.db.scope_utf8_seen()) {
             debug_assert!(ordered.is_sorted_by_key(|hsp| hsp.hit.q_idx));
             for (query, record) in self.queries.iter().enumerate() {
-                let hits = database::query_hits(ordered, query..query + 1);
+                let hits = match cuts.cut(start + query) {
+                    true => &[][..],
+                    false => database::query_hits(ordered, query..query + 1),
+                };
                 let shown = self.shown(hits, record, reads.rows.fetch);
                 let (mut fetched, mut placed) = (Vec::new(), QueryReads::new());
                 if !shown.is_empty() && reads.places {

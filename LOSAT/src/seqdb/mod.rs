@@ -6103,8 +6103,8 @@ impl SeqDb {
 
     /// The batches are searched and their loads modelled again from the start, nothing of the
     /// first model written (BLASTP's search of the batches before a failed one): no load posts
-    /// the warning yet, of the run (`claim_utf8_post`, `end_scope_utf8_loads`) or of another
-    /// answer's (`note_utf8_own_run`).
+    /// the warning yet, of the run (`claim_utf8_post`, `end_scope_utf8_loads`) or of a
+    /// format's own run (`note_utf8_own_run`).
     pub fn restart_utf8_loads(&self) {
         self.utf8_post
             .claimed

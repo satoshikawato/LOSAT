@@ -10907,19 +10907,17 @@ fn run_in_pool(
                 && (taxdb_found || database.parsed_seqids())
             {
                 // A custom tabular report with a plural name looks every taxid of its rows up,
-                // taxid 0 too, and the XML2 and JSON `Hit`s each taxid that is not 0, which the
-                // prefetch does not: the rows of a batch with hits may open the taxonomy database
-                // before a later batch's prefetch (`shared::RowLookups`).
+                // taxid 0 too, and one with a singular name and the XML2 and JSON `Hit`s each taxid
+                // that is not 0, a negative one too, which the prefetch does not: the rows of a
+                // batch with hits may open the taxonomy database before a later batch's prefetch
+                // (`shared::RowLookups`).
                 let rows = if taxdb_found {
-                    crate::algorithm::common::database::RowLookups::of_first_format(
+                    crate::algorithm::common::database::RowLookups::of_format(
                         outputs
                             .formats
                             .first()
                             .and_then(crate::api::local_blast::FormatOutput::report_format),
-                        matches!(
-                            output_formats.first(),
-                            Some(BlastnOutputFormat::CustomTabular(spec)) if spec.looks_up_every_taxid()
-                        ),
+                        (output_formats.first()).and_then(BlastnOutputFormat::tabular_spec),
                     )
                 } else {
                     crate::algorithm::common::database::RowLookups::None
@@ -10995,7 +10993,7 @@ fn run_in_pool(
                         query_fetches = fetches.batch(
                             &batch_hit_lists,
                             batch_placements_first,
-                            first_rows != crate::report::tabular::SubjectFetch::Never,
+                            |_| first_rows != crate::report::tabular::SubjectFetch::Never,
                             reads_slice,
                         )?;
                     }
@@ -11025,7 +11023,8 @@ fn run_in_pool(
                 write_refusal_warnings!();
                 return Err(error);
             }
-            // The later formats that prefetch by the other answer (the report stream takes none).
+            // The later formats that read the subjects otherwise than the first, each in a run of
+            // its own (the report stream takes none).
             if !args.hits_only {
                 let read = other_answer::AnswerBatch {
                     args: &args,
@@ -11035,6 +11034,8 @@ fn run_in_pool(
                     span: start..end,
                     hit_lists: &batch_hit_lists,
                     placements: (batch_placements, batch_placements_first),
+                    queries: batch_records.searched(),
+                    query_scopes: query_scopes.as_ref(),
                 };
                 let warnings = batch_warnings_slice!();
                 let formats = &mut outputs.formats;

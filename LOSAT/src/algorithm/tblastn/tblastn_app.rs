@@ -2409,16 +2409,12 @@ impl FirstReads {
         let first = formats.first();
         let report = first.and_then(crate::api::local_blast::FormatOutput::report_format);
         // A custom tabular report with a plural name looks every taxid of its rows up, taxid 0
-        // too, and the XML2 and JSON `Hit`s each taxid that is not 0, which the prefetch does
-        // not: the rows of a batch with hits may open the taxonomy database before a later
+        // too, and one with a singular name and the XML2 and JSON `Hit`s each taxid that is not 0,
+        // a negative one too, which the prefetch does not: the rows of a batch with hits may open the taxonomy database before a later
         // batch's prefetch (`shared::RowLookups`).
         let row_lookups = if taxdb_found {
             let spec = first.and_then(|format| super::tabular::tabular_spec(format.outfmt));
-            crate::algorithm::common::database::RowLookups::of_first_format(
-                report,
-                spec.as_ref()
-                    .is_some_and(crate::report::tabular::TabularSpec::looks_up_every_taxid),
-            )
+            crate::algorithm::common::database::RowLookups::of_format(report, spec.as_ref())
         } else {
             crate::algorithm::common::database::RowLookups::None
         };
@@ -3674,25 +3670,20 @@ fn search(
             .first()
             .and_then(crate::api::local_blast::FormatOutput::report_format)
             == Some(crate::blastinput::app::ReportFormat::Xml);
-        // The record that the report shows (`query_batch::xml_shown_of`), and the titles of the
+        // The record that the report shows (`query_batch::xml_report_cut`), and the titles of the
         // whole PSSM's query Bioseq of `-in_pssm` (the run's one query), which are its title.
         let shown_scopes = batches.query_scopes.as_ref().map(|s| s.numbered_from(0));
         let query_titles = pssm.as_deref().and_then(|psi| {
             crate::report::query_bioseq::QuerySource::titles_of(psi.query_source.as_deref())
         });
         let xml_cut = |query: usize| {
-            let shown = crate::blastinput::query_batch::xml_shown_of(shown_scopes, query);
-            queries.get(shown).is_some_and(|record| {
-                crate::report::blast_xml::names::iteration_cut_before_hits(
-                    record.local_id.as_bytes(),
-                    record.warning_id(),
-                    record.believed(),
-                    record.seq_loc_believed(),
-                    record.title(),
-                    true,
-                    query_titles,
-                )
-            })
+            crate::blastinput::query_batch::xml_report_cut(
+                shown_scopes,
+                query,
+                (queries, None),
+                true,
+                query_titles,
+            )
         };
         let xml_cuts = crate::algorithm::common::database::XmlCuts::of(xml_first, &xml_cut);
         // The posts of each batch's prefetch, with its first query (`query_warnings::query_posts`).
@@ -4041,6 +4032,7 @@ fn search(
                 spans: &batch_spans,
                 nullb: has_nullb,
                 scope: &batch_scope,
+                xml_cut: &xml_cut,
             }
             .own_posts(
                 super::format_reads::own_runs(&outputs.formats),

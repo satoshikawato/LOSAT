@@ -1,8 +1,8 @@
 //! The reads of a call's later formats that read the subjects otherwise than its first: whose
 //! batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` (outfmt 6 after outfmt 8), or
-//! whose rows read or look up otherwise (`common::format_runs`). As each format's run alone, a process of its own, makes
-//! them: BLASTN's counterpart of
-//! `blastp::blast_engine::report_prep::own_runs::own_run_posts` (line WQA's walk F2, open point
+//! whose rows read or look up otherwise (`common::format_runs`). They are made as the run alone of
+//! each such format, a process of its own, makes them, as BLASTP's are
+//! (`blastp::blast_engine::report_prep::own_runs::own_run_posts`; line WQA's walk F2, open point
 //! (ii), piece (d)). A part of `run_in_pool`'s batch loop, whose length the function size limit
 //! caps.
 
@@ -15,6 +15,8 @@ use crate::algorithm::blastn::args::BlastnArgs;
 use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnOutputFormat};
 use crate::algorithm::common::database as shared;
 use crate::algorithm::common::format_runs::{AloneReads, OwnRuns, RowReads};
+use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::query_batch::{xml_report_cut, QueryScopes};
 use crate::report::diag_log::Posts;
 use crate::report::query_warnings::QueryReads;
 use crate::report::tabular::SubjectFetch;
@@ -67,6 +69,10 @@ pub(super) struct AnswerBatch<'a> {
     pub(super) hit_lists: &'a [Option<BlastnHitList>],
     /// The `-query_loc` offsets, and the number of the batch's first query in them.
     pub(super) placements: (&'a crate::blastinput::seq_range::Placements, usize),
+    /// The batch's queries, and under `-parse_deflines` the run's scopes, which say how each
+    /// result is shown.
+    pub(super) queries: &'a [FastaRecord],
+    pub(super) query_scopes: Option<&'a QueryScopes>,
 }
 
 /// The texts of the reads of the batch `batch` that each run alone makes
@@ -79,9 +85,19 @@ pub(super) fn read_batch(
     warnings: &mut [Posts],
 ) -> Result<()> {
     let run = batch.database.taxdb_run();
-    runs.read_batch(run, &batch.span, formats, warnings, |format| {
-        batch.posts(&output_formats[format])
-    })
+    let cut = |query: usize| {
+        let first = batch.span.start;
+        let scopes = (batch.query_scopes).map(|scopes| scopes.numbered_from(first));
+        xml_report_cut(scopes, query - first, (batch.queries, None), false, None)
+    };
+    runs.read_batch(
+        run,
+        &batch.span,
+        &cut,
+        formats,
+        warnings,
+        |format, cuts| batch.posts(&output_formats[format], cuts),
+    )
 }
 
 impl AnswerBatch<'_> {
@@ -89,9 +105,14 @@ impl AnswerBatch<'_> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:297-312
     /// The posts of the batch's queries that the run alone of `format` makes with its reads of the
     /// subjects: those of the batch's prefetch where it runs, at the batch's first query, then,
-    /// where it is off, those of each query's reads one by one. The texts of opening the taxonomy
-    /// database that a row's own lookup makes are kept for its report (`write_in_own_run`).
-    fn posts(&self, format: &BlastnOutputFormat) -> Result<Vec<Posts>> {
+    /// where it is off, those of each query's reads one by one, but for a report that `cuts` cuts.
+    /// The texts of opening the taxonomy database that a row's own lookup makes are kept for its
+    /// report (`write_in_own_run`).
+    fn posts(
+        &self,
+        format: &BlastnOutputFormat,
+        cuts: shared::XmlCuts<'_>,
+    ) -> Result<Vec<Posts>> {
         let Self {
             database,
             titles,
@@ -147,7 +168,7 @@ impl AnswerBatch<'_> {
             fetches.batch(
                 hit_lists,
                 placements_first,
-                rows.fetch != SubjectFetch::Never,
+                |query| rows.fetch != SubjectFetch::Never && !cuts.cut(start + query),
                 &mut reads,
             )?;
             for (query, reads) in posts.iter_mut().zip(reads) {

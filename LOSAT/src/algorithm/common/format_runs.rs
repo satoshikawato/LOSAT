@@ -3,11 +3,13 @@
 //! of its first format.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use anyhow::Result;
 
 use super::database::{
     batch_loads_failure, prefetch_seqs_limit, CopyReads, PrefetchFormat, RowLookups, TaxdbRun,
+    XmlCuts,
 };
 use crate::blastinput::app::ReportFormat;
 use crate::report::diag_log::Posts;
@@ -68,10 +70,7 @@ impl RowReads {
     ) -> Self {
         RowReads {
             fetch,
-            lookups: RowLookups::of_first_format(
-                report,
-                table.is_some_and(TabularSpec::looks_up_every_taxid),
-            ),
+            lookups: RowLookups::of_format(report, table),
             pairwise: report.and_then(PairwiseView::of).is_some(),
         }
     }
@@ -173,21 +172,29 @@ impl OwnRuns {
 
     /// The texts of the reads of a query batch (the searched queries `span`) that each run alone
     /// makes ([`OwnRuns::reads_of_batch`]), to `warnings`, the posts of the batch's
-    /// queries; `posts` models the reads of the format of an index, by query of the batch.
+    /// queries; `posts` models the reads of the format of an index, by query of the batch. A
+    /// report that NCBI's XML stream cuts before its hits loads nothing, so the model leaves out
+    /// the reads one by one of the queries that the format's [`XmlCuts`] name: of outfmt 5, those
+    /// of which `cut` says so (by query of the run, `query_batch::xml_report_cut`).
     pub(crate) fn read_batch(
         &self,
         run: (&SeqDb, &TaxdbRun),
         span: &Range<usize>,
+        cut: &dyn Fn(usize) -> bool,
         formats: &mut [crate::api::local_blast::FormatOutput<'_>],
         warnings: &mut [Posts],
-        posts: impl FnMut(usize) -> Result<Vec<Posts>>,
+        mut posts: impl FnMut(usize, XmlCuts<'_>) -> Result<Vec<Posts>>,
     ) -> Result<()> {
         if self.is_empty() {
             return Ok(());
         }
-        let mut refusals: Vec<_> = (formats.iter_mut())
-            .map(|format| &mut format.refusal)
-            .collect();
+        let (xml, mut refusals): (Vec<bool>, Vec<_>) = (formats.iter_mut())
+            .map(|format| {
+                let xml = format.report_format() == Some(ReportFormat::Xml);
+                (xml, &mut format.refusal)
+            })
+            .unzip();
+        let posts = |format: usize| posts(format, XmlCuts::of(xml[format], cut));
         for (format, posts) in self.reads_of_batch(run, span, &mut refusals, posts)? {
             for (query, own_posts) in warnings.iter_mut().zip(&posts) {
                 query.own_run(format, own_posts);
@@ -225,6 +232,35 @@ impl OwnRuns {
             }
         }
         Ok(read)
+    }
+}
+
+/// What the XML2 and JSON formats of a call show of the taxonomy database (`T`: a program's
+/// taxids and names of the reported sequences, with the texts of their lookups). Where no read of
+/// the call can write a text ([`TaxdbRun::reads_are_silent`]) the formats show the same, so the
+/// first reads it for all; else each reads it in its own run.
+pub(crate) struct HitTaxa<T>(Option<Arc<T>>);
+
+impl<T> Default for HitTaxa<T> {
+    fn default() -> Self {
+        HitTaxa(None)
+    }
+}
+
+impl<T> HitTaxa<T> {
+    /// That of the next such format, which `read` reads where it is its own. The first format
+    /// asks nothing of `run`.
+    pub(crate) fn read(
+        &mut self,
+        (db, run): (&SeqDb, &TaxdbRun),
+        read: impl FnOnce() -> Result<T>,
+    ) -> Result<Arc<T>> {
+        if let Some(taxa) = self.0.as_ref().filter(|_| run.reads_are_silent(db)) {
+            return Ok(Arc::clone(taxa));
+        }
+        let taxa = Arc::new(read()?);
+        self.0 = Some(Arc::clone(&taxa));
+        Ok(taxa)
     }
 }
 

@@ -2305,7 +2305,15 @@ pub(super) fn prefetch_reported_subjects(
     let query_titles = args.psi_search.as_deref().and_then(|psi| {
         crate::report::query_bioseq::QuerySource::titles_of(psi.query_source.as_deref())
     });
-    let xml_cut = |query: usize| xml_cut_before_hits(reports, query_records, query, query_titles);
+    let xml_cut = |query: usize| {
+        crate::blastinput::query_batch::xml_report_cut(
+            reports.query_scopes,
+            query,
+            (query_records, reports.all_searched_queries),
+            true,
+            query_titles,
+        )
+    };
     let cuts_at = |format: usize| {
         crate::algorithm::common::database::XmlCuts::of(
             prep.report_at(format) == Some(ReportFormat::Xml),
@@ -2483,8 +2491,8 @@ pub(super) fn prefetch_reported_subjects(
         let pssm_loads = pssm_made && database.taxdb_found();
         if reports_model || pssm_loads {
             // A custom tabular report with a plural name looks every taxid of its rows up, taxid 0
-            // too, and the XML2 and JSON `Hit`s each taxid that is not 0, a negative one too,
-            // which the prefetch does not: the rows of a batch with hits may open the taxonomy
+            // too, and one with a singular name and the XML2 and JSON `Hit`s each taxid that is not
+            // 0, a negative one too, which the prefetch does not: the rows of a batch with hits may open the taxonomy
             // database before a later batch's prefetch (`shared::RowLookups`).
             let row_lookups = prep.row_lookups(0);
             let joined_copies = prep.joined_copies(0);
@@ -3825,37 +3833,6 @@ fn held_made_records(
         .then(|| args.program_name());
     let making = database::HeldMaking { arrival };
     database.check_held_in(&call_reads.held_in, hit_loads, others_made, Some(&making))
-}
-
-/// Whether NCBI's XML stream (outfmt 5) cuts the report of the call's query `query` before its
-/// hits: the record that the report shows (`query_batch::xml_shown_record`, of `query_records`
-/// and the run's searched queries) is one whose iteration
-/// `names::iteration_cut_before_hits` cuts (`prefetch_reported_subjects`'s `xml_cuts`), with the
-/// titles of the whole PSSM's query Bioseq of `-in_pssm` (`titles`, `BlastpXml::query_titles`:
-/// the run's one query's title).
-fn xml_cut_before_hits(
-    reports: &BlastpReports<'_>,
-    query_records: &[FastaRecord],
-    query: usize,
-    titles: Option<&crate::report::defline::BioseqTitles>,
-) -> bool {
-    crate::blastinput::query_batch::xml_shown_record(
-        reports.query_scopes,
-        query,
-        query_records,
-        reports.all_searched_queries,
-    )
-    .is_some_and(|record| {
-        crate::report::blast_xml::names::iteration_cut_before_hits(
-            record.local_id.as_bytes(),
-            record.warning_id(),
-            record.believed(),
-            record.seq_loc_believed(),
-            &record.title,
-            true,
-            titles,
-        )
-    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-388

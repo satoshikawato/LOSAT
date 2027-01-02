@@ -4089,6 +4089,31 @@ pub(crate) fn xml_shown_record<'r, R>(
     }
 }
 
+/// Whether NCBI's XML stream cuts the outfmt 5 report of the call's query `query` before its hits
+/// (`blast_xml::names::iteration_cut_before_hits` of the record that the report shows,
+/// [`xml_shown_record`]), so that it loads no subject (`common::database::XmlCuts`). `protein`:
+/// the queries are proteins; `titles`: those of the whole query Bioseq of `-in_pssm`, the run's
+/// one query, which are its title.
+pub(crate) fn xml_report_cut(
+    scopes: Option<QueryScopesFrom<'_>>,
+    query: usize,
+    (call, run): (&[FastaRecord], Option<&[FastaRecord]>),
+    protein: bool,
+    titles: Option<&crate::report::defline::BioseqTitles>,
+) -> bool {
+    xml_shown_record(scopes, query, call, run).is_some_and(|record| {
+        crate::report::blast_xml::names::iteration_cut_before_hits(
+            record.local_id.as_bytes(),
+            record.warning_id(),
+            record.believed(),
+            record.seq_loc_believed(),
+            record.title(),
+            protein,
+            titles,
+        )
+    })
+}
+
 /// Where the held report of the last of a call's `queries` starts (`blast_xml::written_queries`):
 /// that query, or the first of the queries before it whose results it joins
 /// (`XmlShow::joins_held`), 0 where it starts in an earlier call; the last query without the run's

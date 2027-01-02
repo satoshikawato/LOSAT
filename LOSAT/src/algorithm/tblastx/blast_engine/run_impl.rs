@@ -3244,7 +3244,7 @@ fn write_tblastx_outputs(
                     xml_only_xml2,
                     &mut writer,
                     (&hits, seqalign_identities.as_deref()),
-                    (run, &names.xml_taxa),
+                    (run, &*names.xml_taxa),
                     warnings.as_mut(),
                 )?,
                 // The XML2 and JSON documents (outfmt 16 and 15, and 14 and 13 as side files next to
@@ -3262,7 +3262,7 @@ fn write_tblastx_outputs(
                         xml_only_xml2,
                         &mut writer,
                         (&hits, None),
-                        (run, &names.xml_taxa),
+                        (run, &*names.xml_taxa),
                         warnings.as_mut(),
                     )?
                 }
@@ -4826,6 +4826,7 @@ fn run_batch_loop(
                 }};
             }
             let (titles, stores) = (reports.titles.borrow(), reports.stores.borrow());
+            let scopes = query_scopes.borrow();
             let batch_reads = format_reads::BatchReads {
                 database,
                 titles: &titles,
@@ -4833,6 +4834,7 @@ fn run_batch_loop(
                 ordered,
                 start,
                 queries: &query_records[start..end],
+                query_scopes: scopes.as_ref().map(|scopes| scopes.numbered_from(start)),
                 codes: (&query_code, &db_code),
             };
             match formats_reads.first_texts(&batch_reads) {

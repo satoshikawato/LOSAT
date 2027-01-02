@@ -3,7 +3,6 @@ use super::super::tests::mock_hit;
 use super::*;
 use crate::algorithm::tblastx::blast_gapalign::score_compare_ungapped_hits_ncbi;
 use crate::utils::random_tests::Random;
-use crate::utils::x_kept::X_KEPT_BYTES;
 use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_FROM};
 
 type Compare = fn(&UngappedHit, &UngappedHit) -> Ordering;
@@ -365,7 +364,7 @@ fn a_short_index_array_is_the_threads_own() {
     let b = x_index_room(2);
     assert!(b.is_empty());
     assert_eq!(b.as_ptr(), at);
-    assert!(x_index_room(X_KEPT_BYTES).capacity() >= X_KEPT_BYTES);
+    assert!(x_index_room(X_SHORT_INDEX_BYTES).capacity() >= X_SHORT_INDEX_BYTES);
     let mut long = x_index_room(X_MAPPED_FROM);
     assert!(long.capacity() >= X_MAPPED_FROM);
     assert_eq!(x_give_indices(&mut long), X_MAPPED_ALLOCATOR);

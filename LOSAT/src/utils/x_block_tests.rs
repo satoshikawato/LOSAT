@@ -1,5 +1,4 @@
-use super::{x_words, XBlock};
-use crate::utils::x_kept::X_KEPT_BYTES;
+use super::{x_words, XBlock, X_SHORT_BLOCK_BYTES};
 use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES, X_MAPPED_FROM};
 
 #[test]
@@ -67,7 +66,7 @@ fn a_block_is_mapped_from_the_threshold_on() {
 
 #[test]
 fn short_blocks_are_the_threads_own() {
-    let words = X_KEPT_BYTES / std::mem::size_of::<u128>();
+    let words = X_SHORT_BLOCK_BYTES / std::mem::size_of::<u128>();
     let at = |block: &XBlock| block.0.as_ptr() as usize;
     let first = XBlock::new(7);
     let second = XBlock::new(words);

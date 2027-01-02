@@ -10,9 +10,14 @@ use super::x_mapped::{x_pool_idle_bytes, XPool};
 /// (`x_free_idle_blocks` frees them).
 static X_BLOCKS: XPool<u128> = XPool::new(x_pool_idle_bytes);
 
+/// No NCBI counterpart: the size of a block that a thread keeps, in bytes (a group of about 600
+/// HSPs). With glibc, blocks of 32 to 128 KiB that are freed at the top of the heap go back to the
+/// system, and the next ones are faulted in again.
+const X_SHORT_BLOCK_BYTES: usize = 128 << 10;
+
 thread_local! {
     /// No NCBI counterpart: the thread's short blocks that are done, for its next ones.
-    static X_SHORT_BLOCKS: XKept<u128> = const { XKept::new() };
+    static X_SHORT_BLOCKS: XKept<u128> = const { XKept::new(X_SHORT_BLOCK_BYTES) };
 }
 
 /// No NCBI counterpart: gives the idle blocks back to the system, when the work whose pieces take
@@ -28,7 +33,7 @@ pub(crate) fn x_free_idle_blocks() {
 /// work, on whichever thread, so that its pages are not faulted again for each, until
 /// `x_free_idle_blocks`. A smaller one comes from the heap: a mapping for each of many
 /// small groups costs time in the kernel, where the threads wait for each other. A block of up to
-/// `x_kept::X_KEPT_BYTES` is one that its thread keeps, so that no small group allocates its block.
+/// `X_SHORT_BLOCK_BYTES` is one that its thread keeps, so that no small group allocates its block.
 /// Second field: the words asked for (the capacity of a mapped or kept block is larger).
 pub(crate) struct XBlock(Vec<u128>, usize);
 

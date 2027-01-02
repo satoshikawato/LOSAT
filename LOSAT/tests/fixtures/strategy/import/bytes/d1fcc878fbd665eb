@@ -1,0 +1,242 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           4 sequences; 1,689 total letters
+
+
+
+Query= qp1 query protein one
+
+Length=140
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AB000001.1 subject beta                                               184     5e-65
+s1 subject alpha                                                      128     1e-48
+s4                                                                    136     8e-47
+AB000002.1 subject gamma                                              128     1e-43
+
+
+>AB000001.1 subject beta
+Length=477
+
+ Score = 184 bits (466),  Expect = 5e-65, Method: Compositional matrix adjust.
+ Identities = 98/139 (71%), Positives = 108/139 (78%), Gaps = 3/139 (2%)
+ Frame = -3
+
+Query  3    MEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLM-KYEFSSDIHPC  61
+            MEHSVLKANFA L +VMDDPKI+ GPMAVMKG E+YC PAN+SWKV M  + FSSDIH C
+Sbjct  451  MEHSVLKANFAGLSEVMDDPKIQYGPMAVMKGMEHYCPPANLSWKVRMFSFGFSSDIHAC  272
+
+Query  62   NLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANF  121
+            NLW+C IPK MA PG   ++T   SE G WMHKYPKC CV V  T+ SL  WKI HDAN 
+Sbjct  271  NLWLCSIPK*MALPGLGKSNTW--SENGPWMHKYPKCKCVQV*FTNYSLWQWKISHDANC  98
+
+Query  122  EKLKIFHYMVGHGRTASEG  140
+            EKLKI HYMVGHGRTA+EG
+Sbjct  97   EKLKILHYMVGHGRTAAEG  41
+
+
+ Score = 16.5 bits (31),  Expect = 0.57, Method: Compositional matrix adjust.
+ Identities = 10/40 (25%), Positives = 18/40 (45%), Gaps = 0/40 (0%)
+ Frame = +1
+
+Query  55   SSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHK  94
+            SSD    N   C   + +A   +W+  +LH +   L + +
+Sbjct  322  SSD*RAGNSAPCPSLQPLAHTVFWDRPSLH*ARQNLLLAR  441
+
+
+ Score = 15.0 bits (27),  Expect = 1.8, Method: Compositional matrix adjust.
+ Identities = 5/16 (31%), Positives = 8/16 (50%), Gaps = 0/16 (0%)
+ Frame = +3
+
+Query  113  WKIMHDANFEKLKIFH  128
+            W+I+  +      IFH
+Sbjct  78   WRILSFSQLASWLIFH  125
+
+
+>s1 subject alpha
+Length=488
+
+ Score = 128 bits (322),  Expect(2) = 1e-48, Method: Compositional matrix adjust.
+ Identities = 60/66 (91%), Positives = 63/66 (95%), Gaps = 0/66 (0%)
+ Frame = +1
+
+Query  1    MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP  60
+            MWMEHSVL+A FAVLRKVMDDPKIRDGPMA MKGWENYCWPAN+SWKVLMK+EFSSDIHP
+Sbjct  46   MWMEHSVLEAIFAVLRKVMDDPKIRDGPMAAMKGWENYCWPANISWKVLMKFEFSSDIHP  225
+
+Query  61   CNLWIC  66
+            CNL IC
+Sbjct  226  CNLCIC  243
+
+
+ Score = 68.2 bits (165),  Expect(2) = 1e-48, Method: Compositional matrix adjust.
+ Identities = 32/42 (76%), Positives = 34/42 (81%), Gaps = 0/42 (0%)
+ Frame = +2
+
+Query  99   MCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG  140
+            +C +VR TDQSLRH K  HDAN EK KIFH MVGHGRTASEG
+Sbjct  338  VCNVVRITDQSLRHCKPNHDANCEKFKIFHNMVGHGRTASEG  463
+
+
+ Score = 49.7 bits (117),  Expect = 2e-12, Method: Compositional matrix adjust.
+ Identities = 28/75 (37%), Positives = 38/75 (51%), Gaps = 7/75 (9%)
+ Frame = +3
+
+Query  34   GWENYCWPANMSWKVLMKYEFSSDI-------HPCNLWICWIPKEMATPGWWNTDTLHMS  86
+            GW + C        +  +Y+  S         +P   ++  +PK+MA PG   TDTLH S
+Sbjct  120  GWAHGCNEGLGELLLAREYKLESPYEV*VFLRYPPLQFMHLLPKDMANPGLSKTDTLHRS  299
+
+Query  87   EMGLWMHKYPKCMCV  101
+             MGLW HK+ K MCV
+Sbjct  300  AMGLWRHKHLKGMCV  344
+
+
+>s4 
+Length=358
+
+ Score = 136 bits (343),  Expect = 8e-47, Method: Compositional matrix adjust.
+ Identities = 75/112 (67%), Positives = 84/112 (75%), Gaps = 3/112 (3%)
+ Frame = -3
+
+Query  3    MEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLM-KYEFSSDIHPC  61
+            MEHSVLKANFA L +VMDDPKI+ GPMAVMKG E+YC PAN+SWKV M  + FSSDIH C
+Sbjct  332  MEHSVLKANFAGLSEVMDDPKIQYGPMAVMKGMEHYCPPANLSWKVRMFSFGFSSDIHAC  153
+
+Query  62   NLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHW  113
+            NLW+C IPK MA PG   ++T   SE G WMHKYPKC CV V  T+ SL  W
+Sbjct  152  NLWLCSIPK*MALPGLGKSNTW--SENGPWMHKYPKCKCVQV*FTNYSLWQW  3
+
+
+ Score = 16.5 bits (31),  Expect = 0.53, Method: Compositional matrix adjust.
+ Identities = 10/40 (25%), Positives = 18/40 (45%), Gaps = 0/40 (0%)
+ Frame = +2
+
+Query  55   SSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHK  94
+            SSD    N   C   + +A   +W+  +LH +   L + +
+Sbjct  203  SSD*RAGNSAPCPSLQPLAHTVFWDRPSLH*ARQNLLLAR  322
+
+
+>AB000002.1 subject gamma
+Length=366
+
+ Score = 128 bits (322),  Expect = 1e-43, Method: Compositional matrix adjust.
+ Identities = 60/66 (91%), Positives = 63/66 (95%), Gaps = 0/66 (0%)
+ Frame = +1
+
+Query  1    MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHP  60
+            MWMEHSVL+A FAVLRKVMDDPKIRDGPMA MKGWENYCWPAN+SWKVLMK+EFSSDIHP
+Sbjct  46   MWMEHSVLEAIFAVLRKVMDDPKIRDGPMAAMKGWENYCWPANISWKVLMKFEFSSDIHP  225
+
+Query  61   CNLWIC  66
+            CNL IC
+Sbjct  226  CNLCIC  243
+
+
+ Score = 49.7 bits (117),  Expect = 8e-13, Method: Compositional matrix adjust.
+ Identities = 28/75 (37%), Positives = 38/75 (51%), Gaps = 7/75 (9%)
+ Frame = +3
+
+Query  34   GWENYCWPANMSWKVLMKYEFSSDI-------HPCNLWICWIPKEMATPGWWNTDTLHMS  86
+            GW + C        +  +Y+  S         +P   ++  +PK+MA PG   TDTLH S
+Sbjct  120  GWAHGCNEGLGELLLAREYKLESPYEV*VFLRYPPLQFMHLLPKDMANPGLSKTDTLHRS  299
+
+Query  87   EMGLWMHKYPKCMCV  101
+             MGLW HK+ K MCV
+Sbjct  300  AMGLWRHKHLKGMCV  344
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.135    0.500    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 54172
+
+
+Query= qp2 unrelated protein (no hits expected)
+
+Length=45
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject alpha                                                      12.3    3.9  
+AB000002.1 subject gamma                                              12.3    4.2  
+
+
+>s1 subject alpha
+Length=488
+
+ Score = 12.3 bits (20),  Expect = 3.9, Method: Composition-based stats.
+ Identities = 4/12 (33%), Positives = 8/12 (67%), Gaps = 0/12 (0%)
+ Frame = +3
+
+Query  22   WMLWKEHLTFQW  33
+            W++ ++HL   W
+Sbjct  435  WVMGEQHLRATW  470
+
+
+ Score = 11.9 bits (19),  Expect = 4.9, Method: Compositional matrix adjust.
+ Identities = 4/7 (57%), Positives = 4/7 (57%), Gaps = 0/7 (0%)
+ Frame = +1
+
+Query  33   WCNYFWT  39
+            W NY W 
+Sbjct  148  WENYCWP  168
+
+
+>AB000002.1 subject gamma
+Length=366
+
+ Score = 12.3 bits (20),  Expect = 4.2, Method: Compositional matrix adjust.
+ Identities = 5/23 (22%), Positives = 9/23 (39%), Gaps = 0/23 (0%)
+ Frame = -2
+
+Query  1    IRRNWKMVCRYVPYLEEDMEAWM  23
+            IR     VC  +      ++ W+
+Sbjct  284  IRLRQSWVCHILRQQMHKLQGWI  216
+
+
+ Score = 11.9 bits (19),  Expect = 4.9, Method: Compositional matrix adjust.
+ Identities = 4/7 (57%), Positives = 4/7 (57%), Gaps = 0/7 (0%)
+ Frame = +1
+
+Query  33   WCNYFWT  39
+            W NY W 
+Sbjct  148  WENYCWP  168
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.137    0.542    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 15090
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,689
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

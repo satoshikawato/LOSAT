@@ -12,7 +12,7 @@ export interface SubjectValues {
   readonly occurrence?: number;
   readonly max_score: number | null;
   readonly total_score: number | null;
-  /** Also null, alone, for a query without letters (psiblast's PHI-BLAST results under a record of length 0); its text is `N/A`. */
+  /** Would be null, alone, with the text `N/A`, for a query without letters, to which no search gives a hit. */
   readonly query_cover: number | null;
   readonly e_value: number | null;
   readonly percent_identity: number | null;

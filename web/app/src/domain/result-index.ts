@@ -65,9 +65,9 @@ export function queryRound(query: QueryGroup | undefined, round?: number): Round
 
 /**
  * The query positions that the pictures (the Graphic Summary's bar, the Dot Plot's query axis) of the query `qIdx` in its
- * round `round` (`queryRound`) span: `length`, the query's; for a query without letters (psiblast's PHI-BLAST results under
- * a record of length 0, whose HSPs lie on the query searched with it), up to the last position of the round's HSPs, so that
- * they are drawn inside the picture. At least 1.
+ * round `round` (`queryRound`) span: `length`, the query's; where that is 0 (as for a query without letters, to which no
+ * search gives an HSP), up to the last position of the round's HSPs, if there are any, so that they are drawn inside the picture.
+ * At least 1.
  */
 export function querySpan(index: ResultIndex | undefined, qIdx: number | undefined, round: number | undefined, length: number): number {
   if (length > 0) return length;

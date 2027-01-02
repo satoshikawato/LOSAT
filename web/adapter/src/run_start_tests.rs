@@ -1783,11 +1783,12 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
              run's files and writes none of them) is not supported by LOSAT's BLASTN"
         )
     };
-    // A search but BLASTN and TBLASTX, which write a hit from its own record, opens the id indexes
-    // whose two files the volume has, for the lookups of the ids that the database holds (line WQA D26 part 2, with line WQA D41's rule: an id index is
-    // opened only where the other file of its pair is there, and for a `-logfile` that names a
-    // file of a pair only where the volume's headers hold an id of its kind; a version 4 volume
-    // has no LMDB file). v has none of them, so these names are the run's log.
+    // A search but BLASTN, BLASTX and TBLASTX, which write a hit from its own record, opens the id
+    // indexes whose two files the volume has, for the lookups of the ids that the database holds
+    // (line WQA D26 part 2, with line WQA D41's rule: an id index is opened only where the other
+    // file of its pair is there, and for a `-logfile` that names a file of a pair only where the
+    // volume's headers hold an id of its kind; a version 4 volume has no LMDB file). v has none of
+    // them, so these names are the run's log.
     let id_indexes = ["v.nsd", "v.nsi", "v.nnd", "v.nni", "v.ntd", "v.nti"];
     for name in id_indexes {
         let path = tmp_dir.join(name);
@@ -3164,22 +3165,28 @@ fn a_weak_id_family_is_in_every_output_of_a_run() {
 // Such a pair of which one record has no title: the registration takes it, and the run refuses it
 // in each output that makes titles (outfmt 0), as the CLI's run of that format does. Where the
 // argv asks for another format, stream 0 fails alone (abi_v2.md §5, stream 9) and the others hold
-// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run. BLASTN
-// and TBLASTX write them all: each hit is the record that was hit.
+// what they hold without it, the archive among them; the argv's own outfmt 0 fails the run. BLASTN,
+// BLASTX and TBLASTX write them all: each hit is the record that was hit.
 #[test]
 fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
     use super::tests::{registered_streams, try_registered_streams};
     const NUCLEOTIDES: &str =
         "ATGGCTAAACGTCTGGAAGATTTTGGTCATCCGAGCACCTGGTATCAAGCTGAATGTCGTAAACTGGGTATTCCGTAA";
     const PROTEIN: &str = "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLGIP";
-    // The lines of the pairwise report of BLASTN and TBLASTX that name a subject: those of NCBI
-    // BLAST+ 2.17.0 for the same search with ids that do not match (NP_000002.1, and NP_000007.1,
-    // for NP_000001.1), that id put back. For the ids as they are, its report leaves the titled
-    // record out.
+    // The lines of the pairwise report of BLASTN, BLASTX and TBLASTX that name a subject: those of
+    // NCBI BLAST+ 2.17.0 for the same search with ids that do not match (NP_000002.1, and
+    // NP_000007.1, for NP_000001.1), that id put back. For the ids as they are, its report leaves
+    // the titled record out.
     const BLASTN_NAMES: [&str; 4] = [
         "NP_000001.1                                                           145     2e-40",
         "NP_000001 x                                                           145     2e-40",
         ">NP_000001.1 ",
+        ">NP_000001 x",
+    ];
+    const BLASTX_NAMES: [&str; 4] = [
+        "NP_000001.1 unnamed protein product                                   57.4    5e-19",
+        "NP_000001 x                                                           57.4    5e-19",
+        ">NP_000001.1 unnamed protein product",
         ">NP_000001 x",
     ];
     const TBLASTX_NAMES: [&str; 4] = [
@@ -3205,12 +3212,13 @@ fn an_untitled_weak_pair_fails_the_outputs_that_make_titles() {
         let subject = format!(">NP_000001 x\n{letters}\n>NP_000001.1\n{letters}\n");
         let (query, subject) = (query.as_bytes(), subject.as_bytes());
         let refusal = untitled_pair_refusal(program);
+        let words = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
         let own_names = match program {
             "blastn" => Some(BLASTN_NAMES),
+            "blastx" => Some(BLASTX_NAMES),
             "tblastx" => Some(TBLASTX_NAMES),
             _ => None,
         };
-        let words = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
         let of = |outfmt: &str| {
             registered_streams(&[&words[..], &["-outfmt", outfmt]].concat(), query, subject)
         };

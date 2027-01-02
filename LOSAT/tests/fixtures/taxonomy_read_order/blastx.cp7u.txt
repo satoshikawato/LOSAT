@@ -1,0 +1,11 @@
+# BLASTX 2.17.0+
+# Query: ndq query of the duplicated nucleotide record
+# Database: ids/pdup_tu
+# Fields: subject id, subject title
+# 4 hits found
+Error: [blastx] Error: Tax database file has wrong magic number.
+gb|EEE00005.1|	duplicated record
+gb|EEE00005.1|	duplicated record
+gb|EEE00005.1|	duplicated record
+gb|EEE00005.1|	duplicated record
+# BLAST processed 1 queries

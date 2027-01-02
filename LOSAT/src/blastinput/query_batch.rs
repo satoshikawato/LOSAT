@@ -2217,8 +2217,8 @@ impl RepeatQuery {
 /// best of its record's ids (`BelievedIds::best`), and two match as `HeldRule` tells, whatever the
 /// scope holds: a record whose ids are all an earlier record's (`Meets::Repeat`) may still be of
 /// another Seq-id (`>emb|A1.1|ref|NP_1.1|` then `>ref|NP_1.1|`, review F2 of line RG-KB item 7), and
-/// two records that the scope tells apart may match (`ref|NP_1.1|` and `ref|NP_1|`, `pdb|1ABC|A` and
-/// `pdb|1ABC|`; line RG-KB item 7c).
+/// by `HeldRule::NcbiMatch` two records that the scope tells apart may match (`ref|NP_1.1|` and
+/// `ref|NP_1|`, `pdb|1ABC|A` and `pdb|1ABC|`; line RG-KB item 7c).
 ///
 /// - The label: NCBI shows the result of a query with the id, title and length of the first query
 ///   of the result's batch whose Seq-id matches the result's (`labels`: where that is an earlier
@@ -2231,9 +2231,9 @@ impl RepeatQuery {
 ///
 /// Only the queries that match an earlier one are listed: a run whose Seq-ids all differ keeps
 /// nothing per query, and compares a query's Seq-id with another only where the scope allows a
-/// match (`Meets`, or another form of an earlier id, `QueryScope::add_version_form`; a query of a
-/// batch with the lead of an earlier batch while the held report is that batch's). The run's, not
-/// a batch's.
+/// match (`Meets`; by `HeldRule::NcbiMatch` also another form of an earlier id,
+/// `QueryScope::add_version_form`; a query of a batch with the lead of an earlier batch while the
+/// held report is that batch's). The run's, not a batch's.
 #[derive(Debug, Default)]
 struct HeldIds {
     /// Which Seq-ids match.
@@ -3474,7 +3474,8 @@ impl QueryScopes {
     /// failure takes it (`ScopeRefusal::xml_takes`, `HeldIds::reaches`), and the searched queries'
     /// Seq-ids are noted for the XML family formats (`HeldIds`; `records` is walked again from the
     /// batch's start only for a query whose ids may match an earlier one: `Meets` other than
-    /// `Meets::New`, or another form of an earlier id, `QueryScope::add_version_form`).
+    /// `Meets::New`, or by `HeldRule::NcbiMatch` another form of an earlier id,
+    /// `QueryScope::add_version_form`).
     pub(crate) fn add_batch_records<'r>(
         &mut self,
         records: impl IntoIterator<

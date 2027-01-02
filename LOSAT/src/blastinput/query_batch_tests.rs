@@ -1359,10 +1359,10 @@ fn the_xml_matrix_failure_takes_a_refusal_in_every_batch_up_to_the_failing_one()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2392
-/// The held report's Seq-id is the best of the record's ids, matched as `CSeq_id::Match` matches
-/// them (review F2 of line RG-KB item 7, probe `subset_empty`): `ref|NP_000001.1|` after
-/// `emb|CAA00001.1|ref|NP_000001.1|` is a repeat in the scope and of another Seq-id (its best id),
-/// so the held report fails at it, not at the next record.
+/// The held report's Seq-id is the best of the record's ids, and another query joins it where that
+/// one's is the same by `HeldRule::OwnIds` (review F2 of line RG-KB item 7, probe `subset_empty`):
+/// `ref|NP_000001.1|` after `emb|CAA00001.1|ref|NP_000001.1|` is a repeat in the scope and of another
+/// Seq-id (its best id), so the held report fails at it, not at the next record.
 #[test]
 fn the_held_report_matches_the_queries_best_ids() {
     use super::QueryScopeSpan::Run;

@@ -59,3 +59,4 @@ query batch with the records before it (with `-db` and no outfmt 5, NCBI's scope
 - Added 2027-01-02: `triple` and `tripleb`, three queries of one accession: the letters of `names` 1, its first 150 letters, and
   `names` 2, as `gb|KCW99999.1|KCNA`, `gb|KCW99999|`, `gb|KCW99999.1|KCNB` and as `gb|KCW99999.1|KCNA`, `gb|KCW99999.1|KCNB`,
   `gb|KCW99999|`.
+- Added 2027-01-02: `pdbchain`, the letters of `names` as `pdb|1ABC|A` and `pdb|1ABC|`.

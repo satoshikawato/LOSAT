@@ -2909,10 +2909,5 @@ fn a_dp_score_past_int4_is_the_mark() {
 
 /// `count` letters 0 to 3 without a period.
 fn test_letters(count: usize) -> Vec<u8> {
-    let mut state = 1u32;
-    let mut next = || {
-        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (state >> 30) as u8
-    };
-    (0..count).map(|_| next()).collect()
+    crate::utils::random_tests::Random::lcg(1).picks(&[0, 1, 2, 3], count)
 }

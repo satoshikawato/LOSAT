@@ -1473,12 +1473,7 @@ fn greedy_gapped_alignment_handover_from_doubling_loop_persists_max_dist() {
 #[test]
 fn a_greedy_score_past_int4_is_the_mark_and_one_below_it_is_right() {
     use crate::core::score_limit::past_limit;
-    let mut state = 7u32;
-    let mut query: Vec<u8> = Vec::new();
-    for _ in 0..140_000 {
-        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        query.push((state >> 30) as u8);
-    }
+    let query: Vec<u8> = crate::utils::random_tests::Random::lcg(7).picks(&[0, 1, 2, 3], 140_000);
     let align = |letters: usize, start: usize, unit: i32, gaps: (i32, i32), traceback: bool| {
         let query = &query[..letters];
         let mut subject = query.to_vec();

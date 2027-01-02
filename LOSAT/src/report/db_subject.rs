@@ -14860,8 +14860,8 @@ impl HitLoads {
     /// call's reports are of one batch's scope (the scope finds the subject in every report of it
     /// that shows it, or in none: the walk records no throw for a found subject). The writers read
     /// `thrown_in`, but `common::tabular::stopped_subject`, the XML and JSON of every program
-    /// (`report::blast_xml::subjects::HitNames::of`), TBLASTN's tables and XML
-    /// (`tblastn::stage_e_report`) and the organism report (`report::tax_report`), which read this.
+    /// (`report::blast_xml::subjects::HitNames::of`) and the organism report
+    /// (`report::tax_report`), which read this.
     /// Every table row asks this: a run without a load that throws makes the one test here, in the
     /// caller.
     #[inline]

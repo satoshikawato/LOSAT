@@ -159,6 +159,9 @@ the report's hits had to be their own sequences first. Two queries of one Seq-id
   twice there, so its round 1 is wrong too. The reader is shared by all programs.
 - A PSSM whose first included subject comes after one that is not included. NCBI's row index passes the array there as well (class 2), whatever the ids.
   It needs E-values below 1e-180, which the list does not order among themselves.
+- `deltablast -db -parse_deflines` with `-num_iterations` other than 1 in `-outfmt` 13 to 16, where the first query of a batch has the
+  Seq-id of a query of the batch before that can lead its last report (rows `db.dl15b6.r.dup.join1.it0.15`,
+  `db.dl15b6.r.dup.last.it0.15`): a question of two queries of one Seq-id and of the order of their reports, not of a hit.
 
 Rows: @@ROWS@@
 

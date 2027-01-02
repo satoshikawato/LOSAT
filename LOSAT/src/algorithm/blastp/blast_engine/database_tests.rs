@@ -2378,7 +2378,7 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
         b"p01 first protein [Test organism]"
     );
     titles
-        .check_shown_titles(&database, [0usize, 1, 2, 3], &HitLoads::default())
+        .check_shown_titles(&database, [0usize, 1, 2, 3])
         .unwrap();
     titles
         .check_reported_titles(
@@ -2522,7 +2522,7 @@ fn lean_titles_are_the_records_titles_and_letters() {
         lean.tabular_subject_ids(&hit_lists, true, &[]).unwrap(),
         records.tabular_subject_ids(&hit_lists, true, &[]).unwrap()
     );
-    lean.check_shown_titles(&database, [0usize, 1], &HitLoads::default())
+    lean.check_shown_titles(&database, [0usize, 1])
         .unwrap();
     lean.check_reported_titles(
         &database,
@@ -2995,83 +2995,39 @@ fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
     assert_eq!(reads.domain_reads(1), vec![vec![3, 5]]);
 }
 
-/// The lean title of a subject with parsed Seq-ids is its record's, not a copy. A record that leaves
-/// its subject's place, for a holder's (`ListedTitles::show_call_holders`) or for its changed copy
-/// (`ListedTitles::note_domain_loads`: `pdbdual`'s `pdb|1AB1|A`), is not kept by that title, whose
-/// text stays.
+/// The lean title of a subject with parsed Seq-ids is its record's, not a copy.
 #[test]
-fn a_record_that_leaves_its_place_is_not_kept_by_its_title() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
-    let open = |name: &str| {
-        let path = dir.join(name).to_str().unwrap().to_owned();
-        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
-            .unwrap_or_else(|error| panic!("{name}: {error:#}"))
-    };
-    let main = open("pdbdual");
-    let mut hits = BlastpHitList::new(10);
-    for oid in [0, 1] {
-        hits.update(BlastpHspList {
-            oid,
-            query_index: 0,
-            hsps: vec![test_hsp(oid, 60)],
-            best_evalue: 1e-5,
-        });
-    }
-    let mut hit_lists = vec![Some(hits)];
-    let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
-    let read = || listed.x_read_titles_lean(&main, &hit_lists, &[0]).unwrap();
-    let record = |titles: &ListedTitles<'_>, rank: usize| {
-        Arc::downgrade(titles.parsed[rank].as_ref().expect("parsed Seq-ids"))
-    };
-
-    let mut titles = read();
+fn a_lean_title_is_its_records() {
+    let main = pdbchain("pdbdual");
+    let (listed, hit_lists) = listed_of(&main, &[0, 1]);
+    let titles = listed.x_read_titles_lean(&main, &hit_lists, &[0]).unwrap();
     for (rank, text) in [&b"first"[..], b"dual"].into_iter().enumerate() {
         assert_eq!(titles.title(rank), text);
         let subject = titles.parsed_subject(rank).unwrap();
         assert!(std::ptr::eq(titles.title(rank), subject.first_title()));
     }
-    let own = record(&titles, 0);
-    let holder = crate::report::shown_bioseq::ShownBioseq {
-        record: Arc::new(titles.parsed_subject(1).unwrap().clone()),
-        source: crate::seqdb::DbSequence::of_unrestricted(1),
-    };
-    titles.show_call_holders(&[(0, holder)]);
-    assert!(own.upgrade().is_none());
-    assert_eq!(titles.parsed_subject(0).unwrap().first_title(), b"dual");
-    assert_eq!(titles.title(0), b"first");
-
-    let mut titles = read();
-    let thrown = (0..2)
-        .find(|&rank| titles.parsed_subject(rank).unwrap().load_throws_by_id())
-        .expect("a subject whose load throws");
-    let own = record(&titles, thrown);
-    titles.note_domain_loads(&open("pdbdualnorm"));
-    assert!(own.upgrade().is_none());
-    assert_eq!(titles.title(thrown), b"dual");
-    let subject = titles.parsed_subject(thrown).unwrap();
-    assert!(!subject.load_throws_by_id());
-    assert!(std::ptr::eq(titles.title(thrown), subject.first_title()));
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
-/// deltablast's `-show_domain_hits`: the load of `pdbdual`'s `pdb|1AB1|A` from `-db` throws. Where
-/// the domain database's loader serves a record of that id (`pdbdualnorm`), the scope never makes
-/// that load: neither the prefetch's stop nor a held report's `Hit` nor a later query's find sees a
-/// throw (`ListedTitles::note_domain_loads`). Where the domain database's own load of the id throws
-/// (`pdbdualdom`), or it does not serve the id (`pdbdualdomn`), the throw stays. So does the throw of
-/// an id that no database can look up, and a lookup of `-db` that fails on a file keeps its throw but
-/// takes the length that the domain database's lookup gives (`ParsedSubject::throw_keeps_length`).
-#[test]
-fn a_sequence_that_the_domain_database_serves_does_not_throw() {
+fn pdbchain(names: &str) -> BlastpDatabase {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
-    let open = |name: &str| {
-        let path = dir.join(name).to_str().unwrap().to_owned();
-        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
-            .unwrap_or_else(|error| panic!("{name}: {error:#}"))
-    };
-    let main = open("pdbdual");
+    let paths: Vec<String> = (names.split(' '))
+        .map(|name| dir.join(name).display().to_string())
+        .collect();
+    BlastpDatabase::open(
+        &paths.join(" "),
+        &ApplicationSettings::default(),
+        "DELTABLAST",
+    )
+    .unwrap_or_else(|error| panic!("{names}: {error:#}"))
+}
+
+/// One query's hits of the sequences `oids`, one HSP each.
+fn listed_of(
+    database: &BlastpDatabase,
+    oids: &[u32],
+) -> (ListedSubjects, Vec<Option<BlastpHitList>>) {
     let mut hits = BlastpHitList::new(10);
-    for oid in [0, 1] {
+    for &oid in oids {
         hits.update(BlastpHspList {
             oid,
             query_index: 0,
@@ -3080,255 +3036,35 @@ fn a_sequence_that_the_domain_database_serves_does_not_throw() {
         });
     }
     let mut hit_lists = vec![Some(hits)];
-    let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
-    // How many of the subjects throw, at the prefetch, by the lookup and as a held report's `Hit`.
-    let throws = |domain: Option<&str>| {
-        let mut titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
-        if let Some(domain) = domain {
-            titles.note_domain_loads(&open(domain));
-        }
-        let parsed = || titles.parsed.iter().flatten();
-        let held = (0..titles.parsed.len())
-            .filter_map(|rank| titles.held_hit(rank).subject)
-            .filter(|subject| subject.lookup_throws().is_some())
-            .count();
-        (
-            parsed().filter(|it| it.prefetch_stops().is_some()).count(),
-            parsed().filter(|it| it.lookup_throws().is_some()).count(),
-            held,
-        )
-    };
-    assert_eq!(throws(None), (1, 1, 1));
-    assert_eq!(throws(Some("pdbdualnorm")), (0, 0, 0));
-    for domain in ["pdbdualdom", "pdbdualdomn"] {
-        assert_eq!(throws(Some(domain)), (1, 1, 1), "{domain}");
-    }
-    // The first subject of one database's hit, after the domain database's answer.
-    let subject = |main: &str, oid: u32, domain: Option<&str>| {
-        let main = open(main);
-        let mut hits = BlastpHitList::new(10);
-        hits.update(BlastpHspList {
-            oid,
-            query_index: 0,
-            hsps: vec![test_hsp(oid, 60)],
-            best_evalue: 1e-5,
-        });
-        let mut hit_lists = vec![Some(hits)];
-        let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
-        let mut titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
-        if let Some(domain) = domain {
-            titles.note_domain_loads(&open(domain));
-        }
-        let subject = titles.parsed.iter().flatten().next().cloned();
-        subject.expect("a sequence with parsed Seq-ids")
-    };
-    // `pdbtagdual`'s text tag, whose lookup throws on the id in any database: the throw stays, so
-    // that the prefetch fails at it and does not stop at a later sequence.
-    for domain in [None, Some("pdbdualdomn"), Some("pdbdualdomok")] {
-        let tag = subject("pdbtagdual", 1, domain);
-        assert!(tag.prefetch_fails(), "{domain:?}");
-        assert!(tag.lookup_throws().is_some(), "{domain:?}");
-        assert!(!tag.throw_keeps_length(), "{domain:?}");
-    }
-    // `pdb|1AB1|A` of a version 5 database beside one without ids: `-db`'s lookup fails on a file.
-    // Where the domain database's lookup gives a sequence that its loader does not serve
-    // (`pdbdualdomn`), the throw stays and the length is read; where the domain database's own
-    // load throws (`pdbdualdom`), that is the throw.
-    let pair = format!("pdbv5ids {}", dir.join("pdbv5noids").display());
-    for (domain, message, length) in [
-        (None, "DB contains no accession info.", false),
-        (Some("pdbdualdomn"), "DB contains no accession info.", true),
-        (Some("pdbdualdom"), crate::seqdb::NO_TARGET_IN_HEADERS, true),
+    let listed = ListedSubjects::read(database, &mut hit_lists, &mut []).unwrap();
+    (listed, hit_lists)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+/// A hit is read without a lookup of its Seq-id, which throws in NCBI for `pdb|1AB1|A` of `pdbdual`,
+/// the text tag of `pdbtagdual` and a version 5 database beside one without ids: nothing stops the
+/// prefetch, and each title is that of the hit's own record.
+#[test]
+fn a_hit_whose_id_no_lookup_answers_is_its_own_record() {
+    for (names, oid, title) in [
+        ("pdbdual", 0, "first"),
+        ("pdbdual", 1, "dual"),
+        ("pdbtagdual", 1, "ordinal id stored with a packed text tag"),
+        ("pdbv5ids pdbv5noids", 0, "v5 dual letters"),
     ] {
-        let failed = subject(&pair, 0, domain);
-        assert_eq!(
-            failed.prefetch_stops(),
-            Some(message.as_bytes()),
-            "{domain:?}"
-        );
-        assert_eq!(failed.throw_keeps_length(), length, "{domain:?}");
+        let database = pdbchain(names);
+        let (listed, hit_lists) = listed_of(&database, &[oid]);
+        let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
+        assert_eq!(titles.title(0), title.as_bytes(), "{names} {oid}");
+        let subject = titles.parsed_subject(0).expect("parsed Seq-ids");
+        let held = titles.held_hit(0).subject.expect("parsed Seq-ids");
+        for subject in [subject, &*held] {
+            assert!(subject.prefetch_stops().is_none(), "{names} {oid}");
+            assert!(!subject.prefetch_fails(), "{names} {oid}");
+            assert!(subject.lookup_throws().is_none(), "{names} {oid}");
+            assert!(!subject.load_throws_by_id(), "{names} {oid}");
+        }
     }
-    let served = subject(&pair, 0, Some("pdbdualnorm"));
-    assert!(served.lookup_throws().is_none() && !served.throw_keeps_length());
-}
-
-// Line DBID hlb step 2b-1: the records that a subject's checks made in the scopes that read it
-// (`ShownRecords::keep`): one that every scope writes is the call's; else each record with the
-// scopes that write it, of which LOSAT refuses any (`report_prep::refuse_scoped_records`).
-#[test]
-fn a_record_of_some_query_batches_only_is_kept_with_its_scopes() {
-    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids/prot_v4");
-    let db =
-        crate::seqdb::SeqDb::open(base.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap();
-    let shown = |oid| crate::report::shown_bioseq::ShownBioseq {
-        record: Arc::new(ParsedSubject::new(db.defline_set(oid).unwrap()).unwrap()),
-        source: crate::seqdb::DbSequence::of_unrestricted(oid),
-    };
-    let (a, b) = (shown(0), shown(1));
-    assert_ne!(a, b);
-    let mut records = ShownRecords::default();
-    let mut others = Vec::new();
-    // The call's record (one scope, or no scope with an entry).
-    assert_eq!(
-        records.keep(3, Some((None, Some(a.clone()))), &mut others),
-        0..0
-    );
-    assert_eq!(records.keep(4, Some((None, None)), &mut others), 0..0);
-    assert_eq!(records.keep(5, None, &mut others), 0..0);
-    // One holder's record in each scope that reads the subject.
-    others.push((Some(2), Some(a.clone())));
-    assert_eq!(
-        records.keep(6, Some((Some(0), Some(a.clone()))), &mut others),
-        0..0
-    );
-    assert!(others.is_empty());
-    // The subject's own in each scope.
-    others.push((Some(1), None));
-    assert_eq!(records.keep(8, Some((Some(0), None)), &mut others), 0..0);
-    let ranks = records
-        .call
-        .iter()
-        .map(|(rank, _)| *rank)
-        .collect::<Vec<_>>();
-    assert_eq!(ranks, [3, 6]);
-    // A's record in the first and third scopes, the subject's own in the second, B's in the
-    // fourth.
-    others.extend([
-        (Some(1), None),
-        (Some(2), Some(a.clone())),
-        (Some(3), Some(b.clone())),
-    ]);
-    assert_eq!(
-        records.keep(7, Some((Some(0), Some(a.clone()))), &mut others),
-        0..2
-    );
-    assert!(others.is_empty());
-    assert_eq!(
-        records.scoped,
-        [(7, vec![0, 2], a.clone()), (7, vec![3], b)]
-    );
-    // The subject's own in the first scope, A's in the second.
-    others.push((Some(1), Some(a.clone())));
-    assert_eq!(records.keep(9, Some((Some(0), None)), &mut others), 2..3);
-    assert_eq!(records.scoped[2], (9, vec![1], a));
-    assert_eq!(records.call.len(), 2);
-}
-
-// Line DBID hlb 2b, review rv1 N4: a record that the reports of some query batches only write
-// (`ShownRecords::scoped`) is refused where a query of one of those batches finds the subject
-// (`ListedTitles::keep_shown`, `HitLoads::found_in`: NCBI's scope gives that query, not the
-// holder), not where only another batch's query does; and where a format of the run reads a
-// subject's record by rank (`report_prep::refuse_scoped_records`), not for the pairwise report,
-// the query-anchored formats, the Seq-align formats and the archive.
-#[test]
-fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subject() {
-    use super::super::BlastpReport;
-    use crate::report::pairwise::PairwiseView;
-    let db = open("prot_v4");
-    let mut first = BlastpHitList::new(10);
-    first.update(BlastpHspList {
-        oid: 0,
-        query_index: 0,
-        hsps: vec![test_hsp(0, 60)],
-        best_evalue: 1e-5,
-    });
-    let mut hit_lists = vec![Some(first)];
-    let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
-    let titles = listed.read_titles(&db, &hit_lists, &[0]).unwrap();
-    let subject = ParsedSubject::new(db.seqdb().defline_set(0).unwrap()).unwrap();
-    let holder = crate::report::shown_bioseq::ShownBioseq {
-        record: Arc::new(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),
-        source: crate::seqdb::DbSequence::of_unrestricted(1),
-    };
-    // Reports 0 (scope 0) and 1 (scope 1, whose loads hold an entry).
-    let loads = |found: &[(usize, usize)]| {
-        HitLoads::with_copies_joined_after(1, 2, &[(1, 0)]).finding(found)
-    };
-    let kept = |records: &mut ShownRecords, holder_scope: u32, loads: &HitLoads| {
-        let own = (Some(1 - holder_scope), None);
-        let mut others = vec![own];
-        titles.keep_shown(
-            records,
-            (0, &subject),
-            Some((Some(holder_scope), Some(holder.clone()))),
-            &mut others,
-            loads,
-        )
-    };
-    let refusal = "in a query batch that has a query with the subject's Seq-align id";
-    // The holder's record in the first batch's scope; a query of the second finds the subject.
-    let mut records = ShownRecords::default();
-    kept(&mut records, 0, &loads(&[(1, 0)])).unwrap();
-    assert_eq!(records.scoped, [(0, vec![0], holder.clone())]);
-    // A query of the holder's batch finds it.
-    let error = kept(&mut ShownRecords::default(), 0, &loads(&[(0, 0)])).unwrap_err();
-    assert!(format!("{error:#}").contains(refusal), "{error:#}");
-    let error = kept(&mut ShownRecords::default(), 1, &loads(&[(1, 0)])).unwrap_err();
-    assert!(format!("{error:#}").contains(refusal), "{error:#}");
-    // The kept record: the pairwise report and the query-anchored formats read it by query.
-    let pairwise = [
-        BlastpReport::Pairwise(PairwiseView::Pairwise),
-        BlastpReport::Pairwise(PairwiseView::QueryAnchored {
-            identity: true,
-            anchored: false,
-        }),
-    ];
-    let refuse = |plans: &[BlastpReport]| {
-        super::super::report_prep::refuse_scoped_records(&titles, &records, plans, "BLASTP")
-    };
-    refuse(&pairwise).unwrap();
-    refuse(&[]).unwrap();
-    // So do the tables of ids, titles and lengths (line DBID hlb step 2c).
-    let custom = |outfmt: &str| {
-        BlastpReport::CustomTabular(
-            crate::algorithm::blastp::tabular::custom_tabular_spec(
-                outfmt,
-                crate::algorithm::blastp::args::BlastpApp::Blastp,
-            )
-            .unwrap(),
-        )
-    };
-    refuse(&[
-        BlastpReport::Text(crate::report::outfmt6::OutputFormat::Tabular),
-        custom("10 sseqid stitle slen staxids"),
-    ])
-    .unwrap();
-    // The taxonomy names and the organism report read the batch holder's (line DBID hlb 2c-tax).
-    refuse(&[
-        custom("6 sseqid sscinames scomnames sblastnames sskingdoms"),
-        custom("18"),
-    ])
-    .unwrap();
-    assert!(refuse(&[custom("6 sseqid sscinames"), BlastpReport::Xml]).is_err());
-    let error = refuse(&[
-        BlastpReport::Pairwise(PairwiseView::Pairwise),
-        BlastpReport::Xml,
-    ])
-    .unwrap_err();
-    assert!(
-        format!("{error:#}").contains("the reports of some query batches only write the record"),
-        "{error:#}"
-    );
-    // The Seq-align formats and the archive write the subject's own ids (line DBID hlb 2c-sa).
-    use crate::report::serial::SerialFormat;
-    refuse(&[
-        BlastpReport::Pairwise(PairwiseView::Pairwise),
-        BlastpReport::Seqalign(SerialFormat::AsnText),
-        BlastpReport::Seqalign(SerialFormat::AsnBinary),
-        BlastpReport::Seqalign(SerialFormat::Json),
-        BlastpReport::Archive,
-    ])
-    .unwrap();
-    assert!(refuse(&[BlastpReport::Archive, BlastpReport::Xml]).is_err());
-    // A call without such records.
-    let none = ShownRecords::default();
-    super::super::report_prep::refuse_scoped_records(
-        &titles,
-        &none,
-        &[BlastpReport::Xml],
-        "BLASTP",
-    )
-    .unwrap();
 }
 
 // EXPERIMENT (LOSAT_X_BPQBLOCK): the block calls' record (`BlockRecord`) reads what the calls since
@@ -3381,59 +3117,6 @@ fn a_restarted_run_knows_no_block_calls() {
     assert!((0..3).all(|ordinal| later(ordinal).generated));
     database.restart_run(start);
     assert!((0..3).all(|ordinal| !later(ordinal).generated));
-}
-
-// Line DBID hlb 2c, review rv2c B1: a subject for which the reports of one query batch write a
-// holder's record (`ShownRecords::scoped`) and those of the next load its own record has its own
-// record's taxonomy for the tables (`ListedTitles::tabular_taxonomy`), which the rows of the
-// second batch write (NCBI's scope of that batch loads the subject's own Bioseq), though the
-// call's answer of every batch's loads (`HitLoads::loaded`) does not load it; none where only the
-// holder's batch reports it (its rows read the holder's, `tabular::holder_values`).
-#[test]
-fn a_split_subjects_own_record_gives_the_tables_its_taxonomy_where_its_batch_loads_it() {
-    use crate::report::tabular::TabularTaxonomy;
-    let db = open("prot_v4");
-    let list = |query_index: u32| {
-        let mut list = BlastpHitList::new(10);
-        list.update(BlastpHspList {
-            oid: 0,
-            query_index,
-            hsps: vec![test_hsp(0, 60)],
-            best_evalue: 1e-5,
-        });
-        Some(list)
-    };
-    let own = ParsedSubject::new(db.seqdb().defline_set(0).unwrap()).unwrap();
-    let source = crate::seqdb::DbSequence::of_unrestricted(1);
-    let holder = crate::report::shown_bioseq::ShownBioseq {
-        record: Arc::new(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),
-        source,
-    };
-    let scoped = [(0, vec![0], holder)];
-    let loads = HitLoads::writing_holder_then_own(0, source, 1, &own);
-    let expected = TabularTaxonomy::of_deflines(own.deflines());
-    assert_ne!(expected, TabularTaxonomy::default());
-    let taxonomy =
-        |hit_lists: &mut Vec<Option<BlastpHitList>>,
-         scoped: &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)]| {
-            let listed = ListedSubjects::read(&db, hit_lists, &mut []).unwrap();
-            let titles = listed.read_titles(&db, hit_lists, &[0, 1]).unwrap();
-            titles
-                .tabular_taxonomy(&db, hit_lists, (&loads, scoped))
-                .unwrap()
-        };
-    // Both batches report the subject: the second's rows write its own record's taxids.
-    assert_eq!(taxonomy(&mut vec![list(0), list(1)], &scoped), [expected]);
-    // The call's answer alone (no scoped record) leaves the rank empty.
-    assert_eq!(
-        taxonomy(&mut vec![list(0), list(1)], &[]),
-        [TabularTaxonomy::default()]
-    );
-    // Only the holder's batch reports it.
-    assert_eq!(
-        taxonomy(&mut vec![list(0), None], &scoped),
-        [TabularTaxonomy::default()]
-    );
 }
 
 // The readers of a call's titles list the distinct subjects of each batch, in the order of their

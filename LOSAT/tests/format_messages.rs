@@ -1,9 +1,10 @@
 //! What each format of a call of several formats gets: the messages and the report that its run
 //! alone writes, whichever formats stand before it (line OWN-BP, item R10-1).
 //!
-//! The call is one of LOSAT Web's form (`-outfmt A -outfmt_alone B` of
+//! The call is one of LOSAT Web's form (`-outfmt_own A -outfmt_alone A -outfmt_alone B` of
 //! `examples/library_command_line`, which writes each format's receiver,
-//! `ReportOutputs::later_warnings`, to files beside its report), the run alone the command line's.
+//! `ReportOutputs::later_warnings`, to files beside its report), in which a format that fails ends
+//! no other; the run alone is the command line's.
 //! What decides the messages of a format's run is how it reads the subjects: whether its batches
 //! prefetch them, and whether it reads two copies of one record as one (a report with one record
 //! for both) or each for itself (a table with their tax ids or names). The taxonomy database
@@ -29,6 +30,8 @@ use crate::support::{clean, losat, test_file, unique_dir, LosatCommand, TempPath
 
 const TAXIDS: &str = "6 qseqid sseqid staxids";
 const NAMES: &str = "6 qseqid sscinames";
+/// A table with a name of the subject's one tax id.
+const NAME: &str = "6 qseqid ssciname";
 
 /// The searches that run side by side for one test.
 const WORKERS: usize = 4;
@@ -86,6 +89,13 @@ fn calls() -> Vec<Vec<&'static str>> {
     calls
 }
 
+impl Given {
+    /// Whether the run wrote a message beside the error that ends it.
+    fn has_messages(&self) -> bool {
+        self.messages.lines().count() > usize::from(self.report.is_none())
+    }
+}
+
 impl Setting<'_> {
     /// `command` with the words and the variables of this setting, and its `-out` file in the new
     /// directory `out`.
@@ -121,54 +131,39 @@ impl Setting<'_> {
         }
     }
 
-    /// What each format of the call `formats` gets; a call that its first format ends gives the
-    /// others nothing.
+    /// What each format of the call `formats` gets.
     fn call(&self, example: &Path, formats: &[&str], out: &Path) -> Vec<Given> {
         let mut command = Command::new(example);
         clean(&mut command);
         self.given_to(&mut command, out);
-        for (place, format) in formats.iter().enumerate() {
-            let word = if place == 0 {
-                "-outfmt"
-            } else {
-                "-outfmt_alone"
-            };
-            command.args([word, format]);
+        command.args(["-outfmt_own", formats[0]]);
+        for format in formats {
+            command.args(["-outfmt_alone", format]);
         }
         let run = command.run();
+        assert_eq!(
+            run.code,
+            Some(0),
+            "{} {formats:?}: {}",
+            self.search.program,
+            run.stderr
+        );
         let file = |name: &str| {
             let bytes = std::fs::read(out.join(name)).ok()?;
             Some(String::from_utf8_lossy(&bytes).into_owned())
         };
-        // The error that ends the call follows its diagnostics.
-        let ended = (run.code != Some(0)).then(|| file("o.error").unwrap_or_default());
-        let error = ended.as_deref().unwrap_or_default().trim_end();
-        let diagnostics = match run.stderr.trim_end().strip_suffix(error) {
-            Some(diagnostics) if !error.is_empty() => diagnostics,
-            _ => &run.stderr,
-        };
-        let copies = |place| file(&format!("o.{place}.copied"));
-        let copied: String = (1..=formats.len()).filter_map(copies).collect();
-        let shared = without_lines(diagnostics, &copied);
-        let written = if ended.is_some() { 1 } else { formats.len() };
-        (1..=written)
+        // The lines of the diagnostics that no receiver holds are every format's.
+        let copied: String = (1..=formats.len())
+            .filter_map(|place| file(&format!("o.{place}.copied")))
+            .collect();
+        let shared = without_lines(&run.stderr, &copied);
+        (1..=formats.len())
             .map(|place| {
-                let own = file(&format!("o.{place}.posts")).unwrap_or_default();
-                let mut messages = match file(&format!("o.{place}.rerun")) {
-                    Some(whole) => whole,
-                    // The first format's are in the diagnostics, but for what its receiver adds.
-                    None if place == 1 => {
-                        let copied = copies(place).unwrap_or_default();
-                        diagnostics.to_string() + &without_lines(&own, &copied)
-                    }
-                    None => shared.clone() + &own,
-                };
-                messages = of_reads(&messages);
-                let refusal = match &ended {
-                    Some(error) => Some(error.clone()),
-                    None => file(&format!("o.{place}.refused")),
-                };
-                if let Some(refusal) = refusal {
+                let messages = file(&format!("o.{place}.rerun")).unwrap_or_else(|| {
+                    shared.clone() + &file(&format!("o.{place}.posts")).unwrap_or_default()
+                });
+                let mut messages = of_reads(&messages);
+                if let Some(refusal) = file(&format!("o.{place}.refused")) {
                     messages += &format!("Error: {}\n", refusal.trim_end());
                     return Given {
                         messages,
@@ -196,7 +191,7 @@ impl Setting<'_> {
         });
         let alone: HashMap<&str, Given> = formats.into_iter().zip(alone).collect();
         assert!(
-            self.taxdb == "good" || alone.values().any(|given| !given.messages.is_empty()),
+            self.taxdb == "good" || alone.values().any(Given::has_messages),
             "{} -db {}: no format's run writes a message",
             self.search.program,
             self.db
@@ -392,7 +387,9 @@ fn blastn_gives_each_format_what_its_run_alone_writes() {
 
 #[test]
 fn tblastn_gives_each_format_what_its_run_alone_writes() {
-    check_ids("tblastn", ["ids/ndup_at", "ids/ndup_t"], "pdup_q.faa");
+    // `ids/ndup_at`, one database of both copies, is refused.
+    let dbs = ["ids/ndup_a ids/ndup_t", "ids/ndup_t"];
+    check_ids("tblastn", dbs, "pdup_q.faa");
 }
 
 #[test]
@@ -419,8 +416,8 @@ const MOLECULES: [(&str, bool, bool); 5] = [
 ];
 
 /// Copies the database `name` of `tests/db_search/ids` into the new directory `dir/name`, the tax
-/// id 0 of its records from number `from` on changed to 9.
-fn with_taxid(dir: &Path, name: &str, from: usize) {
+/// id 0 of its records from number `from` on changed to `taxid`.
+fn with_taxid(dir: &Path, name: &str, from: usize, taxid: i8) {
     let to = dir.join(name);
     std::fs::create_dir(&to).unwrap();
     for file in std::fs::read_dir(test_file("db_search/ids")).unwrap() {
@@ -436,7 +433,7 @@ fn with_taxid(dir: &Path, name: &str, from: usize) {
                 .collect();
             assert_eq!(taxids.len(), 2, "{name}: two records without a tax id");
             for &at in &taxids[from..] {
-                bytes[at] = 9;
+                bytes[at] = taxid as u8;
             }
         }
         std::fs::write(to.join(file.file_name().unwrap()), bytes).unwrap();
@@ -451,8 +448,8 @@ fn a_report_that_joins_sorted_copies_reads_as_its_run_alone() {
     for (program, query, db) in MOLECULES {
         let dir = unique_dir(&format!("losat-format-messages-sorted-{program}"));
         let db = if db { "nsort" } else { "psort" };
-        with_taxid(&dir, &format!("{db}_a"), 2);
-        with_taxid(&dir, &format!("{db}_b"), 1);
+        with_taxid(&dir, &format!("{db}_a"), 2, 9);
+        with_taxid(&dir, &format!("{db}_b"), 1, 9);
         let query = if query { "nsort_q.fna" } else { "psort_q.faa" };
         let pairs = vec![vec!["0", "5"], vec!["5", "0"], vec!["0", TAXIDS]];
         check_settings(
@@ -487,7 +484,7 @@ fn a_format_refused_in_a_later_batch_keeps_its_earlier_messages() {
         } else {
             ("psort_a", "pdup_t")
         };
-        with_taxid(&dir, first, 0);
+        with_taxid(&dir, first, 0, 9);
         let ids = test_file("db_search/ids");
         let queries = if query {
             ["nsort_q.fna", "ndup_q.fna"]
@@ -509,6 +506,87 @@ fn a_format_refused_in_a_later_batch_keeps_its_earlier_messages() {
                 taxdb.to_str().unwrap(),
                 &LIMITS,
                 vec![vec!["8", "0"], vec!["8", TAXIDS], vec!["8", NAMES]],
+            )],
+        );
+    }
+}
+
+/// NCBI's XML stream ends the outfmt 5 report of a query with a title outside ASCII before its hits,
+/// so that report loads no subject where the prefetch is off, and writes no message. With a second
+/// query, whose report is whole, the message comes of that one's loads.
+#[test]
+fn a_report_that_the_xml_stream_cuts_reads_as_its_run_alone() {
+    for (program, query, db) in MOLECULES {
+        let dir = unique_dir(&format!("losat-format-messages-cut-{program}"));
+        let ids = test_file("db_search/ids");
+        let whole = if query { "ndup_q.fna" } else { "pdup_q.faa" };
+        let whole = std::fs::read_to_string(ids.join(whole)).unwrap();
+        let (_, letters) = whole.split_once('\n').unwrap();
+        let cut = format!(">q1 caf\u{e9}\n{}\n", letters.trim_end());
+        std::fs::write(dir.join("one"), &cut).unwrap();
+        std::fs::write(dir.join("two"), cut + &whole).unwrap();
+        let db = ids.join(if db { "ndup_t" } else { "pdup_t" });
+        let pairs = [
+            ["0", "5"],
+            ["6", "5"],
+            ["15", "5"],
+            ["8", "5"],
+            ["5", "0"],
+            ["5", "6"],
+        ];
+        for query in ["one", "two"] {
+            check_settings(
+                &Search {
+                    program,
+                    dir: &dir,
+                    dbs: &[db.to_str().unwrap()],
+                    query: Path::new(query),
+                    options: &[],
+                    variables: &[],
+                },
+                &[(
+                    "bad_magic",
+                    &[None, Some("0")],
+                    pairs.map(|pair| pair.to_vec()).to_vec(),
+                )],
+            );
+        }
+    }
+}
+
+/// A row that shows a name looks up every tax id that is not 0, and no load of a subject asks for a
+/// negative one: the row's own lookup writes the message, in each format's run its first.
+#[test]
+fn a_negative_taxid_is_looked_up_by_the_rows_of_each_format() {
+    for (program, query, db) in MOLECULES {
+        let dir = unique_dir(&format!("losat-format-messages-negative-{program}"));
+        let db = if db { "nsort_a" } else { "psort_a" };
+        with_taxid(&dir, db, 0, -5);
+        let query = if query { "nsort_q.fna" } else { "psort_q.faa" };
+        let other = "6 qseqid scomname";
+        let pairs = [
+            [NAME, other],
+            [other, NAME],
+            ["0", NAME],
+            [NAME, "0"],
+            [NAME, NAMES],
+            [NAMES, NAME],
+            ["15", NAME],
+            [NAME, "15"],
+        ];
+        check_settings(
+            &Search {
+                program,
+                dir: &dir,
+                dbs: &[&format!("{db}/{db}")],
+                query: &test_file("db_search/ids").join(query),
+                options: &[],
+                variables: &[],
+            },
+            &[(
+                "bad_magic",
+                &LIMITS,
+                pairs.map(|pair| pair.to_vec()).to_vec(),
             )],
         );
     }

@@ -3268,8 +3268,7 @@ impl ListedTitles<'_> {
     /// (`SeqDb::replaced_titles`). `traceback`: the reads of the lists before an app's cut of them
     /// after the traceback, by query, which NCBI's Seq-aligns and prefetch take; empty without one.
     /// `run_ends`: no later call of the run asks what the loads of `batches` leave, as this is its
-    /// last, or `batches` lacks batches of the call that NCBI's run does not reach
-    /// (`HitLoads::reaches_batch`).
+    /// last, or `batches` lacks batches of the call that NCBI's run does not reach.
     /// `delta_loads`: a call of deltablast's round 1, whose batch's loads come after the reads of
     /// all of its calls, adds its subjects there (`DeltaResult::title_loads`).
     /// `run_reads`: what the run reads of each subject by rank, by the walk of the call's reports,
@@ -4377,8 +4376,8 @@ impl ListedTitles<'_> {
     /// order of the reports) that its cut to `max_target_seqs` subjects keeps for every format,
     /// as NCBI's formatter counts them (`shared::joined_cut`): a copy of one record that follows
     /// another counts with it; two other parsed subjects that follow each other with matching
-    /// Seq-align ids where the count reaches them are LOSAT's refusal (`searched_base` as
-    /// `check_joined_hits` takes it).
+    /// Seq-align ids where the count reaches them are LOSAT's refusal (`searched_base`: the run's
+    /// number of the call's first searched query).
     pub(super) fn joined_cut(
         &self,
         searched_base: usize,

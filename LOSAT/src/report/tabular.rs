@@ -457,7 +457,7 @@ impl PrintedIds {
 impl TabularNeeds {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:812-824
     /// Whether the rows of `program`'s table count following subjects whose Seq-align ids match
-    /// as one subject (`common::database::JoinedHits`): with `qcovs`, and with `qcovus` in
+    /// as one subject: with `qcovs`, and with `qcovus` in
     /// BLASTN's, the one program for which NCBI makes that coverage. The other programs' rows show
     /// `N/A` for it, whatever the subjects beside theirs are.
     pub fn joins_subjects(&self, program: crate::blastinput::app::Program) -> bool {

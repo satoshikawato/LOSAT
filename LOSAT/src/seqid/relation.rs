@@ -19,10 +19,7 @@
 //! The questions of a reported subject against the queries of its scope (whether the scope finds
 //! it as a query, by its own or a weak key, and by its display id) come here too (lines XT X7-2,
 //! RG-KB X7-3). `seqid::id_scope` re-exports the scope's keys for its callers. An id's less
-//! specific forms ([`matching_ids`], `CSeq_id::GetMatchingIds`) and the ids that a Seq-loc mapper
-//! without a scope takes for one sequence ([`mapper_synonyms`]: BLASTX and TBLASTN `-subject`'s
-//! remap of their alignments; line RG-X item X7-1w), a question other than [`matches()`]'s, come
-//! here too.
+//! specific forms ([`matching_ids`], `CSeq_id::GetMatchingIds`) come here too.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashSet};
@@ -36,7 +33,7 @@ use super::defline_set::{
 };
 use super::mask_handle::{
     handle_tree, mask_handle_key, one_handle, textseq_pack_prefix, textseq_packs, with_handle_key,
-    with_object_handle_key, with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
+    with_object_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
 };
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PatentNumber, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
@@ -159,8 +156,8 @@ pub(crate) fn name_kind_bit(id: &ParsedSeqId) -> u8 {
 /// that share one have the same name with and without an accession, which LOSAT's checks of two
 /// query records refuse (`fasta_reader::believed::duplicate_id`, `query_batch::QueryScope`; a
 /// query and a subject, `id_scope`'s `add_record`, by [`weak_keys`]); two `-subject` records of
-/// such a name are read, and the reports show them as NCBI's scope reads them, but for a pair with
-/// an untitled record (`believed::SubjectPairs`; line DBID item s7v). NCBI's scope finds `gb|AAA00007.1|NAMEA`
+/// such a name are read, and the reports show them as NCBI's scope reads them (line DBID item s7v).
+/// NCBI's scope finds `gb|AAA00007.1|NAMEA`
 /// by `gb||NAMEA`, though `scope_keys` tells them apart and `gb|AAA00008.1|NAMEA` is another
 /// sequence (probe of the review of DECISIONS 15, 2026-11-02).
 pub(crate) fn name_other_kind_keys(id: &ParsedSeqId) -> Option<[u64; 4]> {
@@ -2059,7 +2056,7 @@ impl Found {
 }
 
 /// What a scope finds among its queries for a reported sequence by its Seq-align id (`own`), else
-/// by its display id ([`QueryFinds::record_found`]).
+/// by its display id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RecordFound {
     pub(crate) found: Found,
@@ -2120,8 +2117,8 @@ impl QueryFinds<'_> {
         }
     }
 
-    /// The number of the first of the queries of `find`, what [`QueryFinds::record_found`] or
-    /// [`QueryFinds::record_hidden`] finds with the keys `keys`: of a find of one query, that
+    /// The number of the first of the queries of `find`, what [`QueryFinds::found`] or
+    /// [`QueryFinds::display_found`] finds with the keys `keys`: of a find of one query, that
     /// query. `None` of the keys alone, which hold no numbers.
     pub(crate) fn first_query_of(self, keys: &ReportedKeys, find: RecordFound) -> Option<usize> {
         let QueryFinds::Index(index) = self else {

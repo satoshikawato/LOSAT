@@ -238,7 +238,7 @@ impl<'a> RunRequests<'a> {
     /// (`archived`: `SubjectFinds::archived`, resolved for the run's first batch): the archive
     /// writes the found query's Bioseq in each such record's place, as NCBI's scope gives it for
     /// the record's id. `query(item)` is the run's input record numbered `item`, the one that
-    /// `SubjectFinds::resolve` judged (it outlives the requests); its Bioseq has the query's own
+    /// was found (it outlives the requests); its Bioseq has the query's own
     /// molecule and no `-query_loc` interval. Every batch's archive of the call lists the same
     /// ones (NCBI probe P4 of line RG-XT item X7-6c: a later batch's archive too).
     pub(crate) fn with_found<R: RequestRecord + 'a>(

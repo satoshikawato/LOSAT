@@ -820,9 +820,7 @@ pub(super) fn subject_pair(program: Program, subjects: &[FastaRecord]) -> Result
 }
 
 /// Sets the ids of the reading of a search's records (`InputRecords::id_scope`) as the program's
-/// `id_scope` in its arguments `command`, as the command line's readers set it: the search resolves
-/// the finds of its `-subject` records in them (`query_batch::SubjectFinds::resolve`), as the
-/// command line does. The programs without a `-subject` scope keep their arguments. `api::run`'s
+/// `id_scope` in its arguments `command`, as the command line's readers set it. The programs without a `-subject` scope keep their arguments. `api::run`'s
 /// call and LOSAT Web's run (`web/adapter`) set it; no search of them adds a record to it.
 pub fn set_id_scope(
     command: &mut Commands,

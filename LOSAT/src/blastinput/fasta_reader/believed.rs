@@ -26,7 +26,7 @@ use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
 use crate::seqid::defline_set::{scope_keys, scope_keys_with, tabular_id, TabularId};
 use crate::seqid::id_scope::{
-    kind_keys, name_kind_bit, name_other_kind_keys, version_keys, weak_keys, SharedRecord,
+    kind_keys, name_kind_bit, name_other_kind_keys, version_keys, SharedRecord,
 };
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
@@ -416,8 +416,7 @@ impl SeenIds for HashSet<u64> {
 /// for two records, and so do an accession with a version and the same accession without one for
 /// two BLASTN queries (`dropin-survey-20261029/DI7/DECISIONS.md` 11, 12): those weak families are
 /// refused for queries. Two subjects of one weak family are read and noted
-/// (`SeenIds::note_weak_pair`; the search refuses the pairs with an untitled record,
-/// `SubjectPairs`): every report of NCBI BLAST+
+/// (`SeenIds::note_weak_pair`): every report of NCBI BLAST+
 /// 2.17.0 shows each as its scope reads it, which LOSAT's reports model (line DBID items s7wk-a11
 /// and s7v: the archive lists the record that the scope finds weakly among those read before,
 /// `report::db_subject::archive_listed`; the tables show each record as itself, the pairwise

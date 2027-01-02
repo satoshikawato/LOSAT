@@ -2568,7 +2568,7 @@ fn search_delta_batch(
                     // `CSeq_id::CompareOrdered` order before any load; queries read without
                     // `-parse_deflines` have local ids, which no packed handle shares. The rounds'
                     // prefetch follows the iterations' own uses of the ids, whose order LOSAT does
-                    // not know (`ScopeWalk::bulk_made`).
+                    // not know.
                     reports.pass_made = one_round && !args.parse_deflines;
                 }
                 reports.batch_others = others[held_at];
@@ -2877,7 +2877,7 @@ fn run_queries(
     // formatter holds a query's report across its rounds (`Xml2Carries`, with the report's kept
     // `Search`es, which the call that makes it makes: `held_report::HeldCarries`), and the `Hit`s
     // of the report held across the calls, which the next query's first result or the epilog makes
-    // (`HeldCarries::take_held_hits`; `HitLoads::held_out`, `CallReads::held_in`): every call of
+    // (`HeldCarries::take_held_hits`): every call of
     // the run takes and hands them on, deltablast's results of round 1 too, and its domain
     // sections theirs in a carry of their own (`HeldOf::Domain`: their `Hit`s are the domain
     // database's, which join their query's `-db` report, before its `Hit`s).
@@ -4668,8 +4668,7 @@ pub(super) struct NextPssm {
 // `algorithm::psiblast::pssm::input_msa`)
 // NCBI makes a round's PSSM after the round's reports, and its reads of the subjects' letters by
 // their Seq-align ids resolve in the scope that the reports left (`x_GetSubjectSequence`), so a
-// read can give another sequence's letters (`ListedTitles::pssm_holds`, the call's walk of the
-// loads, `report::db_subject::HitLoads::read_after`). LOSAT makes the PSSMs where the walk has
+// read can give another sequence's letters (`ListedTitles::pssm_holds`). LOSAT makes the PSSMs where the walk has
 // answered those reads, before any report is written.
 /// What a call needs to make its PSSMs once its walk of the loads answered their reads
 /// (`make`): `-out_pssm`'s Seq-aligns by query (`files`, `psiblast_pssm_aligns`; `None` where the

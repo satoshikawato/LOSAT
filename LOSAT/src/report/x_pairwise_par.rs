@@ -856,7 +856,7 @@ impl<'h> QueryGroup<'h> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
     /// What one query's pairwise report reads, for the models of the reads that are made before
-    /// the rows exist (the loads, `report::db_subject::HitLoads::of_noted`; the texts of the reads,
+    /// the rows exist (the texts of the reads,
     /// `common::database::subject_read_texts`): `hits`, each HSP of the query's hit list with its
     /// subject as the report's rows name it, in the order of the rows, are grouped as
     /// [`Self::new`] groups the rows (`joins`), and the groups and each group's HSPs put in the
@@ -871,8 +871,7 @@ impl<'h> QueryGroup<'h> {
     /// psiblast's previous round's set, its two-part table), the alignments the first ones
     /// (`aligned`): the writer's own answers on the same groups.
     // Kept out of line: only pairwise reports (outfmt 0 to 4) run it. Inlined, its body made the
-    // generic walks that ask for each query's keys (BLASTN's `HitLoads::walk_call` instance in
-    // `reported_subjects`) too large to inline, which cost the tabular runs that never call it
+    // generic walks that ask for each query's keys too large to inline, which cost the tabular runs that never call it
     // instructions on every query (about 18 per query in p4ab row sis1, `-outfmt 6` with `-db`).
     #[inline(never)]
     pub(crate) fn read_order<T>(
@@ -1296,9 +1295,7 @@ impl SortReread<'_> {
 /// only in a chain, `X.1`, `X`, `X.2`, two where the sort puts `X.2` after `X.1`), else the two
 /// are HSPs of one subject or the subjects' `rejoins` holds (a search's `QuerySections::rejoins`:
 /// the subjects' Seq-align ids match, `db_subject::rejoins_in_hit`, also for two database
-/// sequences that are not copies of one record, which the grouping before the sort refuses where
-/// they follow each other, `common::database::refuse_joined_hits`, but which a sort can make
-/// neighbours: line WQA D63-sh1, DBID pv6). Subjects that one hit showed before the sort are asked
+/// sequences that are not copies of one record, which a sort can make neighbours: line WQA D63-sh1, DBID pv6). Subjects that one hit showed before the sort are asked
 /// too: copies whose ids `Match` only in a chain (`pdb|1ABC|AA`, `pdb|1ABC|`, `pdb|1ABC|BB`) are
 /// two hits, each with its line and its heading, where the sort puts the last after the first.
 pub(crate) fn hit_continues(

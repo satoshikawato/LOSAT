@@ -9,13 +9,12 @@
 //! (`GetBioseqHandle`): where the scope's places ([`crate::report::db_subject::ScopeWalk`]) give the
 //! holder's blob, the names, titles, taxids, length and letters that they write are the
 //! holder's; the Seq-align's coordinates, scores and gaps stay the subject's. A program writes it
-//! by putting this record, length and letters in the subject's place of its reported subjects
-//! (`algorithm::common::database::ShownHolders`), so every writer of the program reads them
+//! by putting this record, length and letters in the subject's place of its reported subjects, so every writer of the program reads them
 //! through the one table it already reads.
 
 use std::sync::Arc;
 
-use crate::report::db_subject::{AllTabularIds, HitLoad, ParsedSubject};
+use crate::report::db_subject::{AllTabularIds, ParsedSubject};
 use crate::report::query_bioseq::QueryRecordRef;
 use crate::report::tabular::{DeflineIds, TabularTaxonomy};
 use crate::seqdb::DbSequence;
@@ -85,9 +84,7 @@ impl FoundBioseq {
     /// `protein`), or `None` where LOSAT does not write the record's tabular ids as NCBI
     /// (`ParsedSubject::tabular_ids`, `all_tabular_ids`), which the caller refuses; `None` also
     /// for a record without its ids (`record.believed`), which no Seq-align id finds by them
-    /// (`FoundShown::note` indexes a span's queries by those ids): the Bioseq of a query found
-    /// by its generated id is [`FoundBioseq::of_generated`]'s, its one maker (X7-2b P4-2: a
-    /// second maker here cost a copy of every Bioseq made).
+    /// (`FoundShown::note_found` indexes a span's queries by those ids).
     pub(crate) fn of_query(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
         let believed = record.believed?;
         let subject = record.bioseq_record(believed)?.with_molecule(protein);

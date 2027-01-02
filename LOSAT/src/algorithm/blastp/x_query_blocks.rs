@@ -77,9 +77,7 @@
 //!   the reports of the blocks before (`run_call`): outfmt 1 to 4's refusal of the section of a
 //!   record that is both a query and a subject under `-parse_deflines` that NCBI BLAST+ aborts on
 //!   (`pairwise::section_aborts`; what NCBI writes before its abort depends on its
-//!   buffers). The refusals of a database sequence that NCBI shows as a query
-//!   (`refuse_display_ids_of_queries`) sit at the same
-//!   place, each block's call making them for the subjects it reports.
+//!   buffers).
 //! - nothing else is written to standard error while a block is searched (only the debug trace and
 //!   `LOSAT_TIMING`'s lines, which each block prints for itself). NCBI's warning of a header record
 //!   with a UTF8String where a VisibleString is expected (once per run) comes from the block whose

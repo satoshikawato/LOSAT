@@ -516,10 +516,9 @@ impl HolderTaxLines {
 /// without a Seq-id where the holder's walk does. Either way its Seq-align id, which `same`
 /// compares, and its name in LOSAT's refusals are its own (taxFormat.cpp:989-993 compares the
 /// Seq-aligns' ids), and so are the keys of its reads (`Step::Read`'s subject, whose texts
-/// `ReadCursor::subject_read` and `query_warnings::TitleDecodes::write_read` write). For a holder
-/// these give NCBI's texts because LOSAT refuses the holder pairs whose load texts differ
-/// (`common::database::ShownHolders::shown`) and, in a database with parsed Seq-ids, the titles
-/// with a byte outside ' ' to '~' (`common::database::check_reported_title`).
+/// `ReadCursor::subject_read` and `query_warnings::TitleDecodes::write_read` write). In a
+/// database with parsed Seq-ids LOSAT refuses the titles with a byte outside ' ' to '~'
+/// (`common::database::check_reported_title`).
 struct SeenSubjects<'s, 'q> {
     inner: &'s dyn TaxSubjects,
     records: &'s dyn SeenRecords<'q>,

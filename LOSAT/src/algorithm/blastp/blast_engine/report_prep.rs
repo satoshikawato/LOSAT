@@ -1493,7 +1493,7 @@ pub(super) fn prefetch_reported_subjects(
     // or fails (`BatchPrefetch::loads_one_by_one`: NCBI's prefetch catches a lookup that throws on
     // the id and ends its loads), in the walk `walk` of the format's throw answer, whose answer
     // to a load that throws is `throw`: those that its rows read, in their order, after which a
-    // throw that ends the report or the run reads none (`one_by_one_query_reads`; rows that read
+    // throw that ends the report or the run reads none (rows that read
     // a subject only for its identities read none of a query whose HSPs have none, and XML, XML2
     // and JSON read adjacent copies that join a `Hit` once), and those that its writer reads, in
     // its order: outfmt 0 to 4 (`ReportPrep::pairwise_reading_of`), which place the texts where they read
@@ -1988,8 +1988,7 @@ fn held_title_end(
 /// (`HitLoads::prefetches` of its first query, numbered after the reports) and no stop of an
 /// earlier batch's prefetch ends it first: the call's own (`prefetch_stop`, of `held_title_end`:
 /// one before that batch) or, for the formats whose batches prefetch by the other answer, theirs
-/// (`OtherCallReads::stop` of `other`; `HitLoads::reaches_batch`, the one form of the batches a
-/// run reaches); NCBI makes the refused batch's reads with its Seq-aligns, before its own
+/// (`OtherCallReads::stop` of `other`); NCBI makes the refused batch's reads with its Seq-aligns, before its own
 /// prefetch. A run whose every answer ends before it (a report's load that throws, or an earlier
 /// batch's prefetch that stops) never makes the read: the writers end at that report, or the
 /// stop's error ends the call.
@@ -3415,44 +3414,10 @@ pub(super) fn refuse_unreportable(
         .collect();
     // Each format of the call is checked as its command line alone (line RG item X7-2h,
     // `query_bioseq::per_format`; lead answer L8, step 5b): one walk of the writers `writers` makes
-    // the refusals below in the order of a format's command line alone (the merge of a
-    // query-anchored section, the abort of a query's own section, the generated ids, the display
-    // ids of the queries), so a format refuses only where its command line alone refuses and the
-    // call's error under `FailsCall` is the first refused format's alone (lead answer Q1). Each is
-    // a writer's refusal: only the pairwise and query-anchored formats make the first two and the
-    // last (the walk of the other writers passes them). Nothing is walked where none of them can
-    // refuse (below).
-    // A psiblast or deltablast database search (blastp and rpsblast write each hit as its own
-    // sequence) whose queries are read without
-    // `-parse_deflines` (line RG item X7, decision XT-X7-1b; T3a review 2 D2 and D1, PS15a-1,
-    // PS15a-2): a reported database sequence whose Seq-align id is the generated id (`lcl|Query_N`,
-    // or the local id of a PSSM's query) of a query of the batch that reports it (in outfmt 5,
-    // whose scope NCBI's formatter keeps, of the run) is that query's own Bioseq for NCBI's scope,
-    // which shows the query's title and letters in its place where a report reads them, can abort
-    // on its query-anchored merge, and in psiblast makes the next round's PSSM, or the one it
-    // saves, from its letters (as LOSAT's PSSM reads them, `psi_round::SubjectKeys::letters`, line
-    // RG-XT item X7-2d): the batch's check (`report::query_bioseq::check`, HSP by HSP, against
-    // `ReportPrep::batch_scope`, the prefetch's scope) refuses where a report differs for it
-    // (`FoundWriters::generated_effect`; the Seq-annots, the archive, tables of fields that read
-    // nothing of it, or only an id, letters and a length that are its own where the found query's
-    // record has them, and the organism report of a sequence without a taxid are NCBI's bytes), and
-    // one whose description line shows such an id as its display id (outfmt 0 to 4: NCBI shows the
-    // query's title there). Under `-parse_deflines` (or a PSSM
-    // query shown with its ids) the scopes of the batches refuse
-    // (`ListedTitles::refuse_ids_of_queries`, and below by the display id). A `-subject` search
-    // cannot meet it: without `-parse_deflines` the subjects are `lcl|Subject_N`, and with it a
-    // subject with a query's id is the reader's refusal (`id_scope`) unless it is the query's own
-    // record (the abort above). Both refusals of a generated id fail its batch
-    // (`ErrorAfterBatchReports` of the batch's first query): the reports of the batches before are
-    // written first, as NCBI formats batch by batch (review 1 of X7-1, S5; review 2, S4); in a
-    // psiblast round after the first, after the earlier rounds' output. In psiblast's block search
-    // the block that reports such a sequence fails, after the reports of the blocks before, as the
-    // search of all queries does (`run_one_block`, `XBlockFailure`).
-    // The walk refuses only by a query-anchored format's merge or section (`anchored_view`) and
-    // by the display ids of the queries whose ids the reports show (`listed_titles` with
-    // `reports.query_scopes`), each with a pairwise or query-anchored format: where the call has
-    // none of these, no walk refuses, so none is made, nor the call's writers (no heap where
-    // nothing is refused).
+    // the refusal below (the merge of a query-anchored section), so a format refuses only where its command line alone refuses and the
+    // call's error under `FailsCall` is the first refused format's alone (lead answer Q1). Only the
+    // query-anchored formats make it: where the call has no pairwise or query-anchored format, no
+    // walk is made, nor the call's writers.
     if pairwise_views.is_empty()
         || (anchored_view.is_none() && (listed_titles.is_none() || reports.query_scopes.is_none()))
     {

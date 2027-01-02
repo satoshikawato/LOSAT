@@ -7532,8 +7532,7 @@ fn blastp_query_scopes(
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
             // scope alone, also where BLAST XML gives the call the run's scope (a library call of
             // psiblast or deltablast), and so do the description lines beside outfmt 5 of a
-            // database search (`common::database::DisplayIdScope`): the batches keep their keys
-            // only in such calls.
+            // database search: the batches keep their keys only in such calls.
             .with_batch_keys(
                 made_after_drop
                     || (database.is_some()
@@ -11234,14 +11233,10 @@ struct DeltaResult<'a> {
 /// block's walks of NCBI's scope read them as the search of all queries' walks do: in outfmt 5,
 /// whose scope the formatter keeps for the run, a block's reported sequence finds a query of an
 /// earlier block (`resolve_seen_queries`, `check_subject_finds`: the queries the call has,
-/// `SeenRun::known`, are the run's), and the own-record check of another batch's query reads the
-/// run's record (`report_prep::BatchScopes::run_record`); the scopes of the call's own batches
-/// are of the run's records too, at the block's place (`input_base`,
-/// `report_prep::BatchScopes::batch_input`), so the generated id `Query_N` of a query of the
-/// block's batch is found as that batch's (`GeneratedQueries::held_at_prefetch`). A later block's query stays out of a
-/// batch's scope as in the search of all queries: each batch's walk holds the queries up to its
-/// last (`held`), and the find of a later one keeps LOSAT's refusal but where it is the sequence's
-/// own record (`query_bioseq::own_record_of_another_batch`; decision XT-X7-2c-6).
+/// `SeenRun::known`, are the run's); the scopes of the call's own batches are of the run's records
+/// too, at the block's place (`input_base`, `report_prep::BatchScopes::batch_input`). A later
+/// block's query stays out of a batch's scope as in the search of all queries: each batch's walk
+/// holds the queries up to its last (`held`), and the find of a later one keeps LOSAT's refusal.
 #[derive(Clone, Copy)]
 struct XRunQueries<'a> {
     input_records: &'a [FastaRecord],
@@ -11413,8 +11408,7 @@ impl BatchOthers {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 /// The queries whose Bioseqs the call's `-subject` archive writes in the places of the records
 /// that NCBI's scope finds as them (line RG-XT item X7-6c, `SubjectFinds::archived` of the run's
-/// finds, `ResolvedBlastpArgs::subject_finds`): their numbers are the run's input records', which
-/// `resolve_subject_finds` judged, held by a round's call in the run's records
+/// finds, `ResolvedBlastpArgs::subject_finds`): their numbers are the run's input records', held by a round's call in the run's records
 /// (`BlastpReports::scope_records`, psiblast's rounds of one query) and by every other call in its
 /// input records from `BlastpRanges::x_ordinal_base` on (the call of a run's first batch holds its
 /// found queries: a find past the first batch is refused). None without a find.
@@ -16386,8 +16380,8 @@ fn report_call(
     // NCBI saves each query's PSSM file after its report, before the next query's search, where
     // the posts that follow the report save it (`PssmFiles`: the saves among the posts); with the
     // last query's PSSM save where no format writes an epilog (`pssm_posts_after`). A load that
-    // ends the run (NCBI's exception at a report, or at a held report's arrival or the epilog,
-    // `HitLoads::run_ended`) leaves the files of the queries that the run passed, the only ones
+    // ends the run (NCBI's exception at a report, or at a held report's arrival or the epilog)
+    // leaves the files of the queries that the run passed, the only ones
     // saved (`psiblast_pssms`), as the rounds write each query's file at once
     // (`psi_round::write_round_pssm`); any other error ends the run before the last query's save.
     if output_result.is_ok() {

@@ -1240,8 +1240,7 @@ impl<R: Read, G: Growth> FastaReader<R, G> {
     /// in `seq_data` are in upper case, whether or not they are packed next; its mark takes each
     /// gap as the run that the record gets for it next (`RecordMark::new_in`, through the reader's
     /// piece). A record that the scope finds as another record of the other role is read as a
-    /// record of its own (`Collision::Differs`; the search resolves it,
-    /// `query_batch::SubjectFinds::resolve`). Only a reader with an id scope (the option's) calls
+    /// record of its own (`Collision::Differs`). Only a reader with an id scope (the option's) calls
     /// the rest (`add_record_to_id_scope`), out of line: the end of a record, which every record
     /// runs, holds none of the mark's code.
     fn add_to_id_scope(&mut self) {

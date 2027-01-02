@@ -132,7 +132,7 @@ pub(super) enum TabularSubjects<'a> {
         parsed: &'a [Option<Arc<ParsedSubject>>],
         length: &'a dyn Fn(usize) -> usize,
         /// The queries whose Bioseqs NCBI's scope finds for the records, by the call's query and
-        /// the subject index as the ordinal (`report::query_bioseq::check` with `Named::Record`,
+        /// the subject index as the ordinal (`report::query_bioseq::check`,
         /// line RG-XT item X7-6): such a row shows the query's, as `Database`'s `seen`.
         seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
@@ -604,11 +604,7 @@ impl<'a> TabularSubjects<'a> {
                 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
                 // `HitLoads::thrown_in`)
                 // NCBI's scope asks its loader for a subject that it holds as no query
-                // (`values_for`); where that load throws, the row is the catch's. The order of
-                // this test and the holder's below decides nothing: a subject with a throw in the
-                // call has no holder in a report that LOSAT writes
-                // (`HitLoads::writes_shown_records_in`), though NCBI's scope, where it holds the
-                // holder already, asks no loader and writes the holder's row.
+                // (`values_for`); where that load throws, the row is the catch's.
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
                 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319

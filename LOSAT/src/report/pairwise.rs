@@ -5471,7 +5471,7 @@ fn blastp_report_group<'h>(
 /// titles it (`QueryGroup::description_subject`: under a sort, the subject of the hit's first HSP,
 /// which may be another subject shown in the hit; line WQA D63-sh1; in the two-part table the
 /// subject of the line's own first HSP). The description line of each
-/// looks its title up again by its display id (`common::database::refuse_display_id_of_a_query`);
+/// looks its title up again by its display id;
 /// asked before any format of the call is written, only for a query that reports a sequence whose
 /// display id a query of its batch has. The one model of the described subjects of every
 /// program's refusals (BLASTP's, BLASTN's, TBLASTN's, BLASTX's and TBLASTX's,

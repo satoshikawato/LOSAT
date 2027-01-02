@@ -192,8 +192,7 @@ impl Collision {
 /// LOSAT's refusal of a query and a subject record with the Seq-id `id` under `-parse_deflines`
 /// that NCBI's scope finds as one sequence, in `program`'s words (TBLASTN, whose query
 /// and subjects are of two molecule types, with its own): the one text of every such refusal,
-/// at the resolution of a batch's finds (`query_batch::SubjectFinds::resolve`) and at the report
-/// (`report::query_bioseq::check` with `Named::Record`).
+/// at the report (`report::query_bioseq::check`).
 pub fn subject_find_refusal(id: &ParsedSeqId, program: &str) -> anyhow::Error {
     let mut fasta = Vec::new();
     label::fasta(id, &mut fasta);
@@ -418,7 +417,7 @@ impl IdScope {
     /// to this scope (`add_record`; its mark is the one it was added with) among the records of
     /// the other role, as `add_record` answered or would answer now, adding nothing: whether it
     /// is a record that the scope finds as another one (`Collision::Differs`), not the same record
-    /// (`Collision::Shared`), the read-only test of `query_batch::SubjectFinds::resolve`.
+    /// (`Collision::Shared`).
     pub fn collision(&self, ids: &[ParsedSeqId], role: &str) -> Collision {
         let records = self.lock();
         let query = role == "query";

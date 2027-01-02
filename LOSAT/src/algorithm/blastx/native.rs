@@ -942,8 +942,7 @@ fn run_inner(
 pub(super) struct ReportedAsks {
     tabular: bool,
     tabular_reads: bool,
-    /// How the pairwise reports read each query's subjects: the first one's reading, with the
-    /// sort of a later one that reads another (`PairwiseReading::with_later`).
+    /// How the pairwise reports read each query's subjects: the first one's reading.
     pairwise: Option<crate::report::pairwise::PairwiseReading>,
     structured: bool,
     taxids: bool,

@@ -41,7 +41,7 @@ pub enum Role {
 pub(super) fn is_protein(program: Program, role: Role) -> bool {
     match (program, role) {
         (Program::Blastn, _) | (Program::Tblastx, _) => false,
-        (Program::Blastp | Program::Psiblast | Program::Rpsblast, _) => true,
+        (Program::Blastp | Program::Psiblast | Program::Deltablast | Program::Rpsblast, _) => true,
         (Program::Tblastn, Role::Query) => true,
         (Program::Tblastn, Role::Subject) => false,
         (Program::Blastx | Program::Rpstblastn, Role::Query) => false,
@@ -611,7 +611,8 @@ pub fn parse_deflines_of(command: &Commands) -> bool {
         Commands::Psiblast(args) => args.parse_deflines,
         Commands::Rpsblast(args) => args.parse_deflines,
         Commands::Rpstblastn(args) => args.parse_deflines,
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => false,
+        Commands::Deltablast(args) => args.parse_deflines,
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => false,
     }
 }
 
@@ -888,12 +889,12 @@ pub fn set_id_scope(
     match command {
         Commands::Blastp(args) => args.id_scope = scope.cloned(),
         Commands::Psiblast(args) => args.id_scope = scope.cloned(),
+        Commands::Deltablast(args) => args.id_scope = scope.cloned(),
         Commands::Blastn(args) => args.id_scope = scope.cloned(),
         Commands::Tblastx(args) => args.id_scope = scope.cloned(),
         Commands::Tblastn(args) => args.id_scope = scope.cloned(),
         Commands::Blastx(args) => args.id_scope = scope.cloned(),
         Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {}

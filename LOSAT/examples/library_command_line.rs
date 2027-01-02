@@ -156,7 +156,8 @@ fn search_program(program: &str, words: &[String]) -> Result<(), Error> {
             "-query" => query = words.next(),
             "-in_pssm" => pssm = words.next(),
             "-in_msa" => msa = words.next(),
-            "-phi_pattern" => {
+            // The other programs' parser knows no such option, and refuses it.
+            "-phi_pattern" if program == Program::Psiblast => {
                 pattern = Some(
                     words
                         .next()

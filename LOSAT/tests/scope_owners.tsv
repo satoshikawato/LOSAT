@@ -66,6 +66,8 @@ not-a-site	BatchQueries::with_records	a builder attaching batch records for foun
 not-a-site	QueryScope::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
 not-a-site	ScopeIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
 not-a-site	QueryIndex::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-
+not-a-site	QueryScope::add_own	a builder: it adds a counted record's ids to the reader's scope of BatchCount, as QueryScope::add does; asks nothing	feature/rg-xt-pp-names-core
+not-a-site	QueryScopes::end_reading	a builder's end: it frees the handles and the letters of the run's scope once every batch is added; asks nothing	feature/rg-xt-pp-names-core
 not-a-site	ScopeIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	QueryIndex::extend	a builder of an owner's keys; std's name (about 400 calls of other types)	-
 not-a-site	ScopeIndex::insert	a builder of an index; std's name	-
@@ -93,6 +95,7 @@ not-a-site	QueryScopesFrom::first	the index of a call's first query (a getter); 
 not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of other types	-
 not-a-site	QueryScopes::judged_together	whether two of the scope's numbers are both of the last batch added or both of those before it (a comparison of two numbers with a batch's start); it asks no scope and decides nothing (SubjectFinds::resolve decides with it)	fix/rg-kb-subject-later-query
 not-a-site	QueryScopes::read_items	the scope's numbers of the queries read, from the end of the run's first batch (a getter of a range); it decides nothing (SubjectFinds::resolve decides with it)	feature/rg-xt-x76
+not-a-site	QueryScopes::with_held_by_match	a builder: which rule joins the run's held reports (HeldRule); no Seq-id is looked up	#2558
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
 typed	display	ScopeWalk::display (the sequence a title is shown instead of); std's Path::display (about 200 calls in LOSAT/src)	-

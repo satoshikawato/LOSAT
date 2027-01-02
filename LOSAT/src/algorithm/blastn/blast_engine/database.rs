@@ -26,7 +26,7 @@
 
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -1210,13 +1210,19 @@ impl BlastnDatabase {
         Vec<Vec<crate::report::blast_xml::HitTaxonomy>>,
         shared::TaxdbNotes,
     )> {
-        let reported: std::collections::BTreeSet<usize> = hit_lists
-            .iter()
-            .flatten()
-            .flat_map(|hit_list| &hit_list.hsplist_array)
-            .filter_map(|hsp_list| hsp_list.hsps.first())
-            .map(|hsp| hsp.s_idx as usize)
-            .collect();
+        // The copies of one record that a `Hit` joins are not asked for: the lookup is the one of
+        // the copy of the lowest ordinal id, which names it (`shared::CopyReads::AtHit`).
+        let queries = hit_lists.iter().map(|hit_list| {
+            (hit_list.iter())
+                .flat_map(|hit_list| &hit_list.hsplist_array)
+                .filter_map(|hsp_list| hsp_list.hsps.first())
+                .map(|hsp| hsp.s_idx as usize)
+        });
+        let reported = shared::named_hit_subjects(
+            queries,
+            |rank| parsed.get(rank).and_then(Option::as_deref),
+            shared::CopyReads::AtHit,
+        );
         shared::read_reported_taxonomy(
             &self.db,
             &self.taxdb,
@@ -1245,15 +1251,13 @@ impl BlastnDatabase {
         &self,
         titles: &DatabaseTitles,
         hit_lists: &[Option<BlastnHitList>],
+        loaded: Option<&BTreeSet<usize>>,
     ) -> Result<Vec<u8>> {
         let subjects = hit_lists
             .iter()
-            .flatten()
-            .flat_map(|hit_list| {
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                &hit_list.hsplist_array[..count]
-            })
+            .flat_map(shown_lists)
             .filter(|hsp_list| !hsp_list.hsps.is_empty())
+            .filter(|hsp_list| is_loaded(loaded, hsp_list.oid))
             .map(|hsp_list| {
                 let parsed = match titles.get(&hsp_list.oid) {
                     Some(ReportedHeader::Parsed(subject)) => Some(&**subject),
@@ -1267,7 +1271,7 @@ impl BlastnDatabase {
     /// [`Self::prefetch_messages`] by subject (`shared::subject_read_texts`): the text of the first read of each subject that writes one, with its ordinal id, where a query's report
     /// reads its subjects one by one: in the order of the hit lists, or, for the pairwise report
     /// (`pairwise`: how it reads them), those that it shows in the order that it reads them
-    /// (`pairwise_read_order`, `PairwiseReads::subjects`).
+    /// (`pairwise_read_order`, `PairwiseReads::named_subjects`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn subject_read_texts(
         &self,
@@ -1278,13 +1282,13 @@ impl BlastnDatabase {
         placements: &crate::blastinput::seq_range::Placements,
         first_query: usize,
         ungapped: bool,
-        joins_copies: bool,
+        copies: shared::CopyReads,
     ) -> Result<crate::report::query_warnings::QueryReads> {
         let parsed = |oid: u32| match titles.get(&oid) {
             Some(ReportedHeader::Parsed(subject)) => Some(&**subject),
             _ => None,
         };
-        let ordinals: Vec<u32> = match pairwise {
+        let reads: Vec<(usize, usize)> = match pairwise {
             Some(reading) => pairwise_read_order(
                 hit_lists,
                 |query| placements.offset(first_query + query),
@@ -1292,26 +1296,25 @@ impl BlastnDatabase {
                 reading,
                 |oid| titled_parsed(titles, oid as usize),
             )
-            .subjects()
+            .named_subjects()
             .into_iter()
-            .map(|oid| oid as u32)
+            .map(|oid| (oid, oid))
             .collect(),
-            None => shared::one_by_one_query_reads(
+            None => copies.report_reads(
                 hit_lists
                     .iter()
                     .flat_map(shown_lists)
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
                     .map(|hsp_list| hsp_list.oid as usize),
                 |oid| titled_parsed(titles, oid),
-                HitLoads::default().merged(),
-                joins_copies,
-                false,
-            )
-            .into_iter()
-            .map(|oid| oid as u32)
-            .collect(),
+            ),
         };
-        let subjects = ordinals.into_iter().map(|oid| (oid, oid, parsed(oid)));
+        let subjects = (reads.into_iter())
+            .map(|(key, read)| {
+                let read = u32::try_from(read)?;
+                Ok((u32::try_from(key)?, read, parsed(read)))
+            })
+            .collect::<Result<Vec<_>>>()?;
         shared::subject_read_texts(
             &self.db,
             &self.taxdb,
@@ -1331,6 +1334,7 @@ impl BlastnDatabase {
         &self,
         titles: &DatabaseTitles,
         hit_lists: &[Option<BlastnHitList>],
+        loaded: Option<&BTreeSet<usize>>,
         queries: &shared::PrefetchQueries<'_>,
     ) -> Result<crate::report::diag_log::Posts> {
         shared::batch_prefetch(
@@ -1341,6 +1345,7 @@ impl BlastnDatabase {
                 .iter()
                 .flat_map(shown_lists)
                 .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                .filter(|hsp_list| is_loaded(loaded, hsp_list.oid))
                 .map(|hsp_list| {
                     shared::PrefetchSubject::unflipped(
                         hsp_list.oid,
@@ -2713,13 +2718,6 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
     let limit = shared::prefetch_seqs_limit();
     let prefetch = loads_format(output_formats);
     ParsedShown {
-        holder_tables: shared::HolderTables::of(
-            crate::blastinput::app::Program::Blastn,
-            output_formats
-                .iter()
-                .filter(|format| format.is_tabular())
-                .map(|format| format.tabular_spec()),
-        ),
         tabular: output_formats
             .iter()
             .any(|format| format.tabular_reads_subject()),
@@ -2727,16 +2725,6 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
         structured: output_formats
             .iter()
             .any(|format| format.is_structured_xml()),
-        joined: shared::JoinedHits {
-            by_previous: pairwise,
-            by_first: output_formats.iter().any(|format| {
-                format.is_structured_xml()
-                    || format.tabular_spec().is_some_and(|spec| {
-                        spec.needs()
-                            .joins_subjects(crate::blastinput::app::Program::Blastn)
-                    })
-            }),
-        },
         sam: output_formats
             .iter()
             .any(|format| matches!(format, BlastnOutputFormat::Sam(_))),
@@ -2767,10 +2755,6 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
                     ),
                 )
             }),
-            limit,
-        ),
-        scopes_apart: shared::FormatBatches::scopes_apart(
-            output_formats.iter().map(|format| format.prefetch_format()),
             limit,
         ),
     }
@@ -2866,6 +2850,12 @@ fn shown_lists(hit_list: &Option<BlastnHitList>) -> &[BlastnHspList] {
     })
 }
 
+/// Whether the prefetch loads the subject of the ordinal id `oid` (`QueryFetches::prefetched_oids`;
+/// `None`: every reported one).
+fn is_loaded(loaded: Option<&BTreeSet<usize>>, oid: u32) -> bool {
+    loaded.is_none_or(|loaded| loaded.contains(&(oid as usize)))
+}
+
 /// What a pairwise report (outfmt 0 to 4) of the hit lists `hit_lists` reads, by the key that
 /// `hit_lists` names the subjects by (`QueryGroup::read_order` of the HSPs as the writer reads
 /// them, `reading`; `parsed` gives the subject with parsed Seq-ids of a key, which joins the hit
@@ -2937,9 +2927,10 @@ pub(super) struct QueryFetches<'a> {
     /// Whether the first format is a pairwise one, which places the texts in the order of its
     /// reads (`places`).
     pub(super) pairwise_first: bool,
-    /// Whether the first format joins adjacent copies of the same record into one `Hit`
-    /// (`Xml`, `Xml2`, `Json`, `Xml2S`, `JsonS`), reading only the first of the run.
-    pub(super) joins_copies: bool,
+    /// How the first format reads the copies of one record that follow each other in a hit list
+    /// (`shared::CopyReads::of_first_format`): every hit is its own record, and a copy is read
+    /// alone where it names the `Hit` that the copies make.
+    pub(super) copies: shared::CopyReads,
     /// Whether each HSP is a Seq-align (`seq_aligns_of`) and the search is gapped (`!ungapped`).
     pub(super) gapped: bool,
     /// The `-query_loc` offsets of the run's queries (for `pairwise_read_order`).
@@ -2950,7 +2941,10 @@ impl<'a> QueryFetches<'a> {
     /// The fetches whose places and joins are those of the format `report`.
     pub(super) fn of(
         (database, titles): (&'a BlastnDatabase, &'a DatabaseTitles),
-        report: Option<crate::blastinput::app::ReportFormat>,
+        (report, fields): (
+            Option<crate::blastinput::app::ReportFormat>,
+            Option<&crate::report::tabular::TabularSpec>,
+        ),
         (rows, pairwise): (
             shared::RowLookups,
             Option<crate::report::pairwise::PairwiseReading>,
@@ -2967,7 +2961,7 @@ impl<'a> QueryFetches<'a> {
             pairwise_first: report
                 .and_then(crate::report::pairwise::PairwiseView::of)
                 .is_some(),
-            joins_copies: report.is_some_and(ReportFormat::joins_adjacent_copies),
+            copies: shared::CopyReads::of_first_format(report, fields, false),
             gapped,
             placements,
         }
@@ -2975,12 +2969,17 @@ impl<'a> QueryFetches<'a> {
 
     /// The open of the taxonomy database by the rows of `hit_lists` that look a taxid up
     /// (`rows`, `shared::RowLookups::open_after_prefetch`).
-    pub(super) fn rows_open(&self, hit_lists: &[Option<BlastnHitList>]) -> Result<()> {
+    pub(super) fn rows_open(
+        &self,
+        hit_lists: &[Option<BlastnHitList>],
+        loaded: Option<&BTreeSet<usize>>,
+    ) -> Result<()> {
         let subjects = hit_lists
             .iter()
             .flatten()
             .flat_map(|hit_list| &hit_list.hsplist_array)
             .filter(|hsp_list| !hsp_list.hsps.is_empty())
+            .filter(|hsp_list| is_loaded(loaded, hsp_list.oid))
             .map(|hsp_list| {
                 let parsed = match self.titles.get(&hsp_list.oid) {
                     Some(ReportedHeader::Parsed(subject)) => Some(&**subject),
@@ -2994,6 +2993,51 @@ impl<'a> QueryFetches<'a> {
             subjects,
             self.database.program,
         )
+    }
+
+    /// The ordinal ids of the subjects that the prefetch of the batch whose final hit lists are
+    /// `batch` (the query of `batch[0]` is the query `placements_first` of the run's placements)
+    /// loads for the first format, where its hits join copies of one record: the copy that names
+    /// each hit, as the reports' reads one by one (`BlastnDatabase::subject_read_texts`; the
+    /// pairwise report of a hit that it does not show too). `None`: every reported subject (a table
+    /// that shows each copy's own taxonomy entry, a batch without copies).
+    pub(super) fn prefetched_oids(
+        &self,
+        batch: &[Option<BlastnHitList>],
+        placements_first: usize,
+    ) -> Option<BTreeSet<usize>> {
+        let parsed = |oid: usize| titled_parsed(self.titles, oid);
+        let reported = |hit_list: &Option<BlastnHitList>| {
+            shown_lists(hit_list)
+                .iter()
+                .filter(|hsp_list| !hsp_list.hsps.is_empty())
+                .map(|hsp_list| hsp_list.oid)
+                .collect::<Vec<u32>>()
+        };
+        if self.copies == shared::CopyReads::Each
+            || !(batch.iter().flat_map(reported))
+                .any(|oid| shared::is_later_copy(oid, parsed(oid as usize)))
+        {
+            return None;
+        }
+        let Some(reading) = self.pairwise.filter(|_| self.pairwise_first) else {
+            let queries = batch
+                .iter()
+                .map(|hit_list| reported(hit_list).into_iter().map(|oid| oid as usize));
+            return Some(shared::named_hit_subjects(queries, parsed, self.copies));
+        };
+        let mut loaded = BTreeSet::new();
+        for (index, hit_list) in batch.iter().enumerate() {
+            let reads = pairwise_read_order(
+                std::slice::from_ref(hit_list),
+                |_| self.placements.offset(placements_first + index),
+                !self.gapped,
+                reading,
+                |oid| parsed(oid as usize),
+            );
+            loaded.extend(reads.every_named_subject());
+        }
+        Some(loaded)
     }
 
     /// The fetches of each query of the batch whose final hit lists are `batch` (the query of
@@ -3014,6 +3058,7 @@ impl<'a> QueryFetches<'a> {
             .enumerate()
             .map(|(index, hit_list)| {
                 let shown = std::slice::from_ref(hit_list);
+                let loaded = self.prefetched_oids(shown, placements_first + index);
                 let mut messages = Vec::new();
                 if fetches && seq_aligns_of(shown, self.gapped) > 0 {
                     if self.places {
@@ -3025,13 +3070,15 @@ impl<'a> QueryFetches<'a> {
                             self.placements,
                             placements_first + index,
                             !self.gapped,
-                            self.joins_copies,
+                            self.copies,
                         )?;
                     } else {
-                        messages = self.database.prefetch_messages(self.titles, shown)?;
+                        messages =
+                            self.database
+                                .prefetch_messages(self.titles, shown, loaded.as_ref())?;
                     }
                 }
-                self.rows_open(shown)?;
+                self.rows_open(shown, loaded.as_ref())?;
                 Ok(messages)
             })
             .collect()

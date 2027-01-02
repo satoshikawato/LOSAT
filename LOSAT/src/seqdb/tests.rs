@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-use super::alias::{test_read_value, test_read_values, test_split_quoted};
+use super::alias::{split_quoted, test_read_value, test_read_values};
 use super::header::{decode_defline_set, decode_defline_taxids, holds_a_seqid};
 use super::index::IndexFile;
 use super::*;
@@ -1834,28 +1834,22 @@ fn alias_lines_are_read_as_ncbi_reads_them() {
         ]
     );
     assert_eq!(
-        test_split_quoted(b"one \"two words\"  three\"four\" five", false),
+        split_quoted(b"one \"two words\"  three\"four\" five", false),
         [b"one".as_slice(), b"two words", b"three", b"four", b"five"]
     );
-    assert!(test_split_quoted(b"  ", false).is_empty());
+    assert!(split_quoted(b"  ", false).is_empty());
     assert_eq!(
-        test_split_quoted(b"\"open quote", false),
+        split_quoted(b"\"open quote", false),
         [b"open quote".as_slice()]
     );
     // The reports keep the quotes (`SeqDB_SplitQuoted` with true), and NCBI's step of `i` past a
     // closing quote also skips the byte after it.
     assert_eq!(
-        test_split_quoted(b"\"a b\" \"c\"", true),
+        split_quoted(b"\"a b\" \"c\"", true),
         [b"\"a b\"".as_slice(), b"\"c\""]
     );
-    assert_eq!(
-        test_split_quoted(b"\"a\"b c", true),
-        [b"\"a\"".as_slice(), b"c"]
-    );
-    assert_eq!(
-        test_split_quoted(b"x\"open", true),
-        [b"x".as_slice(), b"\"open"]
-    );
+    assert_eq!(split_quoted(b"\"a\"b c", true), [b"\"a\"".as_slice(), b"c"]);
+    assert_eq!(split_quoted(b"x\"open", true), [b"x".as_slice(), b"\"open"]);
     // The names the reports open alone: white space at their ends dropped, empty ones left
     // out (probe DI-8f K01, K02: `<db>` of XML2).
     assert_eq!(
@@ -1870,6 +1864,29 @@ fn alias_lines_are_read_as_ncbi_reads_them() {
         super::alias::report_names(b"a\t b"),
         [b"a".to_vec(), b"b".to_vec()]
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+#[test]
+fn a_list_of_names_is_split_at_spaces_and_double_quotes() {
+    let rows: [(&[u8], &[&[u8]]); 11] = [
+        (b"", &[]),
+        (b"a.fa", &[b"a.fa"]),
+        (b"a.fa b.fa", &[b"a.fa", b"b.fa"]),
+        (b"  a.fa  ", &[b"a.fa"]),
+        (b"\"a b.fa\"", &[b"a b.fa"]),
+        (b"\"a b.fa\" c.fa", &[b"a b.fa", b"c.fa"]),
+        // A quote ends the name before it: no name has a quoted and an unquoted part.
+        (b"a\"b c\"", &[b"a", b"b c"]),
+        (b"\"b c\"a", &[b"b c", b"a"]),
+        (b"a\"\"b", &[b"a", b"b"]),
+        // No other white space splits, and a name need not be UTF-8.
+        (b"a\tb c", &[b"a\tb", b"c"]),
+        (b"d\xe9 e", &[b"d\xe9", b"e"]),
+    ];
+    for (list, names) in rows {
+        assert_eq!(split_quoted(list, false), names, "{}", list.escape_ascii());
+    }
 }
 
 /// BER bytes of one `Blast-def-line-set` with one definition line.

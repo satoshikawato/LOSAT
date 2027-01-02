@@ -297,59 +297,6 @@ impl PackedNucleotide {
         }
     }
 
-    /// Its letters at the places of a sequence of `length` bases: cut there, or past its end `N`
-    /// (a run of ncbi4na 15 over packed `A`). The bases, runs and lower-case intervals within
-    /// both lengths are its own. No NCBI counterpart: the reports of a sequence whose Seq-id the
-    /// lookup gives to a holder of another length read the holder's letters at the subject's
-    /// places (`common::database::ShownHolders::check_length`), which every aligned range reads
-    /// within the holder's end, so no report reads a base of the padding.
-    pub fn placed(&self, length: usize) -> Self {
-        let kept = self.length.min(length);
-        let mut packed = vec![0u8; if length == 0 { 0 } else { length / 4 + 1 }];
-        packed[..kept / 4].copy_from_slice(&self.packed[..kept / 4]);
-        let view = self.view();
-        for index in kept / 4 * 4..kept {
-            packed[index / 4] |= view.code(index) << (6 - 2 * (index % 4));
-        }
-        if let Some(last) = packed.last_mut() {
-            *last |= (length % 4) as u8;
-        }
-        let clip = |start: usize, end: usize| (start < kept).then(|| (start, end.min(kept)));
-        let mut ambiguity: Vec<AmbiguityRun> = self
-            .ambiguity
-            .iter()
-            .filter_map(|run| {
-                let (start, end) = clip(run.offset as usize, (run.offset + run.length) as usize)?;
-                Some(AmbiguityRun {
-                    offset: run.offset,
-                    length: (end - start) as u32,
-                    ncbi4na: run.ncbi4na,
-                })
-            })
-            .collect();
-        if length > kept {
-            ambiguity.push(AmbiguityRun {
-                offset: kept as u32,
-                length: (length - kept) as u32,
-                ncbi4na: 0x0F,
-            });
-        }
-        let lowercase = self
-            .lowercase
-            .iter()
-            .filter_map(|interval| {
-                let (start, end) = clip(interval.start, interval.end)?;
-                Some(MaskedInterval::new(start, end))
-            })
-            .collect();
-        Self {
-            packed: packed.into_boxed_slice(),
-            length,
-            ambiguity: ambiguity.into_boxed_slice(),
-            lowercase,
-        }
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
     /// The store as NCBI's partial fetch of `ranges` reads the sequence (`GetAmbigPartialSeq`):
     /// the same packed bytes, and inside each range the runs of the bases whose code differs from

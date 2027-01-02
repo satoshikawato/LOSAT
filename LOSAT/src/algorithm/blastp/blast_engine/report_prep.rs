@@ -4468,7 +4468,6 @@ pub(super) fn subject_reads(
         |words, outfmt| words.or(outfmt.printed_ids()),
     );
     let tables = crate::algorithm::common::database::HolderTables::of(
-        crate::blastinput::app::Program::Blastp,
         format_plans.iter().filter_map(|outfmt| match outfmt {
             BlastpReport::CustomTabular(spec) => Some(Some(*spec)),
             _ => None,
@@ -6069,8 +6068,7 @@ fn bioseq_of(domain: Option<&DomainRecords>, rank: usize, ordinal: u32) -> Biose
 /// The subjects that may show each held Bioseq of a call: those with its holder's record, and its
 /// own subject. A query-anchored section (outfmt 1 to 4) shows the subjects of one Bioseq in one
 /// row (`report::pairwise::section_hsps`), whose letters are those of one of them at every HSP of
-/// the row, so each holds them up to the last position that any of them reads (TBLASTN and
-/// TBLASTX choose the rank instead: `common::database::bioseq_ranks`).
+/// the row, so each holds them up to the last position that any of them reads.
 pub(super) struct BioseqReads<'r> {
     /// The subjects' own ordinal ids, by rank.
     own: &'r [u32],
@@ -7387,7 +7385,7 @@ fn seq_align_subjects(hit_list: &Option<BlastpHitList>) -> Vec<usize> {
 /// those of its description lines, then of its alignments (`pairwise_read_order`, the database's
 /// order too: line DBID-HLB item hlb-b3, review rvb3 B1, S1: PHI-BLAST's report looks up every
 /// pattern occurrence's description lines before the alignments, and nothing where occurrence 1
-/// has no hits; with `-sorthits`, in the sorted order: line DBID item s7sort), every other format
+/// has no hits), every other format
 /// by the rows that read the subject, in the Seq-aligns' order of the results that it looks up in
 /// turn (`ListedTitles::fetched_ranks` of `PhiCall::lookup_results`). The reads are a function of
 /// it alone, so the formats of a library call that read alike share one list, and those that read

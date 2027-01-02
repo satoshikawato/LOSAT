@@ -1,0 +1,104 @@
+PSITBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: s
+           3 sequences; 1,539 total letters
+
+
+
+Query= KCW91004.1 the PSSM query
+
+Length=140
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004 nucleotide with the PSSM query id, no version                282     6e-104
+KCW93333.1 third                                                      274     2e-100
+KCW92025.1 another                                                    226     7e-82 
+
+
+>KCW91004 nucleotide with the PSSM query id, no version
+Length=491
+
+ Score = 282 bits (721),  Expect = 6e-104
+ Identities = 134/140 (96%), Positives = 134/140 (96%), Gaps = 0/140 (0%)
+ Frame = +2
+
+Query  1    WGSAGKVDHSSGPVPGQCDIWRPEMTCRAVWLENSPQCFDVVLCTITQYSDHFKVTVGWN  60
+            WGSAGKVD SSGPVPGQCDIWRPEMTCRAV LENSPQCFDVVLCTITQYSDHFKVTVGWN
+Sbjct  32   WGSAGKVDESSGPVPGQCDIWRPEMTCRAVMLENSPQCFDVVLCTITQYSDHFKVTVGWN  211
+
+Query  61   HGEKEVWHEKTTNYEPRAWTYGCGVESPMNTYDEYIAPPMKWMKNNRDCSDCVYFWSPHD  120
+            HGEK VWHEKTTNYEPRAWTYG GVESPMNTYDEYIAPP KWMKNNR CSDCVYFWSPHD
+Sbjct  212  HGEKRVWHEKTTNYEPRAWTYGPGVESPMNTYDEYIAPPEKWMKNNRSCSDCVYFWSPHD  391
+
+Query  121  PISAQIETLIQGVKSRLAGK  140
+            PISAQIETLIQGVKSRLAGK
+Sbjct  392  PISAQIETLIQGVKSRLAGK  451
+
+
+>KCW93333.1 third
+Length=563
+
+ Score = 274 bits (701),  Expect = 2e-100
+ Identities = 135/169 (80%), Positives = 135/169 (80%), Gaps = 30/169 (18%)
+ Frame = +3
+
+Query  1    WGSAGKVDHSSGPVPGQCDIWRPEMTCRAVWLENSPQCFDVVLCTITQYSDHFKVTVGWN  60
+            WGSAGKVDHSSGPVPGQCDIWRPEMTCRAVWLENSPQCFDVVLCTITQYSDHFKVTVGWN
+Sbjct  21   WGSAGKVDHSSGPVPGQCDIWRPEMTCRAVWLENSPQCFDVVLCTITQYSDHFKVTVGWN  200
+
+Query  61   ------------------------------HGEKEVWHEKTTNYEPRAWTYGCGVESPMN  90
+                                          HGEKEVWHEKTTNYEPR WTYGCGVESPMN
+Sbjct  201  SALEIMRLMALLL*AS*IEHSADKALALPAHGEKEVWHEKTTNYEPREWTYGCGVESPMN  380
+
+Query  91   TYDEYIAPPMKWMKNNRDCSDCVYFWSPHDPISAQIETLIQGVKSRLAG  139
+             YDEYIA PMKWMKNNRDCSDCVYFWSP DPISAQIETLIQGVKSRLAG
+Sbjct  381  NYDEYIASPMKWMKNNRDCSDCVYFWSPLDPISAQIETLIQGVKSRLAG  527
+
+
+>KCW92025.1 another
+Length=485
+
+ Score = 226 bits (576),  Expect = 7e-82
+ Identities = 106/120 (88%), Positives = 107/120 (89%), Gaps = 0/120 (0%)
+ Frame = +2
+
+Query  6    KVDHSSGPVPGQCDIWRPEMTCRAVWLENSPQCFDVVLCTITQYSDHFKVTVGWNHGEKE  65
+            KVDHSSGPVPGQCDIWRPEMTCRAVWL NSPQ F  VLCTITQ+S HFKVTVGWNH EKE
+Sbjct  101  KVDHSSGPVPGQCDIWRPEMTCRAVWLANSPQQFCFVLCTITQFSSHFKVTVGWNHDEKE  280
+
+Query  66   VWHEKTTNYEPRAWTYGCGVESPMNTYDEYIAPPMKWMKNNRDCSDCVYFWSPHDPISAQ  125
+            VWH KTTN EPRAWTYGCGVESP NT DEYIAPPMKWMK NRDCSDCVYFWS  DPISAQ
+Sbjct  281  VWHHKTTNSEPRAWTYGCGVESPENTCDEYIAPPMKWMKMNRDCSDCVYFWSFEDPISAQ  460
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.477    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0397    0.140     1.90     42.6     43.6 
+
+Effective search space used: 51156
+
+
+  Database: s
+    Posted date:  (date)
+  Number of letters in database: 1,539
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

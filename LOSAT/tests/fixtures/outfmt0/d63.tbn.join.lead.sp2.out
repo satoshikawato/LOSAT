@@ -21,6 +21,7 @@ Length=290
 Sequences producing significant alignments:                          (Bits)  Value
 
 LOCUSY x                                                              274     1e-98
+LOCUSY y                                                              108     2e-35
 
 
 >LOCUSY x
@@ -42,6 +43,9 @@ Query  121  SYMQYAMDFLIGRATHSVNHDQMAPRHYG  149
             SYMQY MDFLIGRATHS NHDQMAPRHYG
 Sbjct  361  SYMQYWMDFLIGRATHSWNHDQMAPRHYG  447
 
+
+>LOCUSY y
+Length=150
 
  Score = 108 bits (271),  Expect = 2e-35, Method: Compositional matrix adjust.
  Identities = 50/50 (100%), Positives = 50/50 (100%), Gaps = 0/50 (0%)

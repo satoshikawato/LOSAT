@@ -1,5 +1,6 @@
 """Writes the inputs of the databases `nia` and `nib` of dbmaskt/ (README.md, `dbmaskt/`): two sequences of the
-id `nid1`, aligned to `ni_q.fna` in frames 1/-3, and the mask of one base of each (0-based base 61).
+id `nid1`, aligned to `ni_q.fna` in frames 1/-3 (`ni_qp.faa`: that query's frame 1, for TBLASTN), and the mask of
+one base of each (0-based base 61).
 
 usage: make_dbmaskt_nident.py DIR
 """
@@ -25,6 +26,9 @@ def main() -> None:
         (out / name).write_text(f">{header}\n{letters}\n", encoding="ascii")
 
     write("ni_q.fna", "niq query", query, "ATG", False)
+    residues = ["F" if codon == "TTT" else "I" for codon in query]
+    (out / "ni_qp.faa").write_text(f">niq ni_q.fna in frame 1\n{''.join([*residues[:20], 'M', *residues[20:]])}\n",
+                                   encoding="ascii")
     write("ni_a.fna", "nid1 another sequence of the same id", other, "GCA", True)
     write("ni_b.fna", "nid1 one identical residue, a base of its codon masked", subject, "ATG", True)
     (out / "ni.asnt").write_text(

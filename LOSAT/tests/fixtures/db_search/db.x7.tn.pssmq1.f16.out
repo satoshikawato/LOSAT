@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>psitblastn</program>
+      <version>PSITBLASTN 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>tests/db_search/of1/tnqid</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>L;</filter>
+          <db-gencode>1</db-gencode>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <iterations>
+            <Iteration>
+              <iter-num>1</iter-num>
+              <search>
+                <Search>
+                  <query-id>Query_1</query-id>
+                  <query-title>tnq protein query</query-title>
+                  <query-len>150</query-len>
+                  <hits>
+                    <Hit>
+                      <num>1</num>
+                      <description>
+                        <HitDescr>
+                          <id>other_t</id>
+                          <accession>other_t</accession>
+                          <title>other</title>
+                        </HitDescr>
+                      </description>
+                      <len>421</len>
+                      <hsps>
+                        <Hsp>
+                          <num>1</num>
+                          <bit-score>152.979</bit-score>
+                          <score>385</score>
+                          <evalue>3.84158e-53</evalue>
+                          <identity>67</identity>
+                          <positive>70</positive>
+                          <query-from>44</query-from>
+                          <query-to>130</query-to>
+                          <hit-from>161</hit-from>
+                          <hit-to>421</hit-to>
+                          <hit-frame>2</hit-frame>
+                          <align-len>87</align-len>
+                          <gaps>0</gaps>
+                          <qseq>TIWKHCMWKCWDTSFPTSKSHCVTCTSQQQQQQQQQQQQQQQQEQFSANDWFCRWRFCFKGWLINPDVPCPTKVRVDTYLNCGCCEV</qseq>
+                          <hseq>GTWKHCMWKCWDTSFPYSKSHCVTCTSSKTLPGDHIHLQRIAVEQFSANDWFCRWDFCFKGWLINPDVPCPTKVRVNTYLNCGCCEV</hseq>
+                          <midline>  WKHCMWKCWDTSFP SKSHCVTCTS +         Q+   EQFSANDWFCRW FCFKGWLINPDVPCPTKVRV+TYLNCGCCEV</midline>
+                        </Hsp>
+                        <Hsp>
+                          <num>2</num>
+                          <bit-score>111.378</bit-score>
+                          <score>277</score>
+                          <evalue>9.00935e-37</evalue>
+                          <identity>51</identity>
+                          <positive>51</positive>
+                          <query-from>1</query-from>
+                          <query-to>55</query-to>
+                          <hit-from>1</hit-from>
+                          <hit-to>165</hit-to>
+                          <hit-frame>1</hit-frame>
+                          <align-len>55</align-len>
+                          <gaps>0</gaps>
+                          <qseq>AYTHGMRFCPKVKQQCTFYCMEQDNVTQVMVCSFKTEDFSTHGTIWKHCMWKCWD</qseq>
+                          <hseq>AYTHGMRFCFKVKQQCTFMCMEQMNVTQVMVCSDKTEDFSTHGTIWKHCMWKCWD</hseq>
+                          <midline>AYTHGMRFC KVKQQCTF CMEQ NVTQVMVCS KTEDFSTHGTIWKHCMWKCWD</midline>
+                        </Hsp>
+                        <Hsp>
+                          <num>3</num>
+                          <bit-score>12.7668</bit-score>
+                          <score>21</score>
+                          <evalue>5.78434</evalue>
+                          <identity>9</identity>
+                          <positive>14</positive>
+                          <query-from>20</query-from>
+                          <query-to>49</query-to>
+                          <hit-from>42</hit-from>
+                          <hit-to>125</hit-to>
+                          <hit-frame>-3</hit-frame>
+                          <align-len>30</align-len>
+                          <gaps>2</gaps>
+                          <qseq>CMEQDNVTQVMVCSFKTEDFSTHGTIWKHC</qseq>
+                          <hseq>CVEKSSVLSEHTITWVTFICSMH--INVHC</hseq>
+                          <midline>C+E+ +V      ++ T   S H  I  HC</midline>
+                        </Hsp>
+                      </hsps>
+                    </Hit>
+                    <Hit>
+                      <num>2</num>
+                      <description>
+                        <HitDescr>
+                          <id>Query_1</id>
+                          <accession>Query_1</accession>
+                          <title>nucleotide named as the query</title>
+                        </HitDescr>
+                      </description>
+                      <len>541</len>
+                      <hsps>
+                        <Hsp>
+                          <num>1</num>
+                          <bit-score>149.898</bit-score>
+                          <score>377</score>
+                          <evalue>2.19831e-51</evalue>
+                          <identity>71</identity>
+                          <positive>73</positive>
+                          <query-from>61</query-from>
+                          <query-to>150</query-to>
+                          <hit-from>272</hit-from>
+                          <hit-to>541</hit-to>
+                          <hit-frame>-1</hit-frame>
+                          <align-len>90</align-len>
+                          <gaps>0</gaps>
+                          <qseq>SKSHCVTCTSQQQQQQQQQQQQQQQQEQFSANDWFCRWRFCFKGWLINPDVPCPTKVRVDTYLNCGCCEVWDKEITESDAQNYIHEANAE</qseq>
+                          <hseq>SKSRCVTCTSSKTLPGDHHHLQRIAVEQFSANDWFCRWRGCFKGWLINPDVPCRTKVRVDTYLNCGCCEVWDKEITEVDAQNYIHEANAE</hseq>
+                          <midline>SKS CVTCTS +         Q+   EQFSANDWFCRWR CFKGWLINPDVPC TKVRVDTYLNCGCCEVWDKEITE DAQNYIHEANAE</midline>
+                        </Hsp>
+                        <Hsp>
+                          <num>2</num>
+                          <bit-score>142.964</bit-score>
+                          <score>359</score>
+                          <evalue>1.16937e-48</evalue>
+                          <identity>65</identity>
+                          <positive>67</positive>
+                          <query-from>1</query-from>
+                          <query-to>73</query-to>
+                          <hit-from>1</hit-from>
+                          <hit-to>219</hit-to>
+                          <hit-frame>1</hit-frame>
+                          <align-len>73</align-len>
+                          <gaps>0</gaps>
+                          <qseq>AYTHGMRFCPKVKQQCTFYCMEQDNVTQVMVCSFKTEDFSTHGTIWKHCMWKCWDTSFPTSKSHCVTCTSQQQ</qseq>
+                          <hseq>AYTHGMRFCPKVKQQCTFYCMEQDNVTEVMVRPFKTEDFSTHGTFWKHCMWKCWDTSFKTSKSHCVTCTSSKT</hseq>
+                          <midline>AYTHGMRFCPKVKQQCTFYCMEQDNVT+VMV  FKTEDFSTHGT WKHCMWKCWDTSF TSKSHCVTCTS + </midline>
+                        </Hsp>
+                      </hsps>
+                    </Hit>
+                  </hits>
+                  <stat>
+                    <Statistics>
+                      <db-num>2</db-num>
+                      <db-len>962</db-len>
+                      <hsp-len>21</hsp-len>
+                      <eff-space>35862</eff-space>
+                      <kappa>0.039075984442715</kappa>
+                      <lambda>0.267</lambda>
+                      <entropy>0.14</entropy>
+                    </Statistics>
+                  </stat>
+                </Search>
+              </search>
+            </Iteration>
+          </iterations>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

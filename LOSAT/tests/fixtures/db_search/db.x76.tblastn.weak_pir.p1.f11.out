@@ -345,7 +345,7 @@ F7D1608794615A738EEBABDBDCEF675B948EF6B58D58DDEB820381E7DE773BD361040BE734D351
         {
           id {
             pir {
-              name "KCPIR7"
+              accession "KCPIR7"
             }
           },
           descr {
@@ -354,19 +354,19 @@ F7D1608794615A738EEBABDBDCEF675B948EF6B58D58DDEB820381E7DE773BD361040BE734D351
               data {
                 {
                   label str "DefLine",
-                  data str ">pir||KCPIR7 q weak_pir pos1"
+                  data str ">pir|KCPIR7| kc12c weak_pir subject"
                 }
               }
             },
-            title "q weak_pir pos1"
+            title "kc12c weak_pir subject"
           },
           inst {
             repr raw,
-            mol aa,
-            length 160,
-            seq-data ncbieaa "FNSIECYHAEHKRKVCMTQLIIMTTGKWREHMTAFEDHPWSFWGLCCE
-KVQGIPPTEREHWHQIDLCSAMVADCYYVWDNVNTCLVYDGDYMFGQWPSKQGYPSHAQVTLFPVYQMTWPPYLFLGN
-WHYNFLPQAYHTWFGICEWSHYDHDLTDLNIHQF"
+            mol na,
+            length 360,
+            seq-data ncbi2na 'F41DCD839C519E04406C0BF938549E34D38516B03A6E044E
+167F608515BADFDEAB7B9E6002F4AB35658581B811E9148D85EE779CEBE7879C71BFA841BC1179
+7AFC61AE1C4EF6B4BA5B7012AF15B74674AF15EF56BF148E17A596'H
           }
         },
         {

@@ -431,11 +431,11 @@ impl SeenIds for HashSet<u64> {
 /// and s7v: the archive lists the record that the scope finds weakly among those read before,
 /// `report::db_subject::archive_listed`; the tables show each record as itself, the pairwise
 /// and XML reports group the records' hits by NCBI's Match of their ids,
-/// `report::db_subject::rank_joins_in_hit`, and the prefetch off is refused at the report,
-/// `report::db_subject::refuse_weak_batches`; NCBI-frozen rows `db.x7.s7.v.*`: `.bp.f6` the
-/// tables, `.bp.f0` and `.bp.f5` one hit, `.bp.f8` one Seq-align per record, `.bp.t2.cov` the
-/// group of the hit's first id). Adds the ids to `seen`, each after its checks (its own keys
-/// answer none of them). A record of the other role is
+/// `report::db_subject::rank_joins_in_hit`, and the prefetch off is refused at psiblast's and
+/// deltablast's report, `report::db_subject::refuse_weak_reads`; NCBI-frozen rows `db.x7.s7.v.*`:
+/// `.bp.f6` the tables, `.bp.f0` and `.bp.f5` one hit, `.bp.f8` one Seq-align per record,
+/// `.bp.t2.cov` the group of the hit's first id). Adds the ids to `seen`, each after its checks
+/// (its own keys answer none of them). A record of the other role is
 /// `crate::seqid::id_scope::IdScope::add_record`'s. `program`: the program whose rules of the
 /// queries' scope apply (BLASTN's, PSIBLAST's); `name`: the name in the refusal (`program`'s, or
 /// the running application's where it runs another program's strategy).

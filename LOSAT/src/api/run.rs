@@ -2204,8 +2204,7 @@ impl SharedRecords {
 /// or the length of the `-query_loc` interval as given; `slen` is the record's, or the database
 /// sequence's (`database_subjects`, which the hit list's subject numbers index), or, where the
 /// reports write the subject with another sequence's record (`found_subjects`: a query that the
-/// scope finds for the subject, or, for tblastn with query batches, a holder of the query's batch
-/// alone), that record's, with its id, as the tables write them.
+/// scope finds for the subject), that record's, with its id, as the tables write them.
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).

@@ -209,14 +209,13 @@ impl Outcome {
     /// those whose HSPs follow each other in the order in which the table reads them (the search's,
     /// or that of `-sorthits` and `-sorthsps`), and whose Seq-align ids NCBI BLAST+ takes for one
     /// sequence (copies of one record in two databases, or `gb|X00001|` and `gb|X00001.1|`). In
-    /// blastn, blastp, blastx, rpsblast, rpstblastn and tblastx, only copies of one database record
-    /// that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and two `-subject`
-    /// records, each have a row of their own. A subject whose HSPs are in more than one row has the
-    /// first of them. The tables of psiblast, deltablast, rpsblast and rpstblastn have no such
-    /// columns: their values are those that `blast_formatter -outfmt 0 -sorthits 0` writes (for each
-    /// round of a search with rounds, and a subject of each round has that round's).
-    /// `percent_identity` is of the Seq-align's
-    /// identities, which in rpsblast and rpstblastn leave out the masked letters of the query that
+    /// blastn, blastp, blastx, rpsblast, rpstblastn, tblastn and tblastx, only copies of one
+    /// database record that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and two
+    /// `-subject` records, each have a row of their own. A subject whose HSPs are in more than one
+    /// row has the first of them. The tables of psiblast, deltablast, rpsblast and rpstblastn have
+    /// no such columns: their values are those that `blast_formatter -outfmt 0 -sorthits 0` writes
+    /// (for each round of a search with rounds, and a subject of each round has that round's).
+    /// `percent_identity` is of the Seq-align's identities, which in rpsblast and rpstblastn leave out the masked letters of the query that
     /// `HspRecord::num_ident` counts. The PHI-BLAST round of psiblast's search of a pattern
     /// (`Inputs::phi_pattern`, round 1) has a table per pattern occurrence, and a subject the
     /// values of its occurrence's table (`HspRecord::occurrence`), made as that of a round
@@ -232,12 +231,11 @@ impl Outcome {
     /// covers 50 here and 100 in `qcovs`. It is rounded to a whole percent, where `qcovs` adds 0.5
     /// below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99 there. A query
     /// record without letters would have no cover to divide (`query_cover` is `None` and the text
-    /// `N/A`), but no search gives it a hit. Where the table (not
-    /// blastn's, blastp's, blastx's, rpsblast's, rpstblastn's or tblastx's) shows in one row
-    /// subjects whose Seq-ids match but which are not one FASTA id (`-subject` records under
-    /// `-parse_deflines`, such as `emb||X` and `gb||X`), each of them has the row's cover, of the
-    /// HSPs of all of them, where `qcovs` writes that cover on the rows of the first and `N/A` on
-    /// those of the later ones.
+    /// `N/A`), but no search gives it a hit. Where the table (only
+    /// psiblast's, and deltablast's after round 1) shows in one row subjects whose Seq-ids match but
+    /// which are not one FASTA id (`-subject` records under `-parse_deflines`, such as `emb||X` and
+    /// `gb||X`), each of them has the row's cover, of the HSPs of all of them, where `qcovs` writes
+    /// that cover on the rows of the first and `N/A` on those of the later ones.
     ///
     /// `None`: where the call does not ask for them; where NCBI's table has no row for the subject,
     /// as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is empty or

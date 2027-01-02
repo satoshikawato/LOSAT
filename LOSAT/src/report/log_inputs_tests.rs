@@ -197,6 +197,34 @@ fn collects_search_and_tool_inputs() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:891
+// NCBI trims the value of `-mask_data` and splits it at the commas: a space beside a comma is part of
+// a file's name.
+#[test]
+fn mask_data_names_keep_the_spaces_beside_a_comma() {
+    let dir = fresh_dir("mask-names");
+    let path = |name: &str| dir.join(name).display().to_string();
+    // Windows drops a space at the end of a file's name.
+    let first = if cfg!(unix) { "m1 " } else { "m1" };
+    for name in [first, "m2"] {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    let refused = |mask_data: String, log: &str| {
+        let words: Vec<OsString> = ["-in", "a.fa", "-dbtype", "nucl", "-mask_data", &mask_data]
+            .map(OsString::from)
+            .to_vec();
+        let start = ApplicationStart::of_process("makeblastdb", &words);
+        let log = dir.join(log);
+        check_disk_logfile("makeblastdb", &words, &start, Some(log.as_os_str())).is_err()
+    };
+    let both = format!("  {},{}  ", path(first), path("m2"));
+    assert!(refused(both.clone(), first), "the first name");
+    assert!(refused(both, "m2"), "the value is trimmed");
+    let spaced = format!("{}, {}", path(first), path("m2"));
+    assert!(!refused(spaced, "m2"), "` ..m2` is another file");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn blastn_start(words: &[OsString]) -> ApplicationStart {
     ApplicationStart::of_process("blastn", words)
 }
@@ -1612,43 +1640,50 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// WQA DECISIONS 163: a search that looks the ids of its hits up (TBLASTN) reads a complete pair of
-// id index files only where the volume's headers hold an id of its kind: `n4` holds GIs, `nogi4`
-// (`ref|NC_..` ids) has `n4`'s GI pair beside it. BLASTN writes a hit from its own record and reads
-// neither.
+// WQA DECISIONS 163: a search that looks the ids of its hits up (PSIBLAST) reads a complete pair of
+// id index files only where the volume's headers hold an id of its kind: `p4` holds GIs,
+// `bx_html_ver` (`gb|ABC00001.1|` ids) has `p4`'s GI pair beside it. BLASTN, TBLASTN and TBLASTX
+// write a hit from its own record and read no pair, also of `n4`, which holds GIs.
 #[test]
 fn a_complete_gi_pair_is_refused_only_where_the_headers_hold_gis() {
     let dir = fresh_dir("d163-gi-pair");
-    let fixtures =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/logfile_id_isam/db");
-    for (form, held) in [("n4", true), ("nogi4", false)] {
+    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let ids = "fixtures/logfile_id_isam/db";
+    for (form, source, pair, kind, held) in [
+        ("p4", format!("{ids}/p4/db"), "p4", 'p', true),
+        ("nogi", "db_search/bx_html_ver".into(), "p4", 'p', false),
+        ("n4", format!("{ids}/n4/db"), "n4", 'n', false),
+    ] {
         let to = dir.join(form);
         std::fs::create_dir_all(&to).unwrap();
-        for ext in ["nhr", "nin", "nsq"] {
-            let name = format!("db.{ext}");
-            std::fs::copy(fixtures.join(form).join(&name), to.join(&name)).unwrap();
-        }
-        for name in ["db.nni", "db.nnd"] {
-            std::fs::copy(fixtures.join("n4").join(name), to.join(name)).unwrap();
+        for part in ["hr", "in", "sq"] {
+            let from = tests.join(format!("{source}.{kind}{part}"));
+            std::fs::copy(from, to.join(format!("db.{kind}{part}"))).unwrap();
         }
         let words = db_words(&to.join("db"), &["-query", "q.fa"]);
-        for name in ["db.nni", "db.nnd"] {
-            assert_eq!(
-                refused("tblastn", &words, &to.join(name)),
-                held,
-                "tblastn {form} {name}"
-            );
-            assert!(
-                !refused("blastn", &words, &to.join(name)),
-                "blastn {form} {name}"
-            );
+        for name in [format!("db.{kind}ni"), format!("db.{kind}nd")] {
+            std::fs::copy(tests.join(ids).join(pair).join(&name), to.join(&name)).unwrap();
         }
-        // A half pair of the trace-id index, whose other file the run finds and opens.
+        let programs: &[&str] = match kind {
+            'p' => &["psiblast"],
+            _ => &["blastn", "tblastn", "tblastx"],
+        };
+        for name in [format!("db.{kind}ni"), format!("db.{kind}nd")] {
+            for program in programs {
+                assert_eq!(
+                    refused(program, &words, &to.join(&name)),
+                    held,
+                    "{program} {form} {name}"
+                );
+            }
+        }
+        // A half pair of the trace-id index: no search of this form looks an id up.
         if form == "n4" {
-            std::fs::copy(fixtures.join("ti/h.nnd"), to.join("db.ntd")).unwrap();
+            std::fs::copy(tests.join(ids).join("ti/h.nnd"), to.join("db.ntd")).unwrap();
             let index = to.join("db.nti");
-            assert!(refused("tblastn", &words, &index), "tblastn {form} db.nti");
-            assert!(!refused("blastn", &words, &index), "blastn {form} db.nti");
+            for program in programs {
+                assert!(!refused(program, &words, &index), "{program} {form} db.nti");
+            }
         }
     }
     let _ = std::fs::remove_dir_all(&dir);

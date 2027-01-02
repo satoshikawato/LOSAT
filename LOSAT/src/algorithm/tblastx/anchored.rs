@@ -14,9 +14,6 @@
 //!   as outfmt 0's rows show them), which a group's query row shows where they have its frame.
 //!   The subjects' masks have no frame (`CSeqLocInfo::eFrameNotSet`), and a subject's row of
 //!   width 3 has one, so NCBI shows none of them (`query_anchored::prepare_rows`): none are read.
-//! - Found queries: a database sequence whose Bioseq NCBI's scope finds as a query (line RG item
-//!   X7-3) reads that query's Bioseq, its letters, length, molecule and record
-//!   (`report::pairwise::AnchoredFinds`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1548,1579-1584
 //! (`CBlastFormat::PrintOneResultSet`, formats 0 to 4)

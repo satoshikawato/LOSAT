@@ -20,6 +20,7 @@ Length=100
 Sequences producing significant alignments:                          (Bits)  Value
 
 contig_1                                                              210     1e-75
+contig_1                                                              210     7e-75
 
 
 >contig_1 
@@ -38,9 +39,12 @@ Query  61   GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY  100
 Sbjct  270  GRAVYSLPVPLRRSDCNTSTAPCTVAAERPLNSSLLWGPY  151
 
 
+>contig_1 
+Length=752
+
  Score = 210 bits (534),  Expect = 7e-75, Method: Compositional matrix adjust.
  Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
- Frame = -1
+ Frame = -3
 
 Query  1    TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD  60
             TCGATERIGHNAVQLDQCGYSSSTNPINQIIMTWGTPDYGPTHQHVDFALQANCEWSCGD

@@ -855,11 +855,10 @@ fn second_record(file: &str) -> String {
 /// The queries of [`after_a_throw`], a batch each.
 #[derive(Clone, Copy, PartialEq)]
 enum ThrowQueries {
-    One,
     /// The same query twice.
     Two,
     /// (BLASTP) Three queries, of which the first aligns x257 before the globin, so that its report
-    /// loads x257, and x1 after it; the second aligns nothing; the third is that of `One`.
+    /// loads x257, and x1 after it; the second aligns nothing; the third is that of `Two`.
     LoadedBefore,
 }
 
@@ -895,8 +894,7 @@ fn after_a_throw(
         let none = "VCIHKCETRVADRMYTYTHKRTVSTITKVHRFQEPRMDIQ";
         format!(">q1\n{first}\n>q2\n{none}\n>q3\n{globin}{both}\n")
     } else {
-        let count = if queries == ThrowQueries::One { 1 } else { 2 };
-        (1..=count)
+        (1..=2)
             .map(|query| format!(">q{query}\n{globin}{both}\n"))
             .collect()
     };
@@ -939,30 +937,9 @@ fn after_a_throw(
     output
 }
 
-// The lookup of the globin throws after the batch's Seq-aligns posted x1's title: the post, the
-// exception in LOSAT's words, and a document without the batch's report, as NCBI BLAST+ 2.17.0 writes
-// them (ws, 2027-01-02).
-#[test]
-fn a_title_posts_before_a_lookup_that_throws_tblastn() {
-    let output = after_a_throw("tblastn_one", "tblastn", &[], &[], ThrowQueries::One);
-    let mut want = title_post("tblastn", 20, "x1 postQ?QZP");
-    let throw = "DB contains no accession info.";
-    want.extend_from_slice(format!("Error: [tblastn] {throw}: {throw}\n\n").as_bytes());
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&want)
-    );
-    assert_eq!(output.stderr, want);
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout),
-        "{\n\"BlastOutput2\": [\n]\n}\n"
-    );
-    assert_eq!(output.status.code(), Some(0));
-}
-
 // LOSAT refuses the second read of x1's title where a load that it does not model may read a header
 // of its slot: where x1 has a parsed Seq-id, which the lookup of another subject's may read, in
-// PSIBLAST and TBLASTN, and in BLASTN, BLASTP, BLASTX and TBLASTX, which look no id up, so that no
+// PSIBLAST, and in BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX, which look no id up, so that no
 // subject throws and the document shows the title (NCBI, whose lookup throws: 2 posts in each; in
 // BLASTX's databases without `multidb/pa` and `ids/noacc_v5`, where none throws, NCBI posts x1's
 // title 6 times, 2027-01-01).
@@ -1096,8 +1073,7 @@ fn check_two_volumes(
 // whose record takes the slot of x1's. So the title of x1, which Q1 and Q3 meet with score 0 alone,
 // posts once in each case, NCBI's count (2.17.0 on 2027-01-01) where no id is another's: BLASTN's
 // with `z`, and BLASTP's with `dup` of the first database written `dux` (1 post with `dup` and with
-// `z`, with and without a prefetch, 0 for the title alone; review 2 of PR 2709, N5). The load by
-// lookup has its counts in `a_subject_that_the_scope_finds_is_not_held_for_a_later_batch` (TBLASTN).
+// `z`, with and without a prefetch, 0 for the title alone; review 2 of PR 2709, N5).
 #[test]
 fn a_load_reads_the_aligned_sequence_and_not_the_one_that_its_lookup_gives() {
     let posts = |count| (count, 17, "zeroQ?QZP");
@@ -1561,8 +1537,9 @@ fn a_subject_that_no_load_of_its_batch_reads_takes_no_other_slot() {
 // The scope finds Q1's subject, so its batch loads nothing and NCBI's data source holds nothing of
 // it: a later batch, whose scope is of its own query alone, loads the sequence that its lookup gives,
 // x257 of x1's slot, and x1's title posts before that load and again after it. NCBI 2.17.0 on 2026-12-27: 2 posts.
-// BLASTN's Q1 loads the aligned sequence, which has another slot: 1 post, as NCBI's where no id is
-// another's (2027-01-01).
+// BLASTN and TBLASTN show the sequence that was hit, which the first batch loaded, whatever query has its
+// id: one post, as NCBI's (2027-01-01) where no id is another's (the two sequences `Q1` are `QX` and `QY`, or
+// `w7` and `w8`).
 #[test]
 fn a_subject_that_the_scope_finds_is_not_held_for_a_later_batch() {
     let own = |title: &str, letters| (title.to_string(), letters);
@@ -1580,7 +1557,7 @@ fn a_subject_that_the_scope_finds_is_not_held_for_a_later_batch() {
         };
         let second = [own("y0 f", filler), own("Q1 cleanD", aligned)];
         let name = format!("found_first_{program}");
-        let posts = (if program == "blastn" { 1 } else { 2 }, 17, "zeroQ?QZP");
+        let posts = (1, 17, "zeroQ?QZP");
         check_two_volumes(&name, &case, &second, &["Q1", "Q3"], posts, None);
 
         // The subject is x257 itself: Q1's batch loads it, and Q2's, which reads x1, holds it.

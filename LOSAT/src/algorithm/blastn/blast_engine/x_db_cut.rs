@@ -36,9 +36,9 @@
 //!   table when its decisions differ (`diag_spec.rs`; `OrdinalOwner::hand_over` in
 //!   `subject_passes.rs`);
 //! - the round's results are merged in ordinal order (blast_engine.c:1553-1554; the sequences that
-//!   keep nothing change no hit list), so the hit lists receive the one-thread order's updates. No
-//!   floating-point operation changes order: each sequence's kernel and each update are the
-//!   one-thread ones;
+//!   keep nothing change no hit list), so the hit lists receive the one-thread order's updates,
+//!   but for some of those they would reject (`hit_list_bars.rs`). No floating-point operation
+//!   changes order: each sequence's kernel and each update are the one-thread ones;
 //! - a search that fails returns the first error of the one-thread order (`x_one_thread_error`):
 //!   with another cut a damaged database can meet its first error elsewhere (the byte range of a
 //!   read past the end of the file names the block, and a block reads the index entries of all its

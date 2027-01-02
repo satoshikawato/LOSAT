@@ -25,11 +25,11 @@ use super::traceback_subject::{self, TraceBatch};
 ))]
 use super::X_BNSTREAM_SUBJECTS_PER_THREAD;
 use super::{
-    besthit, culling, database, diag_spec, listed_prelim_hits, ungapped_reap_query_coverage,
-    ungapped_subject_stage, update_hitlists_with_subject_hits, x_bnstream, x_in_order, BlastnArgs,
-    BlastnHitList, BlastnSubjectRef, FastaRecord, GapAlignScratch, LookupTables, PrelimHit,
-    PrelimHitCollector, PrelimHitLists, SubjectCtx, SubjectHits, SubjectScratch, SubjectSource,
-    XQuerySlots,
+    besthit, culling, database, diag_spec, hit_list_bars::HitListBars, listed_prelim_hits,
+    ungapped_reap_query_coverage, ungapped_subject_stage, update_hitlists_with_subject_hits,
+    x_bnstream, x_in_order, BlastnArgs, BlastnHitList, BlastnSubjectRef, FastaRecord,
+    GapAlignScratch, LookupTables, PrelimHit, PrelimHitCollector, PrelimHitLists, SubjectCtx,
+    SubjectHits, SubjectScratch, SubjectSource, XQuerySlots,
 };
 use crate::algorithm::blastn::coordination::subject_trace_id;
 use anyhow::Result;
@@ -683,9 +683,9 @@ impl SubjectPasses<'_> {
     }
 
     /// One pass over the subjects in subject order: the preliminary stage gives each subject's
-    /// preliminary HSPs (`kept` is `None`), the traceback saves the final HSPs of the kept
-    /// preliminary HSPs in the final hit lists of `hitlist_size` subjects
-    /// (`Blast_HSPResultsInsertHSPList`).
+    /// preliminary HSPs (`kept` is `None`), or none where `bars` reject every one; the
+    /// traceback saves the final HSPs of the kept preliminary HSPs in the final hit lists of
+    /// `hitlist_size` subjects (`Blast_HSPResultsInsertHSPList`).
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1700-1707
     /// The traceback visits the subjects with a kept HSP alone (`kept`, by OID), as the database's
@@ -704,6 +704,7 @@ impl SubjectPasses<'_> {
         &self,
         kept: Option<&[(u32, Vec<PrelimHit>)]>,
         scan: Option<&ScanBatch<'_>>,
+        bars: Option<&HitListBars>,
         sink: &mut (dyn FnMut(usize, Option<SubjectHits>, Vec<PrelimHit>) + Send),
     ) {
         let use_parallel = self.prelim_batch.use_parallel;
@@ -755,7 +756,10 @@ impl SubjectPasses<'_> {
                 // one-thread table, which is new (the traceback pass has no scan and no such table).
                 let search_worker = |state: &mut SubjectState, item: usize| {
                     let known = item == 0 && state.1.diag_hash.begin_first();
-                    let found = search_one(state, item);
+                    let mut found = search_one(state, item);
+                    if let Some(bars) = bars {
+                        bars.drop_rejected(&mut found.1);
+                    }
                     (found, state.1.diag_hash.hand_over(known))
                 };
                 // The hand-over in subject order: a subject whose chunks make other decisions than
@@ -833,6 +837,7 @@ impl SubjectPasses<'_> {
                 all(target_arch = "wasm32", not(feature = "wasm-threads"))
             ))]
             {
+                let _ = bars;
                 unreachable!("use_parallel is false when parallel threads are disabled");
             }
         } else {
@@ -962,7 +967,8 @@ impl SubjectPasses<'_> {
 
     /// The preliminary pass of the batch: the lists of `split_prelim_lists` (a split batch's query chunks
     /// searched before), else the HSPs of every subject, in the order of their ordinal ids, into the
-    /// preliminary hit lists of `prelim_hitlist_size` subjects per query. With `-culling_limit` NCBI's
+    /// preliminary hit lists of `prelim_hitlist_size` subjects per query; with several threads, a
+    /// subject whose every HSP the full hit lists will reject is dropped before (`HitListBars`). With `-culling_limit` NCBI's
     /// culling writer takes the place of the HSP collector, with `-best_hit_*` its best hit writer. A database's read error is returned as it is
     /// (the caller reports it with `database_search_error`). With a valid context it first makes the
     /// search's first request of OIDs (`request_search_oids`), also for a split batch, whose chunks
@@ -996,7 +1002,7 @@ impl SubjectPasses<'_> {
                 self.prelim_hitlist_size,
                 self.args.culling_limit_value(),
             );
-            self.prelim_into::<UNGAPPED, _>(lookup_tables, &mut |oid, prelim| {
+            self.prelim_into::<UNGAPPED, _>(lookup_tables, None, &mut |oid, prelim| {
                 writer.add(oid, prelim)
             })?;
             Ok(writer.finish())
@@ -1009,14 +1015,19 @@ impl SubjectPasses<'_> {
                 self.prelim_hitlist_size,
                 params,
             );
-            self.prelim_into::<UNGAPPED, _>(lookup_tables, &mut |oid, prelim| {
+            self.prelim_into::<UNGAPPED, _>(lookup_tables, None, &mut |oid, prelim| {
                 writer.add(oid, prelim)
             })?;
             Ok(writer.finish())
         } else {
+            let num_queries = self.prelim_batch.queries.len();
+            let bars = self
+                .prelim_batch
+                .use_parallel
+                .then(|| HitListBars::new(num_queries));
             let mut collector =
-                PrelimHitCollector::new(self.prelim_batch.queries.len(), self.prelim_hitlist_size);
-            self.prelim_into::<UNGAPPED, _>(lookup_tables, &mut |oid, prelim| {
+                PrelimHitCollector::new(num_queries, self.prelim_hitlist_size, bars.as_ref());
+            self.prelim_into::<UNGAPPED, _>(lookup_tables, bars.as_ref(), &mut |oid, prelim| {
                 collector.add(oid, prelim)
             })?;
             Ok(collector.hit_lists)
@@ -1028,13 +1039,15 @@ impl SubjectPasses<'_> {
     /// `database::search_blocks` (one instance of it for each sink, each `UNGAPPED` and each kernel: the
     /// batch's statistics, or the statistics of each subject apart, `special_subject`, chosen once per
     /// call). The subject set's and the database's drivers are the same for the HSP collector and the
-    /// culling writer.
+    /// culling writer. A subject whose every HSP `bars` reject does not come to `sink`, but for the two
+    /// cases in the header of `hit_list_bars.rs`.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1413 (the loop on the subjects,
     /// which `search_subjects` and `database::search_blocks` replace)
     fn prelim_into<const UNGAPPED: bool, M: FnMut(usize, Vec<PrelimHit>) + Send>(
         &self,
         lookup_tables: &LookupTables,
+        bars: Option<&HitListBars>,
         sink: &mut M,
     ) -> Result<()> {
         // What the preliminary search of every subject and chunk of the batch reads besides
@@ -1044,12 +1057,17 @@ impl SubjectPasses<'_> {
         let scan = ScanBatch::new(self.prelim_batch, lookup_tables, seed_bound.as_ref());
         match self.subjects {
             SubjectSource::Prepared(_) => {
-                self.search_subjects::<UNGAPPED>(None, Some(&scan), &mut |oid, _, mut prelim| {
-                    if UNGAPPED {
-                        self.x_ungapped_query_coverage(&mut prelim);
-                    }
-                    sink(oid, prelim)
-                });
+                self.search_subjects::<UNGAPPED>(
+                    None,
+                    Some(&scan),
+                    bars,
+                    &mut |oid, _, mut prelim| {
+                        if UNGAPPED {
+                            self.x_ungapped_query_coverage(&mut prelim);
+                        }
+                        sink(oid, prelim)
+                    },
+                );
                 Ok(())
             }
             SubjectSource::Database(database) => {
@@ -1126,14 +1144,20 @@ impl SubjectPasses<'_> {
                                  $subject: BlastnSubjectRef<'_>| {
                                     // A table with the history (a one-thread search's), a two-hit
                                     // one and the diagonal array hand nothing over: this test is
-                                    // all their search pays here.
+                                    // all their search pays here for the hand-over's checks.
                                     if !$state.1.diag_hash.is_spec() {
-                                        let (_, prelim_hits) = $search;
+                                        let (_, mut prelim_hits) = $search;
+                                        if let Some(bars) = bars {
+                                            bars.drop_rejected(&mut prelim_hits);
+                                        }
                                         return DbSequence::of_ordinal(prelim_hits);
                                     }
                                     let known =
                                         is_first($ordinal) && $state.1.diag_hash.begin_first();
-                                    let (_, prelim_hits) = $search;
+                                    let (_, mut prelim_hits) = $search;
+                                    if let Some(bars) = bars {
+                                        bars.drop_rejected(&mut prelim_hits);
+                                    }
                                     DbSequence::of_worker(prelim_hits, &mut $state.1, known)
                                 },
                             ),
@@ -1338,7 +1362,7 @@ impl SubjectPasses<'_> {
                     Vec::with_capacity(queries_ref.len());
                 hit_lists.resize_with(queries_ref.len(), || None);
                 let mut scratch = XQuerySlots::default();
-                self.search_subjects::<UNGAPPED>(Some(&kept), None, &mut |_, hits, _| {
+                self.search_subjects::<UNGAPPED>(Some(&kept), None, None, &mut |_, hits, _| {
                     if let Some(hits) = hits {
                         update_hitlists_with_subject_hits(
                             &mut hit_lists,

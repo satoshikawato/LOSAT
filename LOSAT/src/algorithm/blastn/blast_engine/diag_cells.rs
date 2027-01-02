@@ -475,8 +475,8 @@ pub(super) fn lt_mask(lanes: &[i32; LANES], v: i32) -> u32 {
 
 /// Bit k set where lane k of `diags` is `diag` (with `EQ`) or lane k of `levels` is below `below`
 /// (with `LT`); bit k + 8 is alike or not set, so the lowest bit is the first lane's without a mask.
-/// The 128-bit compares where the target has them (x86_64's SSE2, wasm32's simd128), put together
-/// before they become one mask, else `scalar_mask`. The compiler does not make the loop over the
+/// The 128-bit compares where the target has them (x86_64's SSE2, aarch64's NEON, wasm32's simd128),
+/// put together before they become one mask, else `scalar_mask`. The compiler does not make the loop over the
 /// lanes into the compares (it kept about 30 instructions of scalar compares and shuffles per mask).
 #[inline(always)]
 fn lanes_bits<const EQ: bool, const LT: bool>(
@@ -535,8 +535,38 @@ fn lanes_bits<const EQ: bool, const LT: bool>(
         }
         u32::from(i32x4_bitmask(taken[0])) | (u32::from(i32x4_bitmask(taken[1])) << 4)
     }
+    #[cfg(target_arch = "aarch64")]
+    {
+        use core::arch::aarch64::{
+            int32x4_t, vaddvq_u16, vandq_u16, vceqq_s32, vcltq_s32, vcombine_u16, vdupq_n_s32,
+            vdupq_n_u32, vld1q_s32, vld1q_u16, vmovn_u32, vorrq_u32,
+        };
+        const BITS: [u16; LANES] = [1, 2, 4, 8, 16, 32, 64, 128];
+        // SAFETY: NEON is part of every aarch64 target of Rust's std; the loads read the 32 bytes
+        // of `diags` and of `levels` and the 16 bytes of `BITS`.
+        unsafe {
+            let load = |lanes: &[i32; LANES]| -> [int32x4_t; 2] {
+                let lanes = lanes.as_ptr();
+                [vld1q_s32(lanes), vld1q_s32(lanes.add(4))]
+            };
+            let mut taken = [vdupq_n_u32(0); 2];
+            if EQ {
+                let v = vdupq_n_s32(diag);
+                taken = load(diags).map(|half| vceqq_s32(half, v));
+            }
+            if LT {
+                let ([lo, hi], v) = (load(levels), vdupq_n_s32(below));
+                taken[0] = vorrq_u32(taken[0], vcltq_s32(lo, v));
+                taken[1] = vorrq_u32(taken[1], vcltq_s32(hi, v));
+            }
+            // lanes of all ones or zeros, narrowed to two bytes each; each keeps its bit
+            let words = vcombine_u16(vmovn_u32(taken[0]), vmovn_u32(taken[1]));
+            u32::from(vaddvq_u16(vandq_u16(words, vld1q_u16(BITS.as_ptr()))))
+        }
+    }
     #[cfg(not(any(
         target_arch = "x86_64",
+        target_arch = "aarch64",
         all(target_arch = "wasm32", target_feature = "simd128")
     )))]
     {
@@ -549,6 +579,7 @@ fn lanes_bits<const EQ: bool, const LT: bool>(
     test,
     not(any(
         target_arch = "x86_64",
+        target_arch = "aarch64",
         all(target_arch = "wasm32", target_feature = "simd128")
     ))
 ))]

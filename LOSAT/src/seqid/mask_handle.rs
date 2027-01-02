@@ -183,29 +183,6 @@ pub(crate) fn with_handle_key<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -
         .then(|| f(key.as_slice()))
 }
 
-/// `f` of the bytes of [`mask_handle_key`] for a Textseq-id of `id`'s alternative with borrowed
-/// fields, in a stack buffer without cloning `id` or its fields.
-pub(crate) fn with_textseq_handle_key<R>(
-    id: &ParsedSeqId,
-    accession: Option<&[u8]>,
-    version: Option<i32>,
-    name: Option<&[u8]>,
-    release: Option<&[u8]>,
-    f: impl FnOnce(&[u8]) -> R,
-) -> Option<R> {
-    let mut key = StackKeyBuf::new();
-    key.push(handle_tree(id));
-    textseq_fields_key(
-        id.alternative(),
-        accession,
-        version,
-        name,
-        release,
-        &mut key,
-    )
-    .then(|| f(key.as_slice()))
-}
-
 /// `f` of the bytes of [`mask_handle_key`] for a `local` (`db = None`) or `general` (`db = Some`)
 /// Seq-id whose tag is borrowed via [`ObjectTagRef`], without allocating a `ParsedSeqId`.
 pub(crate) fn with_object_handle_key<R>(

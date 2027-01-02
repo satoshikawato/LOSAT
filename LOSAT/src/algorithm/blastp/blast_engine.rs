@@ -12756,7 +12756,7 @@ fn seen_queries<'a: 'r, 'r>(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
-/// The check of line RG item X7 (`report::query_bioseq::check` with `Named::Record`) of the
+/// The check of line RG item X7 (`report::query_bioseq::check`) of the
 /// `-subject` records that NCBI's scope finds as a query with other contents (`finds`,
 /// `ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6), at each pair of the final hit
 /// lists `hit_lists` of the call's queries `query_records` whose subject (by subject index, its
@@ -12764,8 +12764,7 @@ fn seen_queries<'a: 'r, 'r>(
 /// database's subjects (the scope of the run, `QueryScopeSpan::Run`; the holders of a batch's
 /// pairs are the records read up to the batch's last, those that `-query_loc` skips too,
 /// `batch_scopes`), with nothing loaded
-/// (`SeenRun::loads_found`, `load_texts`) and the found letters read by the rows
-/// (`NOT_COMPARED`). The finds, numbered by the run's searched queries, with the run's searched
+/// (`SeenRun::loads_found`, `load_texts`). The finds, numbered by the run's searched queries, with the run's searched
 /// query of the call's first (`FoundShown::numbered_from`); `None` without the run's scopes. Each
 /// format of the call is judged as its command line alone (`query_bioseq::per_format`, line RG
 /// item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone.
@@ -12828,11 +12827,8 @@ fn check_subject_finds(
             protein: true,
             writers: Some(writers),
             shown: Default::default(),
-            taxdb: false,
             loads_found: false,
             load_texts: false,
-            found: crate::report::query_bioseq::NOT_COMPARED,
-            other_batches: None,
         };
         let mut check = |queries: std::ops::Range<usize>,
                          run: &crate::report::query_bioseq::SeenRun<'_, '_>|
@@ -12862,14 +12858,9 @@ fn check_subject_finds(
                     crate::report::query_bioseq::check(
                         &mut seen,
                         subject,
-                        crate::report::query_bioseq::Named::Record(named),
+                        named,
                         (scopes.first() + query, index),
-                        &crate::report::query_bioseq::ReportedHsps {
-                            num_ident: 1,
-                            ranges: &Vec::<std::ops::Range<usize>>::new,
-                            minus: false,
-                        },
-                        &crate::blastinput::query_batch::BatchQueries::Shown(scopes.run()),
+                        scopes.run(),
                         run,
                         args.program_name(),
                     )?;

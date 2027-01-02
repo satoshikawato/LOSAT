@@ -1243,13 +1243,6 @@ impl ScopeIndex {
     }
 }
 
-/// The key of the `CSeq_id_Handle` of `id` (`mask_handle_key`, `hash_handle_bytes`: the own
-/// hash of [`mapper_handle_hashes`]); `None` for an id without one (a text id with neither
-/// accession nor name, a `giim` id).
-fn exact_handle_key(id: &ParsedSeqId) -> Option<u64> {
-    with_handle_key(id, hash_handle_bytes)
-}
-
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1845-1890, 1893-1909, 2038-2058
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2696-2766
 /// The handle that NCBI's `FindMatch` adds to the handle of a local or general id: the same
@@ -1947,142 +1940,6 @@ pub(crate) fn hash_handle_bytes(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
-/// The handle hash of `id` and the handle hashes of its [`matching_ids`] (at most 7 for any
-/// Seq-id), computed on the stack without per-id heap allocations for
-/// `report::serial::seqalign::subject_remap_kept_pairs`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct MapperHandleHashes {
-    own: u64,
-    matching: [u64; 7],
-    matching_len: u8,
-}
-
-impl MapperHandleHashes {
-    fn matching(&self) -> &[u64] {
-        &self.matching[..usize::from(self.matching_len)]
-    }
-
-    fn push(&mut self, hash: u64) {
-        let idx = usize::from(self.matching_len);
-        self.matching[idx] = hash;
-        self.matching_len += 1;
-    }
-
-    /// Sound handle-hash prefilter for [`mapper_synonyms`]: any pair `(a, b)` with
-    /// `mapper_synonyms(a, b)` is guaranteed to pass `may_match`, and every flagged pair is
-    /// confirmed by exact [`mapper_synonyms`].
-    pub(crate) fn may_match(&self, other: &Self) -> bool {
-        self.own == other.own
-            || other.matching().contains(&self.own)
-            || self.matching().contains(&other.own)
-    }
-}
-
-/// Computes `id`'s own `CSeq_id_Handle` hash and the handle hashes of its [`matching_ids`], using
-/// the same rules as [`mapper_synonyms`] without allocating `ParsedSeqId` or `Vec<u8>` copies.
-pub(crate) fn mapper_handle_hashes(id: &ParsedSeqId) -> Option<MapperHandleHashes> {
-    let own = exact_handle_key(id)?;
-    let mut out = MapperHandleHashes {
-        own,
-        matching: [0; 7],
-        matching_len: 0,
-    };
-    if let Some(text) = id.textseq() {
-        let forms = (
-            text.accession.is_some(),
-            text.version.is_some(),
-            text.name.is_some(),
-            text.release.is_some(),
-        );
-        matching_textseq_forms(forms, |a, v, n, r| {
-            if let Some(hash) = with_textseq_handle_key(
-                id,
-                a.then_some(text.accession.as_deref()).flatten(),
-                v.then_some(text.version).flatten(),
-                n.then_some(text.name.as_deref()).flatten(),
-                r.then_some(text.release.as_deref()).flatten(),
-                hash_handle_bytes,
-            ) {
-                out.push(hash);
-            }
-        });
-        return Some(out);
-    }
-    let push_matching_object =
-        |out: &mut MapperHandleHashes, db: Option<&[u8]>, tag: &ObjectId| match tag {
-            ObjectId::Id(n) => {
-                use std::io::Write;
-                let mut buf = [0u8; 16];
-                let mut cur: &mut [u8] = &mut buf;
-                write!(cur, "{n}").expect("i32 decimal fits in 16 bytes");
-                let rem = cur.len();
-                let len = buf.len() - rem;
-                out.push(with_object_handle_key(
-                    id,
-                    db,
-                    ObjectTagRef::Str(&buf[..len]),
-                    hash_handle_bytes,
-                ));
-            }
-            ObjectId::Str(text) => {
-                let n = crate::ncbi_str::string_to_non_negative_int(text);
-                if n > 0 && !matches!(text[0], b'0' | b'+') {
-                    out.push(with_object_handle_key(
-                        id,
-                        db,
-                        ObjectTagRef::Id(n),
-                        hash_handle_bytes,
-                    ));
-                }
-            }
-        };
-    match id {
-        ParsedSeqId::Pdb(pdb) if pdb.rel.is_some() => {
-            let without_rel = ParsedSeqId::Pdb(PdbSeqId {
-                rel: None,
-                ..pdb.clone()
-            });
-            if let Some(hash) = with_handle_key(&without_rel, hash_handle_bytes) {
-                out.push(hash);
-            }
-        }
-        ParsedSeqId::General(dbtag) => {
-            push_matching_object(&mut out, Some(&dbtag.db), &dbtag.tag);
-        }
-        ParsedSeqId::Local(tag) => {
-            push_matching_object(&mut out, None, tag);
-        }
-        _ => {}
-    }
-    Some(out)
-}
-
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_mapper_base.cpp:2259-2280
-// NCBI reference (598d8ae6): c++/include/objects/seq/seq_loc_mapper_base.hpp:1295-1303
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:466-492
-/// Whether a `CSeq_loc_Mapper_Base` with no scope (no other synonyms) that maps the location of
-/// the sequence `b` takes the other row `a` of an alignment it maps for `b`'s sequence, one
-/// `CSeq_id_Handle` ([`super::mask_handle::mask_handle_key`]) standing for the other:
-/// `CollectSynonyms` gives `b`'s handle and those of its [`matching_ids`] to `b`, so `a` is `b`
-/// where `a`'s handle is among them; else `a` gets its own handle and those of its matching ids,
-/// even where `b` had one of them, so `b` is `a` where `b`'s handle is one of `a`'s matching ids.
-/// Symmetric. So `ref|NP_1|` and `ref|NP_1.1|`, `emb|AB000005|` and `gb|AB000005.1|` (an accession
-/// alone that packs is one handle in GenBank, EMBL and DDBJ), `sp||N` and `sp|P1.1|N` are one;
-/// `tr||N` and `sp||N` (the releases "unreviewed" and "reviewed", whose matching ids meet only in
-/// `sp||N` without a release), `sp|P1|` and `sp|P1.1|` (FASTA's `sp|` sets the release, which the
-/// matching accession drops) and `gb|X1.1|` and `tpg|X1.1|` (two trees) are not, though
-/// `CSeq_id::Match` takes each pair for one. A `giim` id is not taken for another here; none
-/// reaches this: a record with one is refused when it is read
-/// (`blastinput::fasta_reader::believed::refused_id`).
-pub(crate) fn mapper_synonyms(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
-    let (Some(a_handle), Some(b_handle)) = (mapper_handle(a), mapper_handle(b)) else {
-        return false;
-    };
-    a_handle == b_handle
-        || among_matching_handles(b, &a_handle)
-        || among_matching_handles(a, &b_handle)
-}
-
 /// The `CSeq_id_Handle` of `id` as a Seq-loc mapper without a scope keys it
 /// ([`super::mask_handle::mask_handle_key`]).
 fn mapper_handle(id: &ParsedSeqId) -> Option<Vec<u8>> {
@@ -2210,17 +2067,6 @@ pub(crate) struct RecordFound {
     pub(crate) own: bool,
 }
 
-/// A weak find that a query with the reported id itself hides ([`QueryFinds::record_hidden`]).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RecordHidden {
-    /// The hidden find.
-    pub(crate) find: RecordFound,
-    /// The number of the first query found weakly.
-    pub(crate) first: usize,
-    /// The number of the first query that has the id itself.
-    pub(crate) hider: usize,
-}
-
 /// What a scope of NCBI's finds among its queries for a reported sequence, as the readers of a
 /// searched query's scope ask it (`query_batch::QueryScopes::of_query`; fix 4 of line XT item
 /// X7-2a-1): a scope of the run or of shown records ([`QueryIndex`]), or a scope of one batch once
@@ -2274,18 +2120,6 @@ impl QueryFinds<'_> {
         }
     }
 
-    /// What the scope finds for a reported sequence with the keys `keys` by its Seq-align id
-    /// ([`QueryFinds::found`]), else by its display id ([`QueryFinds::display_found`]): the find
-    /// of a `-subject` record that `query_batch::SubjectFinds::resolve` judges.
-    pub(crate) fn record_found(self, keys: &ReportedKeys) -> Option<RecordFound> {
-        match self.found(keys) {
-            Some(found) => Some(RecordFound { found, own: true }),
-            None => self
-                .display_found(keys)
-                .map(|found| RecordFound { found, own: false }),
-        }
-    }
-
     /// The number of the first of the queries of `find`, what [`QueryFinds::record_found`] or
     /// [`QueryFinds::record_hidden`] finds with the keys `keys`: of a find of one query, that
     /// query. `None` of the keys alone, which hold no numbers.
@@ -2299,36 +2133,6 @@ impl QueryFinds<'_> {
             (false, false) => &keys.display,
             (false, true) => &keys.display_weak,
         })
-    }
-
-    /// What the scope finds weakly for the record that [`QueryFinds::record_found`] finds by an id
-    /// itself: the find that the query of that id hides, by the Seq-align id, else by the display
-    /// id, with the first queries of both, where the hidden find is the earlier: a scope that read
-    /// that query alone finds the record as it. `None` without one, and of the keys alone, which
-    /// hold one batch and no numbers.
-    pub(crate) fn record_hidden(self, keys: &ReportedKeys) -> Option<RecordHidden> {
-        let QueryFinds::Index(index) = self else {
-            return None;
-        };
-        let find = match self.found_weakly(keys) {
-            Some(found) => RecordFound { found, own: true },
-            None => RecordFound {
-                found: self.display_found_weakly(keys)?,
-                own: false,
-            },
-        };
-        let first = self.first_query_of(keys, find)?;
-        // A lookup by the Seq-align id comes before the display id's.
-        let held = index.shown.first(&keys.own);
-        let hider = if find.own {
-            held?
-        } else {
-            held.into_iter()
-                .chain(index.shown.first(&keys.display))
-                .min()?
-        };
-        // (A name alone matches itself weakly: the hiding query is not a hidden one.)
-        (first < hider).then_some(RecordHidden { find, first, hider })
     }
 }
 
@@ -2490,20 +2294,6 @@ impl QueryIndex {
     /// keys `keys` (the description lines' second lookup).
     pub(crate) fn display_found(&self, keys: &ReportedKeys) -> Option<Found> {
         Self::of_items(self.shown.finds_keys(&keys.display, &keys.display_weak))
-    }
-
-    /// Whether these queries find a reported sequence with the keys `keys` as `find` does: by the
-    /// same id of it (its Seq-align id where `find.own`, `found`; else its display id,
-    /// `display_found`) and as weakly ([`Found::weak`]). Of a scope of one query's ids: whether
-    /// the record of a find of several or unnumbered queries holds that query, which
-    /// `query_batch::SubjectFinds::resolve` names where it is the first query read so held.
-    pub(crate) fn finds_as(&self, keys: &ReportedKeys, find: RecordFound) -> bool {
-        let found = if find.own {
-            self.found(keys)
-        } else {
-            self.display_found(keys)
-        };
-        found.is_some_and(|found| found.weak() == find.found.weak())
     }
 
     /// The one query that the scope finds among these queries, numbered in the order NCBI's

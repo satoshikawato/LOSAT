@@ -1084,12 +1084,7 @@ impl ReportedAsks {
         Self {
             tabular: self.tabular || other.tabular,
             tabular_reads: self.tabular_reads || other.tabular_reads,
-            pairwise: match (self.pairwise, other.pairwise) {
-                (Some(first), Some(later)) => Some(
-                    crate::report::pairwise::PairwiseReading::with_later(first, later),
-                ),
-                (first, later) => first.or(later),
-            },
+            pairwise: self.pairwise.or(other.pairwise),
             structured: self.structured || other.structured,
             taxids: self.taxids || other.taxids,
             taxonomy: self.taxonomy || other.taxonomy,

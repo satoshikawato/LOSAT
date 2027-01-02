@@ -3101,8 +3101,7 @@ pub(super) fn format_rows(format: Option<&BlastnOutputFormat>) -> SubjectFetch {
 /// (`QueryGroup::read_order`): as the first pairwise format's view reads them
 /// (`PairwiseView::reading` of `-sorthits` and `-sorthsps` `sort` and the run's numbers
 /// `counts`; the formats of a run whose loads they make share one view's order,
-/// `FormatThrow::and`), with the sort of a later one that reads another
-/// (`PairwiseReading::with_later`); `None` without one.
+/// `FormatThrow::and`); `None` without one.
 pub(super) fn pairwise_reading(
     output_formats: &[BlastnOutputFormat],
     sort: crate::report::hit_sort::ReportSort,
@@ -3110,11 +3109,10 @@ pub(super) fn pairwise_reading(
 ) -> Option<crate::report::pairwise::PairwiseReading> {
     output_formats
         .iter()
-        .filter_map(|format| match format {
+        .find_map(|format| match format {
             BlastnOutputFormat::Pairwise(view) => Some(view.reading(sort, counts.shown())),
             _ => None,
         })
-        .reduce(crate::report::pairwise::PairwiseReading::with_later)
 }
 
 /// Whether every format of `output_formats` writes the same where every load of a subject with a

@@ -912,8 +912,7 @@ pub(crate) fn hit_identities(
 /// How the pairwise reports of the formats `formats` read each query's subjects, as the first
 /// pairwise format's writer reads them (`PairwiseView::reading` of `-sorthits` and `-sorthsps`
 /// `sort` and the run's numbers `counts`; the formats of a run whose loads they make share one
-/// view's order, `FormatThrow::and`), with the sort of a later one that reads another
-/// (`PairwiseReading::with_later`); `None` without one.
+/// view's order, `FormatThrow::and`); `None` without one.
 pub(crate) fn pairwise_reading(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     sort: crate::report::hit_sort::ReportSort,
@@ -921,11 +920,10 @@ pub(crate) fn pairwise_reading(
 ) -> Option<crate::report::pairwise::PairwiseReading> {
     formats
         .iter()
-        .filter_map(|format| {
+        .find_map(|format| {
             let view = crate::report::pairwise::PairwiseView::of(format.report_format()?)?;
             Some(view.reading(sort, counts.shown()))
         })
-        .reduce(crate::report::pairwise::PairwiseReading::with_later)
 }
 
 /// The Seq-aligns of the hits `ordered` (in report order) that NCBI's prefetch counts against

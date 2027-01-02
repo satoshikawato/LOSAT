@@ -12,12 +12,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::num::NonZeroU64;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use super::defline_set::scope_keys;
 use super::label;
 use super::model::ParsedSeqId;
-use crate::blastinput::fasta_reader::believed::SubjectPairs;
 use crate::blastinput::fasta_reader::gap_letter;
 
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
@@ -230,9 +229,6 @@ struct RoleIds {
 #[derive(Debug, Default)]
 pub struct IdScope {
     records: Mutex<Records>,
-    /// The subjects' pairs of one weak family, made where a search first judges them
-    /// (`subject_pairs`).
-    pairs: OnceLock<SubjectPairs>,
 }
 
 /// What `IdScope` holds.
@@ -250,52 +246,6 @@ struct Records {
     apart: bool,
     /// Whether two subjects of one weak family were read (`IdScope::note_subject_pair`). Sticky.
     subject_pair: bool,
-}
-
-/// The keys of the `-subject` records that NCBI's scope holds once the run's first archive is
-/// written, each with the first record of the key.
-pub(crate) struct ListedSubjects {
-    /// By the scope's own keys (`scope_keys`).
-    own: FxHashMap<u64, usize>,
-    /// By the keys that a weak lookup matches (`kind_keys`).
-    kinds: FxHashMap<u64, usize>,
-}
-
-impl ListedSubjects {
-    /// Of the records with the ids `subjects`, in their order: those that the archive lists as
-    /// themselves (`report::db_subject::archive_listed`), as the scope reads no other.
-    pub(crate) fn of<'a>(subjects: impl Iterator<Item = &'a [ParsedSeqId]>) -> Self {
-        let (mut own, mut kinds) = (FxHashMap::default(), FxHashMap::default());
-        let mut keys = Vec::new();
-        for (index, ids) in subjects.enumerate() {
-            for id in ids {
-                for (add, first) in [
-                    (scope_keys as fn(&ParsedSeqId, &mut Vec<u64>), &mut own),
-                    (kind_keys, &mut kinds),
-                ] {
-                    keys.clear();
-                    add(id, &mut keys);
-                    for &key in &keys {
-                        first.entry(key).or_insert(index);
-                    }
-                }
-            }
-        }
-        Self { own, kinds }
-    }
-
-    /// Whether the lookup of the id `id` of a query finds one of the records weakly before one that
-    /// has the id itself. NCBI's archive of a later query batch then takes that record for the
-    /// query: it holds the record in the query's place, or the run stops (exit 3).
-    pub(crate) fn finds_another_first(&self, id: &ParsedSeqId) -> bool {
-        let (mut keys, mut weak) = (Vec::new(), Vec::new());
-        IdScope::keys_of(id, false, (&mut keys, &mut weak));
-        let first = |keys: &[u64], of: &FxHashMap<u64, usize>| {
-            keys.iter().filter_map(|key| of.get(key).copied()).min()
-        };
-        first(&weak, &self.kinds)
-            .is_some_and(|other| first(&keys, &self.own).is_none_or(|own| other < own))
-    }
 }
 
 impl IdScope {
@@ -372,39 +322,6 @@ impl IdScope {
         asked == scope.added
     }
 
-    /// Whether the search asks `query_batch::SubjectFinds::resolve`: a record was found as another
-    /// one (`differs`) or two subjects are of one weak family; not in an ordinary run.
-    pub(crate) fn resolves(&self) -> bool {
-        let records = self.lock();
-        records.differs || records.subject_pair
-    }
-
-    /// Whether `query_batch::SubjectFinds::resolve` may refuse a find: where a query that is no
-    /// copy of a subject was found as one (`finds_apart`) or two subjects are of one weak family.
-    /// Not where every query found is a copy of a subject (`Collision::SharedAndFound`): the query
-    /// `emb||N` beside the subjects `emb||N` and `gb||N`, whether `gb||N` is a query too or not.
-    /// NCBI shows such a `gb||N` as itself or as the query by the batches that report it, which
-    /// LOSAT does not follow.
-    pub(crate) fn refuses_finds(&self) -> bool {
-        let records = self.lock();
-        records.apart || records.subject_pair
-    }
-
-    /// Whether a record that is no copy was found as another one (`Collision::Differs`).
-    pub(crate) fn finds_apart(&self) -> bool {
-        self.lock().apart
-    }
-
-    /// The pairs among the subjects of this scope, `subjects` (their ids and whether each has a
-    /// title), made once; `None` where no two are of one weak family.
-    pub(crate) fn subject_pairs<'a>(
-        &self,
-        subjects: impl Iterator<Item = (&'a [ParsedSeqId], bool)> + Clone,
-    ) -> Option<&SubjectPairs> {
-        let paired = self.lock().subject_pair;
-        paired.then(|| self.pairs.get_or_init(|| SubjectPairs::of(subjects)))
-    }
-
     fn lock(&self) -> std::sync::MutexGuard<'_, Records> {
         self.records
             .lock()
@@ -417,7 +334,6 @@ impl IdScope {
     pub fn copy(&self) -> Self {
         Self {
             records: Mutex::new(self.lock().clone()),
-            pairs: OnceLock::new(),
         }
     }
 

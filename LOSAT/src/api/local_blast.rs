@@ -1903,10 +1903,6 @@ pub struct ReportOutputs<'a> {
 }
 
 impl<'a> ReportOutputs<'a> {
-    /// Whether a format of the outputs is the BLAST archive (outfmt 11).
-    pub(crate) fn writes_archive(&self) -> bool {
-        self.formats.iter().any(FormatOutput::is_archive)
-    }
 
     /// Whether an error of a report of the BLAST XML family ends this run of blastp or psiblast. In
     /// a call's shared search (`FormatRefusal::Diverges`) it ends the format, and the search goes on

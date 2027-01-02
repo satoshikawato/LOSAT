@@ -1887,15 +1887,14 @@ fn cut_queries<R, K>(
 /// How the pairwise reports of `formats` read each query's subjects, as the first pairwise
 /// format's writer reads them (`PairwiseView::reading` of `-sorthits`, `-sorthsps`,
 /// `-num_descriptions` and `-num_alignments`), for the texts of their reads (line DBID item
-/// pfoff-3), with the sort of a later one that reads another (`PairwiseReading::with_later`);
-/// `None` without one.
+/// pfoff-3); `None` without one.
 fn pairwise_reading(
     resolved: &ResolvedTblastnArgs,
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> Option<crate::report::pairwise::PairwiseReading> {
     formats
         .iter()
-        .filter_map(|format| {
+        .find_map(|format| {
             let view = crate::report::pairwise::PairwiseView::of(format.report_format()?)?;
             Some(view.reading(
                 resolved.formatting.report_sort(),
@@ -1905,7 +1904,6 @@ fn pairwise_reading(
                 },
             ))
         })
-        .reduce(crate::report::pairwise::PairwiseReading::with_later)
 }
 
 /// What the first of a TBLASTN run's formats reads of the subjects of a query's report that loads

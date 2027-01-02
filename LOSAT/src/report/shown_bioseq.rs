@@ -112,60 +112,6 @@ impl FoundBioseq {
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-507,523-565
-    /// The Bioseq of a query record read without `-parse_deflines` (`record.believed` is `None`),
-    /// found by its generated id `record.local_id` (`lcl|Query_N`, or a PSSM query's local id),
-    /// as NCBI's scope holds it: that local id alone and the record's title, no Blast-def-line.
-    /// The tables write it as a `-subject` record of that id (`common::tabular::TabularSubjects::
-    /// Records`): `sseqid`, `sacc` and `saccver` the local id (`SetSubjectId` keeps a local id
-    /// without `-parse_deflines`), `sall*` the first word of the title (`x_SetSubjectIds`'s
-    /// `s_ReplaceLocalId`, `FastaRecord::shown_id`; probe `bp.qid.f6c` of line RG item X7-1:
-    /// `Query_1`, `pq`), `sgi` 0, no title (`N/A`), the taxonomy of the Bioseq's descriptors
-    /// (`FoundBioseq::taxonomy`); the organism report its one line of that id and the record's
-    /// generated title (`TaxDefline::of_record`). `None` where LOSAT does not make the titles of
-    /// the query's whole Bioseq (`QueryRecordRef::bioseq_record`), which the caller does not note.
-    pub(crate) fn of_generated(record: QueryRecordRef<'_>, protein: bool) -> Option<Self> {
-        let bioseq = record.bioseq_record(
-            &crate::blastinput::fasta_reader::believed::BelievedIds::new(
-                crate::blastinput::fasta_reader::believed::generated_ids(record.local_id),
-                crate::report::archive::bioseq::SeqLocStrand::Unknown,
-            ),
-        )?;
-        let id = record.local_id.as_bytes();
-        let word = crate::blastinput::fasta_reader::RecordNames {
-            local_id: record.local_id,
-            title: record.title,
-            believed: None,
-            seq_loc: None,
-            bioseq_ids: None,
-        }
-        .shown_id();
-        let source = FoundQuery {
-            tabular: [id.to_vec(), id.to_vec(), id.to_vec()],
-            gi: 0,
-            all_ids: if word == id {
-                Vec::new()
-            } else {
-                DeflineIds::of_record(word)
-            },
-            length: record.length,
-            taxonomy: record_taxonomy(record),
-            tax_deflines: std::sync::OnceLock::from(vec![
-                crate::report::tax_report::TaxDefline::of_record(
-                    id,
-                    record.generated_bioseq_title(protein, false)?,
-                    protein,
-                ),
-            ]),
-            protein,
-            letters: bioseq_letters(record.letters),
-        };
-        Some(ShownBioseq {
-            record: Arc::new(bioseq.with_molecule(protein)),
-            source,
-        })
-    }
-
     /// `sseqid`, `sacc` and `saccver`.
     pub fn tabular_ids(&self) -> &[Vec<u8>; 3] {
         &self.source.tabular
@@ -227,98 +173,8 @@ fn bioseq_letters(letters: &[u8]) -> Box<[u8]> {
 }
 
 impl ShownBioseq {
-    /// The Bioseq of the holder whose record is `holder_record` (its own record as the reports
-    /// read it, of sequence `holder`), loaded by its line `line`, for the Seq-align id of the
-    /// subject `subject` (its own record). `Err` as [`ParsedSubject::shown_by`]'s.
-    pub fn new(
-        holder_record: &ParsedSubject,
-        holder: DbSequence,
-        line: usize,
-        subject: &ParsedSubject,
-    ) -> Result<Self, String> {
-        let record = ParsedSubject::shown_by(holder_record, line, subject)?;
-        Ok(Self {
-            record: Arc::new(record),
-            source: holder,
-        })
-    }
-
-    /// The record of the empty handle of `subject` (the sequence `sequence`), for whose Seq-align
-    /// id the loader holds the blob of `holder` ([`ParsedSubject::emptied_by`]; `length`: of the
-    /// lookup's sequence).
-    pub fn empty(
-        subject: &ParsedSubject,
-        sequence: DbSequence,
-        (holder, length): (DbSequence, usize),
-    ) -> Self {
-        Self {
-            record: Arc::new(subject.emptied_by(holder, length)),
-            source: sequence,
-        }
-    }
-
-    /// This Bioseq whose description line (outfmt 0 to 4) writes the title of the holder's line
-    /// `line` ([`ParsedSubject::described_by`]). `Err` as that function's.
-    pub fn described_by(self, line: usize) -> Result<Self, String> {
-        let record = Arc::unwrap_or_clone(self.record).described_by(line)?;
-        Ok(Self {
-            record: Arc::new(record),
-            source: self.source,
-        })
-    }
-
     /// The ordinal id of the holder, by which the program reads its letters and length.
     pub(crate) fn ordinal(&self) -> u32 {
         self.source.ordinal()
-    }
-}
-
-/// What the record writers of a program read for one reported subject with parsed Seq-ids, the
-/// one carrier of every program: the subject's own record, its loads' answer and its own letters
-/// and length, or where its places give a holder ([`ShownBioseq`], made by
-/// `algorithm::common::database::ShownHolders::shown`) the holder's record, loaded, with the
-/// holder's letters and length (read by [`ShownBioseq::ordinal`] from the program's letter table;
-/// BLASTN's and BLASTP's rows then pass the holder's end through
-/// [`crate::report::row_letters::shown_subject_row`]). Each program puts it in the subject's place
-/// of its reported subjects and checks it as the subject's own
-/// (`algorithm::common::database::check_reported_parsed`).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Written<'s> {
-    /// The record that the writers write.
-    pub(crate) record: &'s Arc<ParsedSubject>,
-    /// What the reports do at the subject's `Hit`: the holder's Bioseq is loaded.
-    pub(crate) load: HitLoad,
-    /// Whether the record is a holder's.
-    pub(crate) held: bool,
-}
-
-impl<'s> Written<'s> {
-    /// What the writers read for the subject with the record `subject`, whose holder
-    /// they write where `shown` is given; `load`, the subject's own loads' answer.
-    pub(crate) fn of(
-        shown: Option<&'s ShownBioseq>,
-        subject: &'s Arc<ParsedSubject>,
-        load: impl FnOnce() -> HitLoad,
-    ) -> Self {
-        match shown {
-            Some(bioseq) => Self {
-                record: &bioseq.record,
-                load: HitLoad::Loaded,
-                held: true,
-            },
-            None => Self {
-                record: subject,
-                load: load(),
-                held: false,
-            },
-        }
-    }
-
-    /// Whether a query's scope finds the written sequence's Seq-align id, of `seen` (whether it
-    /// finds the subject's): never for a holder, which `ShownHolders::shown` does not give where
-    /// a query's scope finds the subject's id (the query's record is written) and refuses where
-    /// one finds the holder's.
-    pub(crate) fn seen_by_scope(&self, seen: bool) -> bool {
-        seen && !self.held
     }
 }

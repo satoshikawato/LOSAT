@@ -367,15 +367,6 @@ impl SeenIdSet {
     pub(crate) fn weak_pair(&self) -> bool {
         self.weak_pair
     }
-
-    fn add_record(&mut self, ids: &[ParsedSeqId]) {
-        let mut keys = Vec::new();
-        for id in ids {
-            keys.clear();
-            scope_keys(id, &mut keys);
-            self.add_id(id, &keys);
-        }
-    }
 }
 
 impl SeenIds for SeenIdSet {
@@ -507,93 +498,6 @@ pub(crate) fn duplicate_id(
         seen.add_id(id, &keys);
     }
     None
-}
-
-/// The `-subject` records of one weak family (`duplicate_id`), where a report that makes a title
-/// for a record without one (`report::query_bioseq::FoundWriter::makes_titles`) may show one in
-/// the other's place: what LOSAT refuses of them (`query_batch::SubjectFinds::resolve`).
-#[derive(Debug, Default)]
-pub(crate) struct SubjectPairs {
-    /// The id of the first record that completes a pair with an untitled record.
-    untitled: Option<(ParsedSeqId, WeakFamily)>,
-    /// The ids of the records of the pairs, and the keys of the ids that they find weakly.
-    paired: SeenIdSet,
-    found: rustc_hash::FxHashSet<u64>,
-}
-
-impl SubjectPairs {
-    /// The pairs among `subjects`: the ids of each record and whether it has a title.
-    pub(crate) fn of<'a>(
-        subjects: impl Iterator<Item = (&'a [ParsedSeqId], bool)> + Clone,
-    ) -> Self {
-        let mut pairs = Self::default();
-        let (mut all, mut untitled) = (SeenIdSet::default(), SeenIdSet::default());
-        for (ids, titled) in subjects.clone() {
-            let others = if titled { &untitled } else { &all };
-            pairs.untitled = ids
-                .iter()
-                .find_map(|id| Some((id.clone(), weak_family(id, others)?)));
-            if pairs.untitled.is_some() {
-                return pairs;
-            }
-            all.add_record(ids);
-            if !titled {
-                untitled.add_record(ids);
-            }
-        }
-        let mut keys = Vec::new();
-        for (ids, _) in subjects {
-            if ids.iter().any(|id| weak_family(id, &all).is_some()) {
-                pairs.paired.add_record(ids);
-                ids.iter().for_each(|id| weak_keys(id, &mut keys));
-                pairs.found.extend(keys.drain(..));
-            }
-        }
-        pairs
-    }
-
-    /// LOSAT's refusal of a pair with an untitled record, in `program`'s words.
-    pub(crate) fn untitled_refusal(&self, program: &str) -> Option<anyhow::Error> {
-        let (id, family) = self.untitled.as_ref()?;
-        let (what, id) = match family {
-            WeakFamily::Name => ("an accession", format!("the name of {}", fasta(id))),
-            WeakFamily::Version => ("a version", format!("the accession of {}", fasta(id))),
-        };
-        Some(anyhow::anyhow!(
-            "two subject records have {id} with and without {what} under -parse_deflines, one of \
-             them without a title (NCBI BLAST+'s reports make one and may then show one record in \
-             the other's place); this is not supported by LOSAT's {program}"
-        ))
-    }
-
-    /// LOSAT's refusal of the untitled query of the ids `ids`, where one is weakly or exactly one
-    /// with an id of a record of a pair.
-    pub(crate) fn query_refusal(
-        &self,
-        ids: &[ParsedSeqId],
-        program: &str,
-    ) -> Option<anyhow::Error> {
-        let mut keys = Vec::new();
-        let id = ids.iter().find(|&id| {
-            keys.clear();
-            scope_keys(id, &mut keys);
-            if keys.iter().any(|&key| self.paired.holds(key))
-                || weak_family(id, &self.paired).is_some()
-            {
-                return true;
-            }
-            keys.clear();
-            kind_keys(id, &mut keys);
-            keys.iter().any(|key| self.found.contains(key))
-        })?;
-        Some(anyhow::anyhow!(
-            "the query {} has no title and is one sequence to NCBI BLAST+ with one of two subject \
-             records that differ in a version or an accession under -parse_deflines (NCBI BLAST+'s \
-             reports make a title and may then show one record in the other's place); this is not \
-             supported by LOSAT's {program}",
-            fasta(id)
-        ))
-    }
 }
 
 /// `CFastaReader::xSetSeqMol`: whether the first id whose accession names a molecule names a

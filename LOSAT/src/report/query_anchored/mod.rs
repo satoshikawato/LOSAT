@@ -1486,29 +1486,6 @@ pub(crate) fn database_label(
     }
 }
 
-/// The refusal of a run whose query, of the ids `believed` (one record as a query and as a subject
-/// under `-parse_deflines`, or a query whose own Bioseq NCBI's scope finds for a reported sequence
-/// or `-subject` record), has a query-anchored section that NCBI BLAST+
-/// aborts on (`merge_stop`, asked by `pairwise::section_aborts` and
-/// `pairwise::anchored_section_stop`), named by its Seq-align id (`label::fasta`; the callers pass
-/// `FastaRecord::seq_loc_believed`). It is LOSAT's refusal (`common::database::parsed_records_refusal`), not an
-/// error of the engine, in every program (exit status 1).
-pub(crate) fn aborted_section(
-    believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
-    program: &str,
-) -> anyhow::Error {
-    let mut fasta = Vec::new();
-    if let Some(ids) = believed {
-        crate::seqid::label::fasta(&ids.best, &mut fasta);
-    }
-    crate::algorithm::common::database::parsed_records_refusal(format!(
-        "the record {} is both a query and a subject under -parse_deflines and NCBI BLAST+ aborts \
-         on its query-anchored alignments (outfmt 1 to 4), whose merge leaves out the subject's \
-         rows; this is not supported by LOSAT's {program}",
-        String::from_utf8_lossy(&fasta)
-    ))
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-658
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1694-1770
 /// Formats 1 to 4: `eShowIdentity` (`.` for a letter equal to the query's: 1 and 3) and

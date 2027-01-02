@@ -3,6 +3,7 @@ use crate::algorithm::tblastx::blast_aascan::{s_blast_aa_scan_subject, XNoBase};
 use crate::algorithm::tblastx::lookup::build_ncbi_lookup;
 use crate::algorithm::tblastx::translation::{generate_frames, QueryFrame};
 use crate::algorithm::tblastx::x_aascan_bf::x_scan_one_range_bf_by;
+use crate::algorithm::tblastx::x_scan_byte::{XByteTable, XHeldRoom};
 use crate::config::ScoringMatrix;
 use crate::stats::lookup_protein_params_ungapped;
 use crate::utils::genetic_code::GeneticCode;
@@ -184,8 +185,10 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                     "case {case} ranges {ranges:?} array_size {array_size}"
                 );
                 if let Some(presence) = &presence {
+                    let mut room = XHeldRoom::new();
+                    let mut held = room.held(x_tbx_scan_byte(), XByteTable::new(&lookup, presence));
                     let byte_got = calls(wl, ranges, array_size, &mut |p, a, r| {
-                        x_scan_subject_byte(&lookup, presence, &subject, ranges, p, a, r, 0)
+                        x_scan_subject_byte(&mut held, &subject, ranges, p, a, r, 0)
                     });
                     assert_eq!(
                         byte_got, want,
@@ -226,8 +229,11 @@ fn x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects() {
                         x_scan_subject(true, &lookup, &subject, ranges, p, a, r, base)
                     });
                     if let Some(presence) = &presence {
+                        let mut room = XHeldRoom::new();
+                        let mut held =
+                            room.held(x_tbx_scan_byte(), XByteTable::new(&lookup, presence));
                         check("byte", &mut |p, a, r| {
-                            x_scan_subject_byte(&lookup, presence, &subject, ranges, p, a, r, base)
+                            x_scan_subject_byte(&mut held, &subject, ranges, p, a, r, base)
                         });
                     }
                     for (form, scan) in COMPACT_SCANS {

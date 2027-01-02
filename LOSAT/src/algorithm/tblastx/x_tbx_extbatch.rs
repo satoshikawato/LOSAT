@@ -650,9 +650,12 @@ impl<M: TbxScore> XPairPar<M> {
 
         let seq_ranges = x_unit_seq_ranges(&chunk);
         let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
+        let mut room = crate::algorithm::tblastx::x_scan_byte::XHeldRoom::new();
+        let mut held = group.x_held(&mut room);
         while scan_range[1] <= scan_range[2] {
             let prev_scan_left = scan_range[1];
             let hits = group.scan(
+                &mut held,
                 subject,
                 &seq_ranges,
                 &mut scratch.offset_pairs[..],

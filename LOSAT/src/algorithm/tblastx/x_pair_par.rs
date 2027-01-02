@@ -1394,9 +1394,24 @@ impl XGroup {
         }
     }
 
+    // No NCBI counterpart: what LOSAT's scan keeps from one call of a unit to the next.
+    /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the held block of a unit's scan calls of this table, in
+    /// `room`, `None` for a table without presence bytes. Every call of the unit's loop gets it
+    /// (`scan`), with the unit's one base.
+    #[inline(always)]
+    fn x_held<'h, 'a>(
+        &'a self,
+        room: &'h mut crate::algorithm::tblastx::x_scan_byte::XHeldRoom<'a>,
+    ) -> Option<crate::algorithm::tblastx::x_scan_byte::XScanHeldRef<'h, 'a>> {
+        use crate::algorithm::tblastx::{x_scan_bf::x_tbx_scan_byte, x_scan_byte::XByteTable};
+        self.presence
+            .as_ref()
+            .map(|presence| room.held(x_tbx_scan_byte(), XByteTable::new(&self.lookup, presence)))
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:504-505
     /// One scan call of this group's table: `x_scan_subject_byte` on a table with presence bytes
-    /// (LOSAT_X_TBXSCANBYTE), `x_scan_subject` (LOSAT_X_TBXSCANBF's choice), or
+    /// (LOSAT_X_TBXSCANBYTE; `held` is `x_held` of this table), `x_scan_subject` (LOSAT_X_TBXSCANBF's choice), or
     /// `x_scan_subject_compact` on a compacted table. The offset array holds
     /// `x_offset_pairs_len(array_size)` entries. Every subject offset is written plus `base`, the
     /// unit's bias (`XHitCtx::bias`): a scan adds it once a range, a block of words or a word, not
@@ -1404,6 +1419,7 @@ impl XGroup {
     #[inline(always)]
     fn scan(
         &self,
+        held: &mut Option<crate::algorithm::tblastx::x_scan_byte::XScanHeldRef<'_, '_>>,
         subject: &[u8],
         seq_ranges: &[(i32, i32)],
         offset_pairs: &mut [OffsetPair],
@@ -1412,14 +1428,13 @@ impl XGroup {
         base: u32,
     ) -> i32 {
         debug_assert!(
-            self.presence.is_some()
+            held.is_some()
                 || !crate::algorithm::tblastx::x_scan_bf::x_group_on_bytes(self.lookup.word_length),
             "a table of the scan on presence bytes without them"
         );
-        if let Some(presence) = &self.presence {
+        if let Some(held) = held {
             crate::algorithm::tblastx::x_scan_bf::x_scan_subject_byte(
-                &self.lookup,
-                presence,
+                held,
                 subject,
                 seq_ranges,
                 offset_pairs,
@@ -2659,10 +2674,13 @@ impl<M: TbxScore> XPairPar<M> {
                 }
                 // Initialize `scan_range` to range index 0, start offset, and last word position.
                 let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
+                let mut room = crate::algorithm::tblastx::x_scan_byte::XHeldRoom::new();
+                let mut held = table.x_held(&mut room);
                 // Scan batches until the current subject offset advances past the end bound.
                 while scan_range[1] <= scan_range[2] {
                     if !x_unit_batch::<S, XNoProbe, XUnmasked, _, false, false, 0>(
                         table,
+                        &mut held,
                         subject,
                         &seq_ranges,
                         offset_array_size,
@@ -3353,11 +3371,14 @@ impl<M: TbxScore> XPairPar<M> {
         let seq_ranges = x_unit_seq_ranges(&chunk);
         // Initialize `scan_range` to range index 0, start offset, and last word position.
         let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
+        let mut room = crate::algorithm::tblastx::x_scan_byte::XHeldRoom::new();
+        let mut held = group.x_held(&mut room);
         // Scan batches until the current subject offset advances past the end bound.
         while scan_range[1] <= scan_range[2] {
             // One batch per call (`x_unit_batch`: its own function on wasm32 only).
             if !x_unit_batch::<S, P, C, _, PF, BF, SENT>(
                 group,
+                &mut held,
                 subject,
                 &seq_ranges,
                 offset_array_size,
@@ -3400,6 +3421,7 @@ fn x_unit_batch<
     const SENT: usize,
 >(
     group: &XGroup,
+    held: &mut Option<crate::algorithm::tblastx::x_scan_byte::XScanHeldRef<'_, '_>>,
     subject: &[u8],
     seq_ranges: &[(i32, i32)],
     offset_array_size: i32,
@@ -3415,6 +3437,7 @@ fn x_unit_batch<
     // Scan the next batch of subject word hits via `scansub` into `offset_pairs`.
     // EXPERIMENT (LOSAT_X_TBXSCANBF): the branch-free scan with the switch.
     let hits = group.scan(
+        held,
         subject,
         seq_ranges,
         &mut scratch.offset_pairs[..],

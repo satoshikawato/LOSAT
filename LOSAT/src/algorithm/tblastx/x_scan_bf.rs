@@ -163,12 +163,14 @@ pub(crate) fn x_reach_scan_byte_not_taken() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-130 (cited at `x_scan_subject_bf`).
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): `s_blast_aa_scan_subject` with each range scanned by
-/// `x_scan_one_range_byte` on `presence` (`x_tbx_presence`). Same arguments, same result, same
-/// `s_range`; `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
+/// `x_scan_one_range_held_at` on the table and presence bytes of `held`. Same result, same
+/// `s_range`; `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries. A call that stops
+/// on a full offset array leaves its block in `held`, and the next call copies on from there: the
+/// array holds the hits of a few words of a long query's table, so without it each block of words
+/// was listed again at every one of its stops.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn x_scan_subject_byte(
-    lookup: &BlastAaLookupTable,
-    presence: &x_scan_byte::XPresence,
+    held: &mut x_scan_byte::XScanHeldRef<'_, '_>,
     subject: &[u8],
     seq_ranges: &[(i32, i32)],
     offset_pairs: &mut [BlastOffsetPair],
@@ -177,18 +179,18 @@ pub(crate) fn x_scan_subject_byte(
     base: u32,
 ) -> i32 {
     let mode = x_tbx_scan_byte();
-    let word_length = lookup.word_length;
+    // The word size of every table of presence bytes (`x_scan_byte::fits`, `XByteTable::new`).
+    let word_length = 3;
     let mut totalhits: i32 = 0;
     while determine_scanning_offsets(seq_ranges, word_length, word_length, s_range) {
         let s_last = s_range[2];
-        totalhits += x_scan_byte::x_scan_one_range_byte_at(
+        totalhits += x_scan_byte::x_scan_one_range_held_at(
             mode,
-            lookup,
-            presence,
             subject,
             &mut offset_pairs[totalhits as usize..],
             array_size - totalhits,
             s_range,
+            held,
             base,
         );
         if s_range[1] <= s_last {

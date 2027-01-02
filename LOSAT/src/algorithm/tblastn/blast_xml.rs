@@ -699,10 +699,10 @@ impl PreparedXml<'_> {
                 );
                 for range in hits {
                     // The names are those of the copy that NCBI's lookup gives first.
-                    let named = (lists[range.clone()].iter())
+                    let shown = (lists[range.clone()].iter())
                         .filter(|list| !list.hsps.hsps.is_empty())
-                        .map(|list| list.oid as usize)
-                        .min()
+                        .map(|list| list.oid as usize);
+                    let named = crate::report::db_subject::named_in_hit(&self.parsed, shown)
                         .context("a `Hit` without HSPs")?;
                     let names = self.subject_names[named]
                         .as_ref()

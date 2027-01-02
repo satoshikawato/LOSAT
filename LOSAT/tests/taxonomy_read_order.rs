@@ -1225,11 +1225,13 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
 // and `x7r/r4ntaxo1`: lcl|Query_1, the query's copy, has taxid 9606, the other two sequences
 // none). NCBI loads nothing of it, so with the damaged
 // `bad_magic` it writes no text of the taxonomy database: exit status 0, its rows
-// (`found.<program>.txt`), an empty standard error. BLASTP writes the same (its prefetch leaves the
-// found sequence out). BLASTN, BLASTX, TBLASTN and TBLASTX load each hit's own record, taxid 9606
-// too: the same rows (TBLASTN's `found.tblastn.txt`: NCBI's run where the sequence's id is
-// another), and the text of the damaged file that NCBI writes, once, where the sequence's id is
-// lcl|Quera_1 or lcl|Queru_1 (which are not the query's).
+// (`found.<program>.txt`), an empty standard error. BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX load
+// each hit's own record, taxid 9606 too: the same rows (TBLASTN's `found.tblastn.txt`: NCBI's run
+// where the sequence's id is another), and the text of the damaged file that NCBI writes, once, where
+// the sequence's id is not the query's: lcl|Quera_1 or lcl|Queru_1 (BLASTX and the nucleotide
+// cells), and for BLASTP the database's lcl|Query_1 written as itself (NCBI 2.17.0 blastp, `-db` of the
+// same three sequences with lcl|Quexx_1 for lcl|Query_1: the same rows but for that id, the same
+// text once; review 2 of PR 2709, N1, 2027-01-01).
 #[test]
 fn a_sequence_with_a_query_s_id_and_a_taxid_is_looked_up_as_itself() {
     for (program, db, query) in [
@@ -1256,12 +1258,8 @@ fn a_sequence_with_a_query_s_id_and_a_taxid_is_looked_up_as_itself() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let expected = expected_taxonomy_fixture(&format!("found.{program}.txt"));
         assert_eq!(output.status.code(), Some(0), "{program}: {stderr}");
-        let posted = match program {
-            "blastn" | "blastx" | "tblastn" | "tblastx" => {
-                format!("Error: [{program}] Error: Tax database file has wrong magic number.\n")
-            }
-            _ => String::new(),
-        };
+        let posted =
+            format!("Error: [{program}] Error: Tax database file has wrong magic number.\n");
         assert_eq!(stderr, posted, "{program}");
         assert!(
             output.stdout == expected,
@@ -1276,11 +1274,12 @@ fn a_sequence_with_a_query_s_id_and_a_taxid_is_looked_up_as_itself() {
 // query is the second batch's (`x7r/r4qna.fa`: qn without hits, then qa, whose database copy
 // lcl|Query_2 NCBI's scope finds as that query), whose prefetch loads lcl|other3 (taxid 9606).
 // NCBI writes batch 1's texts, then that load's text of the damaged `bad_magic`, before it formats
-// the batch. Under X7-2b BLASTP's table (`-outfmt "6 qseqid sseqid stitle"`) writes NCBI's bytes
-// (`second.blastp.txt`, exit 0) with that prefetch text on stderr, and under X7-2c BLASTP
-// `-outfmt 5` too (its bytes are row `db.x7.bp.tax.n2.f5`'s). TBLASTN writes the text once, then
-// the rows of each hit's own record (`second.tblastn.txt`: NCBI's run where the copy's id is
-// another).
+// the batch. BLASTP writes the record that was hit (`lcl|Query_2`'s own title), so its table
+// (`-outfmt "6 qseqid sseqid stitle"`) writes NCBI's bytes of a database whose `lcl|Query_2` is
+// `lcl|Quexx_2` (`second.blastp.txt`: that run's rows with the id put back; NCBI 2.17.0, review 2
+// of PR 2709, N3, 2027-01-01), exit 0, with that prefetch text on stderr once, and under X7-2c
+// `-outfmt 5` too (its bytes are row `db.x7.bp.tax.n2.f5`'s). TBLASTN writes the text once, then the
+// rows of each hit's own record (`second.tblastn.txt`: NCBI's run where the copy's id is another).
 #[test]
 fn a_second_batchs_rows_follow_the_text_of_its_prefetch() {
     for (program, db, outfmt) in [

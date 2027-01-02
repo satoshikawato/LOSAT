@@ -1034,7 +1034,10 @@ pub(super) fn read_titles(
             }
             let title = shared::read_own_header(
                 &headers,
-                (titles, records),
+                (
+                    &|first| shared::titled_parsed(titles, first as usize),
+                    records,
+                ),
                 ordinal,
                 first_query + index,
                 PROGRAM,

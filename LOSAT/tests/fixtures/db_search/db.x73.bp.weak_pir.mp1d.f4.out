@@ -27,7 +27,7 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-pir||KCPIR7 q weak_pir pos1                                           256     4e-93
+pir|KCPIR7| kc12c weak_pir subject                                    256     4e-93
 
 
 

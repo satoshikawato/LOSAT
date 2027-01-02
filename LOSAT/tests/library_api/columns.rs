@@ -456,9 +456,9 @@ const COLUMNS_THROW_CHILD: &str = "LOSAT_TEST_COLUMNS_THROW_CHILD";
 
 /// Subjects of the second database whose load throws, after a loaded one (the cases of the rows
 /// `db.pfo.*.tab.dflt.6`: each query a batch, whose formatter loads the subjects one by one). Such
-/// a subject's row has the length 0 and the title of the subject before it. BLASTN, BLASTX, TBLASTN
-/// and TBLASTX look no hit up by its id, so none of their loads throws: the rows of all their hits
-/// have values.
+/// a subject's row has the length 0 and the title of the subject before it. BLASTN, BLASTP, BLASTX,
+/// TBLASTN and TBLASTX write each hit with its own record and look none up by its id, so none of their
+/// loads throws: the rows of all their hits have values.
 #[test]
 fn columns_of_a_subject_whose_load_throws() {
     run_in_child(
@@ -503,7 +503,11 @@ fn columns_of_a_subject_whose_load_throws_in_a_child() {
         // These load a hit by its place in the database, which no id leads astray (`AGENTS.md` rule 3).
         let own = matches!(
             program,
-            Program::Blastn | Program::Blastx | Program::Tblastn | Program::Tblastx
+            Program::Blastn
+                | Program::Blastp
+                | Program::Blastx
+                | Program::Tblastn
+                | Program::Tblastx
         );
         assert!(rows.len() > 1, "{program}");
         assert_eq!(count > 0, !own, "{program}: {count}");

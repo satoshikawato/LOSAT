@@ -1767,10 +1767,10 @@ fn default_tabular_reads_letters(program: crate::blastinput::app::Program) -> bo
 }
 
 /// Whether `program`'s rows of a reported sequence whose Bioseq the scope finds as a query read
-/// that query's letters (`FoundBioseq::letters`, line RG item X7-2b: BLASTP's, with psiblast's,
-/// deltablast's and rpsblast's, `blastp::blast_engine::report_prep::HeldLetters`), so its reports
-/// write the query's Bioseq ([`FoundWriters::writes_found`]). BLASTN's, BLASTX's,
-/// RPSTBLASTN's and TBLASTX's reports write each sequence as itself and ask no find.
+/// that query's letters (`FoundBioseq::letters`, line RG item X7-2b: psiblast's and deltablast's,
+/// whose driver is BLASTP's, `blastp::blast_engine::report_prep::HeldLetters`), so its reports
+/// write the query's Bioseq ([`FoundWriters::writes_found`]). The reports of every other program
+/// write each sequence as itself and ask no find.
 fn rows_read_found(program: crate::blastinput::app::Program) -> bool {
     use crate::blastinput::app::Program;
     matches!(
@@ -2053,17 +2053,16 @@ impl FoundWriters<'_> {
     /// X7-2h). The `-subject` archive (outfmt 11) writes the program's rule `finds` as the found
     /// query's Bioseq in every program (`archive::RunRequests::with_found`, line RG-XT item X7-6c).
     ///
-    /// The pairwise report (outfmt 0) and the query-anchored formats (outfmt 1 to 4) of every program
-    /// but BLASTN, BLASTX, RPSTBLASTN, TBLASTN and TBLASTX, whose hits are their own records, write a
+    /// The pairwise report (outfmt 0) and the query-anchored formats (outfmt 1 to 4) of psiblast and
+    /// deltablast (the hits of every other program are their own records) write a
     /// reported sequence whose Bioseq the scope finds as a query from that query's Bioseq (line RG
     /// item X7-3: NCBI's formatter reads the found Bioseq for the description line, the
     /// heading, `Length=` and the rows; in outfmt 1 to 4 `CAlnVec` reads its letters,
     /// `x_FillSeqid` labels its rows by its Seq-ids and a query's own Bioseq takes the query's row):
-    /// BLASTP's, with psiblast's, deltablast's and rpsblast's (`report::pairwise::FoundRecords`,
-    /// which `blastp::blast_engine::report_prep::HeldLetters` keeps beside the found letters and own
+    /// psiblast's and deltablast's (`report::pairwise::FoundRecords`, which
+    /// `blastp::blast_engine::report_prep::HeldLetters` keeps beside the found letters and own
     /// pairs, read by `blastp::blast_engine::anchored::AnchoredSequences` too). Their description
-    /// tables in outfmt 1 to 4 are the pairwise report's. BLASTN, BLASTX, RPSTBLASTN, TBLASTN and
-    /// TBLASTX write each hit as the sequence that was hit, and find none.
+    /// tables in outfmt 1 to 4 are the pairwise report's.
     pub(crate) fn finds_of(&self, writer: &FoundWriter<'_>) -> WrittenFinds {
         match writer {
             FoundWriter::Xml | FoundWriter::Structured => WrittenFinds::Refused,
@@ -2079,10 +2078,10 @@ impl FoundWriters<'_> {
     /// and writes its report (probe `pr70thr` of line RG-KB, 2026-12-23: outfmt 0 to 4 of BLASTX
     /// and TBLASTN). The Seq-annots, the archive and the organism report (outfmt 8, 9, 11, 12 and
     /// 18) read no such load and write the same bytes with the guard of `check` as without it.
-    /// The hits of BLASTN, BLASTX, RPSTBLASTN, TBLASTN and TBLASTX are their own records: no call
-    /// of theirs asks this. BLASTP's walk leaves such a sequence out (`db_subject::CallReads::found`),
-    /// psiblast's and deltablast's next or saved PSSM takes the found query's letters without a
-    /// load (line RG-XT item X7-2d, `blastp::blast_engine::psi_round::SubjectKeys::letters`), so
+    /// A program whose hits are their own records (every one but psiblast and deltablast) asks this
+    /// of no call. psiblast's and deltablast's walk leaves such a sequence out
+    /// (`db_subject::CallReads::found`), and their next or saved PSSM takes the found query's letters
+    /// without a load (line RG-XT item X7-2d, `blastp::blast_engine::psi_round::SubjectKeys::letters`), so
     /// their reports write NCBI's bytes for a found sequence whose lookup throws (rows
     /// `db.fqb.q.it2.0` and `db.fqb.dl.qa.it2.0` of PS-FQB, #2022: `pdbdual`'s dual record).
     pub(crate) fn reads_found_loads(&self) -> bool {
@@ -2096,12 +2095,9 @@ impl FoundWriters<'_> {
 
     /// Whether the call's pairwise report (outfmt 0) and query-anchored formats (outfmt 1 to 4)
     /// write a `-subject` record that NCBI's scope finds as a query from that query's Bioseq
-    /// (line RG-XT item X7-6, read by `query_batch::SubjectFinds::resolve`): BLASTP's, with
-    /// psiblast's, deltablast's and rpsblast's (`blastp::blast_engine`'s `found_at` and
-    /// `subject_described`, by subject index). BLASTN's hits are their own records: no call of
-    /// its asks this. TBLASTN's write
-    /// the found query's Bioseq for a `-db` search's reported sequence ([`Self::finds_of`], line RG
-    /// item X7-3 PR-D), not for a `-subject` record: there they keep LOSAT's refusal.
+    /// (line RG-XT item X7-6, read by `query_batch::SubjectFinds::resolve`): psiblast's, whose
+    /// driver is BLASTP's (`blastp::blast_engine`'s `found_at` and `subject_described`, by subject
+    /// index). A program whose hits are their own records asks this of no call.
     pub(crate) fn pairwise_reads_subject_finds(&self) -> bool {
         use crate::blastinput::app::Program;
         matches!(self.program, Program::Blastp | Program::Blastn)
@@ -2851,8 +2847,8 @@ where
     }
 }
 
-/// [`per_format`] of the `-subject` finds that TBLASTN resolves at its first batch (`query_batch::SubjectFinds::resolve`), whose refusal may be no
-/// writer's (line RG item X7-2h, lead answer L12): a record that the remap's mapper takes for its
+/// [`per_format`] of the `-subject` finds that TBLASTN resolves at its first batch
+/// (`query_batch::SubjectFinds::resolve`), whose refusal may be no writer's (line RG item X7-2h, lead answer L12): a record that the remap's mapper takes for its
 /// found query (NCBI's `eBadAlignment`, which stops every format) or that a later batch's query
 /// finds is refused where no format is written. Such a refusal (the walk of no writer fails) is
 /// the run's: it fails the call before the batch's search, under `FailsAlone` too, with the error
@@ -3300,18 +3296,16 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub shown: std::cell::OnceCell<bool>,
     pub taxdb: bool,
     /// Whether the run loads a reported sequence that its scope finds as a query, of which NCBI
-    /// loads nothing: the walks of BLASTP leave such a sequence out (step 0 of line RG item
-    /// X7-2a-2, `db_subject::CallReads::found`), and so do psiblast's and deltablast's PSSM reads
-    /// after a round's report (line RG-XT item X7-2d,
+    /// loads nothing: the walks of psiblast and deltablast leave such a sequence out (step 0
+    /// of line RG item X7-2a-2, `db_subject::CallReads::found`), and so do their PSSM reads after a
+    /// round's report (line RG-XT item X7-2d,
     /// `blastp::blast_engine::database::PssmReads::after_reads`). A load's texts of the taxonomy
     /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
     pub loads_found: bool,
     pub load_texts: bool,
     pub found: &'s FoundCompare<'s>,
     /// The queries of the batches other than the reporting one, which outfmt 5's scope of the run
-    /// finds beside the batch's ([`OtherBatches`]); `None` where the caller has none (BLASTX's
-    /// and TBLASTN's queries, of the other molecule, are never a database sequence's own record)
-    /// or the check keeps LOSAT's refusal of such a find.
+    /// finds beside the batch's ([`OtherBatches`]); `None` where the caller has none or the check keeps LOSAT's refusal of such a find.
     pub other_batches: Option<OtherBatches<'s, 'r>>,
 }
 
@@ -3342,7 +3336,7 @@ pub(crate) type FoundCompare<'s> =
     dyn Fn(&ParsedSubject, u32, &[std::ops::Range<usize>], bool) -> FoundMatch + 's;
 
 /// `SeenRun::found` of a run whose found query is never compared: a query of the other molecule
-/// (BLASTX, RPSTBLASTN, TBLASTN), or a run whose reports keep LOSAT's refusal.
+/// (TBLASTN), or a run whose reports keep LOSAT's refusal.
 pub(crate) fn not_compared(
     _: &ParsedSubject,
     _: u32,
@@ -3449,9 +3443,8 @@ pub(crate) enum OfSeveral {
     /// with those that `-query_loc` skips (of the id itself the first added, of versions the
     /// highest; `SpanHolders::first_added`): a `-subject` record's find (`Named::Record`) by its
     /// Seq-align id or its display id. LOSAT keeps the several searched queries refused, as
-    /// line RG-XT item X7-6 does (row `db.x76.blastp.disp_several.f0.reject`): NCBI's scope of a `-subject` search also holds
-    /// the records and keeps a sequence's first lookup for the run
-    /// (`query_batch::SubjectFinds::resolve`).
+    /// line RG-XT item X7-6 does: NCBI's scope of a `-subject` search also holds the records and
+    /// keeps a sequence's first lookup for the run (`query_batch::SubjectFinds::resolve`).
     Refused,
 }
 
@@ -3547,7 +3540,7 @@ pub(crate) fn span_skipped<'r, R>(
 ///   the run loads the sequence and its load writes a text ([`found_load_effect`], as for a
 ///   generated id: NCBI loads nothing of a sequence that its scope finds as a query) or throws in
 ///   a report that reads it (`ParsedSubject::lookup_throws`, `FoundWriters::reads_found_loads`:
-///   BLASTX's, RPSTBLASTN's and TBLASTN's walks), where the id matches a query
+///   TBLASTN's walk), where the id matches a query
 ///   weakly or is a name-only text id and NCBI's exact rule of the pair does not surely take
 ///   that query (`relation::weak_match_holds`), and where the holder is not one searched query
 ///   of the scope that the caller has,

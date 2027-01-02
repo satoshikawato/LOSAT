@@ -65,7 +65,7 @@ blastn: 2.17.0+ compatible (LOSAT 0.2.0)
 See [Differences from NCBI BLAST+](differences.md) for all intentional differences:
 
 - `tblastx` and `tblastn` local `-subject` searches apply `-db_gencode` (NCBI uses code 1); `tblastn` also accepts code 32.
-- `blastn`, `blastx`, `tblastn`, `rpstblastn` and `tblastx` show the sequence that was hit where IDs are shared or cannot be looked up ([details](differences.md#each-hit-shows-the-sequence-that-was-hit)).
+- In `blastn`, `blastp`, `blastx`, `rpsblast`, `rpstblastn`, `tblastn` and `tblastx`, every hit shows the sequence (for `rpsblast` and `rpstblastn`, the profile) that was hit, whereas NCBI BLAST+ looks the hit up again by its ID ([details](differences.md#each-hit-shows-the-sequence-that-was-hit)).
 - Where NCBI's result depends on undefined behaviour in its code (such as a signed overflow), LOSAT computes the value without it or refuses the input.
 - SAM (`-outfmt 17`) `@PG` `CL:` holds LOSAT's command line.
 - Version lines (`BLASTN (LOSAT 0.2.0)` vs. `BLASTN 2.17.0+`) and error prefixes (`LOSAT engine error:` vs. `BLAST engine error:`) name LOSAT ([details](differences.md#the-version-line-and-the-error-prefixes-name-losat)).

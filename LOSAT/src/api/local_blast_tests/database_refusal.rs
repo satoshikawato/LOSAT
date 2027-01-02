@@ -10,9 +10,8 @@
 
 use super::blastp::drawn_protein;
 use super::support::{
-    assert_formats_as_alone, assert_formats_as_alone_with, assert_refused_beside_outfmt_5,
-    assert_rows_show_their_records, fasta_own_records, search_refusing, shows_own_records,
-    temp_path, OwnRecord, TempFasta,
+    assert_formats_as_alone, assert_formats_as_alone_with, assert_rows_show_their_records,
+    fasta_own_records, search_refusing, shows_own_records, temp_path, OwnRecord, TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -234,9 +233,8 @@ impl DisplayIdSearch {
 // for the description lines, so outfmt 0 and 5 both write alone, each with the sequence's own
 // title (line RG item X7-2h, review RV2H-1 B2-1). One call of both, in every program:
 // - of a later batch's query: each format as its command line alone;
-// - of an earlier batch's query: outfmt 0 refuses it (kept case 2 of that item) with words that
-//   say so, not those of a query of the batch that reports it (BLASTN, BLASTX, TBLASTN and TBLASTX
-//   write it as alone);
+// - of an earlier batch's query: each format as its command line alone too (no display id is looked
+//   up among the queries: the title is the hit's own);
 // - of several queries of one earlier batch, whose batches the run's scope does not tell: each
 //   format as its command line alone, outfmt 0 writing the sequence, as NCBI's description lines
 //   do: they ask the scope of the reporting batch, which holds none of them (LOSAT looks the id
@@ -261,21 +259,9 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
             &[("lcl|qz earlier", false, true), ("lcl|qh", true, false)],
             PARSE,
             |argv| {
-                // No display id is looked up among the queries: the title is the hit's own.
-                if shows_own_records(search.program) {
-                    for formats in [["0", "5"], ["5", "0"]] {
-                        assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
-                    }
-                    return;
+                for formats in [["0", "5"], ["5", "0"]] {
+                    assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
                 }
-                assert_refused_beside_outfmt_5(
-                    argv,
-                    &["0", "5"],
-                    "has the display id lcl|qz (the id of its description line), the id of an \
-                     earlier query batch's query read with -parse_deflines: NCBI BLAST+ keeps the \
-                     run's scope, which holds that query, only for outfmt 5, and shows the \
-                     sequence itself in the formats whose scope holds one batch",
-                );
             },
         );
         search.judged(
@@ -300,9 +286,10 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
 
 // The test above where queries of several batches match the display id, one by the id itself
 // (`pir|KCPIR7|`, which finds `pir||KCPIR7` weakly) or all weakly (the versions of
-// `gb|AAQ00001|`), in BLASTP, whose description lines write the title of the query that the scope
-// finds (`FoundShown::note_described`), and in BLASTN, whose lines write the hit's own. Outfmt 0 alone asks the scope of the reporting
-// batch; beside outfmt 5 it writes the same line, never the title of another batch's query (line
+// `gb|AAQ00001|`), in PSIBLAST, whose description lines write the title of the query that the scope
+// finds (`FoundShown::note_described`), and in BLASTN and BLASTP, whose lines write the hit's own.
+// Outfmt 0 alone asks the scope of the reporting batch; beside outfmt 5 (not in PSIBLAST, which refuses
+// the two in one search) it writes the same line, never the title of another batch's query (line
 // RG item X7-2h, review RV2H-1 B2-1), also where the run's scope does not tell the batches of
 // several weak queries and the reporting batch holds none: the description lines look the id up
 // in the reporting batch's keys and write the sequence's own title (review rv2011b M2 of line
@@ -312,7 +299,7 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
     const ARGS: &[&str] = &["-parse_deflines"];
     const PIR: &str = "pir|KCPIR7|";
     const GB: &str = "gb|AAQ00001|";
-    // The display id, the queries and the title in BLASTP's outfmt 0's description line alone.
+    // The display id, the queries and the title in PSIBLAST's outfmt 0's description line alone.
     let cases = [
         // The id itself in an earlier batch, a weak query in the reporting one.
         (
@@ -374,6 +361,7 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
     for search in DISPLAY_ID_SEARCHES
         .iter()
         .filter(|search| ["blastp", "blastn"].contains(&search.program))
+        .chain([&PSIBLAST])
     {
         for (display_id, queries, title) in &cases {
             eprintln!("{} {queries:?}", search.program);
@@ -391,7 +379,12 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                     false => title,
                 };
                 assert!(line.contains(title), "outfmt 0 alone: {line}");
-                for formats in [["0", "5"], ["5", "0"]] {
+                // PSIBLAST refuses outfmt 0 and 5 in one search.
+                let beside: &[[&str; 2]] = match search.program {
+                    "psiblast" => &[],
+                    _ => &[["0", "5"], ["5", "0"]],
+                };
+                for formats in beside {
                     assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
                 }
             });
@@ -433,12 +426,15 @@ const PSIBLAST: DisplayIdSearch = DisplayIdSearch {
     pad: (b'X', 0),
 };
 
-/// The rows and outfmt 5 of the search `argv`, BLASTN's, BLASTX's, TBLASTN's or TBLASTX's, of two queries, a hit of the one database
-/// sequence `id` (`DisplayIdSearch::judged_with`) and a later batch's query `later` that has its id,
-/// show that sequence with its own title and letters, and the later query with its own name and
-/// length.
+/// The rows and outfmt 5 of the search `argv`, BLASTN's, BLASTP's, BLASTX's, TBLASTN's or
+/// TBLASTX's, of two queries, a hit of the one database sequence `id` (`DisplayIdSearch::judged_with`) and a later
+/// batch's query `later` that has its id, show that sequence with its own title and letters, and
+/// the later query with its own name and length.
 fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
-    let letters = drawn(argv[1] != "blastx", 11);
+    let letters = drawn(!matches!(argv[1], "blastp" | "blastx"), 11);
+    let query_length = drawn(!matches!(argv[1], "blastp" | "tblastn"), 11)
+        .len()
+        .to_string();
     let length = letters.len().to_string();
     let own = OwnRecord::new(&format!("{id} database sequence"), &letters);
     assert_rows_show_their_records(argv, &[own], &[id]);
@@ -454,8 +450,7 @@ fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
     assert_eq!(values("Hit_def"), ["database sequence"], "{id}");
     assert_eq!(values("Hit_len"), [length], "{id}");
     assert_eq!(values("Iteration_query-def")[1..], ["later"], "{id}");
-    let length = if argv[1] == "tblastn" { "120" } else { "360" };
-    assert_eq!(values("Iteration_query-len")[1..], [length], "{id}");
+    assert_eq!(values("Iteration_query-len")[1..], [query_length], "{id}");
 }
 
 // A database sequence whose Seq-align id, its one id, is the id of a query of a later query batch
@@ -471,9 +466,10 @@ fn assert_seq_align_id_shown_as_itself(argv: &[&str], id: &str) {
 // format as its run alone (line RG item X7-2h, review RV2H-1 B2-1, F3i). Psiblast reads one query
 // a batch, and searches outfmt 0 and 6 apart from outfmt 5 (`api::run::search_groups`): its other
 // formats here are 15 and 16, whose reports keep one batch's scope; where its reporting query is
-// found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well. BLASTN, BLASTX, TBLASTN
-// and TBLASTX look no sequence up by its id: every format writes the database sequence itself, and
-// the later query is searched and written as itself (`assert_seq_align_id_shown_as_itself`).
+// found weakly (`pir||KCPIR7`) the formats write or refuse as alone as well. BLASTN, BLASTP, BLASTX,
+// TBLASTN and TBLASTX look no sequence up by its id: every format writes the database sequence
+// itself, and the later query is searched and written as itself
+// (`assert_seq_align_id_shown_as_itself`).
 #[test]
 fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
     for search in DISPLAY_ID_SEARCHES.iter().chain([&PSIBLAST]) {
@@ -598,15 +594,11 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
 }
 
 // A database sequence whose Seq-align id, `gb|AAQ00001|`, NCBI BLAST+'s scope matches weakly to
-// the ids of several queries read with `-parse_deflines` (two versions of it), in every program.
-// BLASTN, BLASTX, TBLASTN and TBLASTX write the sequence itself in every format. In the others outfmt 5
-// alone keeps the run's scope, which holds them all: BLASTP writes the first added of them (item
-// b5-2 of line RG-KB); the other formats alone keep one batch's scope and
-// write or refuse as that batch alone finds it (line RG item X7-2h, review RV2H-2 N2): both
-// versions in the reporting batch, one in it and one in an earlier batch (its one query), none
-// in it (nothing found). A call of outfmt 5 and outfmt 6, in either order, writes or refuses each
-// format as its run alone: the call keeps the finds of the two scopes apart (decision
-// KB-65-PERFMT).
+// the ids of several queries read with `-parse_deflines` (two versions of it): both versions in the
+// reporting batch, one in it and one in an earlier batch (its one query), none in it (line RG item
+// X7-2h, review RV2H-2 N2). BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX write the sequence itself in
+// every format, and a call of outfmt 5 and another format, in either order, writes each as its run
+// alone. PSIBLAST, whose outfmt 5 alone keeps the run's scope, which holds them all: the next test.
 #[test]
 fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     const CASES: [&[(&str, bool, bool)]; 3] = [
@@ -631,17 +623,11 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
             search.judged_with("gb|AAQ00001|", queries, &["-parse_deflines"], |argv| {
                 let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
                 let xml = ("5", refuses("5"));
-                if search.program == "blastp" {
-                    assert!(!xml.1, "outfmt 5 alone writes the first added");
-                }
-                if shows_own_records(search.program) {
-                    let (result, sinks, _) = search_refusing(argv, &[("5", false)]);
-                    assert_eq!(result, Ok(()), "outfmt 5 alone");
-                    let report = String::from_utf8_lossy(&sinks[0]);
-                    assert!(report.contains("<Hit_def>database sequence</Hit_def>"));
-                }
-                // Beside the table (one batch's scope) and the pairwise report (one batch's scope,
-                // its own walk's verdict: review rv2011b H1 and M2).
+                let (result, sinks, _) = search_refusing(argv, &[("5", false)]);
+                assert_eq!(result, Ok(()), "outfmt 5 alone");
+                let report = String::from_utf8_lossy(&sinks[0]);
+                assert!(report.contains("<Hit_def>database sequence</Hit_def>"));
+                // Beside the table and the pairwise report.
                 for other in [("6", refuses("6")), ("0", refuses("0"))] {
                     for formats in [[other, xml], [xml, other]] {
                         assert_formats_as_alone(argv, &formats);
@@ -782,12 +768,12 @@ fn tblastx_writes_the_hit_itself_where_a_formats_scope_finds_a_query() {
 // criterion of Owner decision 15, which X7-6 superseded for `-subject`, Q-X76-15=A) both are the
 // same bytes, and every format of LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes
 // as its command line alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5,
-// and TBLASTX's pairwise report, `db.x72h.tx.self.f0`; BLASTN's and TBLASTX's hits are the
-// database's own records;
+// and TBLASTX's pairwise report, `db.x72h.tx.self.f0`; BLASTN's, BLASTP's and TBLASTX's hits
+// are the database's own records;
 // PSIBLAST's outfmt 5, which cuts the hit lists before each round's PSSM, is searched apart from
 // its other formats by LOSAT Web and the library, `BlastpApp::search_cuts`: its row
 // `db.x72h.ps.self.f5` checks it alone). Where the later query's title is another
-// (`self_p_title.faa`), outfmt 5 keeps LOSAT's refusal with its words and the other formats write.
+// (`self_p_title.faa`), every format shows the hit's own.
 #[test]
 fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_own_record() {
     let test =
@@ -797,15 +783,7 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
     }
     const FIXTURES: &str = "tests/db_search/x72h";
     // The formats of the call, each with whether its command line alone refuses.
-    let web = |xml: bool| {
-        [
-            ("5", xml),
-            ("6", false),
-            ("7", false),
-            ("11", false),
-            ("0", false),
-        ]
-    };
+    let web = ["5", "6", "7", "11", "0"].map(|outfmt| (outfmt, false));
     for (program, query, database) in [
         ("blastp", "self_p.faa", "self_p"),
         ("blastn", "self_n.fna", "self_n"),
@@ -825,11 +803,11 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
             &database,
             "-parse_deflines",
         ];
-        assert_formats_as_alone_with(&argv, &web(false), true);
+        assert_formats_as_alone_with(&argv, &web, true);
         if shows_own_records(program) {
-            let own = fasta_own_records(&["tests/db_search/x72h/self_n.fna"]);
+            let own = fasta_own_records(&[&query]);
             let argv = [&argv[..], &["-evalue", "1e-10"]].concat();
-            assert_rows_show_their_records(&argv, &own, &["v3n1", "v3n2", "v3n3"]);
+            assert_rows_show_their_records(&argv, &own, &[]);
         }
     }
     let query = format!("{FIXTURES}/self_p_title.faa");
@@ -843,15 +821,8 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
         &database,
         "-parse_deflines",
     ];
-    let refusal = search_refusing(&argv, &[("5", false)])
-        .0
-        .expect_err("outfmt 5 alone of another title");
-    assert!(
-        refusal.contains(
-            "database sequence 2 has the Seq-id of a query read with -parse_deflines (or of the \
-             PSSM query of -in_pssm) in the query batch that reports it"
-        ),
-        "{refusal}"
-    );
-    assert_formats_as_alone_with(&argv, &web(true), true);
+    // The queries' titles are not the hits': each hit shows its own.
+    let own = fasta_own_records(&["tests/db_search/x72h/self_p.faa"]);
+    assert_rows_show_their_records(&argv, &own, &[]);
+    assert_formats_as_alone_with(&argv, &web, true);
 }

@@ -278,19 +278,7 @@ pub(super) fn write_tblastn_tabular(
         // The copies of a record that follow each other are one hit, with the names of the one
         // that NCBI's lookup gives first.
         if let ShownSubjects::Database { reported, .. } = tab.shown {
-            for hsps in queries.iter_mut().filter_map(|query| query.hsps.as_mut()) {
-                let hits = hsps.chunk_by_mut(|a, b| {
-                    crate::report::db_subject::rank_joins_in_hit(
-                        &reported.parsed,
-                        a.subject,
-                        b.subject,
-                    )
-                });
-                for hit in hits {
-                    let named = hit.iter().map(|hsp| hsp.subject).min().unwrap_or(0);
-                    hit.iter_mut().for_each(|hsp| hsp.subject = named);
-                }
-            }
+            crate::report::tax_report::name_joined_hits(&mut queries, &reported.parsed);
         }
         return crate::algorithm::common::tabular::write_tax_report(
             &subjects,

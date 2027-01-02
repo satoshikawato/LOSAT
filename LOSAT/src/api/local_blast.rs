@@ -1442,8 +1442,8 @@ pub struct ReportedSubject {
 
 /// A pair of a search's final hit list whose subject the reports of its query write with
 /// another sequence's record (`FormatObserver::found_subjects`): a query that NCBI's scope finds
-/// for the subject, whose rows the reports read from that query's Bioseq. `blastn`, `tblastn` and
-/// `tblastx` write each hit with its own record and make no such pair.
+/// for the subject, whose rows the reports read from that query's Bioseq. Only `psiblast` and
+/// `deltablast` make such a pair: every other program writes each hit with its own record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundSubject {
     /// The pair's `Hit::q_idx` and `Hit::s_idx` in the hit list.
@@ -1867,9 +1867,9 @@ pub struct ReportOutputs<'a> {
     /// The masked letters of its rows are in lower case as outfmt 0 shows them.
     /// A pair whose reported database sequence NCBI's scope finds as a query of the call (line
     /// RG item X7-3: a `-parse_deflines` query whose Seq-id a database sequence holds) has the
-    /// rows and identities of that query's letters, as outfmt 0 to 4 show them, where the program
-    /// looks the found queries up. BLASTN, TBLASTN and TBLASTX write every hit as the sequence that
-    /// was hit and look none up.
+    /// rows and identities of that query's letters, as outfmt 0 to 4 show them, in psiblast
+    /// and deltablast. Every other program writes each hit as the sequence that was hit and looks
+    /// none up.
     /// Where a call searches the formats of outfmt 5's scope apart from those of one batch's
     /// (`search_spans_apart`), it is the list of the search of the formats of one batch's scope,
     /// whose rows the observer marks.

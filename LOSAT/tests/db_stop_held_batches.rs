@@ -6,11 +6,10 @@
 //! with a database that has no accession table (`multidb/lda`). NCBI BLAST+ 2.17.0 does not look
 //! that accession up: its data loader holds it from the second batch's load, the last one, and
 //! NCBI writes the second holder's letters for the subject (exit status 0; the review's probe,
-//! D/logs/tbx_stream_off/l3probe). LOSAT refuses the batch, naming that holder (OID 1), in BLASTP,
-//! which holds its batches (`common::database::TaxdbRun::loads_at_stop`: each held batch a note of
-//! its own). BLASTN and TBLASTN look no id up: they write each batch's own sequence, as NCBI does
-//! where the three have ids of their own (BLASTN both as it streams its reports and with
-//! `LOSAT_X_RPTSTREAM=0`, which holds them).
+//! D/logs/tbx_stream_off/l3probe). BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX look no accession up, as
+//! they show each hit as the record it is aligned to: they have no such stop, and write each batch's
+//! own sequence, as NCBI does where the three have ids of their own. BLASTN is here both as it streams
+//! its reports and with `LOSAT_X_RPTSTREAM=0`, which holds them.
 
 use std::path::Path;
 
@@ -53,7 +52,7 @@ fn record(defline: &str, letters: &str) -> String {
 }
 
 #[test]
-fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
+fn each_batch_writes_its_own_sequence_where_an_accession_has_several_holders() {
     let multidb = test_file("db_search/multidb");
     let dir = scratch("losat-db-stop-held-batches-names");
     let database = |name: &str, defline: &str, letters: &str, dbtype: &str| {
@@ -80,7 +79,6 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
             )
         })
     };
-    let [pa, pb] = holders("NP_000002.1", &one, &two, "prot");
     let [na, nb] = holders("NM_000002.1", &coding(&one), &coding(&two), "nucl");
     let queries = |name: &str, one: &str, two: &str, third: String| {
         let path = dir.join(name);
@@ -128,7 +126,6 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
         command.run()
     };
     for (program, query, dbs, stream, accession) in [
-        ("blastp", &proteins, list(&pa, &pb, ""), true, "NP_000002.1"),
         (
             "blastn",
             &nucleotides,
@@ -146,36 +143,20 @@ fn a_stop_after_held_batches_names_the_holder_of_the_later_batch() {
     ] {
         let output = run(program, query, &dbs, stream);
         let case = format!("{program} stream={stream}");
-        if program == "blastn" {
-            // Each query is a copy of the sequence of its batch: 600, 600 and 577 letters.
-            assert_eq!(output.code, Some(0), "{case}: {output:?}");
-            assert!(output.stderr.is_empty(), "{case}: {output:?}");
-            let stdout = output.text();
-            let rows: Vec<Vec<&str>> = (stdout.lines())
-                .map(|line| line.split('\t').take(4).collect())
-                .collect();
-            let row = |query, letters| vec![query, accession, "100.000", letters];
-            let want = [
-                row("q1", "600"),
-                row("q2", "600"),
-                row("ENST00000320868.9", "577"),
-            ];
-            assert_eq!(rows, want, "{case}");
-            continue;
-        }
-        assert_eq!(output.code, Some(1), "{case}: {output:?}");
-        let stderr = &output.stderr;
-        let last = stderr.lines().last().unwrap_or_default();
-        assert!(
-            last.starts_with(&format!(
-                "Error: database sequence 3 has the Seq-align id ref|{accession}|, whose lookup in the database fails"
-            )) && last.contains(
-                "but which NCBI's prefetch may not look up: another sequence of the database (OID 1) holds an id"
-            ),
-            "{case}: {stderr}"
-        );
-        // The programs that hold the two batches before refuse before the first byte.
-        assert!(output.text().is_empty(), "{case}: {output:?}");
+        // Each query is a copy of the sequence of its batch: 600, 600 and 577 letters.
+        assert_eq!(output.code, Some(0), "{case}: {output:?}");
+        assert!(output.stderr.is_empty(), "{case}: {output:?}");
+        let stdout = output.text();
+        let rows: Vec<Vec<&str>> = (stdout.lines())
+            .map(|line| line.split('\t').take(4).collect())
+            .collect();
+        let row = |query, letters| vec![query, accession, "100.000", letters];
+        let want = [
+            row("q1", "600"),
+            row("q2", "600"),
+            row("ENST00000320868.9", "577"),
+        ];
+        assert_eq!(rows, want, "{case}");
     }
     // NCBI BLAST+ 2.17.0 (2027-01-01) on the same sequences in version 4 databases, the holders'
     // ids `ref|NM_100001.1|` and `ref|NM_100002.1|`, or `ref|NM_300007.1|` and `ref|NM_300008.1|`,

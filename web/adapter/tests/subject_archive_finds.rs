@@ -6,8 +6,8 @@
 //!
 //! The finds are those that the archive writes: the rows `db.x76.*.f11` of
 //! `LOSAT/tests/db_search_manifest`, whose archive is NCBI BLAST+ 2.17.0's bytes in LOSAT's words.
-//! BLASTN, BLASTX, TBLASTN and TBLASTX write each hit with the record that was hit, so their rows
-//! of such ids refuse no format.
+//! PSIBLAST writes the found query's record in all four. BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX
+//! write each hit with the record that was hit, so their rows of such ids refuse no format.
 //!
 //! The browser gives the engine no environment, so its runs batch at NCBI's default sizes: this
 //! test process of its own sets `BATCH_SIZE` before each run, one run at a time, as the rows set
@@ -175,7 +175,14 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
     std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT")).unwrap();
     let all = &["11", "0", "6", "7"][..];
     for (name, written) in [
-        // BLASTN, BLASTX, TBLASTN and TBLASTX write the subject record that was hit, in every format.
+        // PSIBLAST writes the query that the subject record is found as, in every format.
+        ("db.x76.psiblast.own_lcl.p1.f11", all),
+        ("db.x76.psiblast.weak_pir.p2.f11", all),
+        ("db.x76.psiblast.gen.f11", all),
+        // BLASTP, BLASTX, TBLASTN and TBLASTX write the subject record that was hit, in every format.
+        ("db.x76.blastp.own_lcl.p1.f11", all),
+        ("db.x76.blastp.several.f11", all),
+        ("db.x76.blastp.batch60_later.f11", all),
         ("db.x76.tblastx.own_lcl.p2.f11", all),
         ("db.x76.tblastx.weak_pir.p2.f11", all),
         ("db.x76.tblastx.weak_name.p2.f11", all),

@@ -47,7 +47,7 @@
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>Query_2</Hit_id>
-  <Hit_def>qa second query</Hit_def>
+  <Hit_def>copy of qa</Hit_def>
   <Hit_accession>Query_2</Hit_accession>
   <Hit_len>150</Hit_len>
   <Hit_hsps>
@@ -75,9 +75,9 @@
 <Hit>
   <Hit_num>2</Hit_num>
   <Hit_id>Query_1</Hit_id>
-  <Hit_def>qn first query without hits</Hit_def>
+  <Hit_def>copy of qa</Hit_def>
   <Hit_accession>Query_1</Hit_accession>
-  <Hit_len>34</Hit_len>
+  <Hit_len>150</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -90,13 +90,13 @@
       <Hsp_hit-to>150</Hsp_hit-to>
       <Hsp_query-frame>0</Hsp_query-frame>
       <Hsp_hit-frame>0</Hsp_hit-frame>
-      <Hsp_identity>3</Hsp_identity>
-      <Hsp_positive>4</Hsp_positive>
+      <Hsp_identity>150</Hsp_identity>
+      <Hsp_positive>150</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>150</Hsp_align-len>
       <Hsp_qseq>DIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGCFQSTQNPYFMYNYNTHSSFMSETRIRTNKHYWSRYHAPMHQQFTKVNNGAEPGRQEEIRFTHGTYKKRDCALNERMFCFKCESRLSLVWD</Hsp_qseq>
-      <Hsp_hseq>GPGGPGGPGGPGWPGGPGGPGGPGGWPGGPGGPG--------------------------------------------------------------------------------------------------------------------</Hsp_hseq>
-      <Hsp_midline>            +            W   P   G                                                                                                                    </Hsp_midline>
+      <Hsp_hseq>DIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGCFQSTQNPYFMYNYNTHSSFMSETRIRTNKHYWSRYHAPMHQQFTKVNNGAEPGRQEEIRFTHGTYKKRDCALNERMFCFKCESRLSLVWD</Hsp_hseq>
+      <Hsp_midline>DIVWSTFSARIQFAQYVPPKIIRFTWHNHPSLEGWNGRQFYDIGENTGMFRLGFPKFIGCFQSTQNPYFMYNYNTHSSFMSETRIRTNKHYWSRYHAPMHQQFTKVNNGAEPGRQEEIRFTHGTYKKRDCALNERMFCFKCESRLSLVWD</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>

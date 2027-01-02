@@ -1339,14 +1339,20 @@ fn searches_and_alias_lists_refuse_the_id_indexes() {
     let db = |name: &str| dir.join(name);
     let search = db_words(&db("g4"), &["-query", "q.fa"]);
     for name in ["g4.pni", "g4.pnd", "g4.psi", "g4.psd"] {
-        assert!(refused("blastp", &search, &db(name)), "blastp {name}");
+        assert!(refused("psiblast", &search, &db(name)), "psiblast {name}");
+        // blastp looks no hit up by its id (#2709).
+        assert!(!refused("blastp", &search, &db(name)), "blastp {name}");
     }
     for name in ["g4.pti", "g4.ptd", "g4.ppi", "g4.pdb", "g4.pog", "g4.ptf"] {
-        assert!(!refused("blastp", &search, &db(name)), "blastp {name}");
+        for program in ["psiblast", "blastp"] {
+            assert!(!refused(program, &search, &db(name)), "{program} {name}");
+        }
     }
     let v5 = db_words(&db("g"), &["-query", "q.fa"]);
     for name in ["g.pdb", "g.pni", "g.pnd"] {
-        assert!(refused("blastp", &v5, &db(name)), "blastp v5 {name}");
+        assert!(refused("psiblast", &v5, &db(name)), "psiblast v5 {name}");
+        let read = refused("blastp", &v5, &db(name));
+        assert_eq!(read, name == "g.pdb", "blastp v5 {name}");
     }
     for name in ["g.ptf", "g.pto", "g.pot", "g.pos"] {
         assert!(!refused("blastp", &v5, &db(name)), "blastp v5 {name}");
@@ -1641,6 +1647,14 @@ fn a_complete_gi_pair_is_refused_only_where_the_headers_hold_gis() {
                     held,
                     "{program} {form} {name}"
                 );
+            }
+        }
+        // A half pair of the trace-id index: no search of this form looks an id up.
+        if form == "n4" {
+            std::fs::copy(tests.join(ids).join("ti/h.nnd"), to.join("db.ntd")).unwrap();
+            let index = to.join("db.nti");
+            for program in programs {
+                assert!(!refused(program, &words, &index), "{program} {form} db.nti");
             }
         }
     }

@@ -383,18 +383,11 @@ def repeat_subject() -> list[dict]:
 FOUND_QUERY_PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast")
 
 # LOSAT's refusals of formats 0, 6 and 7 in the found-query searches (`found_queries`, names without `db.x76.`), as the
-# native CLI makes them (line WUX X7, 2026-12-16, at #2072 with #2098): where the CLI refuses outfmt 0 and writes 6 and
-# 7, the search's own -outfmt is 6 and stream 0 fails alone beside them (`FOUND_QUERY_OWN_6`); where it refuses all
-# three, the search fails as the CLI's run of outfmt 0 fails (`FOUND_QUERY_FAILS`). Every other search writes outfmt 0,
-# its own. v_abi.js stops at a search whose CLI run of its own -outfmt fails or succeeds otherwise ("native ...
-# failed"), which names the search to move when LOSAT's refusals change. BLASTN, BLASTX, TBLASTN and TBLASTX write every
-# hit with its own record (#2700, #2707, #2736, #2579), so they have no such refusal.
-FOUND_QUERY_OWN_6 = {
-    "blastp.disp_several",
-}
-FOUND_QUERY_FAILS = {
-    "blastp.qloc", "blastp.several", "blastp.weak_superset", "psiblast.hid_later", "psiblast.phi",
-}
+# native CLI makes them (line WUX X7, 2026-12-16, at #2072 with #2098): where the CLI refuses all three, the search
+# fails as the CLI's run of outfmt 0 fails (`FOUND_QUERY_FAILS`). Every other search writes outfmt 0, its own. v_abi.js stops at a search whose CLI run of its own -outfmt fails or succeeds otherwise ("native ...
+# failed"), which names the search to move when LOSAT's refusals change. BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX
+# write every hit with its own record (#2700, #2709, #2707, #2736, #2579), so they have no such refusal.
+FOUND_QUERY_FAILS = {"psiblast.hid_later", "psiblast.phi"}
 
 # Found-query searches of other hit list sizes (`found_queries`): the base search's name -> the options added.
 # `-num_descriptions` and `-num_alignments` give outfmt 0 a search of its own where its hit list size differs from that
@@ -435,11 +428,10 @@ def found_queries() -> list[dict]:
     format whose CLI run fails in a run that completes fails alone (no stream, its refusal on stream 3, a signal of
     stream 9; `nativeOutputs`), the archive among them, while the argv's own format decides the run's outcome. That is
     X7-2h's rule (abi_v2.md §7: each format decides on its own whether it can write a found query, and a refusal of
-    the argv's own `-outfmt` fails the run), so these rows are where it shows: a refused 6, 7 or 11 beside formats
-    that are written, and a refused outfmt 0, whose search's own -outfmt is then 6 (`FOUND_QUERY_OWN_6`) or which
-    fails as the CLI fails (`FOUND_QUERY_FAILS`, `"expect": "failure"`, `checkFailure`). The manifest's rows of 0, 6
-    and 7 agree with those sets: a refusal of one is in them, and an NCBI row of one is a format that the search
-    writes. With them the searches of `FOUND_QUERY_HIT_LISTS` (no NCBI run is frozen for them: the native CLI's run
+    the argv's own `-outfmt` fails the run), so these rows are where it shows: a refused 11 beside formats that are
+    written, and a refused outfmt 0, which fails as the CLI fails (`FOUND_QUERY_FAILS`, `"expect": "failure"`,
+    `checkFailure`). The manifest's rows of 0, 6 and 7 agree with that set: a refusal of one is in it, and an NCBI
+    row of one is a format that the search writes. With them the searches of `FOUND_QUERY_HIT_LISTS` (no NCBI run is frozen for them: the native CLI's run
     of each format is the reference): a run of two searches where outfmt 0's hit list size is not that of 6, 7 and
     the archive, so that each search decides the found query for its own formats (X7-2h)."""
     sys.path.insert(0, str(REPO / "LOSAT/tests"))
@@ -475,20 +467,15 @@ def found_queries() -> list[dict]:
             suffix = ".".join(word.lstrip("-") for word in added)
             variants.append({"program": base["program"], "argv": [*base["argv"], *added], "cwd": base["cwd"],
                              "cases": [f"db.x76.{name}.{suffix}"], "frozen": {}})
-    refused = FOUND_QUERY_OWN_6 | FOUND_QUERY_FAILS
     for name, row in rows:
         if row["outfmt"] in ("0", "6", "7"):
-            writes = name not in refused or (name in FOUND_QUERY_OWN_6 and row["outfmt"] != "0")
-            assert writes == ((row["kind"], row["rc"]) == ("ncbi", "0")), f"{row['row_id']}: the CLI's outfmt {row['outfmt']} is not as the sets say"
+            writes = name not in FOUND_QUERY_FAILS
+            assert writes == ((row["kind"], row["rc"]) == ("ncbi", "0")), f"{row['row_id']}: the CLI's outfmt {row['outfmt']} is not as the set says"
     found = [*searches.values(), *variants]
-    unknown = refused - {search["cases"][0].removeprefix("db.x76.") for search in found}
+    unknown = FOUND_QUERY_FAILS - {search["cases"][0].removeprefix("db.x76.") for search in found}
     assert not unknown, f"no found-query search of {sorted(unknown)}"
     for search in found:
-        name = search["cases"][0].removeprefix("db.x76.")
-        if name in FOUND_QUERY_OWN_6:
-            search["outfmt"] = "6"
-            search["frozen"].pop("0", None)
-        elif name in FOUND_QUERY_FAILS:
+        if search["cases"][0].removeprefix("db.x76.") in FOUND_QUERY_FAILS:
             search["expect"] = "failure"
             search["frozen"] = {}  # a failed run keeps no output to compare with NCBI's
     return found

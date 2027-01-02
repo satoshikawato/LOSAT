@@ -63,8 +63,7 @@ IP"
         {
           id {
             genbank {
-              accession "AAA00001",
-              version 1
+              accession "AAA00001"
             }
           },
           descr {
@@ -73,18 +72,18 @@ IP"
               data {
                 {
                   label str "DefLine",
-                  data str ">gb|AAA00001.1| v"
+                  data str ">gb|AAA00001| u"
                 }
               }
             },
-            title "v"
+            title "u"
           },
           inst {
             repr raw,
             mol aa,
-            length 50,
+            length 106,
             seq-data ncbieaa "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLG
-IP"
+IPGDVEKGKKIFVQKCAQCHTVEKGGKHKTGPNLHGLFGRKTGQAPGFTYTDANKNKG"
           }
         }
       },
@@ -206,8 +205,7 @@ IP"
         {
           id {
             genbank {
-              accession "AAA00001",
-              version 1
+              accession "AAA00001"
             }
           },
           descr {
@@ -216,18 +214,18 @@ IP"
               data {
                 {
                   label str "DefLine",
-                  data str ">gb|AAA00001.1| v"
+                  data str ">gb|AAA00001| u"
                 }
               }
             },
-            title "v"
+            title "u"
           },
           inst {
             repr raw,
             mol aa,
-            length 50,
+            length 106,
             seq-data ncbieaa "MAKRLEDFGHPSTWYQAECRKLGIPMAKRLEDFGHPSTWYQAECRKLG
-IP"
+IPGDVEKGKKIFVQKCAQCHTVEKGGKHKTGPNLHGLFGRKTGQAPGFTYTDANKNKG"
           }
         }
       },

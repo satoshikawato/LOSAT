@@ -1,1 +1,1 @@
-Error: the SAM output format (17) of a BLAST archive with a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is is not supported by LOSAT's BLAST_FORMATTER
+Error: the SAM output format (17) of a BLAST archive with a hit on whose Seq-id NCBI BLAST+'s lookup in the database fails, also where the database holds the sequence, and which its report leaves out is not supported by LOSAT's BLAST_FORMATTER

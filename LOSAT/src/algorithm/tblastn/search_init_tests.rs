@@ -1413,6 +1413,74 @@ fn diagonals_hard_table_and_pair_clear_match_ncbi() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-107,162-173
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:535-551
+/// A kept table at windows up to 2^30: after the clear every position of a unit lies a window or
+/// more past every cell, so the first word on a diagonal is stored and the second one extended
+/// (with a cell of `-window`, position + 2 * window passes 2^31 - 1 and the words were skipped).
+/// On a small table: its length does not enter the distances.
+#[test]
+fn a_cleared_table_gives_the_hits_of_a_new_one_at_windows_near_2_to_the_30() {
+    use crate::algorithm::common::hard_chunk_walk::{NcbiStart, TableStart};
+
+    for window in [0, 40, 1_071_241_823, 1_071_241_824, 1 << 30] {
+        for level in [-window, 0] {
+            let cell = cell_level(level, window);
+            assert!(window > 1_071_241_823 || cell == level, "window {window}");
+            for s in [0, MAX_DBSEQ_LEN as i32] {
+                let diff = (s + window).checked_sub(cell).expect("fits 32 bits");
+                assert!(diff >= window, "window {window} s {s}");
+            }
+        }
+    }
+    // A table of one cell for a negative window.
+    assert_eq!(cell_level(i32::MAX, i32::MIN + 1), i32::MAX);
+
+    let letters = b"WWWWWWACDEFGHIKLMNPQ";
+    let (query, offsets) = x_concatenated(&[letters]);
+    let subject =
+        encode_tblastn_lookup_query(letters, None, false).aa_seq[1..=letters.len()].to_vec();
+    let pairs = x_word_pairs(&query, &subject);
+    let searched = |window: i32, start: &dyn Fn(&mut XTwoHit<'_>)| {
+        let mut two_hit = XTwoHit::x_with_layout(
+            false,
+            None,
+            &query,
+            &offsets,
+            &[16],
+            &[11],
+            ScoringMatrix::Blosum62,
+            40,
+            3,
+        );
+        two_hit.window = window;
+        two_hit.diagonals.window = window;
+        two_hit.diagonals.offset = window;
+        start(&mut two_hit);
+        assert_eq!(two_hit.offset(), window);
+        let mut hits = Vec::new();
+        two_hit.x_pairs_bf(1, 0, &subject, &pairs, &mut hits);
+        hits
+    };
+    // With a unit this short the old cell failed at 2^30 alone.
+    for window in [1_068_741_823, 1 << 30] {
+        let new = searched(window, &|_| {});
+        assert!(!new.is_empty(), "window {window}");
+        let kept = searched(window, &|two_hit| two_hit.exit(subject.len() as i32));
+        assert_eq!(kept, new, "window {window}: the next unit");
+        let lead = searched(window, &|two_hit| {
+            let start = NcbiStart {
+                offset: window,
+                cleared: true,
+            };
+            TableStart::New(start)
+                .apply(&mut two_hit.diagonals, window)
+                .unwrap();
+        });
+        assert_eq!(lead, new, "window {window}: a lead subject");
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-607, 773-803
 /// Negative Int4 chunk length in `Diagonals::finish_frame`, plus two-hit (`x_pairs_bf`,

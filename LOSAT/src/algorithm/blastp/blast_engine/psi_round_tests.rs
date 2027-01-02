@@ -452,11 +452,7 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
         aa_seq: vec![0, 1, 2, 3, 0],
         aa_len: 3,
     }];
-    let titles: [Arc<[u8]>; 1] = [Arc::from(&b"stored"[..])];
-    let listed = ShownSubjects::Listed {
-        subjects: &subjects,
-        titles: &titles,
-    };
+    let listed = ShownSubjects::Listed(&subjects);
     let letters = keys.letters(listed, 0, 0).unwrap().unwrap();
     assert!(matches!(letters, Cow::Borrowed(_)));
     assert_eq!(&*letters, &[1, 2, 3]);
@@ -711,15 +707,7 @@ fn a_line_apart_keeps_its_formats_round_counts_to_the_runs_end() {
                 refusal: FormatRefusal::FailsCall,
             })
             .collect();
-        let mut outputs = ReportOutputs {
-            formats,
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-            other_outfmts: &[],
-            html_posts: None,
-        };
+        let mut outputs = ReportOutputs::of(formats, &mut diagnostics);
         let mut apart: Vec<isize> = Vec::new();
         // Query 1: the first line ends after its 2 rounds, the line of outfmt 7 and the table
         // after 3.
@@ -809,15 +797,7 @@ fn end_xml2_line_apart(
             },
         })
         .collect();
-    let mut outputs = ReportOutputs {
-        formats,
-        diagnostics: &mut diagnostics,
-        later_warnings: None,
-        hits: None,
-        observer: None,
-        other_outfmts: &[],
-        html_posts: None,
-    };
+    let mut outputs = ReportOutputs::of(formats, &mut diagnostics);
     let mut apart: Vec<isize> = Vec::new();
     let first_end = LineEnd::of(&carries, [2; 3], [held(line_held), held(false)]);
     let ended = first_end
@@ -866,13 +846,8 @@ fn the_first_lines_format_after_one_of_a_line_apart_notes_what_the_diagnostics_h
             })
             .collect();
         let mut outputs = ReportOutputs {
-            formats,
-            diagnostics: &mut diagnostics,
             later_warnings: receives.then_some(&mut later[..]),
-            hits: None,
-            observer: None,
-            other_outfmts: &[],
-            html_posts: None,
+            ..ReportOutputs::of(formats, &mut diagnostics)
         };
         let masked: &[usize] = if apart { &[1] } else { &[] };
         let mask = LineMask::apply(&mut outputs, masked, false);
@@ -928,13 +903,8 @@ fn a_line_aparts_lines_are_no_copies_of_the_diagnostics() {
         refusal: FormatRefusal::FailsAlone,
     });
     let mut outputs = ReportOutputs {
-        formats: formats.into(),
-        diagnostics: &mut diagnostics,
         later_warnings: Some(&mut later[..]),
-        hits: None,
-        observer: None,
-        other_outfmts: &[],
-        html_posts: None,
+        ..ReportOutputs::of(formats.into(), &mut diagnostics)
     };
     let report = |outputs: &mut ReportOutputs<'_>, line: &[u8]| {
         let lead = outputs.lead().expect("a written format");
@@ -1090,15 +1060,7 @@ fn archives_stopped(
             refusal: FormatRefusal::FailsAlone,
         })
         .collect();
-    let mut outputs = ReportOutputs {
-        formats,
-        diagnostics: &mut diagnostics,
-        later_warnings: None,
-        hits: None,
-        observer: None,
-        other_outfmts: &[],
-        html_posts: None,
-    };
+    let mut outputs = ReportOutputs::of(formats, &mut diagnostics);
     archives_at_boundary(reads, keys, &aparts, used, &mut outputs)
         .expect("the archives fail alone");
     (0..4)

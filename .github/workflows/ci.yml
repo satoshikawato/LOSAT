@@ -5,7 +5,7 @@ name: CI
 # and on the integration branch dev only. dev-head.yml starts a run of dev's head
 # (workflow_dispatch) when it has none: a merge made with the default token starts
 # no push run. The two-hour WASI matrix and the full TBLASTX output set run in
-# nightly.yml (schedule, workflow_dispatch) and in release-readiness.yml.
+# nightly.yml (schedule, workflow_dispatch).
 on:
   push:
     branches: [main, dev]

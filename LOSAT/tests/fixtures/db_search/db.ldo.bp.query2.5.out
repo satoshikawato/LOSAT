@@ -74,9 +74,9 @@
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>Query_1</Hit_id>
-  <Hit_def>mix2_u qp1 of ids/noacc_v5 (no accession table)</Hit_def>
+  <Hit_def>loadord a local id of the form of a generated query id</Hit_def>
   <Hit_accession>Query_1</Hit_accession>
-  <Hit_len>140</Hit_len>
+  <Hit_len>142</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -89,13 +89,13 @@
       <Hsp_hit-to>142</Hsp_hit-to>
       <Hsp_query-frame>0</Hsp_query-frame>
       <Hsp_hit-frame>0</Hsp_hit-frame>
-      <Hsp_identity>9</Hsp_identity>
-      <Hsp_positive>21</Hsp_positive>
+      <Hsp_identity>142</Hsp_identity>
+      <Hsp_positive>142</Hsp_positive>
       <Hsp_gaps>0</Hsp_gaps>
       <Hsp_align-len>142</Hsp_align-len>
       <Hsp_qseq>MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR</Hsp_qseq>
-      <Hsp_hseq>MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIMHDANFEKLKIFHYMVGHGRTASEG--</Hsp_hseq>
-      <Hsp_midline>M +  +      A   KV                              L         H   +               N  +         +   P    ++      +L               +  ++       +    </Hsp_midline>
+      <Hsp_hseq>MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR</Hsp_hseq>
+      <Hsp_midline>MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAVAHVDDMPNALSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR</Hsp_midline>
     </Hsp>
   </Hit_hsps>
 </Hit>

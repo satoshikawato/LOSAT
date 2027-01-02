@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         BlastnOptions,
         BlastpOptions,
         BlastxOptions,
+        DeltablastOptions,
         PsiblastOptions,
         RpsblastOptions,
         RpstblastnOptions,
@@ -37,7 +38,8 @@ if TYPE_CHECKING:
     )
 
 PROGRAMS = (
-    "blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast", "rpsblast", "rpstblastn",
+    "blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast", "deltablast", "rpsblast",
+    "rpstblastn",
 )
 """The search programs, by their command-line names."""
 
@@ -298,8 +300,8 @@ def _stats(rows: Iterable[tuple[int, int, float, float, float] | None]) -> list[
 
 @dataclass(frozen=True)
 class QueryRounds:
-    """The rounds of one query: psiblast's rounds (`num_iterations` other than 1), one round for the
-    other searches."""
+    """The rounds of one query: the rounds of psiblast and deltablast (`num_iterations` other than 1),
+    one round for the other searches."""
 
     stats: list[QueryStats | None]
     """The statistics of each round, round 1 first: what fixed the E-values of the HSPs of that round
@@ -328,8 +330,8 @@ class QueryMessage:
     q_idx: int
     """0-based index of the query record in the inputs, as `Hsp.q_idx`."""
     round: int
-    """psiblast's round whose result has the message, as `Hsp.round`: a query has its messages again
-    in each round. 1 in a search without rounds."""
+    """The round whose result has the message, as `Hsp.round`: psiblast gives a query's messages
+    again in each round, deltablast in round 1 only. 1 in a search without rounds."""
     severity: Literal["Warning", "Error"]
     """`"Warning"` in every result of LOSAT, as NCBI ends the search at an error, or LOSAT refuses
     it."""
@@ -374,13 +376,13 @@ class SubjectHits:
     whatever `outfmt` is: those whose HSPs follow each other in the order in which the table reads
     them (the search's, or that of `sorthits` and `sorthsps`), and whose Seq-align ids NCBI BLAST+
     takes for one sequence (copies of one record in two databases, or `gb|X00001|` and
-    `gb|X00001.1|`). In blastn, blastx, rpstblastn and tblastx, only copies of one database
-    record that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and two subject
-    records, each have a row of their own. A subject whose HSPs are in more than one row has the first of them. The tables
-    of psiblast, rpsblast and rpstblastn have no such columns, and their reports sort nothing
-    (`sorthits` and `sorthsps` change no order): of two HSPs of one bit score the row shows the
-    first in the hit list's order, and a subject of each psiblast round has the values of that
-    round's HSPs.
+    `gb|X00001.1|`). In blastn, blastp, blastx, rpsblast, rpstblastn and tblastx, only copies of
+    one database record that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and
+    two subject records, each have a row of their own. A subject whose HSPs are in more than one
+    row has the first of them. The tables of psiblast, deltablast, rpsblast and rpstblastn have no
+    such columns, and their reports sort nothing (`sorthits` and `sorthsps` change no order): of two
+    HSPs of one bit score the row shows the first in the hit list's order, and a subject of each
+    round of psiblast or deltablast has the values of that round's HSPs.
     `percent_identity` is of the Seq-align's identities, which in rpsblast and rpstblastn leave out
     the masked letters of the query that `Hsp.num_ident` counts. The PHI-BLAST round of a
     `phi_pattern` search (round 1) has a table per pattern occurrence, and a subject the values of
@@ -397,9 +399,9 @@ class SubjectHits:
     `qcovs` column adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99
     there. Where the table shows in one row subjects whose Seq-ids match but which are not one
     FASTA id (subject records read with `parse_deflines`, such as `emb||X` and `gb||X`, outside
-    blastn, blastx and tblastx), each of them has that row's values, with the cover of the HSPs of all of
-    them, where `qcovs` gives that cover on the rows of the first and `N/A` on those of the later
-    ones.
+    blastn, blastp, blastx and tblastx), each of them has that row's values, with the cover of the
+    HSPs of all of them, where `qcovs` gives that cover on the rows of the first and `N/A` on those
+    of the later ones.
 
     `None`: where the search was not asked for them, and where NCBI's table has no row for the
     subject, as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is
@@ -413,8 +415,8 @@ class QueryHits:
 
     q_idx: int
     stats: QueryStats | None
-    """The query's statistics (with psiblast's rounds round 1's); in the view of one round, that
-    round's."""
+    """The query's statistics (with the rounds of psiblast or deltablast round 1's); in the view of
+    one round, that round's."""
     hsps: HspTable
     round: int | None = None
     """`None` for the HSPs of all the query's rounds, the round in the view of one round."""
@@ -425,10 +427,13 @@ class QueryHits:
         """Consecutive HSPs of this query grouped by subject and round (and pattern occurrence),
         in hit-list order.
 
-        In multi-round `psiblast`, a subject found again in a later round comes back as another
-        entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's hits in turn
-        (`Hsp.occurrence`), so a subject found for several occurrences comes back as one entry
-        for each.
+        With the rounds of `psiblast` or `deltablast`, a subject found again in a later round comes
+        back as another entry (`round`). With `phi_pattern`, round 1 lists each pattern occurrence's
+        hits in turn (`Hsp.occurrence`), so a subject found for several occurrences comes back as
+        one entry for each.
+
+        In `deltablast` with subject sequences (not a `Database`), round 1 has the subjects in the
+        order of the input, as its reports do, not the best first.
         """
         return [
             SubjectHits(self.q_idx, s_idx, hsps, round, row)
@@ -438,9 +443,9 @@ class QueryHits:
     def subject(self, s_idx: int) -> SubjectHits | None:
         """The first entry from `subjects()` for subject `s_idx`, or `None` if it has no HSPs.
 
-        In multi-round `psiblast`, its round is the first round in this view with hits for
-        `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when its round
-        is 1, this one holds the HSPs of the first pattern occurrence that found it.
+        With the rounds of `psiblast` or `deltablast`, its round is the first round in this view
+        with hits for `s_idx`. With `phi_pattern`, round 1 can list `s_idx` in several entries; when
+        its round is 1, this one holds the HSPs of the first pattern occurrence that found it.
         """
         return next((hits for hits in self.subjects() if hits.s_idx == s_idx), None)
 
@@ -490,8 +495,8 @@ class Outcome:
     hsps: HspTable
     """The final hit list, one row per HSP; its columns are those of `columns=`."""
     query_stats: list[QueryStats | None] = field(repr=False)
-    """By query record; `None` for a query that has no statistics. With psiblast's rounds, round
-    1's (`rounds`)."""
+    """By query record; `None` for a query that has no statistics. With the rounds of psiblast or
+    deltablast, round 1's (`rounds`)."""
     rounds: list[QueryRounds] = field(repr=False)
     """By query record: the statistics of each of its rounds and whether they converged."""
     query_messages: list[QueryMessage] = field(repr=False)
@@ -721,8 +726,10 @@ class Search:
     `-out` and `-outfmt` are not options here: the inputs are `Sequences`, `Database`, `Pssm` (the PSSM query of
     psiblast and tblastn) and `Alignment` (the alignment query of psiblast, whose master
     `msa_master_idx` and `ignore_msa_master` choose), and psiblast's `-phi_pattern` is the `phi_pattern`
-    argument of a search; psiblast's PSSM files (`out_pssm`, `out_ascii_pssm`) are written where the
-    command line writes them. The search itself
+    argument of a search; the PSSM files of psiblast and deltablast (`out_pssm`, `out_ascii_pssm`) are
+    written where the command line writes them. deltablast's database of conserved domains is its
+    option `rpsdb` (`cdd_delta` without it), and the domain hits of its `show_domain_hits` are in the
+    reports only, not in the `Hsp`s or the statistics. The search itself
     is `run`, `batches`, `run_to_file` or `run_into`; `read` reads the `Sequences` once and
     `open_session` opens a database once for many of them, and `resolve` tells which database they
     will use. `-logfile`, `-conffile` and `-dryrun` work as on the command line (`from_argv`): each
@@ -752,6 +759,10 @@ class Search:
     @overload
     def __init__(
         self, program: Literal["psiblast"], /, **options: Unpack[PsiblastOptions]
+    ) -> None: ...
+    @overload
+    def __init__(
+        self, program: Literal["deltablast"], /, **options: Unpack[DeltablastOptions]
     ) -> None: ...
     @overload
     def __init__(
@@ -841,8 +852,8 @@ class Search:
 
         With `parse_deflines`, read the query and the subject in one call: where a query has the id
         of a subject with other contents, a search of records of two calls, or of records beside
-        `Sequences`, raises `SearchError` (not with `blastx` and `tblastx`, which search such a
-        query).
+        `Sequences`, raises `SearchError` (not with `blastn`, `blastp`, `blastx` and `tblastx`,
+        which search such a query).
 
         `Records` holds a `Record` for each record, with the id that the reports write for it and
         the reader's messages about it. A subject that the reader refuses, or a file that does not
@@ -909,9 +920,9 @@ class Search:
         the title of the subject before it). The command line searches all queries in one run, this
         call one query batch at a time: after the first batch a value can differ where a database
         sequence has the id of another or the generated id of a query (`Query_2`; not with `blastn`,
-        `blastx`, `rpstblastn` and `tblastx`, which show every record as itself), and outside these four
-        programs `qcovs` and `qcovus` can be refused where only a later batch shows that two
-        sequences with matching ids are copies of one record.
+        `blastp`, `blastx`, `rpsblast`, `rpstblastn` and `tblastx`, which show every record as
+        itself), and outside these six programs `qcovs` and `qcovus` can be refused where only a
+        later batch shows that two sequences with matching ids are copies of one record.
         """
         formats = _formats(outfmt)
         chosen = _columns(columns, formats)

@@ -240,7 +240,7 @@ struct BioseqDocument<'a> {
 impl AsnTextDocument for BioseqDocument<'_> {
     fn write<E: Encoder>(&self, enc: &mut E) {
         enc.begin_document("Bioseq");
-        write_bioseq(enc, self.ids, self.descr, self.inst);
+        write_bioseq(enc, self.ids, self.descr, self.inst, &mut |_| {});
         enc.end_document();
     }
 }

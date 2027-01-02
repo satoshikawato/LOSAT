@@ -693,7 +693,7 @@ fn an_archive_of_a_dbsize_of_minus_two_to_the_63_writes_its_digits() {
         let batch = BatchArchive {
             request: writer::RequestInputs {
                 queries: writer::RequestQueries::Bioseqs(&[]),
-                subjects: &[],
+                subjects: None,
                 listed_subjects: crate::report::db_subject::ArchiveListing::own(),
                 found_subjects: &[],
                 required: None,
@@ -835,7 +835,7 @@ fn the_posts_of_an_archive_s_replaced_bytes_are_dropped_after_it_or_kept_where_i
     let batch = BatchArchive {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&queries),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -951,7 +951,7 @@ fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
     let make_batch = |number: i32, takes_messages: bool| BatchArchive {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&queries),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -1088,7 +1088,7 @@ fn write_archive_restores_messages_on_site_and_pieces_errors() {
     let batch = BatchArchive {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&queries),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -1212,7 +1212,7 @@ fn a_psiblast_round_writes_its_step_and_composition_mode() {
         let batch = BatchArchive {
             request: writer::RequestInputs {
                 queries: writer::RequestQueries::Bioseqs(&[]),
-                subjects: &[],
+                subjects: None,
                 listed_subjects: crate::report::db_subject::ArchiveListing::own(),
                 found_subjects: &[],
                 required: None,
@@ -1287,7 +1287,7 @@ fn a_later_deltablast_round_leaves_the_messages_for_the_error_archive() {
         let batch = BatchArchive {
             request: writer::RequestInputs {
                 queries: writer::RequestQueries::Bioseqs(&[]),
-                subjects: &[],
+                subjects: None,
                 listed_subjects: crate::report::db_subject::ArchiveListing::own(),
                 found_subjects: &[],
                 required: None,
@@ -1635,7 +1635,7 @@ fn a_failed_write_of_a_round_s_archive_passes_its_bytes_in_small_steps() {
     let batch = BatchArchive {
         request: writer::RequestInputs {
             queries: writer::RequestQueries::Bioseqs(&[]),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -1702,6 +1702,18 @@ fn archive_text(
     requests: &requests::RunRequests<'_>,
     queries: &[FastaRecord],
 ) -> String {
+    let mut sink = Vec::new();
+    write_batch(handle, requests, queries, &mut sink);
+    String::from_utf8(sink).unwrap()
+}
+
+/// The archive of `archive_text` written to `sink`.
+fn write_batch(
+    handle: &ArchiveHandle,
+    requests: &requests::RunRequests<'_>,
+    queries: &[FastaRecord],
+    sink: &mut dyn crate::report::ostream::ReportWrite,
+) {
     struct NoAligns;
     impl AlignSource for NoAligns {
         fn write<E: crate::report::serial::encoder::Encoder>(
@@ -1722,10 +1734,115 @@ fn archive_text(
             searched_space: None,
             round: None,
         };
-        let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
-        write_archive(handle, &batch, &mut NoAligns, &mut sink, &mut diagnostics).unwrap();
-        String::from_utf8(sink).unwrap()
+        write_archive(handle, &batch, &mut NoAligns, sink, &mut Vec::new()).unwrap();
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-898
+/// Where the device fails inside the `Seq-data` of a long subject or query, it has got the
+/// insertions before that write as in a run that does not fail, and the second encoding that
+/// decides NCBI's end (`archive_pass`) gives all of them and the archive's bytes, holding little:
+/// in each encoding.
+#[test]
+fn a_write_that_fails_inside_a_long_subject_or_query_comes_after_the_same_insertions() {
+    use crate::blastinput::fasta_reader::FastaRecord;
+    use crate::report::archive::requests::{RequestPolicy, RunRequests};
+    use crate::report::ostream::{FailedDevice, ObjectPieces, ReportWrite};
+
+    /// A device that takes insertions until one goes past `room` bytes, and fails from there on.
+    #[derive(Default)]
+    struct Device {
+        room: usize,
+        bytes: Vec<u8>,
+        insertions: Vec<usize>,
+        failed: FailedDevice,
+    }
+    impl Write for Device {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.bytes.len() + buf.len() > self.room {
+                return self.failed.write(buf);
+            }
+            self.bytes.extend_from_slice(buf);
+            self.insertions.push(buf.len());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl ReportWrite for Device {
+        fn resolve_object(&mut self, object: &mut dyn ObjectPieces) -> std::io::Result<()> {
+            self.failed.resolve_object(object)
+        }
+    }
+
+    let policy = RequestPolicy {
+        query_protein: false,
+        subject_protein: false,
+        lcase: None,
+    };
+    let mut letters = b"ACGTTGCA".repeat(100_000);
+    letters[5] = b'N';
+    let subjects = [
+        FastaRecord::new("Subject_1", b"long", &letters),
+        FastaRecord::new("Subject_2", b"short", b"ACGT"),
+    ];
+    let queries = [FastaRecord::new("Query_1", b"query", b"ACGT")];
+    let (long_first, short) = (&subjects[..], &queries[..]);
+    for (encoding, queries, subjects) in [
+        ArchiveEncoding::Text,
+        ArchiveEncoding::Binary,
+        ArchiveEncoding::Xml,
+    ]
+    .into_iter()
+    .flat_map(|encoding| {
+        [
+            (encoding, short, long_first),
+            (encoding, &long_first[..1], short),
+        ]
+    }) {
+        let requests = RunRequests::new(policy, Some(subjects));
+        let handle = ArchiveHandle::new(
+            encoding,
+            ArchiveRequest {
+                program: "blastn",
+                application: "blastn",
+                service: "megablast",
+                algorithm: Vec::new(),
+                database: None,
+                subjects: None,
+                step_number: None,
+            },
+            OptionsHandle::default(),
+        );
+        let written = |room| {
+            let mut device = Device {
+                room,
+                ..Device::default()
+            };
+            write_batch(&handle, &requests, queries, &mut device);
+            device
+        };
+        let whole = written(usize::MAX);
+        assert!(whole.failed.passes.is_empty(), "{encoding:?}");
+        assert!(whole.bytes.len() > 400_000, "{encoding:?}");
+        for room in [100_000, whole.bytes.len() / 2, whole.bytes.len() - 5000] {
+            let failed = written(room);
+            let took = failed.insertions.len();
+            assert_eq!(failed.insertions, whole.insertions[..took], "{encoding:?}");
+            assert!(
+                failed.bytes.len() + whole.insertions[took] > room,
+                "{encoding:?}: {room}"
+            );
+            let [pass] = &failed.failed.passes[..] else {
+                panic!("{encoding:?}: {} passes", failed.failed.passes.len());
+            };
+            let pieces: Vec<usize> = pass.pieces.iter().map(|piece| piece.size).collect();
+            assert_eq!(pieces, whole.insertions, "{encoding:?}");
+            assert!(pass.bytes == whole.bytes, "{encoding:?}: the bytes differ");
+            assert!(pass.most <= 80_000, "{encoding:?}: held {}", pass.most);
+        }
+    }
 }
 
 /// The archive of a `-subject` search writes the Bioseq of every subject record in its slot, and
@@ -1807,11 +1924,7 @@ fn a_found_subject_slot_holds_the_found_querys_bioseq() {
         believed("gb|DUP01|"),
         believed("lcl|dupz9"),
     ];
-    let listing = crate::report::db_subject::ArchiveListing::of_run(
-        ids.iter().map(Some),
-        true,
-        crate::report::db_subject::ArchiveQueries::Unknown,
-    );
+    let listing = crate::report::db_subject::ArchiveListing::of_run(ids.iter().map(Some), true);
     assert_eq!(listing.listed(1), 0);
     // How often each title is written, in units of one Bioseq's (`sub two`'s); `query zero` is
     // also the batch's query, written once among the queries.

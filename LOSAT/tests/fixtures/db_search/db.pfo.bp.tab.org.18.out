@@ -22,3 +22,7 @@ Accession                                 Description                           
 
                                    Homo sapiens (human) [primates]                                   
  12        qp1 query protein one                                                       302   3e-109  
+ P69905    RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltN... 286   4e-103  
+
+                                Mus musculus (house mouse) [rodents]                                
+ P01942    RecName: Full=Hemoglobin subunit alpha; AltName: Full=Alpha-globin; AltN... 253   6e-90   

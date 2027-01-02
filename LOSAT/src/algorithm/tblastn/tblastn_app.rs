@@ -1152,7 +1152,7 @@ fn search_cli(
         }
         return Ok(());
     }
-    let batch_size = before_prolog(subjects, x_subject_stores, outputs.diagnostics)?;
+    let batch_size = before_prolog(&args, subjects, x_subject_stores, outputs.diagnostics)?;
     let mut resolved = resolved;
     open_database_at_formatter(&args, &mut resolved, database.as_ref(), outputs)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:267-270
@@ -1279,11 +1279,12 @@ fn search_pssm_query(
 /// or an ungapped search) the average is used, and below one letter the batch fails
 /// (`stats::setup::SUBJECT_LENGTH_TOO_SHORT`).
 fn before_prolog(
+    args: &TblastnArgs,
     subjects: &[FastaRecord],
     x_subject_stores: Option<&[crate::sequence::packed_subject::PackedNucleotide]>,
     diagnostics: &mut dyn Write,
 ) -> Result<u32> {
-    let batch_size = crate::blastinput::app::query_batch_size(20000)?;
+    let batch_size = args.query_batch_size()?;
     // EXPERIMENT (LOSAT_X_TBNSTORE): a packed subject's length is its store's.
     crate::blastinput::input_files::write_empty_subject_warnings_by_length(
         subjects,
@@ -1485,7 +1486,7 @@ pub(crate) fn run_local_database(
                     args.query_loc.as_deref(),
                 ),
                 || {
-                    crate::blastinput::app::query_batch_size(20000)
+                    args.query_batch_size()
                         .map(crate::blastinput::query_batch::LoopBatchSizes::Fixed)
                 },
             )
@@ -1632,7 +1633,7 @@ fn search_opened_database(
             .write_all(b"Warning: [tblastn] Query is Empty!\n")?;
         return Ok(());
     }
-    let batch_size = before_prolog(&[], None, outputs.diagnostics)?;
+    let batch_size = before_prolog(args, &[], None, outputs.diagnostics)?;
     let mut resolved = resolved;
     open_database_at_formatter(args, &mut resolved, Some(database), outputs)?;
     outputs.xinclude_check(args.out.as_deref())?;
@@ -1722,7 +1723,7 @@ fn run_local_formats(
         return Ok(());
     }
     // The caller owns the records: their letters are read in place.
-    let batch_size = before_prolog(searched_subjects, None, outputs.diagnostics)?;
+    let batch_size = before_prolog(&args, searched_subjects, None, outputs.diagnostics)?;
     outputs.xinclude_check(args.out.as_deref())?;
     search(
         &args,
@@ -2883,7 +2884,6 @@ fn search(
     let listing = crate::report::db_subject::ArchiveListing::of_run(
         subjects.iter().map(FastaRecord::believed),
         outputs.writes_archive(),
-        crate::report::db_subject::ArchiveQueries::Unknown,
     );
     // The search reads the residues of the subject records in place (NCBI's subjects stay in the
     // reader's records, `CBlastQueryVector`); they are not copied for it. EXPERIMENT

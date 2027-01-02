@@ -1030,37 +1030,43 @@ class NotRunTests(unittest.TestCase):
 
     def test_a_cwd_row_is_not_run_and_counted(self):
         self.assertEqual(diff.not_run(self.ROW), diff.NOT_RUN_PROCESS)
-        rps = {**self.ROW, "row_id": "db.x76.delta.f0", "program": "deltablast", "extra_args": ""}
-        with mock.patch.object(diff.fixtures, "read_manifest", return_value=({}, [self.ROW, rps])):
+        with mock.patch.object(diff.fixtures, "read_manifest", return_value=({}, [self.ROW])):
             cases, skipped = diff.manifest_cases({}, set(diff.PROGRAMS))
         self.assertEqual(cases, [])
-        self.assertEqual(skipped, {f"blastp ({diff.NOT_RUN_PROCESS})": 1,
-                                   f"deltablast ({diff.NOT_RUN_PROGRAM})": 1})
+        self.assertEqual(skipped, {f"blastp ({diff.NOT_RUN_PROCESS})": 1})
         self.assertIn(f"blastp ({diff.NOT_RUN_PROCESS}): 1", diff.summary([], skipped, 0))
 
     def test_a_program_that_the_mode_leaves_out_is_counted(self):
-        # LOSAT Web's modes search with every program of the library but rpsblast and rpstblastn:
-        # their rows are counted. A program that `--programs` leaves out is not.
+        # LOSAT Web's modes search with every program of the library but deltablast, rpsblast and
+        # rpstblastn: their rows are counted. A program that `--programs` leaves out is not.
         rows = [{**self.ROW, "row_id": f"db.x76.{program}.f0", "program": program, "extra_args": "", "covers": ""}
                 for program in ("rpsblast", "rpstblastn", "deltablast", "blastp", "blastx")]
         with mock.patch.object(diff.fixtures, "read_manifest", return_value=({}, rows)):
             cases, skipped = diff.manifest_cases({}, {"blastp"}, known=diff.WEB_PROGRAMS)
             _, library = diff.manifest_cases({}, {"blastp"})
         self.assertEqual([case.program for case in cases], ["blastp"])
-        refused = {f"deltablast ({diff.NOT_RUN_PROGRAM})": 1}
-        self.assertEqual(skipped, {"rpsblast (LOSAT Web does not search with the program)": 1,
-                                   "rpstblastn (LOSAT Web does not search with the program)": 1, **refused})
-        self.assertEqual(library, refused)
+        self.assertEqual(skipped, {f"{program} ({diff.NOT_RUN_WEB['program']})": 1
+                                   for program in ("deltablast", "rpsblast", "rpstblastn")})
+        self.assertEqual(library, {})
         self.assertIn("rpsblast (LOSAT Web does not search with the program): 1", diff.summary([], skipped, 0))
 
     def test_the_rps_cells_mix_the_two_identity_counts(self):
         for program in ("rpsblast", "rpstblastn"):
-            cases, skipped = diff.manifest_cases({}, {program}, None)
+            cases, _ = diff.manifest_cases({}, {program}, None)
             self.assertTrue(cases)
-            self.assertNotIn(f"{program} ({diff.NOT_RUN_PROGRAM})", skipped)
             for case in cases:
                 missing = [one for one in diff.RPS_COUNT_LISTS if one not in case.lists]
                 self.assertEqual(missing, [], case.stem)
+
+    def test_the_library_searches_with_every_program_of_the_manifest(self):
+        self.assertEqual(set(diff.PROGRAMS), set(diff.fixtures.PROGRAMS))
+
+    def test_the_deltablast_cells_mix_the_archive_with_the_organism_report(self):
+        cases, _ = diff.manifest_cases({}, {"deltablast"}, None)
+        self.assertTrue(any("-show_domain_hits" in case.argv for case in cases))
+        for case in cases:
+            missing = [one for one in diff.ARCHIVE_APART_LISTS if one not in case.lists]
+            self.assertEqual(missing, [], case.stem)
 
     def test_the_split_record_cells_run_the_record_set_lists(self):
         # Line DBID hlb 2c, review rv2c3 N1: the db.hlb cells run the lists whose throw answers give two record sets,
@@ -1108,7 +1114,7 @@ class NotRunTests(unittest.TestCase):
                 if any(diff.fixtures.is_cwd_token(token) for token in diff.fixtures.extra_tokens(row))]
         self.assertTrue(rows)
         for row in rows:
-            self.assertIn(diff.not_run(row), (diff.NOT_RUN_PROGRAM, diff.NOT_RUN_PROCESS), row["row_id"])
+            self.assertEqual(diff.not_run(row), diff.NOT_RUN_PROCESS, row["row_id"])
 
 
 class FileFormatTests(unittest.TestCase):

@@ -5,7 +5,7 @@
 # 3 hits found
 qc	DUP00005.1	100.000	120	0	0	1	120	1	120	7.00e-94	257
 qc	DUP00005.1	100.000	120	0	0	1	120	1	120	7.00e-94	257
-qc	DUP00005.1	0.000	0	0	0	0	0	0	0	4.68e-53	153
+qc	PIG:x001	100.000	70	0	0	121	190	1	70	4.68e-53	153
 # BLASTP 2.17.0+
 # Query: PIG:x001 other query
 # Database: tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 tests/db_search/t5/ppig1

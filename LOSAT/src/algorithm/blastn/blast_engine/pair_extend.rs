@@ -501,7 +501,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same
             // decisions without the walk of a bucket below the bound.
             let (level, _hit_len, hit_saved) = if x_lv_ref {
-                diag_hash.retrieve_below::<false>(
+                diag_hash.retrieve_below(
                     diag as i32,
                     &x_lv_seeds,
                     s_ext_start + diag_offset as usize,
@@ -602,13 +602,15 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
         };
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674
+        // The window is taken from the word's end, not added to the last hit as in NCBI: positions
+        // start at the window, so the difference fits 32 bits where the sum does not
+        // (`PD-LOSAT-NCBI-DEFECTS exception #2766`).
         let s_end_pos_i32 = s_end_pos as i32;
-        let window_end = last_hit + window_size as i32;
         // With `FULL_WORD` the word type is known here: a single word, not moved. The call would set
         // up its nine arguments for every hit to return this.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:531
         let full_word_type = (1, 0, q_off, s_off);
-        if two_hits && (hit_saved || s_end_pos_i32 > window_end) {
+        if two_hits && (hit_saved || s_end_pos_i32 - window_size as i32 > last_hit) {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674-680
             // s_TypeOfWord uses query_mask to skip masked seeds
             let (wt, ext, q_off_adj, s_off_adj) = if FULL_WORD {
@@ -736,7 +738,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
                     two_hits,
                     hit_ready,
                     off_found,
-                    window_end,
+                    i64::from(last_hit) + window_size as i64,
                     s_end_pos
                 ),
             );

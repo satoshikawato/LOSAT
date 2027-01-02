@@ -136,7 +136,7 @@
 //! the window's last piece. Every piece but the report's last reaches `PIECE_BYTES` with its posts
 //! at its queries' starts and ends (a piece runs on from one query to the next; Owner-delegated
 //! 2026-12-25, a row of the same file), so that a window holds at most four pieces a thread and
-//! one more, and `PIECE_COST` (544 B on a 64-bit target) is less than 1.5 % of what each counts:
+//! one more, and `PIECE_COST` (504 B on a 64-bit target) is less than 1.5 % of what each counts:
 //! queries of few rows share their pieces, and what such a query holds besides its rows' bytes
 //! are its posts, 32 B at its end (its flush, `POST_BYTES`) and, where the report has warnings,
 //! 32 at its start, which its piece's estimate counts and `PieceLines::new` reserves exactly (in
@@ -240,7 +240,7 @@ const PIECE_BYTES: usize = WINDOW_BYTES / 4;
 /// beyond their estimate (31 at most); 32, the least chunk of the ends of its writes
 /// (`CutBuffer::of_writes`: a few bytes for a piece of one row or none); and 16, the chunk of its
 /// posts beyond their bytes (`PieceLines::new` reserves those of its queries' starts and ends
-/// exactly). 544 bytes on a 64-bit target: 2 x 64 + 336 + 32 + 32 + 16. It only sizes windows.
+/// exactly). 504 bytes on a 64-bit target: 2 x 64 + 296 + 32 + 32 + 16. It only sizes windows.
 const PIECE_COST: usize =
     2 * std::mem::size_of::<Piece>() + std::mem::size_of::<io::Result<PieceLines>>() + 32 + 32 + 16;
 

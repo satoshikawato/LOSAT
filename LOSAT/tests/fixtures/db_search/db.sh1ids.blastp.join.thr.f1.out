@@ -28,8 +28,66 @@ Length=90
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 DDD00004.1 best                                                       205      800    100%   1e-70  100%      
-AAA00005 unversioned                                                  199      743    100%   6e-71  98%       
+AAA00005 unversioned                                                  199      384    100%   6e-71  98%       
+AAA00005.1 versioned                                                  182      358    99%    3e-64  91%       
 CCC00003.1 other                                                      187      187    100%   4e-68  92%       
 EEE00005.1 last                                                       122      122    98%    3e-42  67%       
 
 
+
+Query_1     1    YKNTARICGENSIPVEWIAHQKGPGDFYYRFFAAHHGGLMHVHGHPLANQGFKDMLYWAY  60
+DDD00004.1  1    ............................................................  60
+DDD00004.1  343  .......................................................P....  402
+DDD00004.1  115  ............................................A...............  174
+DDD00004.1  229  .............................................E....A.....C...  288
+AAA00005    115  ........................................................V...  174
+AAA00005    1    .............C.....D............V...F....................T..  60
+AAA00005.1  2     ....................................D..YE...........W.WH.S.  60
+AAA00005.1  116   ....................R..H..L....G...........................  174
+CCC00003.1  1    ..........PAR.....................N....................Q....  60
+EEE00005.1  2     .Y..N.QLK........HD..........SID........E...C..K..V...P...Q  60
+
+Query_1     61   MDLNLSMGSSGCKANPAVQNPWARCGYHEI  90
+DDD00004.1  61   ..............................  90
+DDD00004.1  403  ..K...........................  432
+DDD00004.1  175  .................Y............  204
+DDD00004.1  289  ............................D.  318
+AAA00005    175  ....................K.........  204
+AAA00005    61   ...................T..........  90
+AAA00005.1  61   .......L......................  90
+AAA00005.1  175  .T.....K....V......W....N.....  204
+CCC00003.1  61   ..I........N..................  90
+EEE00005.1  61   KWF..K..QYWG.R...H..M..W....Q   89
+
+
+Lambda      K        H        a         alpha
+   0.323    0.139    0.490    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 62400
+
+
+  Database: ya
+    Posted date:  Dec 28, 2026  8:52 AM
+  Number of letters in database: 816
+  Number of sequences in database:  4
+
+  Database: yb
+    Posted date:  Dec 28, 2026  8:52 AM
+  Number of letters in database: 90
+  Number of sequences in database:  1
+
+  Database: yc
+    Posted date:  Dec 28, 2026  8:52 AM
+  Number of letters in database: 204
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

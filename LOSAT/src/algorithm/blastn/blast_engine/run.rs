@@ -936,13 +936,6 @@ fn advance_diag_table_offset(
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): every chain is empty now. No NCBI
             // counterpart (empty while the switch is off).
             diag_hash.max_level.fill(i32::MIN);
-            // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): no bucket has an insert now. No NCBI
-            // counterpart (empty while the switch is off).
-            diag_hash.x_last.fill(x_diag_lv::LvLast::EMPTY);
-            #[cfg(debug_assertions)]
-            {
-                diag_hash.x_last_fresh = true;
-            }
         } else {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:180-181
             diag_hash.offset = diag_hash
@@ -975,22 +968,6 @@ struct DiagHashTable {
     // its cells (the largest level `insert` wrote since the table was made or cleared;
     // `i32::MIN` for none). Empty while the switch is off. No NCBI counterpart.
     max_level: Vec<i32>,
-    // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): per bucket, the latest insert and an upper
-    // bound of the levels of the bucket's other cells. Empty unless the switch and
-    // LOSAT_X_DIAGLV are on and the table takes two hits. No NCBI counterpart. The folds of a
-    // dc-megablast strips stage read it (`retrieve_below::<true>`) and keep it (`insert_memo`,
-    // `insert_inl` with `MEMO`), so it stays the memo of the cells from stage to stage; the inserts of
-    // the reference fold (`insert_of`) do not keep it, and the next stage makes it again
-    // (`x_lv2_begin`).
-    x_last: Vec<x_diag_lv::LvLast>,
-    // LOSAT_X_DIAGLV2: whether the reference fold took a discontiguous chunk with this table since
-    // `x_last` was the memo of the cells (`two_stage_scan`, one store per chunk).
-    x_memo_left: bool,
-    // Debug builds only (LOSAT_X_DIAGLV2): whether `x_last` is the memo of the cells (set by
-    // `new`, the clear and `x_lv2_reset`, ended by an insert that does not keep a memo the table
-    // has); the memo's reads and upkeep assert it.
-    #[cfg(debug_assertions)]
-    x_last_fresh: bool,
     // No NCBI counterpart: the state of a chunk searched without the one-thread table's history
     // (`diag_spec.rs`): its chains in the order their cells were made, and what the check in
     // ordinal order needs of the chunk. `None` for every other search (NCBI's table).
@@ -1015,11 +992,6 @@ impl DiagHashTable {
             offset: window,
             window,
             max_level,
-            // EXPERIMENT (LOSAT_X_DIAGLV2): the memo when the switch is on.
-            x_last: x_diag_lv::new_last(window),
-            x_memo_left: false,
-            #[cfg(debug_assertions)]
-            x_last_fresh: true,
             spec: None,
             handed_over: None,
         }
@@ -1040,24 +1012,8 @@ impl DiagHashTable {
         None
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:342-449
-    // The insert of a dc-megablast strips stage with the memo of LOSAT_X_DIAGLV2 (`x_last`,
-    // valid from the stage's `x_lv2_begin`): the statements of `insert_plain` and the memo's
-    // upkeep (`insert_inl` with `MEMO`).
-    fn insert_memo(
-        &mut self,
-        diag: i32,
-        level: i32,
-        hit_len: i32,
-        hit_saved: bool,
-        s_off: i32,
-        window_size: i32,
-    ) -> bool {
-        self.insert_inl::<true, true>(diag, level, hit_len, hit_saved, s_off, window_size)
-    }
-
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
-    /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
+    /// (`s_BlastDiagHashInsert`).
     /// `insert_history` on any table: a seed loop calls it on one searched without the one-thread
     /// history (`diag_spec.rs`).
     #[inline(never)]
@@ -1070,16 +1026,15 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
-        self.insert_inl::<false, false>(diag, level, hit_len, hit_saved, s_off, window_size)
+        self.insert_inl::<false>(diag, level, hit_len, hit_saved, s_off, window_size)
     }
 
-    /// `insert_memo` without the memo of LOSAT_X_DIAGLV2 (the code before that switch), on a table
-    /// that has the one-thread history (`is_spec` is false): the reference fold of a two-stage table
-    /// (`pair_extend::extend_offset_pairs`; `insert_of`), which never reads the memo (it lives in the
-    /// strips stages of dc-megablast only, made again at a stage's start after such a fold:
-    /// `x_diag_lv.rs`), the one-hit strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs`
-    /// `fold_na`), and the strips fold of dc-megablast in its instance with LOSAT_X_FOLDLEAN off on a
-    /// table without the memo.
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
+    /// (`s_BlastDiagHashInsert`).
+    /// The insert on a table that has the one-thread history (`is_spec` is false): the reference
+    /// fold of a two-stage table (`pair_extend::extend_offset_pairs`; `insert_of`), the one-hit
+    /// strips folds (`x_pair_seed.rs` `fold`, `x_pair_seed_na.rs` `fold_na`), and the strips fold
+    /// of dc-megablast in its instance with LOSAT_X_FOLDLEAN off.
     #[inline(never)]
     fn insert_history(
         &mut self,
@@ -1090,7 +1045,7 @@ impl DiagHashTable {
         s_off: i32,
         window_size: i32,
     ) -> bool {
-        self.insert_inl::<false, true>(diag, level, hit_len, hit_saved, s_off, window_size)
+        self.insert_inl::<true>(diag, level, hit_len, hit_saved, s_off, window_size)
     }
 
     /// `insert_plain`, or with `HISTORY` `insert_history`: a scan asks once for all its hits.
@@ -1112,15 +1067,14 @@ impl DiagHashTable {
     }
 
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449
-    /// (`s_BlastDiagHashInsert`, cited above `insert_memo`).
-    /// The body of `insert_memo` (`MEMO`), `insert_plain` and `insert_history`, inlined into its
-    /// caller; the strips fold of dc-megablast inlines it with LOSAT_X_FOLDLEAN
-    /// (`x_pair_seed_disc.rs` `fold_two_hit`), and the reference fold of the tables that are not
-    /// two-stage always (`na_scan::word_hits`).
-    /// The same statements. Without `MEMO` the memo (LOSAT_X_DIAGLV2) is not kept. `HISTORY`: the
-    /// table has the one-thread history (`is_spec` is false), so nothing asks for it.
+    /// (`s_BlastDiagHashInsert`).
+    /// The body of `insert_plain` and `insert_history`, inlined into its caller; the strips fold
+    /// of dc-megablast inlines it with LOSAT_X_FOLDLEAN (`x_pair_seed_disc.rs` `fold_two_hit`),
+    /// and the reference fold of the tables that are not two-stage always (`na_scan::word_hits`).
+    /// The same statements. `HISTORY`: the table has the one-thread history (`is_spec` is false),
+    /// so nothing asks for it.
     #[inline(always)]
-    pub(super) fn insert_inl<const MEMO: bool, const HISTORY: bool>(
+    pub(super) fn insert_inl<const HISTORY: bool>(
         &mut self,
         diag: i32,
         level: i32,
@@ -1131,33 +1085,12 @@ impl DiagHashTable {
     ) -> bool {
         let bucket =
             ((diag as u32).wrapping_mul(0x9E370001) % DIAGHASH_NUM_BUCKETS as u32) as usize;
-        // (Debug builds: the memo's upkeep needs the memo of the cells; an insert that does not
-        // keep a memo the table has ends it until the next stage's `x_lv2_begin`.)
-        #[cfg(debug_assertions)]
-        {
-            if MEMO {
-                assert!(
-                    self.x_last.is_empty() || self.x_last_fresh,
-                    "LOSAT_X_DIAGLV2: an insert keeps a stale memo (no x_lv2_reset since an insert without it)"
-                );
-            } else if !self.x_last.is_empty() {
-                self.x_last_fresh = false;
-            }
-        }
         // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): this insert writes `level` into one cell
         // of this bucket (the match, a take-over or the append below). No NCBI counterpart;
         // with the switch off `max_level` is empty and this is one length test.
         if let Some(max_level) = self.max_level.get_mut(bucket) {
             if *max_level < level {
                 *max_level = level;
-            }
-            // EXPERIMENT (LOSAT_X_DIAGLV2, `x_diag_lv.rs`): this insert is the bucket's latest.
-            // No NCBI counterpart; with the switch off `x_last` is empty and this is one length
-            // test (none without `MEMO`: the reference fold's `insert_of`).
-            if MEMO {
-                if let Some(last) = self.x_last.get_mut(bucket) {
-                    last.note(diag, level, hit_len, hit_saved);
-                }
             }
         }
         // No NCBI counterpart: a chunk searched without the one-thread history makes its cells at
@@ -3348,10 +3281,12 @@ fn x_bn_scan_tile_on() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSCANTILE"))
 }
 
-/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
-/// a sequence of at least `x_tb_range_min` bases that is not damaged (its ambiguity runs' offsets
-/// do not decrease and its ambiguity data are not shorter than their count) in the ranges of its
-/// HSPs only, as NCBI's partial fetch does (`database::traceback_listed`).
+/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback decodes a subject of at least
+/// `x_tb_range_min` bases in the ranges of its HSPs only, as NCBI's partial fetch does: a
+/// database's sequence that is not damaged (its ambiguity runs' offsets do not decrease and its
+/// ambiguity data are not shorter than their count; `database::traceback_listed`), and a record of
+/// `-subject` (`traceback_subject::trace_record`; also where an `-ungapped` search re-evaluates its
+/// HSPs, `prelim_subject::finish_ungapped_prelim`).
 pub(super) fn x_bn_tb_range() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNTBRANGE"))
@@ -6136,8 +6071,8 @@ fn post_process_hits_and_write(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:154-157
     // The stored masks of the reported sequences of a masked database search, by rank, of which
     // the displayed rows show those that meet an HSP in lowercase, each row its own sequence's
-    // (`db_mask_search::DbRowMasks`, `own_mask_keys`; HSP ranges in the searched letters, the
-    // subject's plus strand).
+    // (`DbRowMasks` and `own_mask_keys` of `db_mask_search`; HSP ranges in the searched letters,
+    // the subject's plus strand).
     let database_masks = match (
         wants_rows,
         report.database_mask,
@@ -6168,7 +6103,7 @@ fn post_process_hits_and_write(
                         .and_then(Option::as_deref),
                     reader.oid_map().oid(ordinals[rank as usize]),
                 );
-                own_mask_keys(rank, keys)
+                db_mask::own_mask_keys(rank, keys)
             }))
         }
         _ => None,
@@ -6785,16 +6720,7 @@ fn write_custom_tabular(
         // The copies of a record that follow each other are one hit, with the names of the one
         // that NCBI's lookup gives first.
         if report.database_ordinals.is_some() {
-            let parsed = report.database_parsed;
-            for hsps in queries.iter_mut().filter_map(|query| query.hsps.as_mut()) {
-                let hits = hsps.chunk_by_mut(|a, b| {
-                    crate::report::db_subject::rank_joins_in_hit(parsed, a.subject, b.subject)
-                });
-                for hit in hits {
-                    let named = hit.iter().map(|hsp| hsp.subject).min().unwrap_or(0);
-                    hit.iter_mut().for_each(|hsp| hsp.subject = named);
-                }
-            }
+            crate::report::tax_report::name_joined_hits(&mut queries, report.database_parsed);
         }
         return crate::algorithm::common::tabular::write_tax_report(
             &subjects,
@@ -8589,10 +8515,10 @@ fn search_after_formatter(
     .map(|(mut batching, overlap_error)| {
         // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:263-264
         // The caller's records are one batch (`BlastnArgs::one_query_batch`): a size that the
-        // records do not reach, fixed as `BATCH_SIZE` fixes it.
+        // records do not reach, fixed as `BATCH_SIZE` fixes it (`app::ONE_QUERY_BATCH`).
         if args.one_query_batch {
-            batching.fixed = Some(i32::MAX as u32);
-            batching.batch_size = i32::MAX as u32;
+            batching.batch_size = app::ONE_QUERY_BATCH;
+            batching.fixed = Some(batching.batch_size);
         }
         (batching, overlap_error)
     });
@@ -9177,15 +9103,15 @@ enum Subjects<'a> {
 
 /// The steps of NCBI's preliminary stage that finish the HSP list of one subject of an ungapped
 /// (`-ungapped`) search (`Blast_HSPListReevaluateUngapped`, the e-values, the reap by the
-/// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity
-/// codes of the subject (`s_blastna`, whole, without sentinel bytes), the ones below the
-/// word cutoff of their context or the `-perc_identity` are deleted, the list is sorted by
-/// score again, and the ones above the e-value are deleted. The e-value is `evalue_of` the HSP,
-/// which depends on its context and score only: an HSP that comes out of the re-evaluation with
-/// the score it had keeps the one that the reap before this finish gave it
-/// (`prelim_subject::reap_prelim`), where NCBI computes every one again. The reap by the
-/// query coverage (`-qcov_hsp_perc`) follows it, where the subject's HSPs are given to the
-/// collector (`ungapped_reap_query_coverage`).
+/// preliminary e-value and by query coverage): the HSPs are re-evaluated with the ambiguity codes
+/// of the subject (`s_letters`, without sentinel bytes: whole, or pieces that hold every HSP),
+/// the ones below the word cutoff of their context or the `-perc_identity` are deleted, the list
+/// is sorted by score again, and the ones above the e-value are deleted. The e-value is
+/// `evalue_of` the HSP, which depends on its context and score only: an HSP that comes out of the
+/// re-evaluation with the score it had keeps the one that the reap before this finish gave it
+/// (`prelim_subject::reap_prelim`), where NCBI computes every one again. The reap by the query
+/// coverage (`-qcov_hsp_perc`) follows it, where the subject's HSPs are given to the collector
+/// (`ungapped_reap_query_coverage`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2609-2737
 ///
@@ -9203,7 +9129,7 @@ enum Subjects<'a> {
 #[allow(clippy::too_many_arguments)]
 fn ungapped_subject_stage(
     hits: &mut Vec<PrelimHit>,
-    s_blastna: &[u8],
+    s_letters: TracedLetters<'_>,
     query_concat: &[u8],
     query_concat_nomask: &[u8],
     score_matrix: &[i32; 256],
@@ -9215,11 +9141,15 @@ fn ungapped_subject_stage(
     hits.retain_mut(|hit| {
         let context_idx = hit.context_idx as usize;
         let context_start = hit.query_context_offset as isize;
+        // The re-evaluation reads and leaves the HSP inside its ends.
+        let (s_blastna, s_first) = s_letters
+            .around(hit.prelim_ss, hit.prelim_se)
+            .expect("the letters hold every HSP");
         let Some(reevaluated) = ungapped::reevaluate_with_ambiguities_ungapped(
             query_concat,
             s_blastna,
             (context_start + hit.prelim_qs as isize) as usize,
-            hit.prelim_ss,
+            hit.prelim_ss - s_first,
             (hit.prelim_qe - hit.prelim_qs) as usize,
             word_cutoffs[context_idx],
             score_matrix,
@@ -9234,14 +9164,14 @@ fn ungapped_subject_stage(
         hit.prelim_score = reevaluated.score;
         hit.prelim_qs = (reevaluated.q_offset as isize - context_start) as i32;
         hit.prelim_qe = (reevaluated.q_end as isize - context_start) as i32;
-        hit.prelim_ss = reevaluated.s_offset;
-        hit.prelim_se = reevaluated.s_end;
+        hit.prelim_ss = s_first + reevaluated.s_offset;
+        hit.prelim_se = s_first + reevaluated.s_end;
         let align_length = (hit.prelim_qe - hit.prelim_qs) as usize;
         let identities = ungapped::count_identities_ungapped(
             query_concat_nomask,
             s_blastna,
             reevaluated.q_offset,
-            hit.prelim_ss,
+            reevaluated.s_offset,
             align_length,
         );
         // `Blast_HSPTest` (cited above); NCBI's `min_hit_length` is always 0
@@ -9514,8 +9444,9 @@ struct BlastnSubjectRef<'a> {
     /// The letters of a subject set's record: its lowercase masks (`-lcase_masking`) and
     /// the traceback's BLASTNA letters come from them. `None` for a database sequence.
     letters: Option<&'a [u8]>,
-    /// The BLASTNA letters of a database sequence in the traceback
-    /// (`database::traceback_listed`), without sentinel bytes; `None` otherwise.
+    /// The BLASTNA letters of the traceback, without sentinel bytes, of a database sequence
+    /// (`database::traceback_listed`), or of a subject set's record decoded in the ranges of its
+    /// HSPs only (`traceback_subject::trace_record`); `None` otherwise.
     blastna: Option<TracedLetters<'a>>,
     /// EXPERIMENT (LOSAT_X_BNSTORE): the packed subject of a subject set's record that keeps
     /// no letters: its lowercase masks and the traceback's BLASTNA letters come from it.
@@ -9523,7 +9454,8 @@ struct BlastnSubjectRef<'a> {
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): with `blastna` decoded in ranges only, set when a
     /// traceback alignment met a fence (`alignment::x_fence`): the traceback stops, and
     /// `database::traceback_listed` traces the sequence again on the ranges of all that the
-    /// alignments of its HSPs can read. `None` otherwise.
+    /// alignments of its HSPs can read (`traceback_subject::trace_record` a subject set's record,
+    /// which was decoded so at first, on its whole letters). `None` otherwise.
     x_fenced: Option<&'a std::sync::atomic::AtomicBool>,
     /// EXPERIMENT (LOSAT_X_BNTBRANGE): `x_fenced` again where a fence that stops the
     /// re-evaluation's extension over identical letters counts too
@@ -13850,20 +13782,6 @@ fn merge_prelim_hit_list(
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod tests;
-
-/// The keys of the sequence `rank` in the map of the shown database masks
-/// (`db_mask_search::DbRowMasks`), from its Seq-ids' (`db_mask_search::subject_id_keys`: its first
-/// Seq-id's, `None` where that is the Seq-align's, and its Seq-align id's): with the rank added
-/// they are its alone, so its rows show no other sequence's masks (`PD-LOSAT-NCBI-DEFECTS`).
-fn own_mask_keys(
-    rank: u32,
-    (mut first, mut alignment): (Option<Vec<u8>>, Vec<u8>),
-) -> (Option<Vec<u8>>, Vec<u8>) {
-    for key in first.iter_mut().chain([&mut alignment]) {
-        key.extend_from_slice(&rank.to_be_bytes());
-    }
-    (first, alignment)
-}
 
 /// Whether a report of `output_formats` reads the aligned strings
 /// (`report::query_bioseq::FoundWriters::reads_aligned_rows`).

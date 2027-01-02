@@ -1,9 +1,8 @@
 //! BLAST XML (outfmt 5) of BLASTX: the one title that NCBI BLAST+ 2.17.0 cannot make (punctuation
 //! alone, such as `, ,`, on which `x_CleanAndCompress` reads past the end of the string) is refused
-//! before the first byte, also when its record is in a later query batch or is a subject that only a
-//! later batch hits (BLASTX holds its document until it knows), the document across several query
-//! batches (one header, global Iteration numbers, one trailer), and the refusals of a later batch (OF4b
-//! part 2): every refusal comes before the first byte of the output. The titles NCBI does write (a
+//! at its query batch, or at the first one that hits its subject: the `Iteration`s of the batches
+//! before are written, as BLASTN's are. Also the document across several query batches (one header,
+//! global Iteration numbers, one trailer). The titles NCBI does write (a
 //! byte >= 0x80, a control byte, a title whose encoding it cannot guess, the `-db` name) are the rows
 //! `db.xb.blastx.*` of `tests/db_search_manifest/blastx.tsv` and `tests/xml_dbname.rs`.
 //!
@@ -19,9 +18,23 @@ use std::process::Output;
 use crate::support::formats::command_in;
 use crate::support::formats::xml::{self, plain_queries};
 use crate::support::formats::{
-    back_translate, fasta_bytes, refused_for_punctuation, run_in, PROTEIN, PUNCTUATION, THREADS,
+    back_translate, fasta_bytes, refused_for_punctuation, run_in, PROTEIN, PUNCTUATION,
 };
 use crate::support::{crate_dir, scratch};
+
+/// `document` to the end of its Iteration `n`, whose line feed comes with the next: what a run
+/// writes that stops after `n` Iterations (none: nothing, the header comes with the first).
+fn first_iterations(document: &[u8], n: usize) -> Vec<u8> {
+    let text = std::str::from_utf8(document).expect("UTF-8");
+    if n == 0 {
+        return Vec::new();
+    }
+    let (at, end) = text
+        .match_indices("</Iteration>")
+        .nth(n - 1)
+        .expect("Iteration");
+    document[..at + end.len()].to_vec()
+}
 
 /// 30 queries of about 1,500 letters (the batch holds 10,002 letters, so several batches),
 /// each the back-translation of the protein, on alternate strands.
@@ -103,29 +116,35 @@ fn runs(
     results
 }
 
-/// [`refused_for_punctuation`] for every run of `runs`: rc 1, the message, nothing on standard output, and an
-/// empty `-out` file.
-fn all_refused(results: &[(String, Output, Vec<u8>)], what: &str) {
+/// [`refused_for_punctuation`] for every run of `runs`: rc 1, the message, and `written` on
+/// standard output or in the `-out` file.
+fn all_refused(results: &[(String, Output, Vec<u8>)], what: &str, written: &[u8]) {
     for (variant, output, file) in results {
-        refused_for_punctuation(output, "BLASTX", what, b"", variant);
-        assert!(
-            file.is_empty(),
-            "{what} ({variant}): the -out file is empty"
-        );
+        let (stdout, file_text): (&[u8], &[u8]) = match variant.ends_with(", stdout") {
+            true => (written, b""),
+            false => (b"", written),
+        };
+        refused_for_punctuation(output, "BLASTX", what, stdout, variant);
+        assert!(file == file_text, "{what} ({variant}): the -out file");
     }
 }
 
 #[test]
-fn a_bad_query_title_in_a_later_batch_writes_nothing() {
+fn a_bad_query_title_leaves_the_iterations_of_the_batches_before() {
     let dir = scratch("outfmt5_blastx_later_query");
     let (query, subject) = (dir.join("q.fa"), dir.join("s.fa"));
-    many_queries(&query, Some((25, PUNCTUATION)));
     fasta_bytes(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
-    all_refused(&runs(&dir, &query, &subject, &[]), "a query title");
-    // The last query of the file, and the first of a later batch.
-    for index in [29, 12] {
+    many_queries(&query, None);
+    let plain = runs(&dir, &query, &subject, &[]);
+    // Eight queries make a batch: the second query of the fourth batch, the last of the file, one
+    // in the middle of the second batch, and one of the first batch, which leaves nothing.
+    for (index, before) in [(25, 24), (29, 24), (12, 8), (3, 0)] {
         many_queries(&query, Some((index, PUNCTUATION)));
-        all_refused(&runs(&dir, &query, &subject, &[]), "a query title");
+        all_refused(
+            &runs(&dir, &query, &subject, &[]),
+            "a query title",
+            &first_iterations(&plain[1].1.stdout, before),
+        );
     }
 }
 
@@ -166,7 +185,7 @@ const OTHER_PROTEIN_LONG: &str =
     "MKVLAAGIVGLLSQPRTEWDNHYCFPSMKQDLERAIHTGWNVYFKCMLPQSTDERAGHIKNVWYFLMPQRSTE";
 
 #[test]
-fn a_bad_subject_title_whose_only_hit_is_in_a_later_batch_writes_nothing() {
+fn a_bad_subject_title_hit_in_a_later_batch_leaves_the_batches_before() {
     let dir = scratch("outfmt5_blastx_later_subject");
     // Control: the same searches with a plain title; s2 is hit by the late queries alone.
     let (query, subject) = late_hit_files(&dir, b"s2 plain");
@@ -194,7 +213,12 @@ fn a_bad_subject_title_whose_only_hit_is_in_a_later_batch_writes_nothing() {
     );
     assert!(text.matches("<Hit_def>s1 subject</Hit_def>").count() >= 25);
     let (query, subject) = late_hit_files(&dir, PUNCTUATION);
-    all_refused(&runs(&dir, &query, &subject, STRICT), "a subject title");
+    // The first query that hits s2 is the 26th, in the fourth batch of eight.
+    all_refused(
+        &runs(&dir, &query, &subject, STRICT),
+        "a subject title",
+        &first_iterations(&control.stdout, 24),
+    );
 }
 
 #[test]
@@ -223,8 +247,8 @@ fn a_bad_subject_title_without_a_hit_gives_the_whole_document() {
     assert_eq!(text.matches("<Iteration>").count(), 30);
     assert!(!text.contains("s2 plain"), "no query hits s2");
     assert!(text.ends_with("</Iteration>\n</BlastOutput_iterations>\n</BlastOutput>\n\n"));
-    // The title that LOSAT refuses where it is written (the hold keeps the document until the
-    // last batch shows that nothing writes it), and one that NCBI writes when a hit reaches it.
+    // The title that LOSAT refuses where it is written, and one that NCBI writes when a hit
+    // reaches it.
     for title in [PUNCTUATION, "s2 caf\u{e9}".as_bytes()] {
         let (query, subject) = write(title);
         let results = runs(&dir, &query, &subject, STRICT);
@@ -242,7 +266,7 @@ fn a_bad_subject_title_without_a_hit_gives_the_whole_document() {
 }
 
 // A query that is not a regular file (OF4b review finding 1, DECISIONS 22 and its successor of
-// 2026-12-01): the pre-scan of the query titles (DECISIONS 21) reads the input a second time,
+// 2026-12-01): the read of the queries before the search reads the input a second time,
 // which a pipe cannot give, so the run copies such an input into an unnamed temporary file
 // first, as RPSTBLASTN does, and writes the document NCBI writes for the same bytes.
 
@@ -417,82 +441,31 @@ fn a_pipe_query_that_cannot_be_copied_is_refused_for_outfmt_5() {
     );
 }
 
+/// A reader error in a later batch leaves the Iterations of the batches before, without a trailer.
 #[test]
-fn a_held_document_is_written_when_the_run_ends_with_a_reader_error() {
-    // OF4b review finding 11: the hold (DECISIONS 21) ends a run that fails for any reason but
-    // a refusal as the run without a hold does: the Iterations of the batches before the failed
-    // one are written, the document has no trailer, rc 1 and the same message. The hold is on
-    // when some `-subject` title could still be refused (s2, which no query hits).
-    let dir = scratch("outfmt5_blastx_held_reader_error");
-    let query = dir.join("q.fa");
+fn a_reader_error_leaves_the_iterations_of_the_batches_before() {
+    let dir = scratch("outfmt5_blastx_reader_error");
+    let (query, subject) = (dir.join("q.fa"), dir.join("s.fa"));
     many_queries(&query, None);
+    fasta_bytes(&subject, &[(b"s1 subject", PROTEIN.as_bytes())]);
+    let plain = runs(&dir, &query, &subject, STRICT);
+    let written = first_iterations(&plain[1].1.stdout, 24);
+    // Eight queries make a batch: the bad record, the 31st, is in the fourth.
     let mut text = fs::read(&query).unwrap();
-    // 30 queries of about 1,400 letters: eight to a batch. The bad record is the 31st.
     text.extend_from_slice(b">q31 bad\nACGT%%%%\n");
     fs::write(&query, &text).unwrap();
-    let subject = dir.join("s.fa");
-    let mut results: Vec<(String, Vec<u8>, Vec<u8>)> = Vec::new();
-    for (label, s2_title) in [("held", PUNCTUATION), ("not held", b"s2 plain".as_slice())] {
-        fasta_bytes(
-            &subject,
-            &[
-                (b"s1 subject", PROTEIN.as_bytes()),
-                (s2_title, OTHER_PROTEIN_LONG.as_bytes()),
-            ],
+    for (variant, output, file) in &runs(&dir, &query, &subject, STRICT) {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{variant}: {stderr}");
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+        assert!(
+            stderr.contains(&*losat::wording::losat_text("CFastaReader: ")),
+            "{variant}: {stderr}"
         );
-        for threads in THREADS {
-            for to_file in [false, true] {
-                let out = dir.join(format!("out_{label}_{threads}.xml"));
-                let mut args = vec![
-                    "blastx",
-                    "-query",
-                    query.to_str().unwrap(),
-                    "-subject",
-                    subject.to_str().unwrap(),
-                    "-outfmt",
-                    "5",
-                    "-num_threads",
-                    threads,
-                    "-evalue",
-                    "1e-10",
-                ];
-                if to_file {
-                    args.extend_from_slice(&["-out", out.to_str().unwrap()]);
-                }
-                let output = run_in(crate_dir(), &args, &[]);
-                let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-                assert_eq!(output.status.code(), Some(1), "{label} {threads}: {stderr}");
-                // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
-                assert!(
-                    stderr.contains(&*losat::wording::losat_text("CFastaReader: ")),
-                    "{label} {threads}: {stderr}"
-                );
-                let written = if to_file {
-                    assert!(output.stdout.is_empty(), "{label} {threads}");
-                    fs::read(&out).unwrap()
-                } else {
-                    output.stdout.clone()
-                };
-                results.push((
-                    format!(
-                        "{label}, {threads} threads, {}",
-                        if to_file { "-out" } else { "stdout" }
-                    ),
-                    written,
-                    output.stderr.clone(),
-                ));
-            }
-        }
-    }
-    let (held, plain) = results.split_at(results.len() / 2);
-    for ((label, written, stderr), (_, expected, expected_stderr)) in held.iter().zip(plain) {
-        let text = String::from_utf8_lossy(written);
-        assert!(text.matches("<Iteration>").count() >= 1, "{label}: {text}");
-        assert!(!text.contains("</BlastOutput>"), "{label}: no trailer");
-        assert_eq!(
-            written, expected,
-            "{label}: what the run without a hold writes"
-        );
-        assert_eq!(stderr, expected_stderr, "{label}");
+        let document = match variant.ends_with(", stdout") {
+            true => &output.stdout,
+            false => file,
+        };
+        assert!(document == &written, "{variant}: the document");
     }
 }

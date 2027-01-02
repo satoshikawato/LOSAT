@@ -2486,7 +2486,7 @@ fn a_side_file_written_in_parts_makes_the_writes_and_the_end_of_one_part() {
 /// A side file of the search whose write fails (`SideFileWriter`) ends the run with "BLAST
 /// failed to write output" once, exit status 6: the write fault's error holds NCBI's post and the
 /// text, and the run's report stream ends a run that ends with it with that error alone; a run
-/// whose error dropped it (blastx's held side files, `SideState`'s drop) and ends well or silently
+/// that dropped the error and ends well or silently
 /// ends with the text (`note_side_failure`, `Core::end`); a side file written whole leaves the
 /// run's end as it was.
 #[test]
@@ -3209,12 +3209,12 @@ fn a_report_written_again_leaves_out_the_bytes_written_before() {
         for part in whole[..before].chunks(1300) {
             stream.write_all(part).unwrap();
         }
-        handle.ncbi_flush().unwrap();
+        handle.flush().unwrap();
         handle.restart(mark);
         for (at, piece) in pieces.iter().enumerate() {
             stream.write_all(piece).unwrap();
             if at % 2 == 0 {
-                handle.ncbi_flush().unwrap();
+                handle.flush().unwrap();
             }
         }
         assert_eq!(handle.end_mark().unwrap(), 0, "{before} bytes before");
@@ -3222,7 +3222,7 @@ fn a_report_written_again_leaves_out_the_bytes_written_before() {
         // A report that ends before what was written.
         let mark = handle.written_mark();
         stream.write_all(b"twelve bytes").unwrap();
-        handle.ncbi_flush().unwrap();
+        handle.flush().unwrap();
         stream.write_all(b" held").unwrap();
         handle.restart(mark);
         stream.write_all(b"twelve").unwrap();
@@ -3262,7 +3262,7 @@ fn a_report_written_again_with_another_byte_writes_nothing_after_it() {
             for part in whole[..before].chunks(1300) {
                 stream.write_all(part).unwrap();
             }
-            handle.ncbi_flush().unwrap();
+            handle.flush().unwrap();
             handle.restart(mark);
             let mut again = whole.clone();
             again[other] ^= 1;
@@ -3325,9 +3325,37 @@ fn a_failed_write_of_the_held_bytes_at_a_restart_is_made_again() {
     assert_eq!(*lock(&taken), b"hel");
     assert!(!stream.failed());
     stream.write_all(b"held and more").unwrap();
-    let _ = handle.ncbi_flush();
+    let _ = handle.flush();
     assert!(stream.failed());
     let _ = handle.end_mark();
     drop((stream, handle));
     assert_eq!(*lock(&taken), b"hel");
+}
+
+/// The start of blastx's document (`NcbiOstream::begin`) waits before an output without a stream of
+/// NCBI's: LOSAT's flush before a post writes it, but not to a file, where the run's end writes it
+/// (`release`) or loses it (`lose_start`).
+#[test]
+fn a_start_waits_for_the_flush_before_a_post_or_in_a_file_for_the_end() {
+    for (file, lost, at_flush, at_end) in [
+        (false, true, "start", "start"),
+        (true, false, "", "start"),
+        (true, true, "", ""),
+    ] {
+        let taken = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut device = Writes2(taken.clone());
+        let mut sink = crate::api::local_blast::OutputSink::Writer(&mut device);
+        let mut ostream = NcbiOstream::sink(&mut sink).unwrap();
+        ostream.file = file;
+        ostream.begin(b"start".to_vec()).unwrap();
+        ostream.flush().unwrap();
+        assert_eq!(*lock(&taken), at_flush.as_bytes(), "file {file}");
+        assert_eq!(ostream.holds_start(), file);
+        match lost {
+            true => ostream.lose_start(),
+            false => ostream.release().unwrap(),
+        }
+        ostream.flush().unwrap();
+        assert_eq!(*lock(&taken), at_end.as_bytes(), "file {file}, lost {lost}");
+    }
 }

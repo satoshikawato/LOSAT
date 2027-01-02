@@ -35,6 +35,6 @@ Database: User specified sequence set (Input: tests/db_search/x7s7/s_wd.fa).
 <b>Query=</b> qw
 
 Length=800
-                                                                      Score   Total  Query    E     Max
-Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 

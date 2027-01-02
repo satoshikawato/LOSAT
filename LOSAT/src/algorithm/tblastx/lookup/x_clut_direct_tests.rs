@@ -773,7 +773,7 @@ fn the_bucket_fills_build_a_batchs_reference_table() {
         let counted =
             x_try_build_flat_in_chunks(5, threshold, &query, &locations, X_COUNT_CHUNK, 0);
         let record = x_try_build_flat_by_buckets(5, threshold, &query, &locations, 0);
-        let chunks = x_bx_buckets_on::<5>(threshold, &query, &locations, false, 1);
+        let chunks = x_bx_buckets_unpooled::<5>(threshold, &query, &locations, 1);
         let (
             Some(XFlatBuild::Table(a)),
             XBucketBuild::Built(Some(XFlatBuild::Table(b))),
@@ -1678,7 +1678,27 @@ fn the_pairs_scan_lists_word_length_six_and_declines_outside_its_range() {
     assert!(!flat6.x_pairs_fit(&subject, 50), "bits short of 15^6");
 }
 
-// BLASTX's bucket fill (`u16` offsets, LOSAT_X_BXCLUTPOOL on kept vectors or not) makes
+/// `x_bx_buckets_on`'s build on vectors of its own, as the other matrices' builds are.
+fn x_bx_buckets_unpooled<const WORD: usize>(
+    scaled_threshold: i32,
+    query: &[u8],
+    locations: &[(i32, i32)],
+    parts: usize,
+) -> XBucketBuild<u16> {
+    x_bx_buckets_with::<_, u16, [u8; WORD], X_COUNT_CHUNK>(
+        Blosum62Compressed,
+        WORD,
+        scaled_threshold,
+        query,
+        locations,
+        false,
+        parts,
+        None,
+        |word| word.try_into().expect("a word of the word length"),
+    )
+}
+
+// BLASTX's bucket fill (`u16` offsets, on kept vectors or not) makes
 // `x_buckets_on`'s table with its offsets narrowed: queries of one segment and of several,
 // low-complexity ones whose cells pass 32 offsets (the scan order), and one of `X_U16_LETTERS`
 // letters.
@@ -1713,9 +1733,7 @@ fn pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
         XBucketBuild::Built(Some(XFlatBuild::Table(table))) => x_narrow_flat(table),
         _ => panic!("the bucket fill builds this table"),
     };
-    let narrow = |query: &[u8], locations: &[(i32, i32)], pooled: bool| match x_bx_buckets_on::<5>(
-        1100, query, locations, pooled, 1,
-    ) {
+    let table = |built: XBucketBuild<u16>| match built {
         XBucketBuild::Built(Some(XFlatBuild::Table(table))) => table,
         _ => panic!("BLASTX's bucket fill builds this table"),
     };
@@ -1753,9 +1771,9 @@ fn pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
         let locations = segments(length, pieces);
         let want = wide(&query, &locations);
         longest = longest.max(want.longest_chain);
-        let unpooled = narrow(&query, &locations, false);
+        let unpooled = table(x_bx_buckets_unpooled::<5>(1100, &query, &locations, 1));
         same(&unpooled, &want, &format!("round {round} unpooled"));
-        let got = narrow(&query, &locations, true);
+        let got = table(x_bx_buckets_on::<5>(1100, &query, &locations, 1));
         same(&got, &want, &format!("round {round} pooled"));
         match round % 3 {
             0 => {
@@ -1803,7 +1821,7 @@ fn blastx_tables_take_u16_offsets_up_to_their_letters() {
     ));
     let swapped = [(5_000, 9_999), (0, 4_999)];
     let XBucketBuild::Built(Some(XFlatBuild::Table(got))) =
-        x_bx_buckets_on::<5>(1100, query, &swapped, false, 1)
+        x_bx_buckets_unpooled::<5>(1100, query, &swapped, 1)
     else {
         panic!("BLASTX's bucket fill builds this table");
     };
@@ -1870,7 +1888,7 @@ fn blastx_bucket_fill_in_parts_is_the_one_part_fill() {
             assert!(runs.len() <= parts, "round {round}: at most {parts} runs");
             assert_eq!(offsets(5, &runs), serial, "round {round}: {parts} runs");
         }
-        let narrow = |parts: usize| x_bx_buckets_on::<5>(1100, &query, &segments, false, parts);
+        let narrow = |parts: usize| x_bx_buckets_unpooled::<5>(1100, &query, &segments, parts);
         let wide = |parts: usize| {
             x_bx_buckets_with::<_, i32, [u8], X_COUNT_CHUNK>(
                 ScoringMatrix::Blosum45,
@@ -2606,10 +2624,10 @@ fn blastx_bucket_fill_at_word_sizes_six_and_seven_is_the_count_and_fill_build() 
         for threshold in [base, larger] {
             let build = |parts: usize| match (matrix, word) {
                 (ScoringMatrix::Blosum62, 6) => {
-                    x_bx_buckets_on::<6>(threshold, &query, &segments, false, parts)
+                    x_bx_buckets_unpooled::<6>(threshold, &query, &segments, parts)
                 }
                 (ScoringMatrix::Blosum62, _) => {
-                    x_bx_buckets_on::<7>(threshold, &query, &segments, false, parts)
+                    x_bx_buckets_unpooled::<7>(threshold, &query, &segments, parts)
                 }
                 _ => x_bx_buckets_with::<_, u16, [u8], X_COUNT_CHUNK>(
                     matrix,
@@ -2842,7 +2860,7 @@ fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() 
 // parts, SC9e) is the one-part
 // build's, slot for slot, for each word size and for BLOSUM62 and another matrix, on segments of
 // one query; also a query past `X_U16_LETTERS`. Each table is given back to the pool
-// (LOSAT_X_BXCLUTPOOL) with values no table holds, so that the builds after it take vectors
+// with values no table holds, so that the builds after it take vectors
 // whose entries they must all write (the pool is process-wide: other tests' vectors may be taken).
 #[cfg(all(
     feature = "parallel",
@@ -2936,7 +2954,7 @@ fn blastx_tables_built_in_parts_are_the_one_part_tables() {
     );
 }
 
-// LOSAT_X_BXCLUTPOOL, `i32` offsets (BLASTX's query batches of more than `X_U16_LETTERS`
+// BLASTX's pool, `i32` offsets (its query batches of more than `X_U16_LETTERS`
 // letters): a table built on vectors another table and another build left (smaller and
 // larger tables in turn, two alive at once) equals the table built without the pool, in every
 // field. The pool is process-wide, so other tests' vectors may be among those taken.
@@ -2990,7 +3008,7 @@ fn pooled_wide_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
     }
 }
 
-// LOSAT_X_BXCLUTPOOL: a set comes back only against one lent, so tables built without the pool
+// BLASTX's pool: a set comes back only against one lent, so tables built without the pool
 // do not grow it; it holds at most as many sets as were lent at once.
 #[test]
 fn the_flat_pool_keeps_only_sets_it_lent() {
@@ -3962,7 +3980,7 @@ fn blastx_bucket_fill_returning_group_units_makes_the_same_table() {
     let build = |parts: usize, unmapped: bool| {
         pool.install(|| {
             X_TEST_UNMAPPED.set(unmapped);
-            let built = x_bx_buckets_on::<5>(1100, &query, &segments, false, parts);
+            let built = x_bx_buckets_unpooled::<5>(1100, &query, &segments, parts);
             X_TEST_UNMAPPED.set(false);
             built
         })
@@ -4033,7 +4051,7 @@ fn a_pooled_blastx_bucket_fill_on_lent_hits_with_room_returns_no_page() {
     let build = |idle: usize| {
         pool.install(|| {
             X_TEST_BX_IDLE.set(Some(idle));
-            let built = x_bx_buckets_on::<5>(1100, &query, &segments, true, 2);
+            let built = x_bx_buckets_on::<5>(1100, &query, &segments, 2);
             X_TEST_BX_IDLE.set(None);
             match built {
                 XBucketBuild::Built(Some(XFlatBuild::Table(table))) => table,

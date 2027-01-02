@@ -739,8 +739,9 @@ fn a_complete_id_index_pair_is_no_input_for_a_logfile_that_names_a_kind_the_head
 
 // Line WQA D26 rounds 1 and 2: the files of a database that a run can open follow its program and
 // its options (`DbUse`): a search of the sequences opens the volume's index, header and sequence
-// files and the LMDB file, and where it looks the ids of its hits up (not `blastn`, `blastx`,
-// `rpstblastn` and `tblastx`) the id indexes whose two files the volume has (string, GI and trace ids; line WQA D41); the LMDB lookup files of an id list or
+// files and the LMDB file, and where it looks the ids of its hits up (not `blastn`, `blastp`,
+// `blastx`, `rpsblast`, `rpstblastn` and `tblastx`) the id indexes whose two files the volume has
+// (string, GI and trace ids; line WQA D41); the LMDB lookup files of an id list or
 // a taxonomy filter only with that option, the IPG index only with an IPG list, the column files
 // and GI-mask files only with a mask option, the RPS files only for the RPS searches; a name that
 // none of these can open is not a file the run reads. The volumes here are no real volumes: their
@@ -2728,7 +2729,10 @@ fn alias_files_that_name_each_other_by_other_spellings_end_every_walk() {
     use super::super::SearchPath;
     use super::{database_lookup_files, list_volume_paths, LocalCopy};
     const RECURSIVE: &str = "Illegal configuration: DB alias files are mutually recursive.";
-    let dir = crate::utils::test_dir::TempDir::unique("alias-ring");
+    let made = crate::utils::test_dir::TempDir::unique("alias-ring");
+    // The directory by its real path: macOS's temporary directory is under a symbolic link, and
+    // there the list holds a file twice, by the name given and by the name with the links followed.
+    let dir = crate::utils::test_dir::ncbi_dir(&made);
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     std::fs::create_dir_all(dir.join("away")).unwrap();
     let write = |name: &str, dblist: &str| {

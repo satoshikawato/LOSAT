@@ -36,7 +36,8 @@
 //! `tblastn/x_db_stream.rs`),
 //! the scratch of the ungapped hits' sort (`blastn` `X_SORT`, its own bound), the
 //! arrays of TBLASTX's linking (`x_block.rs`, a group's; `tblastx/x_link_sort.rs` `X_INDICES`; each
-//! freed when the sort or the step of the linking call that lends them is done) and its lists of
+//! freed when the sort or the step of the linking call that lends them is done; the short ones
+//! stay with their thread, `x_kept.rs`) and its lists of
 //! final HSPs (`tblastx/hit_collector.rs` `X_HIT_LISTS`, its own bound, freed after the last
 //! batch), and the arenas of
 //! BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
@@ -157,11 +158,10 @@ pub(crate) fn x_keep_small<T>(v: &mut Vec<T>, below: usize) {
     }
 }
 
-/// No NCBI counterpart (LOSAT_X_BPDBKEEP; LOSAT_X_TBNLUTLEAN, TBLASTN's lookup tables): the
-/// capacity, in elements of `size` bytes, of a buffer
-/// of `elements` that glibc maps whatever its size and whose free leaves the mmap threshold as it
-/// is (above glibc's ceiling; `elements` elsewhere). Its pages beyond those touched are not
-/// resident.
+/// No NCBI counterpart (LOSAT_X_BPDBKEEP; TBLASTN's lookup tables): the capacity, in elements of
+/// `size` bytes, of a buffer of `elements` that glibc maps whatever its size and whose free leaves
+/// the mmap threshold as it is (above glibc's ceiling; `elements` elsewhere). Its pages beyond
+/// those touched are not resident.
 pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
     if X_MAPPED_ALLOCATOR {
         elements.max(X_MAPPED_BYTES.div_ceil(size.max(1)))
@@ -756,14 +756,6 @@ impl<T> XPool<T> {
             })
             .flatten()
             .unwrap_or_else(|| Vec::with_capacity(x_mapped_capacity(n, size)))
-    }
-
-    /// No NCBI counterpart: `items` collected into a buffer of `x_with_room` (`x_mapped_from` with
-    /// the pool's buffers).
-    pub(crate) fn x_collect(&self, items: impl ExactSizeIterator<Item = T>) -> Vec<T> {
-        let mut v = self.x_with_room(items.len());
-        v.extend(items);
-        v
     }
 
     /// Puts `v` into the pool when its capacity is at least `X_MAPPED_FROM` bytes (`v` becomes a

@@ -1238,7 +1238,7 @@ pub(crate) fn read_sorted_hits<K: Copy>(
 pub(crate) enum SortReread<'a> {
     /// Each HSP is compared with the one before it (`hit_continues`): by these Seq-align ids
     /// (`PairwiseConfig::seq_align_ids`), or where there are none by the subjects' `rejoins`.
-    Read(&'a [(u32, crate::seqid::ParsedSeqId)]),
+    Read(&'a [super::pairwise::SeqAlignIds]),
     /// The sort's hits stand as they are: whatever order the sort gives them, reading them again
     /// by the Seq-align ids joins and parts none (`blast_formatter`'s plan,
     /// `IdMatches::regroup`), so nothing is compared.
@@ -1302,7 +1302,7 @@ impl SortReread<'_> {
 /// too: copies whose ids `Match` only in a chain (`pdb|1ABC|AA`, `pdb|1ABC|`, `pdb|1ABC|BB`) are
 /// two hits, each with its line and its heading, where the sort puts the last after the first.
 pub(crate) fn hit_continues(
-    seq_align_ids: &[(u32, crate::seqid::ParsedSeqId)],
+    seq_align_ids: &[super::pairwise::SeqAlignIds],
     (before, previous): HspOfSubject,
     (s_idx, next): HspOfSubject,
     rejoins: impl Fn(u32, u32) -> bool,

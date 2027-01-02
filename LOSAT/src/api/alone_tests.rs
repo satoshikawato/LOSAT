@@ -303,8 +303,8 @@ struct Scripted {
 }
 
 /// How the shared search of `scripted` meets each format: by place, `Diverge` (an error of the
-/// call's model at its check), `Own` (an error of its own writer, `AloneExact`), `Drop` (its bytes
-/// held and dropped, its events given: BLASTX's held formats), `Run` (the run's own error before
+/// call's model at its check), `Own` (an error of its own writer, `AloneExact`), `Drop` (its
+/// events given, its bytes not written yet), `Run` (the run's own error before
 /// any format, given to no check), or `Late` (the run's own error after every format and its last
 /// post: a later batch's crash after the reports of the batches before).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1287,7 +1287,7 @@ fn strategy_batches(
         }];
         let request = RequestInputs {
             queries: RequestQueries::Bioseqs(&queries),
-            subjects: &[],
+            subjects: None,
             listed_subjects: crate::report::db_subject::ArchiveListing::own(),
             found_subjects: &[],
             required: None,
@@ -1595,9 +1595,7 @@ fn a_failed_write_of_a_formats_writer_is_not_searched_again() {
 
 // The run alone of a diverged format gives the call's observer the events of its rows after those
 // that the shared search gave of the format, by their count: also where the shared search gave
-// the events of rows whose bytes it dropped (BLASTX's held formats, whose events come before
-// their bytes, and whose diverged format's bytes the hold drops), no event comes twice and none
-// is lost.
+// the events of rows whose bytes it did not write, no event comes twice and none is lost.
 #[test]
 fn a_diverged_formats_events_come_once() {
     for meets in [Meets::Diverge, Meets::Drop] {
@@ -1710,6 +1708,43 @@ fn the_command_of_a_run_alone_writes_the_pssm_files_of_the_first_format_only() {
             .pssm_target(RunFileOption::OutPssm.flag(), std::ffi::OsStr::new("p.asn"))
             == PssmTarget::Discard
     );
+}
+
+// deltablast's PSSM files too: a run alone of the first format numbers them anew, the archive's
+// rerun keeps none and numbers them in streams of its own.
+#[test]
+fn the_commands_of_deltablast_write_no_pssm_file_twice() {
+    use crate::algorithm::psiblast::pssm::PssmVersions;
+    use crate::report::run_files::RunFiles;
+    let mut argv = vec!["losat", "deltablast", "-query", "q.faa", "-db", "d"];
+    argv.extend([
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        "p.asn",
+        "-save_each_pssm",
+    ]);
+    let call = match crate::cli::try_parse_from(argv).expect("argv").command {
+        Commands::Deltablast(args) => args,
+        other => panic!("{other:?}"),
+    };
+    let options = |args: &crate::algorithm::deltablast::DeltablastArgs| {
+        let args = args.clone().into_blastp_args().expect("the arguments");
+        args.psiblast_pssm.expect("the PSSM options")
+    };
+    take_next_file(&options(&call));
+    assert!(call.pssm_versions != PssmVersions::default());
+    let of = |command| match command {
+        Commands::Deltablast(args) => args,
+        other => panic!("{other:?}"),
+    };
+    let first = of(alone_command(Commands::Deltablast(call.clone()), true));
+    assert!(first.pssm_versions == PssmVersions::default());
+    assert!(matches!(options(&first).run_files, RunFiles::Disk));
+    let rerun = of(rerun_command(Commands::Deltablast(call.clone())));
+    assert!(rerun.pssm_versions == PssmVersions::default());
+    assert!(matches!(call.pssm_run_files, RunFiles::Disk));
+    assert!(!matches!(options(&rerun).run_files, RunFiles::Disk));
 }
 
 /// An observer that keeps the queries whose statistics (`FormatObserver::query_stats`), whose

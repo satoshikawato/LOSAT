@@ -11,51 +11,12 @@
 //! exception is the NCBI-frozen rows `db.x73.bn.dbsm.*`, which one test here reads.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-mod temp_support;
-use temp_support::empty_home;
-
-fn fasta(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fasta")
-        .join(name)
-}
-
-/// The binary with no `LOSAT_*` variable that chooses a code path. `LOSAT_BLASTX_WORKER_LOG`
-/// stays: a binary built with the `blastx-worker-probe` feature (`cargo test
-/// --all-features`, as in CI) needs that file name as soon as a search has more than one
-/// thread, and it selects nothing.
-fn losat() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
-            command.env_remove(name);
-        }
-    }
-    command
-}
-
-/// A temporary directory of this test.
-fn temp_dir(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat-blastn-db-search-{tag}-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// The letters of the first record of a FASTA file.
-fn letters(path: &Path) -> String {
-    let text = std::fs::read_to_string(path).expect("read the FASTA file");
-    text.lines()
-        .skip_while(|line| !line.starts_with('>'))
-        .skip(1)
-        .take_while(|line| !line.starts_with('>'))
-        .map(str::trim)
-        .collect()
-}
+use crate::support::reports::in_losat_words;
+use crate::support::temp::empty_home;
+use crate::support::{
+    crate_dir, fasta, fixture, letters, losat, makeblastdb, scratch, test_file, LosatCommand,
+};
 
 /// The subject set (seven genomes without ambiguity codes, 2.1 Mb) as one FASTA file, and
 /// its database made by `losat makeblastdb`.
@@ -68,68 +29,32 @@ fn subject_set(dir: &Path) -> (PathBuf, String) {
         bytes.extend(std::fs::read(fasta(&format!("{name}.fasta"))).unwrap());
     }
     std::fs::write(&set, bytes).unwrap();
-    let db = dir.join("set").to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&set)
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "makeblastdb: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let db = makeblastdb(&set, "nucl", &dir.join("set"), &[]);
     (set, db)
 }
 
 /// EDL933's letters (5.5 Mb, one record), and its database made by `losat makeblastdb`.
 fn edl933(dir: &Path) -> (String, String) {
     let genome = fasta("EDL933.fna");
-    let db = dir.join("edl933").to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&genome)
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let db = makeblastdb(&genome, "nucl", &dir.join("edl933"), &[]);
     (letters(&genome), db)
 }
 
 /// One search on standard output; returns the report.
 fn blastn(subjects: &[&str], task: &str, outfmt: &str, threads: u32) -> Vec<u8> {
-    let output = losat()
+    losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(fasta("LC738874.fasta"))
+        .query(fasta("LC738874.fasta"))
         .args(subjects)
         .args(["-task", task, "-outfmt", outfmt])
-        .args(["-num_threads", &threads.to_string()])
-        .output()
-        .expect("run LOSAT");
-    assert!(
-        output.status.success(),
-        "{subjects:?} {task} {outfmt} threads {threads}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        output.stderr.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    output.stdout
+        .threads(threads)
+        .silent()
+        .stdout
 }
 
 #[test]
 fn a_database_search_gives_the_same_report_at_every_thread_count() {
-    let dir = temp_dir("threads");
+    let dir = scratch("losat-blastn-db-search-threads");
     let (set, db) = subject_set(&dir);
     for (task, outfmt) in [
         ("megablast", "6"),
@@ -164,7 +89,6 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
         "{pairwise}"
     );
     assert!(!pairwise.contains("Posted date:  Unknown"), "{pairwise}");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // The NCBI-frozen rows `db.x73.bn.dbsm.*` (`tests/db_search_manifest/blastn.x73.tsv`,
@@ -175,9 +99,8 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
 // that NCBI froze.
 #[test]
 fn a_record_with_the_querys_id_shows_its_own_database_masks() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let manifest =
-        std::fs::read_to_string(root.join("tests/db_search_manifest/blastn.x73.tsv")).unwrap();
+    let root = crate_dir();
+    let manifest = std::fs::read_to_string(test_file("db_search_manifest/blastn.x73.tsv")).unwrap();
     let mut lines = manifest.lines().filter(|line| !line.starts_with('#'));
     let columns: Vec<&str> = lines.next().unwrap().split('\t').collect();
     let column = |name: &str| columns.iter().position(|c| *c == name).unwrap();
@@ -189,57 +112,49 @@ fn a_record_with_the_querys_id_shows_its_own_database_masks() {
         column("outfmt"),
         column("rc"),
     );
-    let frozen = root.join("tests/fixtures/db_search");
-    let home = temp_dir("dbsm");
+    let frozen = fixture("db_search");
+    let home = scratch("losat-blastn-db-search-dbsm");
     let mut rows = 0;
     for line in lines.filter(|line| line.starts_with("db.x73.bn.dbsm.")) {
         let cells: Vec<&str> = line.split('\t').collect();
         let row = cells[id];
         assert_eq!(cells[rc], "0", "{row}");
         assert!(!frozen.join(format!("{row}.err")).exists(), "{row}");
-        let frozen_out = std::fs::read(frozen.join(format!("{row}.out"))).unwrap();
-        let expected = losat::wording::losat_output_bytes(&frozen_out);
+        let expected = in_losat_words(&frozen.join(format!("{row}.out")));
         for threads in [1, 4] {
             let mut command = losat();
             empty_home(&mut command, &home);
-            let output = command
+            let run = command
                 .current_dir(root)
                 .env_remove("BLASTDB")
                 .arg("blastn")
                 .args(["-db", cells[db], "-query", cells[query]])
                 .args(cells[extra].split_whitespace())
                 .args(["-outfmt", cells[format]])
-                .args(["-num_threads", &threads.to_string()])
-                .output()
-                .expect("run LOSAT");
+                .threads(threads)
+                .run();
             let what = format!("{row} threads {threads}");
+            assert_eq!(run.code, Some(0), "{what}: {}", run.stderr);
+            assert!(run.stderr.is_empty(), "{what}: standard error");
             assert!(
-                output.status.success(),
-                "{what}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert!(output.stderr.is_empty(), "{what}: standard error");
-            assert!(
-                output.stdout[..] == expected[..],
+                run.stdout[..] == expected[..],
                 "{what}: the bytes of NCBI differ"
             );
         }
         rows += 1;
     }
     assert_eq!(rows, 3);
-    let _ = std::fs::remove_dir_all(home);
 }
 
-// LOSAT_X_BNDECODE (`src/seqdb/volume.rs` `x_blastna_by_byte`): a database sequence's BLASTNA
-// letters made four bases per stored byte give the reports of the decode one base at a time
-// (`LOSAT_X_BNDECODE=0`), for the whole decode of the preliminary search and, with
-// `LOSAT_X_BNTBRANGE=0`, of the traceback, and for the traceback's decode of ranges (the default
-// for a sequence of 1 MiB or more). The database is EDL933 (5.5 Mb, 2,466 ambiguity runs of 11
+// A database sequence's BLASTNA letters (`src/seqdb/volume.rs` `x_nucleotide_blastna_of`,
+// `x_nucleotide_blastna_ranges_in`): the traceback's decode of ranges (the default for a sequence
+// of 1 MiB or more), from the file or from the sequence read whole, gives the report of its whole
+// decode (`LOSAT_X_BNTBRANGE=0`). The database is EDL933 (5.5 Mb, 2,466 ambiguity runs of 11
 // codes, as makeblastdb stores them); the queries are its letters around 24 of those runs, the
 // runs written as `A`, so the alignments cross them and `sseq` prints their codes.
 #[test]
-fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
-    let dir = temp_dir("decode");
+fn the_decode_of_the_ranges_gives_the_report_of_the_whole_decode() {
+    let dir = scratch("losat-blastn-db-search-decode");
     let (letters, db) = edl933(&dir);
     let runs: Vec<usize> = letters
         .bytes()
@@ -272,27 +187,20 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
     let query = dir.join("queries.fna");
     std::fs::write(&query, queries).unwrap();
     let search_with = |vars: &[(&str, &str)], extra: &[&str], threads: &str| -> Vec<u8> {
-        let output = losat()
+        losat()
             .arg("blastn")
-            .arg("-query")
-            .arg(&query)
+            .query(&query)
             .args(["-db", &db, "-outfmt", "6 std sseq", "-num_threads", threads])
             .args(extra)
-            .envs(vars.iter().copied())
-            .output()
-            .expect("run LOSAT");
-        assert!(
-            output.status.success() && output.stderr.is_empty(),
-            "{vars:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output.stdout
+            .vars(vars)
+            .silent()
+            .stdout
     };
     let search = |vars: &[(&str, &str)]| search_with(vars, &[], "1");
     let mut reports = Vec::new();
     for whole in [&[][..], &[("LOSAT_X_BNTBRANGE", "0")][..]] {
-        let by_byte = search(whole);
-        let rows = String::from_utf8(by_byte.clone()).unwrap();
+        let report = search(whole);
+        let rows = String::from_utf8(report.clone()).unwrap();
         assert!(rows.lines().count() >= 24, "{whole:?}: {rows}");
         let sseq: String = rows
             .lines()
@@ -302,13 +210,7 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
             sseq.bytes().any(|letter| !b"ACGT-".contains(&letter)),
             "{whole:?}: no ambiguity code in sseq"
         );
-        let mut off = whole.to_vec();
-        off.push(("LOSAT_X_BNDECODE", "0"));
-        assert!(
-            search(&off) == by_byte,
-            "{whole:?}: LOSAT_X_BNDECODE=0 differs"
-        );
-        reports.push(by_byte);
+        reports.push(report);
     }
     // The ranges (the default: EDL933 is longer than the 1 Mi bases of `x_tb_range_min`) decode
     // the runs already read; the whole decode of `LOSAT_X_BNTBRANGE=0` gives the same report.
@@ -341,7 +243,6 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
             "{extra:?}: LOSAT_X_BNREAD=0 with fences differs"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3382-3389
@@ -350,7 +251,7 @@ fn the_by_byte_decode_gives_the_reports_of_the_decode_by_base() {
 /// ranges ends as the one on the whole record does, and still reports the other query.
 #[test]
 fn an_alignment_of_no_letters_at_the_record_end_is_not_reported() {
-    let dir = temp_dir("empty-end");
+    let dir = scratch("losat-blastn-db-search-empty-end");
     let mut state = 0x2545_F491_4F6C_DD1Du64;
     let clean: String = (0..400)
         .map(|_| {
@@ -362,15 +263,7 @@ fn an_alignment_of_no_letters_at_the_record_end_is_not_reported() {
         .collect();
     let set = dir.join("set.fna");
     std::fs::write(&set, format!(">s\n{clean}{}A\n", "N".repeat(63))).unwrap();
-    let db = dir.join("set");
-    let output = losat()
-        .args(["makeblastdb", "-dbtype", "nucl", "-in"])
-        .arg(&set)
-        .arg("-out")
-        .arg(&db)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    let db = makeblastdb(&set, "nucl", &dir.join("set"), &[]);
     // The packed bases of the record, four per byte from the high bits: the 100 bytes of the clean
     // letters, then the 16 of the end.
     let code = |letter: u8| b"ACGT".iter().position(|&base| base == letter).unwrap() as u8;
@@ -402,19 +295,16 @@ fn an_alignment_of_no_letters_at_the_record_end_is_not_reported() {
     .unwrap();
     for task in ["blastn", "blastn-short", "dc-megablast", "megablast"] {
         let search = |vars: &[(&str, &str)]| {
-            let output = losat()
-                .envs(vars.iter().copied())
+            let run = losat()
+                .vars(vars)
                 .args([
                     "blastn", "-task", task, "-evalue", "1e-3", "-dust", "no", "-outfmt", "6",
                     "-query",
                 ])
                 .arg(&query)
-                .arg("-db")
-                .arg(&db)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{task} {vars:?}: {output:?}");
-            String::from_utf8(output.stdout).unwrap()
+                .db(&db)
+                .ok();
+            String::from_utf8(run.stdout).unwrap()
         };
         let whole = search(&[("LOSAT_X_BNTBRANGE", "0")]);
         assert!(
@@ -427,7 +317,6 @@ fn an_alignment_of_no_letters_at_the_record_end_is_not_reported() {
         );
         assert_eq!(search(&[("LOSAT_X_BNTBRANGEMIN", "0")]), whole, "{task}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `length` letters that match nothing: the same for the same `seed`.
@@ -494,7 +383,7 @@ fn reverse_complement(letters: &str) -> String {
 // blastn-short's chance hits out, whose reads would cover the whole sequence.
 #[test]
 fn a_fenced_sequence_traced_again_on_its_reads_gives_the_report_of_the_whole_decode() {
-    let dir = temp_dir("fence");
+    let dir = scratch("losat-blastn-db-search-fence");
     let (letters, db) = edl933(&dir);
     let length = letters.len();
     let mut windows = vec![(0, 2_000)];
@@ -539,25 +428,18 @@ fn a_fenced_sequence_traced_again_on_its_reads_gives_the_report_of_the_whole_dec
     let long = queries("long.fna", false);
     let short = queries("short.fna", true);
     let search = |task: &str, threads: &str, vars: &[(&str, &str)]| -> (String, String) {
-        let output = losat()
+        let run = losat()
             .arg("blastn")
-            .arg("-query")
-            .arg(if task == "blastn-short" {
+            .query(if task == "blastn-short" {
                 &short
             } else {
                 &long
             })
             .args(["-db", &db, "-task", task, "-outfmt", "6 std sseq"])
             .args(["-evalue", "1e-5", "-num_threads", threads])
-            .envs(vars.iter().copied())
-            .output()
-            .expect("run LOSAT");
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(
-            output.status.success(),
-            "{task} {threads} {vars:?}: {stderr}"
-        );
-        (String::from_utf8(output.stdout).unwrap(), stderr)
+            .vars(vars)
+            .ok();
+        (String::from_utf8(run.stdout).unwrap(), run.stderr)
     };
     for task in ["megablast", "dc-megablast", "blastn", "blastn-short"] {
         for threads in ["1", "4"] {
@@ -619,7 +501,6 @@ fn a_fenced_sequence_traced_again_on_its_reads_gives_the_report_of_the_whole_dec
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `length` letters of the generator state `state` (xorshift64), which it moves on.
@@ -644,10 +525,12 @@ fn random_letters(length: usize, state: &mut u64) -> String {
 // - with 700 short sequences beside it NCBI does not fetch in parts (mean length below 2048). A pad
 //   of 41,000 puts the first ranges' start between the HSP's start and its range's: the alignment
 //   meets no fence, the extension does, and the second ranges, with the same pad, hold the start.
-// NCBI BLAST+ 2.17.0 prints the row below for both databases.
+// A `-subject` record (`traceback_subject::trace_record`), which NCBI has whole, is traced on the
+// second ranges at once: in the first case a fence stops the extension and the record is decoded whole.
+// NCBI BLAST+ 2.17.0 prints the row below for both databases and both subject files.
 #[test]
 fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
-    let dir = temp_dir("walk");
+    let dir = scratch("losat-blastn-db-search-walk");
     let mut state = 0x5EED_0F2A_1226_0001u64;
     let seeded = random_letters(3_000, &mut state);
     let head = random_letters(5_000, &mut state);
@@ -675,53 +558,52 @@ fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
     {
         let set = dir.join(format!("{name}.fna"));
         std::fs::write(&set, fasta).unwrap();
-        let db = dir.join(name).to_str().unwrap().to_string();
-        let output = losat()
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&set)
-            .args(["-dbtype", "nucl", "-out", &db])
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let search = |vars: &[(&str, &str)]| -> (String, String) {
-            let output = losat()
+        let db = makeblastdb(&set, "nucl", &dir.join(name), &[]);
+        let search = |subject: [&str; 2], threads, vars: &[(&str, &str)]| -> (String, String) {
+            let run = losat()
                 .arg("blastn")
-                .arg("-query")
-                .arg(&query_path)
-                .args(["-db", &db, "-task", "megablast", "-lcase_masking"])
+                .query(&query_path)
+                .args(subject)
+                .args([
+                    "-task",
+                    "megablast",
+                    "-lcase_masking",
+                    "-num_threads",
+                    threads,
+                ])
                 .args(["-outfmt", "6 qseqid sseqid qstart qend sstart send score"])
-                .envs(vars.iter().copied())
-                .output()
-                .expect("run LOSAT");
-            let stderr = String::from_utf8(output.stderr).unwrap();
-            assert!(output.status.success(), "{name} {vars:?}: {stderr}");
-            (String::from_utf8(output.stdout).unwrap(), stderr)
+                .vars(vars)
+                .ok();
+            (String::from_utf8(run.stdout).unwrap(), run.stderr)
         };
         let row = "q\ts\t1\t40000\t600001\t646000\t25000\n";
-        assert_eq!(search(&[("LOSAT_X_BNTBRANGE", "0")]).0, row, "{name}");
-        let mut vars = vec![("LOSAT_X_BNTBRANGELOG", "1")];
-        vars.extend(pad.map(|pad| ("LOSAT_X_BNTBRANGEPAD", pad)));
-        let (ranged, stderr) = search(&vars);
-        assert_eq!(ranged, row, "{name}: {stderr}");
-        let counts = stderr
-            .lines()
-            .find(|line| line.starts_with("[X_BNTBRANGE] "))
-            .unwrap_or_else(|| panic!("{name}: no line of counts: {stderr}"));
-        assert!(
-            counts.contains(" sequences in ranges 1, traced again 1, "),
-            "{name}: {counts}"
-        );
-        assert!(
-            counts.ends_with(&format!(", traced again whole {whole_again}")),
-            "{name}: {counts}"
-        );
+        let record = ["-subject", set.to_str().unwrap()];
+        for (subject, threads, again) in [
+            (["-db", &db], "1", 1),
+            (record, "1", whole_again),
+            (record, "4", whole_again),
+        ] {
+            let name = format!("{name} {}, {threads} threads", subject[0]);
+            let whole = search(subject, threads, &[("LOSAT_X_BNTBRANGE", "0")]).0;
+            assert_eq!(whole, row, "{name}");
+            let mut vars = vec![("LOSAT_X_BNTBRANGELOG", "1")];
+            vars.extend(pad.map(|pad| ("LOSAT_X_BNTBRANGEPAD", pad)));
+            let (ranged, stderr) = search(subject, threads, &vars);
+            assert_eq!(ranged, row, "{name}: {stderr}");
+            let counts = stderr
+                .lines()
+                .find(|line| line.starts_with("[X_BNTBRANGE] "))
+                .unwrap_or_else(|| panic!("{name}: no line of counts: {stderr}"));
+            assert!(
+                counts.contains(&format!(" sequences in ranges 1, traced again {again}, ")),
+                "{name}: {counts}"
+            );
+            assert!(
+                counts.ends_with(&format!(", traced again whole {whole_again}")),
+                "{name}: {counts}"
+            );
+        }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:617-638
@@ -730,7 +612,7 @@ fn an_extension_past_the_ranges_gives_the_row_of_the_whole_decode() {
 /// 3,000 letters of gaps, so the extension over identical letters makes the last 300 of the HSP.
 #[test]
 fn an_extension_past_the_end_of_the_ranges_gives_the_row_of_the_whole_decode() {
-    let dir = temp_dir("past");
+    let dir = scratch("losat-blastn-db-search-past");
     let state = &mut 0x2545_F491_4F6C_DD1Du64;
     let head = random_letters(60, state);
     let mut masked = String::new();
@@ -758,24 +640,15 @@ fn an_extension_past_the_end_of_the_ranges_gives_the_row_of_the_whole_decode() {
     for (name, fasta, pad, whole_again) in [("long", long, "16", 1), ("many", many, "27000", 0)] {
         let set = dir.join(format!("{name}.fna"));
         std::fs::write(&set, fasta).unwrap();
-        let db = dir.join(name).to_str().unwrap().to_string();
-        let output = losat()
-            .args(["makeblastdb", "-dbtype", "nucl", "-out", &db, "-in"])
-            .arg(&set)
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(output.status.success(), "{name}: {output:?}");
+        let db = makeblastdb(&set, "nucl", &dir.join(name), &[]);
         let search = |vars: &[(&str, &str)]| -> (String, String) {
-            let output = losat()
+            let run = losat()
                 .args(["blastn", "-task", "megablast", "-lcase_masking", "-dust"])
                 .args(["no", "-outfmt", "6 std btop", "-db", &db, "-query"])
                 .arg(&query)
-                .envs(vars.iter().copied())
-                .output()
-                .expect("run LOSAT");
-            let stderr = String::from_utf8(output.stderr).unwrap();
-            assert!(output.status.success(), "{name} {vars:?}: {stderr}");
-            (String::from_utf8(output.stdout).unwrap(), stderr)
+                .vars(vars)
+                .ok();
+            (String::from_utf8(run.stdout).unwrap(), run.stderr)
         };
         let (whole, _) = search(&[("LOSAT_X_BNTBRANGE", "0")]);
         let ends: Vec<&str> = whole
@@ -795,7 +668,6 @@ fn an_extension_past_the_end_of_the_ranges_gives_the_row_of_the_whole_decode() {
             "{name}: {stderr}"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
@@ -806,11 +678,12 @@ fn an_extension_past_the_end_of_the_ranges_gives_the_row_of_the_whole_decode() {
 // the range's start by 991 letters. The alignment of query `B` meets a fence. So `A` keeps the row
 // that NCBI's fence cut short where it is traced first (file order B, A), and has the longer one
 // where it is traced after `B`. With `BATCH_SIZE` both queries are in one batch. `B` scores below
-// `A` or above it, so that either comes first in the sequence's kept HSPs. The rows are NCBI
-// BLAST+ 2.17.0's at 1 and 4 threads.
+// `A` or above it, so that either comes first in the sequence's kept HSPs. With `-subject` NCBI has
+// the whole record, so `A` has the longer row in both orders. The rows are NCBI BLAST+ 2.17.0's at 1
+// and 4 threads.
 #[test]
 fn a_query_before_the_first_fenced_one_keeps_the_row_of_ncbis_partial_fetch() {
-    let dir = temp_dir("lists");
+    let dir = scratch("losat-blastn-db-search-lists");
     for (name, half) in [("low", 3_000), ("high", 20_000)] {
         let mut state = 0x5EED_0F2A_1226_0002u64;
         let head = random_letters(2_000, &mut state);
@@ -836,19 +709,7 @@ fn a_query_before_the_first_fenced_one_keeps_the_row_of_ncbis_partial_fetch() {
         subject.push_str(&random_letters(350_000, &mut state));
         let set = dir.join(format!("{name}.fna"));
         std::fs::write(&set, format!(">s\n{subject}\n")).unwrap();
-        let db = dir.join(name).to_str().unwrap().to_string();
-        let output = losat()
-            .arg("makeblastdb")
-            .arg("-in")
-            .arg(&set)
-            .args(["-dbtype", "nucl", "-out", &db])
-            .output()
-            .expect("run losat makeblastdb");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let db = makeblastdb(&set, "nucl", &dir.join(name), &[]);
         let row_b = if name == "low" {
             "B\t1\t6000\t745381\t751395\t5962\n"
         } else {
@@ -862,36 +723,43 @@ fn a_query_before_the_first_fenced_one_keeps_the_row_of_ncbis_partial_fetch() {
         ] {
             let query = dir.join("q.fna");
             std::fs::write(&query, queries).unwrap();
-            for threads in ["1", "4"] {
-                let output = losat()
+            // One sequence of one batch: a database's lists are traced in turn, and again whole; a
+            // record once, on letters that hold what the extension reads.
+            let of_db = (["-db", db.as_str()], rows.clone(), 1);
+            let of_record = (
+                ["-subject", set.to_str().unwrap()],
+                rows.replace(cut, full),
+                0,
+            );
+            for ((subject, rows, again), threads) in [&of_db, &of_record]
+                .into_iter()
+                .flat_map(|case| [(case, "1"), (case, "4")])
+            {
+                let run = losat()
                     .arg("blastn")
-                    .arg("-query")
-                    .arg(&query)
-                    .args(["-db", &db, "-task", "megablast", "-lcase_masking"])
+                    .query(&query)
+                    .args(subject)
+                    .args(["-task", "megablast", "-lcase_masking"])
                     .args(["-outfmt", "6 qseqid qstart qend sstart send score"])
                     .args(["-num_threads", threads])
                     .env("BATCH_SIZE", "1000000")
                     .env("LOSAT_X_BNTBRANGELOG", "1")
-                    .output()
-                    .expect("run LOSAT");
-                let case = format!("{name}, {order}, {threads} threads");
-                let stderr = String::from_utf8(output.stderr).unwrap();
-                assert!(output.status.success(), "{case}: {stderr}");
-                assert_eq!(String::from_utf8(output.stdout).unwrap(), rows, "{case}");
-                // One sequence of one batch, whose lists were traced in turn.
+                    .ok();
+                let case = format!("{name}, {order}, {threads} threads, {}", subject[0]);
+                let stderr = run.stderr;
+                assert_eq!(&String::from_utf8(run.stdout).unwrap(), rows, "{case}");
                 let counts = stderr
                     .lines()
                     .find(|line| line.starts_with("[X_BNTBRANGE] "))
                     .unwrap_or_else(|| panic!("{case}: no line of counts: {stderr}"));
                 assert!(
-                    counts.contains(" sequences in ranges 1, traced again 1, ")
-                        && counts.ends_with(", traced again whole 1"),
+                    counts.contains(&format!(" sequences in ranges 1, traced again {again}, "))
+                        && counts.ends_with(&format!(", traced again whole {again}")),
                     "{case}: {counts}"
                 );
             }
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:404-405,503-520
@@ -905,7 +773,7 @@ fn a_query_before_the_first_fenced_one_keeps_the_row_of_ncbis_partial_fetch() {
 // The row is NCBI BLAST+ 2.17.0's at 1 and 4 threads.
 #[test]
 fn a_fence_met_ahead_by_a_contained_hsp_does_not_count() {
-    let dir = temp_dir("ahead");
+    let dir = scratch("losat-blastn-db-search-ahead");
     let mut state = 0x5EED_0F2A_1230_0002u64;
     let head = random_letters(2_000, &mut state);
     let wall = random_letters(15, &mut state);
@@ -936,34 +804,19 @@ fn a_fence_met_ahead_by_a_contained_hsp_does_not_count() {
     std::fs::write(&query_path, format!(">q\n{query}\n")).unwrap();
     let set = dir.join("s.fna");
     std::fs::write(&set, format!(">s\n{left}{near}{right}\n")).unwrap();
-    let db = dir.join("s").to_str().unwrap().to_string();
-    let output = losat()
-        .arg("makeblastdb")
-        .arg("-in")
-        .arg(&set)
-        .args(["-dbtype", "nucl", "-out", &db])
-        .output()
-        .expect("run losat makeblastdb");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let db = makeblastdb(&set, "nucl", &dir.join("s"), &[]);
     for threads in ["1", "2", "4"] {
-        let output = losat()
+        let run = losat()
             .arg("blastn")
-            .arg("-query")
-            .arg(&query_path)
+            .query(&query_path)
             .args(["-db", &db, "-task", "megablast", "-lcase_masking"])
             .args(["-outfmt", "6 qseqid qstart qend sstart send score"])
             .args(["-num_threads", threads])
             .env("LOSAT_X_BNTBRANGELOG", "1")
-            .output()
-            .expect("run LOSAT");
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(output.status.success(), "{threads} threads: {stderr}");
+            .ok();
+        let stderr = run.stderr;
         assert_eq!(
-            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(run.stdout).unwrap(),
             "q\t992\t41195\t400992\t445695\t28924\n",
             "{threads} threads: {stderr}"
         );
@@ -972,7 +825,6 @@ fn a_fence_met_ahead_by_a_contained_hsp_does_not_count() {
             "{threads} threads: {stderr}"
         );
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // blast_args.cpp:2364-2381: `-db` excludes `-subject` and `-subject_loc` (NCBI's argument
@@ -980,34 +832,28 @@ fn a_fence_met_ahead_by_a_contained_hsp_does_not_count() {
 // `LOSAT database error` (NCBI's `BLAST Database error`), exit status 2.
 #[test]
 fn database_arguments_are_checked_as_ncbi_checks_them() {
-    let output = losat()
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(fasta("LC738874.fasta"))
+        .query(fasta("LC738874.fasta"))
         .args(["-db", "x", "-subject"])
         .arg(fasta("LC738874.fasta"))
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(1));
-    let dir = temp_dir("missing");
+        .run();
+    assert_eq!(run.code, Some(1));
+    let dir = scratch("losat-blastn-db-search-missing");
     let missing = dir.join("no_such_db");
-    let output = losat()
+    let run = losat()
         .arg("blastn")
-        .arg("-query")
-        .arg(fasta("LC738874.fasta"))
-        .arg("-db")
-        .arg(&missing)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
+        .query(fasta("LC738874.fasta"))
+        .db(&missing)
+        .run();
+    assert_eq!(run.code, Some(2));
+    let stderr = &run.stderr;
     assert!(
         stderr.starts_with(
             "LOSAT database error: No alias or index file found for nucleotide database ["
         ),
         "{stderr}"
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // A refused first batch (`-parse_deflines` with duplicate query IDs in batch 1) whose set-up check
@@ -1019,9 +865,9 @@ fn database_arguments_are_checked_as_ncbi_checks_them() {
 // 7d).
 #[test]
 fn a_refused_first_batch_writes_each_prolog_once_on_setup_refusal() {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir = temp_dir("refused-prolog");
-    let dup2 = std::fs::read_to_string(manifest.join("tests/db_search/q1c/dup2_bn.fna")).unwrap();
+    let manifest = crate_dir();
+    let dir = scratch("losat-blastn-db-search-refused-prolog");
+    let dup2 = std::fs::read_to_string(test_file("db_search/q1c/dup2_bn.fna")).unwrap();
     let query_path = dir.join("ver2_bn.fna");
     std::fs::write(
         &query_path,
@@ -1065,14 +911,9 @@ fn a_refused_first_batch_writes_each_prolog_once_on_setup_refusal() {
             .args(extra)
             .args(["-outfmt", "6", "-num_threads", "1"])
             .current_dir(manifest)
-            .output()
-            .expect("run control blastn");
-        let control_stderr = String::from_utf8_lossy(&control.stderr);
-        assert_eq!(
-            control.status.code(),
-            Some(1),
-            "{tag} control: {control_stderr}"
-        );
+            .run();
+        let control_stderr = &control.stderr;
+        assert_eq!(control.code, Some(1), "{tag} control: {control_stderr}");
         assert!(
             control_stderr.contains(setup_err),
             "{tag} control expected {setup_err:?}, got: {control_stderr}"
@@ -1086,9 +927,9 @@ fn a_refused_first_batch_writes_each_prolog_once_on_setup_refusal() {
             if let Some(path) = out_file {
                 cmd.arg("-out").arg(path);
             }
-            let out = cmd.output().expect("run blastn");
-            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-            assert_eq!(out.status.code(), Some(1), "{tag} of={outfmt}: {stderr}");
+            let out = cmd.run();
+            let stderr = &out.stderr;
+            assert_eq!(out.code, Some(1), "{tag} of={outfmt}: {stderr}");
             assert!(
                 stderr.contains("two query records have the accession of"),
                 "{tag} of={outfmt}: {stderr}"
@@ -1123,5 +964,4 @@ fn a_refused_first_batch_writes_each_prolog_once_on_setup_refusal() {
         let out20 = run("20 qseqid sseqid", None);
         assert_eq!(out20, b"qseqid,sseqid\n", "{tag}: outfmt 20");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -63,7 +63,6 @@ pub(crate) fn write() {
     crate::algorithm::tblastn::x_subject_store_print_summary();
     crate::algorithm::tblastn::x_scan_bf_print_summary();
     crate::algorithm::tblastn::x_scan_byte_print_summary();
-    crate::algorithm::tblastn::x_lut_lean_print_summary();
     crate::algorithm::tblastn::x_link_window_print_summary();
     crate::algorithm::tblastn::x_link_ctx_print_summary();
     crate::algorithm::blastn::x_subject_store_print_summary();
@@ -100,7 +99,6 @@ pub(crate) fn write() {
     crate::algorithm::rps_search::x_pair::x_rpspair_print_summary();
     crate::algorithm::pssm_search::redo1::x_frame_seg::x_rpssegonce_print_summary();
     crate::algorithm::blastn::coordination::x_archive_dust_print_summary();
-    crate::report::archive::bioseq::x_archpack_print_summary();
     // Diagnostic (LOSAT_TIMING): the common line, last (utils/xtiming.rs).
     crate::utils::xtiming::print();
 }

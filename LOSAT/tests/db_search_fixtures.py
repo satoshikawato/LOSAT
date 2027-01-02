@@ -102,7 +102,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   frozen bytes are NCBI's run of the same search with ids that meet nothing, the old ids put back (ncbi_own.py;
   `freeze_own`). `own-proof` runs plain `ncbi` rows this way and compares with their frozen bytes.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-changed: TEXT`: the frozen bytes are NCBI's run of the row after
-  the change that TEXT names, for a row that the judge above cannot run; `freeze` keeps them (`changed_input`).
+  the change that TEXT names, for a row that the judge above cannot run; `freeze` keeps them (`changed_input`). A
+  `losat-rejection` row can have it beside `ncbi-first: N bytes`: its stdout is the first N bytes of that run.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-pident` (`counted_row`): NCBI's `nident`, the only column of the
   alignment, is a 0 that is no count; stdout is compared with NCBI's run with `pident` as a further, last column,
   <row_id>.pident.out, without that column (`counted_stdout`); <row_id>.out stays NCBI's run of the row. The SHA-256 of
@@ -297,11 +298,10 @@ rows, the reports of the query batches before for the refusals at a later query 
 `db.xs.tblastn.bat.*`), a row whose query the reader refuses is
 `library-input-error` when the message is the command line's (the library reads the whole query
 before it searches, so the reports of the batches before the error do not exist; so is a rejection
-row whose query has a reader error after the batch that the command line refuses). psiblast's rounds
-(`-num_iterations` other than 1), its PSSM files (the PSSM kinds) and the PSSM queries of psiblast
+row whose query has a reader error after the batch that the command line refuses). The rounds
+of psiblast and deltablast (`-num_iterations` other than 1), their PSSM files (the PSSM kinds) and the PSSM queries of psiblast
 and tblastn (`-in_pssm`, the library's `Inputs::pssm`) run through the library as on the command line;
-the rows of deltablast (the library API has no such program), those of `-help` (a search of the library
-has no output for the text: its error holds it), those that give both
+the rows of `-help` (a search of the library has no output for the text: its error holds it), those that give both
 `-query` and `-in_pssm` (the library's query is one or the other), those that give `-in_msa` with either of them,
 those with `-msa_master_idx` or `-ignore_msa_master` and no `-in_msa` (the library takes the options with the
 alignment, `Inputs::msa`), those that write the search strategy file (`-export_search_strategy`, which the
@@ -866,11 +866,14 @@ def expected_text(row: dict[str, str], library: bool = False) -> str:
     library's run its `library-expect: ` text where the cell has one. The library checks an argv before it
     knows the inputs (`api::validate`), so a row whose command line's refusal comes from an input's word
     (NCBI's exclusion of `-phi_pattern` by `-in_msa`, line RG item K4i-2b) has the library's message of
-    the argv alone, which is the command line's message of that argv with a query of records."""
+    the argv alone, which is the command line's message of that argv with a query of records. LOSAT's own refusal,
+    which the command line writes after `Error: `, is the library's message without it (`api::Error`)."""
     texts = {match[1]: match[2] for match in reversed(list(EXPECT_TEXT.finditer(row["covers"])))}
     if "" not in texts:
         raise SystemExit(f"{row['row_id']}: the covers cell has no 'expect: ' text")
-    return texts["library-"] if library and "library-" in texts else texts[""]
+    if not library:
+        return texts[""]
+    return texts.get("library-", texts[""]).removeprefix("Error: ")
 
 
 # The first `expect: ` and `library-expect: ` texts of a covers cell, each to a ` | ` or the end of the cell.
@@ -1871,6 +1874,9 @@ def freeze(args: argparse.Namespace) -> int:
             continue
         command = [str(ncbi_bin / row["program"]), *search_argv(row), "-num_threads", "1"]
         own_stdout = bool(row["stdout_bytes"]) and not near_row_id(row)
+        if row["kind"] in ("ncbi", "losat-rejection") and not near_row_id(row) and changed_input(row) is not None:
+            print(f"{row['row_id']}\tkept: NCBI's run of a changed input ({changed_input(row)})")
+            continue
         if row["kind"] == "losat-rejection" and xinclude.wants_files(row) and not near_row_id(row):
             rejection_files(row, command, env)
             continue
@@ -1909,9 +1915,6 @@ def freeze(args: argparse.Namespace) -> int:
                 print(f"{row['row_id']}\tncbi_rc={run.returncode}\tstdout={len(out)} (rejection row: stdout only)")
             continue
         if row["kind"] != "ncbi" or near_row_id(row):
-            continue
-        if changed_input(row) is not None:
-            print(f"{row['row_id']}\tkept: NCBI's run of a changed input ({changed_input(row)})")
             continue
         if copies_cell(row) is not None:
             freeze_copies(row, args.ncbi_bin, env)
@@ -2411,9 +2414,8 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     count, min(`threads`, online CPUs), where it has N-thread freezes (`freeze_threads`)."""
     files = xinclude.wants_files(row)
     pssm = xinclude.wants_pssm(row)
-    # The library API refuses deltablast (`api::Program::parse`, line PS item PS13a), and a search's `-help` is
-    # an error of the call with the text in it (`library_api.rs`): it has no output for it.
-    # Its query is records or a PSSM file (`Inputs::new`, `Inputs::pssm`), never both: a row that gives
+    # A search's `-help` is an error of the library's call with the text in it (`library_api.rs`): it has no
+    # output for it. The library's query is records or a PSSM file (`Inputs::new`, `Inputs::pssm`), never both: a row that gives
     # the command line `-query` and `-in_pssm` (the parser's exclusion) has no library call, nor has
     # a row that gives `-in_msa` with either of them, or the alignment's master options
     # (`xinclude.ALIGNMENT_OPTIONS`) without `-in_msa` (`Inputs::msa` is the library's alignment
@@ -2428,7 +2430,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     # host, LOSAT Web, runs `-html` with an empty environment and a run directory of the files that the argv names
     # (docs/web/abi_v2.md §3), so no Web run has them.
     argv = search_argv(row)
-    if library and (row["program"] == "deltablast" or "-help" in argv
+    if library and ("-help" in argv
                     or ("-query" in argv and "-in_pssm" in argv)
                     or ("-in_msa" in argv and ("-query" in argv or "-in_pssm" in argv))
                     or ("-in_msa" not in argv
@@ -2509,7 +2511,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
         if status_differs(run.returncode, int(row["rc"]), library):
             problems.append(f"exit {run.returncode}, expected {row['rc']}")
         # Both paths write the same bytes before a refusal (the library writes to its writers as the
-        # command line does, BLASTX's XML documents through `blast_xml::documents_may_refuse`, and
+        # command line does, and
         # keeps what was written before an error, `api::run`): none for most rows; what NCBI wrote
         # before its failing step for the others, whose stdout cells hold NCBI's frozen stdout or a
         # near row's (blastx's `db.x2g.*` and the refusals after the outfmt 0-4 prolog that BLASTP,

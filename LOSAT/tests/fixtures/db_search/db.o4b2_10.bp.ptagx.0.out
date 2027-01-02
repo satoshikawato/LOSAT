@@ -27,7 +27,104 @@ Length=100
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-Unknown                                                               211     6e-78
+ordinal id stored with a packed text tag                              211     6e-78
 FFF00096.1 an accession of another sequence                           15.0    0.40 
 
 
+>ordinal id stored with a packed text tag
+ FFF00095.1 second definition line
+Length=100
+
+ Score = 211 bits (537),  Expect = 6e-78, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  1   MGTCPCVDKWANSESAEEEIEHVETCSCISNSVRDKGDMKACRTTSNYGTAFWRELSMPA  60
+           MGTCPCVDKWANSESAEEEIEHVETCSCISNSVRDKGDMKACRTTSNYGTAFWRELSMPA
+Sbjct  1   MGTCPCVDKWANSESAEEEIEHVETCSCISNSVRDKGDMKACRTTSNYGTAFWRELSMPA  60
+
+Query  61  QIKWKDTNRVKEDVVPLAHCIHKYHPADLNIAIAPLLHNM  100
+           QIKWKDTNRVKEDVVPLAHCIHKYHPADLNIAIAPLLHNM
+Sbjct  61  QIKWKDTNRVKEDVVPLAHCIHKYHPADLNIAIAPLLHNM  100
+
+
+>FFF00096.1 an accession of another sequence
+Length=100
+
+ Score = 15.0 bits (27),  Expect = 0.40, Method: Compositional matrix adjust.
+ Identities = 6/17 (35%), Positives = 10/17 (59%), Gaps = 1/17 (6%)
+
+Query  77  LAHCIHKYHPADLNIAI  93
+           L H +  +HP DL + +
+Sbjct  8   LIHDVLDFHP-DLGMGV  23
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.130    0.425    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 14450
+
+
+Query= qb part of the other sequence
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+FFF00096.1 an accession of another sequence                           213     9e-79
+ordinal id stored with a packed text tag                              15.0    0.40 
+
+
+>FFF00096.1 an accession of another sequence
+Length=100
+
+ Score = 213 bits (543),  Expect = 9e-79, Method: Compositional matrix adjust.
+ Identities = 100/100 (100%), Positives = 100/100 (100%), Gaps = 0/100 (0%)
+
+Query  1   MWPRCFYLIHDVLDFHPDLGMGVILGQYADTTIICYQTCRTFYFFTDRQYTERYQHFDYS  60
+           MWPRCFYLIHDVLDFHPDLGMGVILGQYADTTIICYQTCRTFYFFTDRQYTERYQHFDYS
+Sbjct  1   MWPRCFYLIHDVLDFHPDLGMGVILGQYADTTIICYQTCRTFYFFTDRQYTERYQHFDYS  60
+
+Query  61  IEAKNMNWRALNLAAIHIGRQFKIRAEAWLMKYDQRNHWY  100
+           IEAKNMNWRALNLAAIHIGRQFKIRAEAWLMKYDQRNHWY
+Sbjct  61  IEAKNMNWRALNLAAIHIGRQFKIRAEAWLMKYDQRNHWY  100
+
+
+>ordinal id stored with a packed text tag
+ FFF00095.1 second definition line
+Length=100
+
+ Score = 15.0 bits (27),  Expect = 0.40, Method: Compositional matrix adjust.
+ Identities = 6/17 (35%), Positives = 10/17 (59%), Gaps = 1/17 (6%)
+
+Query  8   LIHDVLDFHP-DLGMGV  23
+           L H +  +HP DL + +
+Sbjct  77  LAHCIHKYHPADLNIAI  93
+
+
+
+Lambda      K        H        a         alpha
+   0.332    0.143    0.505    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 14450
+
+
+  Database: ptagx_t5 (parsed Seq-ids, taxid 99990)
+    Posted date:  Nov 27, 2026  12:58 PM
+  Number of letters in database: 200
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

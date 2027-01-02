@@ -185,13 +185,6 @@ pub trait SideFiles {
             .map_err(|_| side_file_write_error())
     }
 
-    /// Whether the n-th side file can be opened, asked without leaving a mark by a run that holds
-    /// its side files in memory, where NCBI opens the file (`FsSideFiles::check_openable`). Side
-    /// files that are no files of their own (a caller's receiver) can always be.
-    fn check_openable(&self, _n: u32) -> io::Result<()> {
-        Ok(())
-    }
-
     /// Opens the n-th report's side file for a report written in parts while it is made
     /// (`Xml2Document::begin_report_in_parts`), as NCBI opens it before it serializes the report
     /// (a failure is "Cannot open output file", `side_file_open_error`). Side files that are no
@@ -297,10 +290,6 @@ impl SideFiles for RunSideFiles {
 
     fn write_file(&mut self, n: u32, report: &[u8]) -> Result<()> {
         (**self).write_file(n, report)
-    }
-
-    fn check_openable(&self, n: u32) -> io::Result<()> {
-        (**self).check_openable(n)
     }
 
     fn open_parts(&mut self, n: u32) -> Result<SideFileParts> {

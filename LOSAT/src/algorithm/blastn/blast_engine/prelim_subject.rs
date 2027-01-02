@@ -55,6 +55,7 @@ use super::{
 use crate::algorithm::blastn::x_ungap_count::{self, SeedBound, SeedThresholds};
 
 use super::database::{StageBlock, StageLetters, StageWindow};
+use super::traceback_subject::{x_hsp_spans, x_record_in_ranges, RecordLetters, TracedLetters};
 use super::{
     advance_diag_table_offset, build_subject_seq_ranges_from_masks,
     calculate_blastn_context_statistics, database, diag_hash_insert_window,
@@ -339,9 +340,9 @@ pub(super) struct ScanBatch<'a> {
     /// Whether the run records the sides of its switches (`xreach::recording`), read once here:
     /// the marks that every chunk of a database passes test this value.
     pub(super) x_reach_recording: bool,
-    /// Whether a chunk has something to count or to mark on its diagonal hash: LOSAT_X_STATS or
-    /// `x_reach_recording` (one test for every chunk).
-    pub(super) x_chunk_marks: bool,
+    /// Whether the chunks that read the diagonal hash are counted (LOSAT_X_STATS, `xstats::on`),
+    /// read once here: one test for every chunk.
+    pub(super) x_count_chunks: bool,
     /// LOSAT_X_MBHITPF (`x_mb_hit_prefetch`) and LOSAT_X_BNSCANTILE (`x_bn_scan_tile_on`), read
     /// once here.
     pub(super) x_hit_prefetch: bool,
@@ -557,7 +558,7 @@ impl<'a> ScanBatch<'a> {
             timing_ref: batch.timing_ref,
             timing_enabled: batch.timing_ref.is_some(),
             x_reach_recording: crate::utils::xreach::recording(),
-            x_chunk_marks: crate::utils::xreach::recording() || crate::utils::xstats::on(),
+            x_count_chunks: crate::utils::xstats::on(),
             x_hit_prefetch: super::x_mb_hit_prefetch(),
             x_scan_tile: super::x_bn_scan_tile_on(),
         }
@@ -781,17 +782,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         // structure) has no chain to walk. With LOSAT_X_STATS the chunks that read the diagonal
         // hash are counted, with the bounds or without (`x_diag_lv::print_summary`).
         let x_lv_ref = diag_hash.x_lv_on() && !scan.diagnostics;
-        if scan.x_chunk_marks {
-            if crate::utils::xstats::on() && !use_array_indexing {
-                x_diag_lv::x_count_chunk(x_lv_ref);
-            }
-            // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
-            // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read the memo
-            // (the strips stage of dc-megablast records its own side). Recorded only when
-            // LOSAT_X_REACH is set (`ScanBatch::x_reach_recording`).
-            if scan.x_reach_recording && diag_hash.x_lv_on() && x_diag_lv::lv2_on() {
-                crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV2", false);
-            }
+        if scan.x_count_chunks && !use_array_indexing {
+            x_diag_lv::x_count_chunk(x_lv_ref);
         }
         if use_array_indexing {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:145-149
@@ -2296,6 +2288,7 @@ pub(super) fn finish_ungapped_prelim(
         percent_identity,
         prelim_reap,
         cutoff_scores,
+        parallel_pool,
         ..
     } = batch;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2645-2668
@@ -2303,26 +2296,31 @@ pub(super) fn finish_ungapped_prelim(
     // sequence has none here: the preliminary search's caller unpacks it, for
     // the sequences that keep an HSP, and finishes the list itself
     // (`x_ungapped_database_stage`, lazily as NCBI does).
+    // EXPERIMENT (LOSAT_X_BNTBRANGE): a long record in the ranges of its HSPs only; the
+    // re-evaluation and the identity count read inside each HSP.
+    let ranged = x_record_in_ranges(&subject, combined_prelim_hits)
+        .then(|| RecordLetters::around(&subject, x_hsp_spans(combined_prelim_hits), parallel_pool));
     let mut x_subject_vec: Vec<u8>;
-    let s_blastna: Option<&[u8]> = match (subject.store, subject.letters) {
-        (Some(store), _) => {
+    let s_letters: Option<TracedLetters<'_>> = match (&ranged, subject.store, subject.letters) {
+        (Some(ranged), _, _) => Some(ranged.traced()),
+        (None, Some(store), _) => {
             x_subject_vec = Vec::new();
             x_blastna_into(store, &mut x_subject_vec);
-            Some(x_subject_vec.as_slice())
+            Some(TracedLetters::whole(&x_subject_vec))
         }
-        (None, Some(letters)) => {
+        (None, None, Some(letters)) => {
             x_subject_vec = encode_iupac_to_blastna(letters);
-            Some(x_subject_vec.as_slice())
+            Some(TracedLetters::whole(&x_subject_vec))
         }
-        (None, None) => None,
+        (None, None, None) => None,
     };
-    if let Some(s_blastna) = s_blastna {
+    if let Some(s_letters) = s_letters {
         // (`percent_identity` and the cutoffs are the values the traceback
         // (`traceback_subject::traceback_subject`) reads too; the query coverage is reaped by the
         // collector's caller.)
         ungapped_subject_stage(
             combined_prelim_hits,
-            s_blastna,
+            s_letters,
             encoded_query_concat_blastna,
             encoded_query_concat_nomask,
             score_matrix,

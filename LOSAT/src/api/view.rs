@@ -2,10 +2,10 @@
 //!
 //! The final hit list holds a query's HSPs together and, in them, the HSPs of a subject in one
 //! result set together, as NCBI's result set holds a `CSearchResults` per query and a Seq-align
-//! set per subject, so these views are ranges of it and copy nothing. With psiblast's rounds a
-//! query's HSPs hold each round together, round 1 first, as NCBI formats one result set per
-//! round; with `Inputs::phi_pattern`, round 1 holds each pattern occurrence's HSPs in turn
-//! (`HspRecord::occurrence`), so a subject's HSPs there can lie in several runs.
+//! set per subject, so these views are ranges of it and copy nothing. With psiblast's or
+//! deltablast's rounds a query's HSPs hold each round together, round 1 first, as NCBI formats one
+//! result set per round; with `Inputs::phi_pattern`, round 1 holds each pattern occurrence's HSPs
+//! in turn (`HspRecord::occurrence`), so a subject's HSPs there can lie in several runs.
 //!
 //! NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_results.hpp:361-386
 #![warn(missing_docs, unused)]
@@ -19,8 +19,8 @@ use crate::report::subject_scores::TableRow;
 pub struct QueryHits<'a> {
     /// The index of the query record in the inputs.
     pub q_idx: usize,
-    /// The query's statistics (`Outcome::query_stats`, with psiblast's rounds round 1's); in the
-    /// view of one round, that round's (`QueryRounds::stats`).
+    /// The query's statistics (`Outcome::query_stats`, with psiblast's or deltablast's rounds round
+    /// 1's); in the view of one round, that round's (`QueryRounds::stats`).
     pub stats: Option<&'a QueryStats>,
     /// The query's HSPs, in the order of the hit list. Empty for a query without hits.
     pub hsps: &'a [HspRecord],
@@ -114,7 +114,9 @@ impl<'a> QueryHits<'a> {
     /// hit list: the best first, round after round (a subject found again in a later round comes
     /// again there). With `Inputs::phi_pattern`, round 1 lists each pattern occurrence's hits in
     /// turn (`HspRecord::occurrence`), and a run holds the HSPs of one occurrence, so a subject
-    /// found for several occurrences comes once for each.
+    /// found for several occurrences comes once for each. In deltablast with subject records
+    /// (`Inputs::new`), round 1 has the subjects in the order of the inputs, as its reports do,
+    /// not the best first.
     pub fn subjects(&self) -> impl Iterator<Item = SubjectHits<'a>> + 'a {
         let q_idx = self.q_idx;
         self.hsps
@@ -201,19 +203,19 @@ impl Outcome {
     /// that `-outfmt 0 -sorthits` of the search writes, made by the search from the hit list of
     /// the subject's HSPs, whatever the formats and `-num_descriptions` are. Of two HSPs of one
     /// bit score, the row shows the one that `-sorthits` and `-sorthsps` of the argv put first in
-    /// blastn, blastp, blastx, tblastn and tblastx; psiblast, rpsblast and rpstblastn apply neither
-    /// (NCBI's set no sort of their reports), and their row shows the first of the two in the order
-    /// of the hit list. Subjects that the table shows in one row each have that row's values,
-    /// whatever the formats: those whose HSPs follow each other in the order in which the table
-    /// reads them (the search's, or that of `-sorthits` and `-sorthsps`), and whose Seq-align ids
-    /// NCBI BLAST+ takes for one sequence (copies of one record in two databases, or `gb|X00001|`
-    /// and `gb|X00001.1|`). In blastn, blastx, rpstblastn and tblastx, only copies of one database
-    /// record that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and two `-subject`
+    /// blastn, blastp, blastx, tblastn and tblastx; the others apply neither (NCBI's set no sort
+    /// of their reports), and their row shows the first of the two in the order of the hit list.
+    /// Subjects that the table shows in one row each have that row's values, whatever the formats:
+    /// those whose HSPs follow each other in the order in which the table reads them (the search's,
+    /// or that of `-sorthits` and `-sorthsps`), and whose Seq-align ids NCBI BLAST+ takes for one
+    /// sequence (copies of one record in two databases, or `gb|X00001|` and `gb|X00001.1|`). In
+    /// blastn, blastp, blastx, rpsblast, rpstblastn and tblastx, only copies of one database record
+    /// that follow each other share a row: `gb|X00001|` and `gb|X00001.1|`, and two `-subject`
     /// records, each have a row of their own. A subject whose HSPs are in more than one row has the
-    /// first of them.
-    /// The tables of psiblast, rpsblast and rpstblastn have no such columns: their values are those
-    /// that `blast_formatter -outfmt 0 -sorthits 0` writes (for each round of psiblast, and a
-    /// subject of each round has that round's). `percent_identity` is of the Seq-align's
+    /// first of them. The tables of psiblast, deltablast, rpsblast and rpstblastn have no such
+    /// columns: their values are those that `blast_formatter -outfmt 0 -sorthits 0` writes (for each
+    /// round of a search with rounds, and a subject of each round has that round's).
+    /// `percent_identity` is of the Seq-align's
     /// identities, which in rpsblast and rpstblastn leave out the masked letters of the query that
     /// `HspRecord::num_ident` counts. The PHI-BLAST round of psiblast's search of a pattern
     /// (`Inputs::phi_pattern`, round 1) has a table per pattern occurrence, and a subject the
@@ -232,11 +234,12 @@ impl Outcome {
     /// record without letters has no cover to divide: its `query_cover` is `None` and the text
     /// `N/A`, as outfmt 6's `qcovs` has it there without `-query_loc` (NCBI's table divides by the
     /// length 0, which gives no defined value). Only the PHI-BLAST round has hits under such a
-    /// record, where it comes before the query searched (`HspRecord::q_idx`). Where the table
-    /// shows in one row subjects whose Seq-ids match but which are not one FASTA id (`-subject`
-    /// records under `-parse_deflines`, such as `emb||X` and `gb||X`, outside blastn, blastx and
-    /// tblastx), each of them has the row's cover, of the HSPs of all of them, where `qcovs` writes
-    /// that cover on the rows of the first and `N/A` on those of the later ones.
+    /// record, where it comes before the query searched (`HspRecord::q_idx`). Where the table (not
+    /// blastn's, blastp's, blastx's, rpsblast's, rpstblastn's or tblastx's) shows in one row
+    /// subjects whose Seq-ids match but which are not one FASTA id (`-subject` records under
+    /// `-parse_deflines`, such as `emb||X` and `gb||X`), each of them has the row's cover, of the
+    /// HSPs of all of them, where `qcovs` writes that cover on the rows of the first and `N/A` on
+    /// those of the later ones.
     ///
     /// `None`: where the call does not ask for them; where NCBI's table has no row for the subject,
     /// as its read of the subject's HSPs throws (BLASTX's and TBLASTN's HSP whose row is empty or

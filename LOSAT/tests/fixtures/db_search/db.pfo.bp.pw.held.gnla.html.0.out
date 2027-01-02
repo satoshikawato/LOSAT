@@ -39,3 +39,87 @@ Length=150
 Sequences producing significant alignments:                          (Bits)  Value
 
 ptitle 3 of the protein set                                           <a href=#BL_ORD_ID:3>154</a>     3e-53
+TDB:TAG1 gtitle general failing                                       <a href=#TDB:TAG1>139</a>     1e-47
+TDB:TAG1 gtitle general holder                                        <a href=#7021>139</a>     1e-47
+
+
+><a name=BL_ORD_ID:3></a> ptitle 3 of the protein set
+Length=140
+
+ Score = 154 bits (388),  Expect = 3e-53, Method: Compositional matrix adjust.
+ Identities = 75/80 (94%), Positives = 75/80 (94%), Gaps = 0/80 (0%)
+
+Query  1    LSCSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQRTLYGWIVTRAERKGYRQGEEVVMQQ  60
+            LS SNIGNSPQFGYNKCLVRRYRLLSVAVRILTQRTLYGWIVTRAERKGYRQ EEVVMQQ
+Sbjct  51   LSFSNIGNSPQFGYNKCLVRRYRLLSVAVRILTQRTLYGWIVTRAERKGYRQPEEVVMQQ  110
+
+Query  61   VDQKRCQKDNTMTNPCMEPR  80
+             DQKR QKDNTMTNPC EPR
+Sbjct  111  QDQKRAQKDNTMTNPCAEPR  130
+
+
+>TDB:TAG1<a name=TDB:TAG1></a> gtitle general failing
+Length=140
+
+ Score = 139 bits (351),  Expect = 1e-47, Method: Compositional matrix adjust.
+ Identities = 66/70 (94%), Positives = 66/70 (94%), Gaps = 0/70 (0%)
+
+Query  81   NGLSTTRPWGRQQEGHWGRPAYCWYRIRDYMHNAIESEHVLPKKKGPDESRMAQKMDDNP  140
+            NGLSTTRPWGRQQEGHWGRPAYCW RIRDYMHNAIESEHVL KKKGPDESR AQKMD NP
+Sbjct  61   NGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAIESEHVLEKKKGPDESREAQKMDRNP  120
+
+Query  141  LYSVRFGKAI  150
+            LYSVRFGKAI
+Sbjct  121  LYSVRFGKAI  130
+
+
+>TDB:TAG1<a name=7021></a> gtitle general holder
+Length=140
+
+ Score = 139 bits (351),  Expect = 1e-47, Method: Compositional matrix adjust.
+ Identities = 66/70 (94%), Positives = 66/70 (94%), Gaps = 0/70 (0%)
+
+Query  81   NGLSTTRPWGRQQEGHWGRPAYCWYRIRDYMHNAIESEHVLPKKKGPDESRMAQKMDDNP  140
+            NGLSTTRPWGRQQEGHWGRPAYCW RIRDYMHNAIESEHVL KKKGPDESR AQKMD NP
+Sbjct  61   NGLSTTRPWGRQQEGHWGRPAYCWDRIRDYMHNAIESEHVLEKKKGPDESREAQKMDRNP  120
+
+Query  141  LYSVRFGKAI  150
+            LYSVRFGKAI
+Sbjct  121  LYSVRFGKAI  130
+
+
+
+Lambda      K        H        a         alpha
+   0.321    0.135    0.435    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 70680
+
+
+  Database: gnpF
+    Posted date:  Nov 23, 2026  5:30 PM
+  Number of letters in database: 140
+  Number of sequences in database:  1
+
+  Database: agpH
+    Posted date:  Nov 23, 2026  5:30 PM
+  Number of letters in database: 140
+  Number of sequences in database:  1
+
+  Database: pU
+    Posted date:  Nov 14, 2026  10:37 PM
+  Number of letters in database: 420
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

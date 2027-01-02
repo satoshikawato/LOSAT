@@ -3905,7 +3905,8 @@ fn x_blastna_from_file(
 ) -> Result<(), SeqDbError> {
     // On the stack: a heap buffer of this size makes glibc merge its small free blocks
     // (`malloc_consolidate`).
-    let (mut buffer, mut set) = ([std::mem::MaybeUninit::<u8>::uninit(); X_PIECE], 0);
+    let mut buffer = [std::mem::MaybeUninit::<u8>::uninit(); X_PIECE];
+    let mut set = 0;
     for (from, to, held) in x_packed_pieces(ranges, X_PIECE) {
         debug_assert!(to <= packed.stored);
         // Only what the reads fill is set first, once: most runs of HSPs are short.

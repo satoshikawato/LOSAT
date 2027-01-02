@@ -287,11 +287,7 @@ pub fn split_queries(
     // one chunk, as a closure so that several chunks can be prepared at once.
     let make_chunk = |index: usize| -> Result<QueryChunk> {
         let Range { start, end } = range(index);
-        let record = if x_chunk_slice() {
-            x_chunk_record(&records[0], start, end)
-        } else {
-            x_chunk_record_from_copy(&records[0], start, end)
-        };
+        let record = x_chunk_record(&records[0], start, end);
         let prepared = prepare_queries(&[record], options)?;
         let shift = match length % 3 {
             1 => -1,
@@ -391,15 +387,6 @@ pub fn split_queries(
     Ok(chunks)
 }
 
-/// EXPERIMENT (LOSAT_X_BXCHUNKSLICE): whether a chunk's record is made without a copy of the whole
-/// query. A copy for each chunk (569 of 5.3 MiB for a 5.5 Mb query, 3 GiB in all) was the largest
-/// block each thread that prepared chunks ever held in its glibc arena, which kept that much
-/// resident through the search after the block was freed.
-fn x_chunk_slice() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BXCHUNKSLICE"))
-}
-
 /// The lowercase masks of `whole` inside `start..end`, moved to the chunk's coordinates.
 fn x_chunk_masks(whole: &FastaRecord, start: usize, end: usize) -> Vec<(i32, i32)> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:278-281
@@ -487,8 +474,10 @@ fn repeat_chunk_masks(runs: &[(i32, i32)], part: &ChunkQuery, offset: usize) -> 
 
 // No NCBI counterpart: NCBI's chunk factory reads the chunk's range of the query it holds; here the
 // record is what `prepare_queries` takes.
-/// EXPERIMENT (LOSAT_X_BXCHUNKSLICE): the record of the chunk `start..end` of `whole`, with the
-/// chunk's letters and masks and without a copy of the others.
+/// The record of the chunk `start..end` of `whole`, with the chunk's letters and masks. It is not
+/// cut from a copy of `whole`: a copy for each chunk (569 of 5.3 MiB for a 5.5 Mb query) was the
+/// largest block each thread that prepared chunks held in its glibc arena, which kept that much
+/// resident through the search.
 fn x_chunk_record(whole: &FastaRecord, start: usize, end: usize) -> FastaRecord {
     FastaRecord {
         internal_id: whole.internal_id.clone(),
@@ -503,18 +492,6 @@ fn x_chunk_record(whole: &FastaRecord, start: usize, end: usize) -> FastaRecord 
         around: None,
         skipped: None,
     }
-}
-
-/// `x_chunk_record` as `LOSAT_X_BXCHUNKSLICE=0` makes it: from a copy of the whole record.
-fn x_chunk_record_from_copy(whole: &FastaRecord, start: usize, end: usize) -> FastaRecord {
-    let mut record = whole.clone();
-    record.sequence = record.sequence[start..end].to_vec();
-    record.lowercase_masks = x_chunk_masks(whole, start, end);
-    record.source = whole
-        .source
-        .as_deref()
-        .map(crate::blastinput::fasta_reader::RecordSource::without_uncut);
-    record
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:477-510

@@ -75,15 +75,15 @@
 //! EXPERIMENT (LOSAT_X_BXSCANBYTE): the direct loop scans the standard table with tblastn's scan on
 //! presence bytes (`tblastx/x_scan_byte.rs` `x_scan_one_range_byte`, LOSAT_X_TBNSCANBYTE's code,
 //! whose header gives the exactness argument): the indexes of a block of 256 words made from the
-//! letters at once, the candidates listed from one byte per index, the hits of a block copied with
-//! one capacity test. It returns the pairs and `scan_range` values of
+//! letters at once, the candidates listed from one byte per index, the hits of a block copied
+//! after them. It returns the pairs and `scan_range` values of
 //! `s_blast_aa_scan_subject_one_range` on every call, so the loop above reads the same pairs; it
 //! writes up to `X_SCAN_BYTE_SLACK` pairs past `array_size` (more than the branch-free scan, for
-//! the chain runs of LOSAT_X_CHAINRUN), which the per-thread buffer holds and nothing reads. The
-//! presence bytes (32 KB) are built the first time the direct loop scans with the table and kept
-//! with it (`XKeptPresence` in `Lookup::Standard`), so they go with the table and no other table
-//! can see them. The switch takes the CPU policy of LOSAT_X_TBNSCANBYTE (`x_mode`): on unless it
-//! is `0`, the vector forms where the CPU has them (AVX2 and POPCNT, NEON, simd128), the plain
+//! the chain runs of `write_chain_vector`), which the per-thread buffer holds and nothing reads.
+//! The presence bytes (32 KB) are built the first time the direct loop scans with the table and
+//! kept with it (`XKeptPresence` in `Lookup::Standard`), so they go with the table and no other
+//! table can see them. The switch takes the CPU policy of LOSAT_X_TBNSCANBYTE (`x_mode`): on unless
+//! it is `0`, the vector forms where the CPU has them (AVX2 and POPCNT, NEON, simd128), the plain
 //! loops for sparse tables (at most three tenths of the backbone cells with hits) on every other
 //! CPU; `=2` the plain loops for every table, `=3` for sparse tables, on any CPU. Where it does not
 //! act the branch-free scan of BXSCANBF (graduated, always on) runs. The fused loop of

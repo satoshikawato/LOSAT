@@ -66,6 +66,10 @@ pub struct RpsSearch {
     /// Where NCBI looks for the file of an `.aux` matrix name that its tables do not have
     /// (rpsblast and the domain search; rpstblastn's comes with its database).
     pub(crate) matrix_search: crate::blastinput::ncbi_environment::MatrixSearch,
+    /// The matrix and gap costs that the reports and the requests of the archive and of the search
+    /// strategy show: the last volume's (`DatabaseScorings::last`), of both programs. The
+    /// search's own are each volume's (`UnitScoring`).
+    pub(crate) shown: super::scoring::RpsScoring,
 }
 
 /// The contexts of a translated query.
@@ -236,7 +240,7 @@ pub(crate) struct RpsRun<'a> {
     /// hit cutoff with sum statistics (`sum_stats_cutoffs`) and of the traceback's set-up
     /// (`traceback_set_ups`) is the batch's.
     pub(crate) batches: &'a [usize],
-    /// The matrix of the volumes' `.aux` (`RpsScoring`).
+    /// The matrix of the volume's `.aux` (`UnitScoring`).
     pub(crate) matrix: crate::config::ScoringMatrix,
     /// `kbp_gap_std`: the table's values of the `.aux` matrix and gap costs.
     pub(crate) gapped: KarlinParams,

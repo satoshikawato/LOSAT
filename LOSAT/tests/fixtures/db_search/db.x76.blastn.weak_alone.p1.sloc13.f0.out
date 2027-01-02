@@ -18,35 +18,35 @@ Length=480
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-KCW91006.1 q weak_alone pos1                                          532     9e-155
+KCNAMEF kc12c weak_alone subject                                      532     9e-155
 
 
->KCW91006.1 q weak_alone pos1
-Length=480
+>KCNAMEF kc12c weak_alone subject
+Length=360
 
  Score = 532 bits (288),  Expect = 9e-155
- Identities = 93/288 (32%), Gaps = 0/288 (0%)
+ Identities = 288/288 (100%), Gaps = 0/288 (0%)
  Strand=Plus/Plus
 
 Query  13   ACCCAGACCCCGAAAGAAGGTCCGGCTCCGGACACCATGCTGTTCGCTCTGAAAGGTAAC  72
-                |   |||||   |    |||      |   |    | |  | |  ||         
-Sbjct  1    GGTGACTGCCCGACCCAGACCCCGAAAGAAGGTCCGGCTCCGGACACCATGCTGTTCGCT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  13   ACCCAGACCCCGAAAGAAGGTCCGGCTCCGGACACCATGCTGTTCGCTCTGAAAGGTAAC  72
 
 Query  73   TGCCAGGAACACCGTTTCGAACAGTGCTGCCAGCAGTCTGACCACTGCGACACCCGTCTG  132
-                | |   || |    |||||  | | | | ||||    |||         ||     
-Sbjct  61   CTGAAAGGTAACTGCCAGGAACACCGTTTCGAACAGTGCTGCCAGCAGTCTGACCACTGC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  73   TGCCAGGAACACCGTTTCGAACAGTGCTGCCAGCAGTCTGACCACTGCGACACCCGTCTG  132
 
 Query  133  CAGATCGGTGGTGGTAAATGCTGGGGTCCGTCTAACTTCGTTTGCTTCGTTTGGTACGCT  192
-             | | | ||      |   |  | |||   |           |    | |    | |   
-Sbjct  121  GACACCCGTCTGCAGATCGGTGGTGGTAAATGCTGGGGTCCGTCTAACTTCGTTTGCTTC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  133  CAGATCGGTGGTGGTAAATGCTGGGGTCCGTCTAACTTCGTTTGCTTCGTTTGGTACGCT  192
 
 Query  193  CTGTGCATCGGTCCGTCTACCGCTCTGTGCATGATGGGTCGTAACTCTTGGACCGCTCAC  252
-             | ||   || || ||  | || || ||  |         | |      |          
-Sbjct  181  GTTTGGTACGCTCTGTGCATCGGTCCGTCTACCGCTCTGTGCATGATGGGTCGTAACTCT  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  193  CTGTGCATCGGTCCGTCTACCGCTCTGTGCATGATGGGTCGTAACTCTTGGACCGCTCAC  252
 
 Query  253  ATGCGTGTTGGTGGTTTCGGTCTGTTCGTTTTCATGATCCTGTGCATC  300
-              |   | |         | |       |     || || | | ||| 
-Sbjct  241  TGGACCGCTCACATGCGTGTTGGTGGTTTCGGTCTGTTCGTTTTCATG  288
+            ||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  253  ATGCGTGTTGGTGGTTTCGGTCTGTTCGTTTTCATGATCCTGTGCATC  300
 
 
 

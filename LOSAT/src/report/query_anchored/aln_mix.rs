@@ -513,6 +513,9 @@ struct Mix {
     add_flags: AddFlags,
     /// The subject that is the query's own Bioseq (`super::Hsps::set_query_bioseq`).
     query_bioseq: Option<u32>,
+    /// The own subject of each Dense-seg that `m_DsCnt` counts (`super::Hsps::copy`), by its
+    /// `m_DsIdx` less 1; empty where each is its Bioseq's subject.
+    copies: Vec<u32>,
     /// `m_SingleRefseq` (`Mix::merge`).
     single_refseq: bool,
     /// `m_IndependentDSs` (`Mix::merge`): more than one Dense-seg and no sequence in two of them.
@@ -1938,6 +1941,8 @@ impl Mix {
             }
         }
         let keep: Vec<usize> = (0..numrows).filter(|&row| !row_empty[row]).collect();
+        // A row of a subject holds one Dense-seg (`second_row_fits`): of the copies of one record,
+        // which are one Bioseq, it is the one that the Dense-seg aligns.
         // The rows of the query's own Bioseq after the first (`fForceTranslation`, `Mix::add`)
         // hold the record's subject positions: shown as that subject (its letters, label and
         // genetic code: `CAlnVec::SetGenCode` gives `m_SlaveGeneticCode` to every row but row 0,
@@ -1949,6 +1954,11 @@ impl Mix {
             .map(
                 |(index, &row)| match (self.seqs[self.rows[row]].key, self.query_bioseq) {
                     (SeqKey::Query, Some(subject)) if index > 0 => SeqKey::Subject(subject),
+                    (SeqKey::Subject(subject), _) => {
+                        let dense = self.seqs[self.rows[row]].ds_idx.checked_sub(1);
+                        let copy = dense.and_then(|dense| self.copies.get(dense as usize));
+                        SeqKey::Subject(copy.copied().unwrap_or(subject))
+                    }
                     (key, _) => key,
                 },
             )
@@ -2018,6 +2028,7 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
         contains_na: false,
         add_flags: AddFlags::PreserveRows,
         query_bioseq: hsps.query_bioseq,
+        copies: Vec::new(),
         single_refseq: true,
         independent_dss: false,
         merge_seg: None,
@@ -2025,7 +2036,11 @@ pub(crate) fn merge(hsps: &Hsps, group: &[usize]) -> Result<Option<Denseg>, MixE
     let mut has_aln = false;
     for &index in group {
         let hsp = hsps.hsp(index);
+        let counted = mix.ds_cnt;
         has_aln |= mix.add(hsp, hsps.add_flags(hsp.strands))?;
+        if mix.ds_cnt > counted {
+            mix.copies.extend(hsps.copy(index));
+        }
     }
     if !has_aln {
         return Ok(None);

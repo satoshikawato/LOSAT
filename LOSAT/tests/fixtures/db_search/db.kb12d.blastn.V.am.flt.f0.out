@@ -32,7 +32,7 @@ Query  1    CGCTTGAAACTACGTTGGTCGAGTGGGCAGACTGATGTCTTCGACTCTTCTGCGCAGGGT  60
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  420  CGCTTGAAACTACGTTGGTCGAGTGGGCAGACTGATGTCTTCGACTCTTCTGCGCAGGGT  361
 
-Query  61   gaatagttgtatgtcatcaaagtaactgtcaggaccccccccgctagctcgtgttgcggt  120
+Query  61   GAATAGTTGTATGTCATCAAAGTAACTGTCAGGAccccccccGCTAGCTCGTGTTGCGGT  120
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 Sbjct  360  GAATAGTTGTATGTCATCAAAGTAACTGTCAGGACCCCCCCCGCTAGCTCGTGTTGCGGT  301
 

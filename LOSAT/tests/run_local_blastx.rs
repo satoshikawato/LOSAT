@@ -13,6 +13,7 @@ use std::process::Command;
 use crate::support::run_local::{
     self, assert_observer_ranges, cli_out_path, fixture_sequence, Files, TempFasta, Written,
 };
+use crate::support::run_local_bodies as bodies;
 use crate::support::{crate_dir, losat, scratch, TempPath};
 use losat::api::{Error, Outcome, Program};
 
@@ -984,12 +985,7 @@ fn a_short_average_subject_length_without_the_gumbel_block_is_ncbis_engine_error
         "blastx_short_average.faa",
         &[("a", &b"M"[..]), ("b", &b""[..]), ("c", &b""[..])],
     );
-    let path = subject.0.display().to_string();
-    let subjects_warning = "Warning: [blastx] Subject_2 b: Subject sequence contains no data\n\
-                            Warning: [blastx] Subject_3 c: Subject sequence contains no data\n";
-    let error = "LOSAT engine error: The average subject length is too short\n";
-    // The prolog's database line wraps a long path as NCBI's does, so only its end is compared.
-    let prolog_end = "           3 sequences; 1 total letters\n\n";
+    let subjects_warning = bodies::empty_subjects_warning("blastx");
     for (args, env, first_batch) in [
         (&["-searchsp", "1000"][..], &[][..], false),
         (
@@ -998,47 +994,15 @@ fn a_short_average_subject_length_without_the_gumbel_block_is_ncbis_engine_error
             true,
         ),
     ] {
-        for outfmt in ["0", "6", "7"] {
-            let args: Vec<&str> = args.iter().copied().chain(["-outfmt", outfmt]).collect();
-            let (code, stdout, stderr) =
-                run_local::subject_cli("blastx", &query, &subject.0, &args, env);
-            assert_eq!(code, Some(3), "{args:?} {env:?}: {stderr}");
-            let invalid = if first_batch {
-                "Warning: [blastx] Query_1 qx all N: Could not calculate ungapped Karlin-Altschul \
-                 parameters due to an invalid query sequence or its translation. Please verify the \
-                 query sequence(s) and/or filtering options \n"
-            } else {
-                ""
-            };
-            assert_eq!(
-                stderr,
-                format!("{subjects_warning}{invalid}{error}"),
-                "{args:?} {env:?}"
-            );
-            match (outfmt, first_batch) {
-                ("0", false) => assert!(
-                    stdout.starts_with(concat!("BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"))
-                        && stdout.contains("Database: User specified sequence set (Input:")
-                        && stdout.ends_with(prolog_end),
-                    "{stdout}"
-                ),
-                ("0", true) => assert!(
-                    stdout.starts_with(concat!("BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n"))
-                        && stdout.contains("Database: User specified sequence set (Input:")
-                        && stdout.ends_with(&format!(
-                            "{prolog_end}\n\nQuery= qx all N\n\nLength=90\n\n\n***** No hits found *****\n\n\n\nLambda      K        H\n   -1.00    -1.00    -1.00 \n\nGapped\nLambda      K        H\n   -1.00    -1.00    -1.00 \n\nEffective search space used: 0\n"
-                        )),
-                    "{stdout}"
-                ),
-                ("7", true) => assert_eq!(
-                    stdout,
-                    format!(
-                        concat!("# BLASTX (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n# Query: qx all N\n# Database: User specified sequence set (Input: {path})\n"), path = path
-                    )
-                ),
-                _ => assert!(stdout.is_empty(), "{args:?} {env:?}: {stdout}"),
-            }
-        }
+        bodies::engine_error_at_the_setup(
+            "blastx",
+            &query,
+            &subject.0,
+            ("qx all N", 90),
+            args,
+            env,
+            first_batch,
+        );
     }
     // The boundary: an average of exactly one letter (blastx `-subject` of "MMM", ``, ``)
     // is searched, exit 0, by NCBI 2.17.0 and LOSAT alike (review of env parity F, review_f/).

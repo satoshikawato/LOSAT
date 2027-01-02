@@ -10,3 +10,7 @@ mix2_u	1043	0.0
 # Fields: query id, subject length, evalue
 # 4 hits found
 ENST00000320868.9	577	0.0
+ENST00000320868.9	577	0.0
+ENST00000320868.9	576	0.0
+ENST00000320868.9	547	6.12e-11
+# BLAST processed 2 queries

@@ -511,13 +511,15 @@ checks that every file is in exactly one binary. Plain `cargo test` runs a suite
 the CPU count at once; pass `-- --test-threads N` on a busy machine.
 What the tests share is in `tests/support/`: the binary in a cleaned environment (`losat()`), the ends
 of a run (`.run()`, `.ok()`, `.silent()`), `makeblastdb`, the paths of the test files, FASTA text and
-scratch directories. A suite root declares it once (`#[path = "../support/mod.rs"] mod support;`) and
-its files write `use crate::support::{losat, LosatCommand};`. Every suite declares it, and
-a new file uses it; a run that starts the binary through another program gives that command to `clean`
-(the binary's path: `losat().get_program()`). A test that every program's output format file repeats has one
-body in `support/formats/`; the program's file keeps the `#[test]` function and calls it. The files
+scratch directories. A suite root declares it once (`#[path = "../support/mod.rs"] mod support;`), as does
+`blastn_report_stream_api.rs`, a binary of its own (`mod support;`), and the files write
+`use crate::support::{losat, LosatCommand};`. Every suite declares it, and a new file uses it; a run
+that starts the binary through another program gives that command to `clean` (the binary's path:
+`losat().get_program()`). A test that every program's output format file repeats has one
+body in `support/formats/`, one that the `run_local_<program>.rs` files repeat in
+`support/run_local_bodies.rs`; the program's file keeps the `#[test]` function and calls it. The files
 that clean the environment themselves or declare the older helper directories (`temp_support/`,
-`reach_support/`, `run_local_support/`) are not converted yet. A helper module is compiled once per file that
+`reach_support/`) are not converted yet. A helper module is compiled once per file that
 declares it, so a `static` in it is per copy, and a name it makes needs `module_path!()`.
 
 The files that still start `losat` themselves or declare an older helper directory are the ones that did

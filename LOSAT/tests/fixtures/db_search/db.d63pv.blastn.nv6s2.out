@@ -19,7 +19,8 @@ Length=960
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
 
 JHT00002.1 record two                                                 494      722    53%    5e-143  94%       
-1ABC record one again                                                 494      988    34%    5e-143  94%       
+1ABC record one again                                                 494      494    34%    5e-143  94%       
+1ABC_A record one                                                     494      494    34%    5e-143  94%       
 
 
 >JHT00002.1 record two
@@ -102,6 +103,9 @@ Query  751  TAC-TGCATCGTTCAGATGGCTAACCACCAC  780
             ||| |||| ||||||||||||||||||||||
 Sbjct  301  TACCTGCA-CGTTCAGATGGCTAACCACCAC  330
 
+
+>1ABC_A record one
+Length=960
 
  Score = 494 bits (267),  Expect = 5e-143
  Identities = 310/331 (94%), Gaps = 2/331 (1%)

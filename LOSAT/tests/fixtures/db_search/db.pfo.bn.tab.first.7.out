@@ -3,9 +3,9 @@
 # Database: tests/db_search/multidb/na tests/db_search/multidb/nnp
 # Fields: query id, subject id, evalue
 # 3 hits found
-pfo_f	Unknown	0.0
-pfo_f	Unknown	4.18e-162
-pfo_f	Unknown	5.97e-91
+pfo_f	ENST00000335295.4	0.0
+pfo_f	ENST00000292901.8	4.18e-162
+pfo_f	ENST00000396895.3	5.97e-91
 # BLASTN 2.17.0+
 # Query: mix2_u glob1 of multidb/nnp (no accession table)
 # Database: tests/db_search/multidb/na tests/db_search/multidb/nnp

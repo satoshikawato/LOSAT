@@ -240,7 +240,6 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
         positives: Some(60),
         gaps: Some(0),
         subject_length: Some(400),
-        subject_title: None,
         comp_adjust_method: None,
         sum_n: Some(SumN::Linked(sum_n)),
         subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
@@ -1207,9 +1206,6 @@ fn blastx_description_row_is_the_highest_bit_score() {
     best.hit.e_value = 5e-35;
     let mut tie = best.clone();
     tie.hit.e_value = 0.5;
-    for hit in [&mut first, &mut best, &mut tie] {
-        hit.subject_title = Some("pep YOL075C".to_string());
-    }
     let hits: rustc_hash::FxHashMap<u32, Vec<&PairwiseHit>> =
         [(0, vec![&first, &best, &tie])].into_iter().collect();
     let ids = [DescriptionLabel::title_only(
@@ -2029,7 +2025,6 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         pairwise.query_seq = Some("MKVLAAGIVG".to_string());
         pairwise.subject_seq = Some("MKVLAAGIVG".to_string());
         pairwise.subject_length = Some(180);
-        pairwise.subject_title = Some("profile".to_string());
         pairwise
     };
     // Queries 0 and 2 have no hit.

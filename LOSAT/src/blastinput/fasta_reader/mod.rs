@@ -517,16 +517,6 @@ impl FastaRecord {
     }
 }
 
-/// The library's `Hit::subject_title` of a subject read from FASTA: its title after the first word
-/// (lossy UTF-8), `None` for a title without a space. The one producer for every program; no
-/// report reads it (the reports take the title bytes by subject index).
-pub(crate) fn hit_subject_title(title: &[u8]) -> Option<String> {
-    title
-        .iter()
-        .position(|&byte| byte == b' ')
-        .map(|space| String::from_utf8_lossy(&title[space + 1..]).into_owned())
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-558
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:586-589

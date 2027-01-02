@@ -2504,7 +2504,6 @@ fn same_hsp(a: &PairwiseHit, a_s_idx: u32, b: &PairwiseHit, b_s_idx: u32) -> boo
         && a.positives == b.positives
         && a.gaps == b.gaps
         && a.subject_length == b.subject_length
-        && a.subject_title == b.subject_title
         && a.comp_adjust_method == b.comp_adjust_method
         && a.sum_n == b.sum_n
 }

@@ -1951,7 +1951,7 @@ Rebuilding less:
   stage below) the large per-subject buffers of BLASTN are
   kept where glibc returns them to the system when they are dropped: the blocks and sequences read from a `-db`
   (`seqdb` `x_read_block_into` from 1 MiB on, `x_read_sequence_mapped`), their BLASTNA letters (`blastn/blast_engine/database.rs`
-  `x_blastna_whole`; the ranges that an `-ungapped` search re-evaluates on, `run.rs` `x_letters_room`, also of a subject set), megablast's one-byte copy of a chunk, made on the chunk's first preliminary greedy call that meets a
+  `x_blastna_whole`), megablast's one-byte copy of a chunk, made on the chunk's first preliminary greedy call that meets a
   fence (`blastn/alignment/x_greedy_prelim.rs` `XPrelimChunkCopy`, from `blastn/blast_engine/prelim_subject.rs`), the
   ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`)
   and as the merge of the folded strips fills them (`x_pair_seed_part.rs`, also with `LOSAT_X_BNUNITS=0`), the

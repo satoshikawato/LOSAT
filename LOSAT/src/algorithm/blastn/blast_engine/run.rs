@@ -9356,12 +9356,10 @@ fn ungapped_subject_stage<E: Send>(
         );
         !deleted
     };
-    // Threads hand their buffers on through the pool of buffers; one thread alone takes its buffer from
-    // the heap, which has room that is free by now (a mapped one was 2.5 MiB more max RSS, two
-    // E. coli genomes).
-    let pooled = pool.enabled() && x_bn_mapped();
     // The HSPs of a unit, in the order of their letters: a run of them that lie at most `RUN_GAP`
-    // letters apart is decoded at once, and nothing between two runs is. A buffer holds one run.
+    // letters apart is decoded at once, and nothing between two runs is. A buffer holds one run; it is
+    // of the heap, which has free room by now (a mapped one of `X_BYTES` took 2.5 MiB more max RSS
+    // for two E. coli genomes on one thread).
     let one_unit = |unit: &mut [UngappedHsp<'_>], buffer: &mut Vec<u8>| {
         unit.sort_unstable_by_key(|(hit, _)| hit.prelim_ss);
         let mut rest = unit;
@@ -9374,7 +9372,7 @@ fn ungapped_subject_stage<E: Send>(
                 near
             });
             let (run, after) = rest.split_at_mut(run.count());
-            x_letters_room(buffer, to - from, pooled);
+            buffer.resize(to - from, 0);
             letters(from, to, buffer)?;
             for (hit, stays) in run {
                 **stays = reevaluate(hit, buffer, from);
@@ -9393,9 +9391,7 @@ fn ungapped_subject_stage<E: Send>(
         units[unit].push((hit, stays));
     }
     units.retain(|unit| !unit.is_empty());
-    ungapped_units(units, pool, pooled, &|mut unit, buffer| {
-        one_unit(&mut unit, buffer)
-    })?;
+    ungapped_units(units, pool, &|mut unit, buffer| one_unit(&mut unit, buffer))?;
     let mut stays = stays.into_iter();
     hits.retain(|_| stays.next() == Some(true));
     sort_prelim_hits_by_score(hits);
@@ -9418,14 +9414,12 @@ fn letters_read(hit: &PrelimHit, length: usize) -> (usize, usize) {
 }
 
 /// No NCBI counterpart (scheduling only): `run` on each of `units` with a buffer for its letters:
-/// each a job of its own on the threads of `pool`, with a buffer of its own that goes back to the
-/// pool of buffers when it ends (so a thread holds one at a time), or, for one unit or without
-/// threads, one after another with one buffer. The error is the first one in the order of `units`.
-/// Without `pooled` a buffer is freed when it ends.
+/// each a job of its own on the threads of `pool`, with a buffer of its own (so a thread holds one at a
+/// time), or, for one unit or without threads, one after another with one buffer. The error is the
+/// first one in the order of `units`.
 fn ungapped_units<U: Send, E: Send>(
     units: Vec<U>,
     pool: &crate::utils::threading::SearchPool<'_>,
-    pooled: bool,
     run: &(impl Fn(U, &mut Vec<u8>) -> std::result::Result<(), E> + Sync),
 ) -> std::result::Result<(), E> {
     #[cfg(all(
@@ -9436,38 +9430,14 @@ fn ungapped_units<U: Send, E: Send>(
         use rayon::prelude::*;
         let done: Vec<std::result::Result<(), E>> = pool.install(|| {
             (units.into_par_iter().with_max_len(1))
-                .map(|unit| {
-                    let mut buffer = Vec::new();
-                    let done = run(unit, &mut buffer);
-                    if pooled {
-                        database::x_done_bytes(buffer);
-                    }
-                    done
-                })
+                .map(|unit| run(unit, &mut Vec::new()))
                 .collect()
         });
         return done.into_iter().collect();
     }
     let _ = pool;
     let mut buffer = Vec::new();
-    let done = (units.into_iter()).try_for_each(|unit| run(unit, &mut buffer));
-    if pooled {
-        database::x_done_bytes(buffer);
-    }
-    done
-}
-
-/// No NCBI counterpart (only where the bytes are kept): makes `buffer` `length` bytes long, for a
-/// writer of all of them (what it held stays in it). With `pooled` (LOSAT_X_BNMAPPED) one of 1 MiB or
-/// more comes from `utils::x_mapped::X_BYTES` (`database::x_done_bytes` gives it back).
-fn x_letters_room(buffer: &mut Vec<u8>, length: usize, pooled: bool) {
-    if buffer.capacity() < length && pooled {
-        let pool = &crate::utils::x_mapped::X_BYTES;
-        pool.give(buffer);
-        buffer.clear();
-        pool.reserve(buffer, length);
-    }
-    buffer.resize(length, 0);
+    (units.into_iter()).try_for_each(|unit| run(unit, &mut buffer))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1542-1547

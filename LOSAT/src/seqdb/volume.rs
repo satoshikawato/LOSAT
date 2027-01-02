@@ -3905,14 +3905,17 @@ fn x_blastna_from_file(
 ) -> Result<(), SeqDbError> {
     // On the stack: a heap buffer of this size makes glibc merge its small free blocks
     // (`malloc_consolidate`).
-    let mut buffer = [std::mem::MaybeUninit::<u8>::uninit(); X_PIECE];
+    let (mut buffer, mut set) = ([std::mem::MaybeUninit::<u8>::uninit(); X_PIECE], 0);
     for (from, to, held) in x_packed_pieces(ranges, X_PIECE) {
         debug_assert!(to <= packed.stored);
-        // Only what this read fills is set first: most runs of HSPs are short.
+        // Only what the reads fill is set first, once: most runs of HSPs are short.
+        if set < to - from {
+            buffer[set..to - from].fill(std::mem::MaybeUninit::new(0));
+            set = to - from;
+        }
         let bytes = &mut buffer[..to - from];
-        bytes.fill(std::mem::MaybeUninit::new(0));
-        // SAFETY: the line above wrote every byte of `bytes`, and `MaybeUninit<u8>` has the layout of
-        // `u8`.
+        // SAFETY: the first `set` bytes of `buffer` are written, `bytes` are among them, and
+        // `MaybeUninit<u8>` has the layout of `u8`.
         let bytes = unsafe { &mut *(bytes as *mut [std::mem::MaybeUninit<u8>] as *mut [u8]) };
         packed
             .file

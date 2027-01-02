@@ -629,8 +629,7 @@ fn x_done_listed(stored: XListedLetters<'_>) {
     }
 }
 
-/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna_whole` or of the `-ungapped` re-evaluation
-/// (`run::x_letters_room`) back to `utils::x_mapped::X_BYTES`.
+/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna_whole` back to `utils::x_mapped::X_BYTES`.
 pub(super) fn x_done_bytes(mut bytes: Vec<u8>) {
     if super::x_bn_mapped() {
         super::x_bn_mapped_reach(bytes.len());

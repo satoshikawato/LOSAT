@@ -196,7 +196,7 @@ impl FormatReads {
 
 /// How the formats of a call read the subjects of its batches: the first format, whose texts are
 /// the call's, and the later ones in a run of their own.
-pub(super) struct CallReads {
+pub(super) struct FormatsReads {
     first: FormatReads,
     runs: OtherAnswerRuns,
     /// By format, those with a run of their own (empty where none has one).
@@ -230,7 +230,7 @@ pub(super) struct BatchTexts {
     pub(super) placed: Vec<QueryReads>,
 }
 
-impl CallReads {
+impl FormatsReads {
     pub(super) fn of(formats: &[FormatOutput<'_>], args: &TblastxArgs, limit: Option<i32>) -> Self {
         let runs = own_runs(formats);
         let own = match runs.is_empty() {
@@ -247,7 +247,7 @@ impl CallReads {
                 })
                 .collect(),
         };
-        CallReads {
+        FormatsReads {
             first: FormatReads::of_first(formats, args, limit),
             runs,
             own,
@@ -255,14 +255,14 @@ impl CallReads {
     }
 
     /// The texts of the first format's reads of the batch.
-    pub(super) fn of_first_format(&self, batch: &BatchReads<'_>) -> Result<BatchTexts> {
+    pub(super) fn first_texts(&self, batch: &BatchReads<'_>) -> Result<BatchTexts> {
         batch.texts(&self.first)
     }
 
     /// The texts of the reads of the batch that each run alone makes, to `warnings`, the posts of
     /// its queries (`OtherAnswerRuns::read_batch`). `utf8`: the first read of the batch's search
     /// that met a UTF8String header.
-    pub(super) fn of_own_runs(
+    pub(super) fn own_texts(
         &self,
         batch: &BatchReads<'_>,
         utf8: Option<&shared::Utf8Read>,

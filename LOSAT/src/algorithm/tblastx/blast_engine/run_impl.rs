@@ -4404,7 +4404,7 @@ fn run_batch_loop(
     let keeps_later = outputs.keeps_later_query_warnings();
     // How each format reads the subjects of a `-db` search's batches, in its run alone.
     let prefetch_limit = reports.prefetch_limit;
-    let call_reads = format_reads::CallReads::of(&outputs.formats, args, prefetch_limit);
+    let formats_reads = format_reads::FormatsReads::of(&outputs.formats, args, prefetch_limit);
     // What the reports read of the subjects' titles (`read_batch_titles`).
     let title_reads = super::super::database::title_reads(&outputs.formats, prefetch_limit);
     let (query_code, db_code) = (
@@ -4798,7 +4798,7 @@ fn run_batch_loop(
             // opening it at the run's first lookup, a volume's lookup of a taxid once per run):
             // after the reader's messages of the batch and before the warnings of its first
             // query, which are added below. They go with the warnings, where the first format
-            // prefetches (`format_reads::CallReads`), so every writer of the reports writes them
+            // prefetches (`format_reads::FormatsReads`), so every writer of the reports writes them
             // there (the reports after the loop, the error paths that write the reports of the
             // batches before). Without `taxdb.bti` nothing is read. A refusal (a taxonomy
             // database or a taxid that LOSAT cannot read as NCBI does) comes after the reports of
@@ -4835,7 +4835,7 @@ fn run_batch_loop(
                 queries: &query_records[start..end],
                 codes: (&query_code, &db_code),
             };
-            match call_reads.of_first_format(&batch_reads) {
+            match formats_reads.first_texts(&batch_reads) {
                 Ok(texts) => {
                     // The prefetch follows the first format: its posts are the first format's own
                     // (`Posts::first_format`).
@@ -4860,7 +4860,7 @@ fn run_batch_loop(
             }
             // The later formats' reads in runs of their own, where the call goes on.
             if title_loads.is_ok() {
-                let own_reads = call_reads.of_own_runs(
+                let own_reads = formats_reads.own_texts(
                     &batch_reads,
                     utf8_read.as_ref(),
                     &mut outputs.formats,

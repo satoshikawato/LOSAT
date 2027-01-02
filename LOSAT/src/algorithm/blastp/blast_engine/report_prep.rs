@@ -1893,7 +1893,7 @@ pub(super) fn prefetch_reported_subjects(
                                             titles.subject_read_texts(
                                                 database,
                                                 ranks,
-                                                row_lookups,
+                                                (row_lookups, &|_| false),
                                             )?,
                                         );
                                     } else {

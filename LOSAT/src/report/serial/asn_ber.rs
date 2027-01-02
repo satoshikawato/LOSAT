@@ -14,7 +14,9 @@
 use super::asn_ber_reader::{
     REAL_DECIMAL, REAL_MINUS_INFINITY, REAL_NOT_A_NUMBER, REAL_PLUS_INFINITY,
 };
-use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition};
+use super::encoder::{
+    octets_part_end, Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition,
+};
 use super::real::double_to_string_posix;
 
 /// `DBL_DIG`: the precision of `WriteDouble` (`WriteDouble2` of `data` with `DBL_DIG`).
@@ -267,13 +269,17 @@ impl Encoder for AsnBinaryEncoder<'_> {
         self.write_string::<true>(value);
     }
 
-    /// An OCTET STRING: `04`, the length and the bytes.
+    /// An OCTET STRING: `04`, the length (with the first part) and the bytes.
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:1704-1708
-    fn octets(&mut self, value: &[u8]) {
-        self.out.push(TAG_OCTET_STRING);
-        self.length(value.len());
-        self.out.extend_from_slice(value);
+    fn octets_part(&mut self, value: &[u8], at: usize) -> usize {
+        if at == 0 {
+            self.out.push(TAG_OCTET_STRING);
+            self.length(value.len());
+        }
+        let end = octets_part_end(value.len(), at);
+        self.out.extend_from_slice(&value[at..end]);
+        end
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:874-879

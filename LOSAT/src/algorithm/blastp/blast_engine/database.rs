@@ -45,6 +45,7 @@ use crate::report::blast_xml::HitTaxonomy;
 use crate::report::db_subject::{HitLoads, ParsedSubject, ShownBy};
 use crate::report::pairwise::PairwiseDatabase;
 use crate::report::query_bioseq::{HolderBeside, LoaderLoads};
+use crate::report::subject_titles::SubjectTitle;
 use crate::seqdb::{BlockRange, HeaderLoad, SeqDb, SeqType, SequenceBlock};
 use crate::stats::search_space::SearchSpace;
 use crate::stats::KarlinParams;
@@ -2484,7 +2485,7 @@ impl ListedSubjects {
         hit_lists: &[Option<BlastpHitList>],
         batch_starts: &[usize],
     ) -> Result<ListedTitles<'a>> {
-        let mut titles: Vec<Option<shared::StoredTitle>> = vec![None; self.ordinals.len()];
+        let mut titles: Vec<Option<ReadTitle>> = vec![None; self.ordinals.len()];
         let mut parsed = ParsedSubjects::default();
         let mut reads = TitleWalk::new(&database.db, batch_starts, self.ordinals.len());
         let headers = self.header_reader(database, batch_starts);
@@ -2532,7 +2533,7 @@ impl ListedSubjects {
                 .collect();
             // A subject that is in no final hit list keeps an empty title: no report
             // shows it.
-            let stored = title.unwrap_or_default();
+            let stored = title.unwrap_or_else(ReadTitle::unread);
             replaced_title_bytes.push(stored.replaced_bytes);
             shared::keep_source(&mut sources, rank, self.ordinals.len(), stored.source);
             records.push(FastaRecord::new(
@@ -3132,6 +3133,27 @@ pub(super) fn report_pairs(
     })
 }
 
+/// The title of a reported subject as [`ParsedSubjects::read`] gives it.
+#[derive(Clone)]
+pub(super) struct ReadTitle {
+    title: SubjectTitle,
+    /// `StoredTitle::replaced_bytes`, of any title of a subject with parsed Seq-ids.
+    replaced_bytes: bool,
+    /// `StoredTitle::source`; `Unnamed` for a subject with parsed Seq-ids, whose record has it.
+    source: crate::report::defline::SourceTaxname,
+}
+
+impl ReadTitle {
+    /// That of a subject that no read reached.
+    fn unread() -> Self {
+        Self {
+            title: SubjectTitle::empty(),
+            replaced_bytes: false,
+            source: Default::default(),
+        }
+    }
+}
+
 /// The reported subjects with parsed Seq-ids of `ListedSubjects::read_titles`, by rank, and
 /// LOSAT's refusal of a read that ended the reads (`hold`).
 #[derive(Default)]
@@ -3167,8 +3189,8 @@ impl ParsedSubjects {
 
     /// Reads the header of the subject `ordinal` of rank `rank` (of `ranks`) of `database` with
     /// `headers` (its reader), where the hit list of query `query` reaches it
-    /// (`shared::read_header`): its stored title (`shared::StoredTitle`), or for a sequence with
-    /// parsed Seq-ids, kept here, the title of its first definition line (whose `replaced_bytes`
+    /// (`shared::read_header`): its stored title, or for a sequence with parsed Seq-ids, whose
+    /// record is kept here, that of its first definition line in the record (whose `replaced_bytes`
     /// say whether any of its titles held a byte read as '#', `check_reported_titles`).
     pub(super) fn read(
         &mut self,
@@ -3178,20 +3200,24 @@ impl ParsedSubjects {
         ordinal: u32,
         query: usize,
         ranks: usize,
-    ) -> Result<shared::StoredTitle> {
+    ) -> Result<ReadTitle> {
         match shared::read_header(headers, ordinal, query, database.program)? {
-            shared::ReportedHeader::Stored(stored) => Ok(stored),
+            shared::ReportedHeader::Stored(stored) => Ok(ReadTitle {
+                title: stored.title.into(),
+                replaced_bytes: stored.replaced_bytes,
+                source: stored.source,
+            }),
             shared::ReportedHeader::Parsed(subject) => {
-                let title = subject.first_title().to_vec();
+                let title = SubjectTitle::from(&subject);
                 let replaced_bytes = subject.replaced_title_bytes();
                 if self.by_rank.is_empty() {
                     self.by_rank = vec![None; ranks];
                 }
                 self.by_rank[rank] = Some(subject);
-                Ok(shared::StoredTitle {
+                Ok(ReadTitle {
                     title,
                     replaced_bytes,
-                    ..Default::default()
+                    source: Default::default(),
                 })
             }
         }
@@ -4195,7 +4221,7 @@ pub(super) enum ListedShown {
     /// EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the stored titles, where the subjects in no final hit
     /// list share one empty title; the letters are the stored residues
     /// (`ListedSubjects::encoded`, `x_listed_lean.rs`).
-    Lean(Vec<Arc<[u8]>>),
+    Lean(Vec<SubjectTitle>),
 }
 
 impl ListedTitles<'_> {
@@ -4777,12 +4803,25 @@ impl ListedTitles<'_> {
         use shared::LoaderOid;
         let db = domain.seqdb();
         let mut lookup = None;
-        for subject in self.parsed.iter_mut().flatten() {
+        let shown = &mut self.shown;
+        // The changed copy of a subject's record in its place, and its title by rank, the same
+        // text, of that copy: nothing keeps the record before.
+        let mut put = |rank: usize, place: &mut Arc<ParsedSubject>, changed: ParsedSubject| {
+            *place = Arc::new(changed);
+            if let ListedShown::Lean(titles) = &mut *shown {
+                titles[rank] = SubjectTitle::from(&*place);
+            }
+        };
+        for (rank, subject) in self.parsed.iter_mut().enumerate() {
+            let Some(subject) = subject else {
+                continue;
+            };
             if !subject.load_throws_by_id() {
                 continue;
             }
             let Ok(lookup) = lookup.get_or_insert_with(|| db.seqid_lookup()) else {
-                *subject = Arc::new(subject.loaded_by_domain());
+                let changed = subject.loaded_by_domain();
+                put(rank, subject, changed);
                 continue;
             };
             let answer = {
@@ -4820,7 +4859,7 @@ impl ListedTitles<'_> {
                     }
                 }
             };
-            *subject = Arc::new(answer);
+            put(rank, subject, answer);
         }
     }
 
@@ -7948,6 +7987,21 @@ impl ListedTitles<'_> {
             .collect()
     }
 
+    /// The holders' records `shown` of the call's first record set in the places of their subjects
+    /// (`show_holders`). The subjects' own records leave those places, and each one's title by
+    /// rank, which stays its own, lets its record go (`SubjectTitle::let_go`).
+    pub(super) fn show_call_holders(
+        &mut self,
+        shown: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+    ) {
+        if let ListedShown::Lean(titles) = &mut self.shown {
+            for (rank, _) in shown {
+                titles[*rank].let_go();
+            }
+        }
+        Self::show_holders(&mut self.parsed, shown);
+    }
+
     /// The holders' records `shown` (by rank, `check_parsed_reports`) in the places of their
     /// subjects among the subjects with parsed Seq-ids `parsed` (a `ListedTitles`'): every writer
     /// reads a subject's record there (report::shown_bioseq). The record set of the call's one
@@ -7977,7 +8031,7 @@ impl ListedTitles<'_> {
             let title = &sequence.title;
             match &mut self.shown {
                 ListedShown::Records(records) => records[*rank].title.clone_from(&title.title),
-                ListedShown::Lean(titles) => titles[*rank] = Arc::from(title.title.as_slice()),
+                ListedShown::Lean(titles) => titles[*rank] = SubjectTitle::from(&title.title[..]),
             }
             self.replaced_title_bytes[*rank] = title.replaced_bytes;
             if !self.sources.is_empty() {
@@ -8508,12 +8562,11 @@ impl ListedTitles<'_> {
 
     /// The `stitle` text of every listed subject, by rank: the stored title (an empty
     /// one is written `N/A` by the shared tabular writer, `report::tabular`).
-    pub(super) fn stitles(&self) -> Vec<Arc<[u8]>> {
+    pub(super) fn stitles(&self) -> Vec<SubjectTitle> {
         match &self.shown {
-            ListedShown::Records(records) => records
-                .iter()
-                .map(|record| Arc::from(record.title()))
-                .collect(),
+            ListedShown::Records(records) => {
+                records.iter().map(|record| record.title().into()).collect()
+            }
             ListedShown::Lean(titles) => titles.clone(),
         }
     }

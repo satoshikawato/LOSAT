@@ -1,5 +1,7 @@
 use super::*;
-use crate::seqdb::rps::RPS_GROUP_BUCKETS;
+use crate::algorithm::rps_search::prelim::sort_init_hsps_by_score;
+use crate::seqdb::rps::RPS_BACKBONE_SIZE;
+use crate::utils::random_tests::Random;
 
 #[test]
 fn the_table_is_the_power_of_two_past_the_concatenation_and_the_window() {
@@ -15,653 +17,546 @@ fn the_table_is_the_power_of_two_past_the_concatenation_and_the_window() {
     assert_eq!(diag_array_length(1, 0), 1);
 }
 
-// Review B of D1a-4, SF2: NCBI's length, or the power of 2 past the rows and the longest
-// query where that is shorter.
-#[test]
-fn the_table_is_ncbis_or_one_whose_diagonals_are_apart() {
-    // `Lc` 2^30 - 40 (an alias file's LENGTH over the 563 rows of rps_mini) and q40.faa's
-    // longest query of 2,351 letters: 4,096 entries in place of 2^30.
-    assert_eq!(diag_table_length((1 << 30) - 40, 40, 563, 2351), 4096);
-    // NCBI's is shorter (the diagonals 4,096 apart share its entries): kept.
-    assert_eq!(diag_table_length(2100, 40, 2100, 4200), 4096);
-    // `Lc` below the rows (LENGTH 400 over 563 rows): NCBI's 512.
-    assert_eq!(diag_table_length(403, 40, 563, 2351), 512);
-    // Queries shorter than the window: the rows and the query need 1,024 of NCBI's 2,048.
-    assert_eq!(diag_table_length(1000, 40, 1000, 20), 1024);
-    assert_eq!(diag_table_length(1000, 40, 1000, 60), 2048);
+/// A table and its rows, as the tests make them.
+struct Fixture {
+    rows: Vec<[i32; 28]>,
+    cells: Vec<[i32; 4]>,
+    overflow: Vec<i32>,
+    pv: Vec<u64>,
 }
 
-#[test]
-fn the_entry_keeps_ncbis_31_bit_signed_field_and_flag() {
-    let mut entry = 0u32;
-    entry.set(-40, true);
-    assert_eq!((entry.last_hit(), entry.flag()), (-40, true));
-    entry.set(i32::MAX / 4 + 10, false);
-    assert_eq!((entry.last_hit(), entry.flag()), (i32::MAX / 4 + 10, false));
+impl Fixture {
+    fn new(rows: Vec<[i32; 28]>, lists: &[(usize, Vec<i32>)]) -> Self {
+        let mut fixture = Self {
+            rows,
+            cells: vec![[0; 4]; RPS_BACKBONE_SIZE + 1],
+            overflow: Vec::new(),
+            pv: vec![0; RPS_BACKBONE_SIZE / 64],
+        };
+        for (word, hits) in lists.iter().filter(|(_, hits)| !hits.is_empty()) {
+            let mut cell = [hits.len() as i32, 0, 0, 0];
+            if hits.len() <= 3 {
+                cell[1..=hits.len()].copy_from_slice(hits);
+            } else {
+                cell[1] = hits[0];
+                cell[2] = (fixture.overflow.len() * 4) as i32;
+                fixture.overflow.extend_from_slice(&hits[1..]);
+            }
+            fixture.cells[*word] = cell;
+            fixture.pv[word / 64] |= 1 << (word % 64);
+        }
+        fixture
+    }
+
+    fn table(&self) -> RpsTable<'_> {
+        RpsTable {
+            cells: &self.cells,
+            overflow: &self.overflow,
+            pv: &self.pv,
+        }
+    }
+
+    fn params(&self, window: i32) -> RpsWordParams<'_> {
+        RpsWordParams {
+            rows: RpsRows {
+                rows: &self.rows,
+                length: self.rows.len(),
+                past: None,
+            },
+            window,
+            cutoff: 1,
+            dropoff: 20,
+            stop: Stop::NONE,
+        }
+    }
 }
 
-// Diagonals `L` apart share an entry (`(q - s) & mask`): across buckets, a hit of a later
-// bucket at a smaller `s` reads the entry that an earlier bucket's hit at a larger `s` wrote
-// (exactness point 1 of the design). A hit of bucket 0 on diagonal -4180 makes the two hits of
-// bucket 1 on diagonal -84 (4,096 apart) read as overlapping it; with a table of 8,192 entries
-// the second of them extends.
+fn word_of(letter: usize) -> usize {
+    (letter << 10) | (letter << 5) | letter
+}
+
+/// NCBI's word finder written plainly: scans of up to `max_hits` hits into buckets of 2,048 rows,
+/// the whole diagonal table of `L` entries, each entry its two fields; and the number of scans.
+fn ncbi_word_finder(
+    params: &RpsWordParams<'_>,
+    table: &RpsTable<'_>,
+    concat_length: i32,
+    max_hits: usize,
+    subject: &[u8],
+) -> (Vec<RpsInitHsp>, usize) {
+    let mask = diag_array_length(concat_length, params.window) - 1;
+    let mut diag = vec![(0i32, false); mask as usize + 1];
+    let window = params.window;
+    let mut out = Vec::new();
+    let mut save = |q: i32, s: i32, data: BlastpUngappedData| {
+        if data.score >= params.cutoff {
+            out.push(RpsInitHsp {
+                q_off: q,
+                s_off: s,
+                ungapped: data,
+            });
+        }
+    };
+    let list = |s: usize| -> Vec<i32> {
+        let word = subject[s..s + 3]
+            .iter()
+            .fold(0, |word, &letter| (word << 5) | usize::from(letter));
+        let cell = &table.cells[word];
+        match cell[0] {
+            n @ 0..=3 => cell[1..=n as usize].to_vec(),
+            n => {
+                let run = &table.overflow[cell[2] as usize / 4..][..n as usize - 1];
+                [&cell[1..2], run].concat()
+            }
+        }
+    };
+    let words = subject.len().saturating_sub(2);
+    let (mut s, mut scans) = (0, 0);
+    while s < words {
+        scans += 1;
+        let mut buckets = vec![Vec::new(); params.rows.rows.len() / 2048 + 1];
+        let mut total = 0;
+        while s < words && list(s).len() <= max_hits - total {
+            for entry in list(s) {
+                buckets[(entry - 2) as usize / 2048].push((entry - 2, s as i32));
+                total += 1;
+            }
+            s += 1;
+        }
+        for (q, s) in buckets.concat() {
+            if window == 0 {
+                let entry = &mut diag[((s - q) & mask) as usize];
+                if s - (entry.0 - window) >= 0 {
+                    let hit = pssm_extend_one_hit(&params.rows, subject, s, q, params.dropoff, 3);
+                    save(q, s, hit.ungapped_data);
+                    entry.0 = hit.s_last_off - 2 + window;
+                }
+                continue;
+            }
+            let entry = &mut diag[((q - s) & mask) as usize];
+            if entry.1 {
+                if s + window >= entry.0 {
+                    *entry = (s + window, false);
+                }
+                continue;
+            }
+            let last_hit = entry.0 - window;
+            if s - last_hit >= window {
+                entry.0 = s + window;
+            } else if s - last_hit >= 3 {
+                let first_end = last_hit + 3;
+                let hit =
+                    pssm_extend_two_hit(&params.rows, subject, first_end, s, q, params.dropoff, 3);
+                save(q, s, hit.ungapped_data);
+                *entry = if hit.right_extend {
+                    (hit.s_last_off - 2 + window, true)
+                } else {
+                    (s + window, false)
+                };
+            }
+        }
+    }
+    sort_init_hsps_by_score(&mut out);
+    (out, scans)
+}
+
+/// The ranges' initial HSPs, joined in their order and sorted; the ranges run in an order of their
+/// own on two scratches.
+fn by_ranges(
+    params: &RpsWordParams<'_>,
+    plan: &RpsScanPlan<'_>,
+    query: usize,
+    scratches: &mut [RpsWordScratch; 2],
+    subject: &[u8],
+    pair: bool,
+) -> Vec<RpsInitHsp> {
+    let mut found = vec![Vec::new(); plan.ranges];
+    // Runs of three ranges in turn (a scratch goes on with the next range), the last run first.
+    let mut order: Vec<usize> = (0..plan.ranges).collect();
+    order.sort_by_key(|range| std::cmp::Reverse(range / 3));
+    for range in order {
+        let scratch = &mut scratches[range / 3 % 2];
+        let at = (query, range);
+        search_range_with(params, plan, at, scratch, subject, &mut found[range], pair);
+    }
+    let mut joined = found.concat();
+    sort_init_hsps_by_score(&mut joined);
+    joined
+}
+
+const SMALL: RpsRangeSizes = RpsRangeSizes {
+    entries: 2_048,
+    pass_hits: 50,
+    scan_hits: 40_000,
+    kept_words: 700,
+    section_words: 90,
+};
+
+/// How the plan reads its query: one diagonal an entry (0), or several, in some ranges (1) or one (2).
+fn kind(plan: &RpsScanPlan<'_>) -> usize {
+    match () {
+        _ if plan.shared && plan.ranges == 1 => 2,
+        _ if plan.shared => 1,
+        _ => 0,
+    }
+}
+
+/// `num_rows` rows of profiles of 390 rows and their sentinels, with random scores of the letters 1
+/// to 4, and the lists of their 64 words, each with a row in `1 / sparse` of the rows; every third
+/// list not ascending with `shuffled`.
+fn random_fixture(num_rows: usize, sparse: usize, shuffled: bool, random: &mut Random) -> Fixture {
+    let mut rows = vec![[-4i32; 28]; num_rows];
+    for (at, row) in rows.iter_mut().enumerate() {
+        if at % 391 == 390 || at + 1 == num_rows {
+            *row = [-32767; 28];
+        } else {
+            row[1..5].fill_with(|| random.below(11) - 4);
+        }
+    }
+    let mut lists = Vec::new();
+    for word in 0..64usize {
+        let word_index = ((word >> 4) + 1) << 10 | ((word >> 2 & 3) + 1) << 5 | ((word & 3) + 1);
+        let mut hits: Vec<i32> = (2..num_rows as i32 - 1)
+            .filter(|_| random.below(sparse) == 0)
+            .collect();
+        if word == 5 {
+            hits.truncate(3);
+        }
+        if shuffled && word % 3 == 0 {
+            for at in (1..hits.len()).rev() {
+                hits.swap(at, random.below(at + 1));
+            }
+        }
+        lists.push((word_index, hits));
+    }
+    Fixture::new(rows, &lists)
+}
+
+/// `fixture` with every list ascending.
+fn ascending(fixture: &Fixture) -> Fixture {
+    let mut lists = Vec::new();
+    for (word, cell) in fixture.cells.iter().enumerate().filter(|(_, c)| c[0] > 0) {
+        let count = cell[0] as usize;
+        let mut hits = if count <= 3 {
+            cell[1..=count].to_vec()
+        } else {
+            [
+                &cell[1..2],
+                &fixture.overflow[cell[2] as usize / 4..][..count - 1],
+            ]
+            .concat()
+        };
+        hits.sort_unstable();
+        lists.push((word, hits));
+    }
+    Fixture::new(fixture.rows.clone(), &lists)
+}
+
+// The proof of the module: the ranges of a query, searched in any order on scratches that others
+// used, give the initial HSPs of NCBI's loop on its whole table, with both finders and both
+// extensions of a pair, for volumes around the borders of buckets and ranges, queries of 1 to 7,000
+// letters, an `Lc` of the rows, below and above them, scans that end inside the query, and lists in
+// any order.
+#[test]
+fn the_ranges_give_the_initial_hsps_of_ncbis_loop() {
+    let mut random = Random::lcg(20_261_231);
+    let mut kinds = [0usize; 3];
+    let mut cut = [0usize; 3];
+    let mut scratches: [RpsWordScratch; 2] = Default::default();
+    let mut query_number = 0;
+    let mut hsps = 0;
+    for (num_rows, sparse, lengths) in [
+        (600usize, 20usize, &[1usize, 2, 3, 4, 300, 2_000, 7_000][..]),
+        (2_047, 25, &[41, 700, 2_100]),
+        (2_049, 25, &[41, 700, 2_100]),
+        (6_100, 60, &[60, 2_050, 2_051, 2_600]),
+        (30_000, 80, &[50, 2_900]),
+        (32_768, 60, &[3, 300]),
+        (32_770, 60, &[299, 700]),
+        (65_400, 60, &[90, 130, 400]),
+    ] {
+        for shuffled in [false, true] {
+            let file = random_fixture(num_rows, sparse, shuffled, &mut random);
+            let sorted = ascending(&file);
+            for &letters in lengths {
+                let subject: Vec<u8> = (0..letters)
+                    .map(|_| match random.below(40) {
+                        0 => 20,
+                        n => (n % 4) as u8 + 1,
+                    })
+                    .collect();
+                for (window, concat_length) in [
+                    (40, num_rows as i32),
+                    (0, num_rows as i32),
+                    (40, num_rows as i32 / 3),
+                    (0, num_rows as i32 / 3),
+                    (40, num_rows as i32 * 2 + 77),
+                    (40, 5),
+                ] {
+                    let mut params = file.params(window);
+                    params.rows.length = params.rows.rows.len().min(concat_length as usize);
+                    for sizes in [RpsRangeSizes::SEARCH, SMALL] {
+                        let max_hits = sizes.scan_hits;
+                        let (ncbi, scans) = ncbi_word_finder(
+                            &params,
+                            &file.table(),
+                            concat_length,
+                            max_hits,
+                            &subject,
+                        );
+                        hsps += ncbi.len();
+                        let shape = RpsScanShape::new(num_rows, concat_length, window, sizes);
+                        let plan = RpsScanPlan::new(shape, sorted.table(), file.table(), &subject);
+                        assert!(plan.ranges <= shape.most_ranges(letters));
+                        let kind = kind(&plan);
+                        kinds[kind] += 1;
+                        cut[kind] += usize::from(scans > 1);
+                        // One of the two extensions (the test of `extend_pair` compares them).
+                        query_number += 1;
+                        let pair = random.next().is_multiple_of(2);
+                        let at = query_number;
+                        let found = by_ranges(&params, &plan, at, &mut scratches, &subject, pair);
+                        assert!(
+                            found == ncbi,
+                            "{num_rows} rows, Lc {concat_length}, window {window}, \
+                             {letters} letters, {sizes:?}, pair {pair}: {} HSPs, NCBI {}",
+                            found.len(),
+                            ncbi.len()
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(kinds.iter().all(|&plans| plans > 20), "{kinds:?}");
+    assert!(cut.iter().all(|&plans| plans > 10), "{cut:?}");
+    assert!(hsps > 10_000, "{hsps}");
+}
+
+// The sizes of the search itself where they matter: a query past 65,536 letters (two segments of
+// `RpsHits::query_offset`), whose diagonals share the entries of two ranges, with more than the
+// 4,000,000 hits of one of NCBI's scans, and lists in any order.
+#[test]
+fn a_query_of_two_segments_and_two_scans_gives_the_hits_of_ncbis_loop() {
+    let mut random = Random::lcg(20_270_101);
+    let (num_rows, letters) = (65_600usize, 70_000usize);
+    let file = random_fixture(num_rows, 1_000, true, &mut random);
+    let sorted = ascending(&file);
+    let subject: Vec<u8> = (0..letters).map(|_| random.below(4u8) + 1).collect();
+    let mut scratches: [RpsWordScratch; 2] = Default::default();
+    let (sizes, concat_length) = (RpsRangeSizes::SEARCH, num_rows as i32);
+    for (query, window) in [(1, 40), (2, 0)] {
+        let params = file.params(window);
+        let (ncbi, scans) = ncbi_word_finder(
+            &params,
+            &file.table(),
+            concat_length,
+            sizes.scan_hits,
+            &subject,
+        );
+        assert_eq!(scans, 2);
+        assert!(ncbi.iter().any(|hsp| hsp.s_off > 1 << PLACE_BITS));
+        let shape = RpsScanShape::new(num_rows, concat_length, window, sizes);
+        let plan = RpsScanPlan::new(shape, sorted.table(), file.table(), &subject);
+        assert!(plan.shared && plan.ranges == 2);
+        let found = by_ranges(&params, &plan, query, &mut scratches, &subject, true);
+        assert!(found == ncbi, "{} HSPs, NCBI {}", found.len(), ncbi.len());
+    }
+}
+
+// Diagonals `L` apart share an entry (`(q - s) & mask`) across buckets: NCBI drops the pair of hits
+// on the upper one where a hit of the lower one, read before, lies later in the query. A longer
+// table (an `Lc` above the rows) keeps it. In one range of all entries, and in ranges of 2,048.
 #[test]
 fn diagonals_a_table_length_apart_share_an_entry_across_buckets() {
-    use crate::seqdb::rps::RPS_BACKBONE_SIZE;
-    let concat = 2100usize;
-    let mut rows = vec![[3i32; 28]; concat];
-    rows[concat - 1] = [-32767; 28];
-    let word = |l: usize| (l << 10) | (l << 5) | l;
-    let mut cells = vec![[0i32; 4]; RPS_BACKBONE_SIZE + 1];
-    let mut pv = vec![0u64; RPS_BACKBONE_SIZE / 64];
-    // The last letter's rows of the words A A A (q 10), C C C (q 2060), D D D (q 2065).
-    for (letter, entry) in [(1usize, 12), (3, 2062), (4, 2067)] {
-        cells[word(letter)] = [1, entry, 0, 0];
-        pv[word(letter) / 64] |= 1 << (word(letter) % 64);
+    let mut rows = vec![[3i32; 28]; 8_100];
+    rows[8_099] = [-32767; 28];
+    let lists = [
+        (word_of(1), vec![12]),
+        (word_of(3), vec![7_002]),
+        (word_of(4), vec![7_007]),
+    ];
+    let fixture = Fixture::new(rows, &lists);
+    // A A A on the diagonal 10 - 1,500; C C C and D D D on the one 8,192 above it.
+    let mut query = vec![20u8; 1_600];
+    query[1_500..1_503].fill(1);
+    query[298..301].fill(3);
+    query[303..306].fill(4);
+    let params = fixture.params(40);
+    let mut scratches = Default::default();
+    let mut hits = |concat_length: i32, sizes: RpsRangeSizes| {
+        let shape = RpsScanShape::new(8_100, concat_length, 40, sizes);
+        let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &query);
+        let found = by_ranges(&params, &plan, 0, &mut scratches, &query, true);
+        (shape.length, kind(&plan), found)
+    };
+    for (sizes, shared) in [(RpsRangeSizes::SEARCH, 2), (SMALL, 1)] {
+        assert_eq!(hits(8_100, sizes), (8_192, shared, Vec::new()));
+        let (length, kind, apart) = hits(8_200, sizes);
+        assert_eq!((length, kind, apart.len()), (16_384, 0, 1));
+        assert_eq!((apart[0].q_off, apart[0].s_off), (7_005, 303));
     }
-    let mut query = vec![20u8; 4200];
-    query[4190..4193].fill(1);
-    query[2144..2147].fill(3);
-    query[2149..2152].fill(4);
-    let params = RpsWordParams {
-        rows: RpsRows {
-            rows: &rows,
-            length: rows.len(),
-            past: None,
-        },
-        table: RpsTable {
-            cells: &cells,
-            overflow: &[],
-            pv: &pv,
-        },
-        window: 40,
-        cutoff: 1,
-        dropoff: 20,
-        stop: Stop::NONE,
-    };
-    let hits_with_table = |length: i32| {
-        let mut scratch = RpsWordScratch {
-            diag: RpsDiagTable::new(),
-            buckets: RpsBuckets::new(concat, Default::default()),
-        };
-        scratch.diag.reset_for(diag_array_length(length, 40), 40);
-        let mut hits = Vec::new();
-        word_finder(&params, &mut scratch, &query, &mut hits);
-        (scratch.diag.mask, hits)
-    };
-    let (mask, ncbi) = hits_with_table(concat as i32);
-    assert_eq!(mask, 4095);
-    assert!(ncbi.is_empty(), "{ncbi:?}");
-    let (wide_mask, wide) = hits_with_table(8000);
-    assert_eq!(wide_mask, 8191);
-    assert_eq!(wide.len(), 1);
-    assert_eq!((wide[0].q_off, wide[0].s_off), (2065, 2149));
 }
 
-// Stale entries of earlier queries read as no hit: a table that searched another query
-// gives the hits of a fresh one (exactness point 2 of the design).
+// Past a scan of `L - 2,048` words, two hits of one entry can lie in one bucket of rows, where NCBI
+// reads the upper diagonal's first when it is earlier in the query: the pair of hits B on the
+// diagonal 6,132 is extended before A, at 2,036, takes the entry. Read by diagonals, A would hide it.
+#[test]
+fn a_long_scan_reads_a_shared_entry_in_the_order_of_the_buckets() {
+    let mut rows = vec![[3i32; 28]; 6_200];
+    rows[6_199] = [-32767; 28];
+    let lists = [
+        (word_of(1), vec![4_096 + 2]),
+        (word_of(3), vec![6_133 + 2]),
+        (word_of(4), vec![6_138 + 2]),
+    ];
+    let fixture = Fixture::new(rows, &lists);
+    let mut query = vec![20u8; 2_070];
+    query[1..4].fill(3);
+    query[6..9].fill(4);
+    query[2_060..2_063].fill(1);
+    let mut params = fixture.params(40);
+    params.rows.length = 4_000;
+    let (ncbi, _) = ncbi_word_finder(&params, &fixture.table(), 4_000, 4_000_000, &query);
+    assert_eq!((ncbi.len(), ncbi[0].s_off), (1, 6));
+    for (sizes, shared) in [(RpsRangeSizes::SEARCH, 2), (SMALL, 1)] {
+        let shape = RpsScanShape::new(6_200, 4_000, 40, sizes);
+        let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &query);
+        assert_eq!((shape.length, kind(&plan)), (4_096, shared));
+        let found = by_ranges(&params, &plan, 0, &mut Default::default(), &query, true);
+        assert_eq!(found, ncbi);
+    }
+}
+
+// Stale entries of earlier ranges read as no hit, also after NCBI's clear at a quarter of
+// `INT4_MAX` (`RpsDiagTable::exit`), and a table of another window is a new one.
 #[test]
 fn a_used_table_gives_the_hits_of_a_fresh_one() {
-    use crate::seqdb::rps::RPS_BACKBONE_SIZE;
-    // One profile of 8 positions that scores +5 on letter 1 (A) and -4 elsewhere, then its
-    // sentinel row; every word A A A hits the rows of the profile.
-    let mut rows = vec![[-4i32; 28]; 9];
-    for row in rows.iter_mut().take(8) {
-        row[1] = 5;
-    }
-    rows[8] = [-32767; 28];
-    let mut cells = vec![[0i32; 4]; RPS_BACKBONE_SIZE + 1];
-    let mut pv = vec![0u64; RPS_BACKBONE_SIZE / 64];
-    let w = (1 << 10) | (1 << 5) | 1;
-    let overflow: Vec<i32> = vec![3, 4, 5, 6, 7];
-    cells[w] = [6, 2, 0, 0];
-    pv[w / 64] |= 1 << (w % 64);
-    let params = RpsWordParams {
-        rows: RpsRows {
-            rows: &rows,
-            length: rows.len(),
-            past: None,
-        },
-        table: RpsTable {
-            cells: &cells,
-            overflow: &overflow,
-            pv: &pv,
-        },
-        window: 40,
-        cutoff: 1,
-        dropoff: 20,
-        stop: Stop::NONE,
-    };
-    let query = [1u8, 1, 1, 1, 1, 1, 20, 1, 1, 1, 1];
-    let other = [1u8; 30];
-    let run = |before: &[&[u8]]| {
-        let mut scratch = RpsWordScratch {
-            diag: RpsDiagTable::new(),
-            buckets: RpsBuckets::new(rows.len(), Default::default()),
-        };
-        scratch
-            .diag
-            .reset_for(diag_array_length(rows.len() as i32, 40), 40);
-        let mut ignored = Vec::new();
-        for q in before {
-            word_finder(&params, &mut scratch, q, &mut ignored);
-        }
+    let mut random = Random::lcg(77);
+    let fixture = random_fixture(5_000, 20, false, &mut random);
+    let subjects: Vec<Vec<u8>> = [300usize, 900]
+        .iter()
+        .map(|&n| (0..n).map(|_| random.below(4u8) + 1).collect())
+        .collect();
+    let search = |scratch: &mut RpsWordScratch, window: i32, subject: &[u8]| {
+        let shape = RpsScanShape::new(5_000, 5_000, window, RpsRangeSizes::SEARCH);
+        let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), subject);
+        assert_eq!(plan.ranges, 1);
+        scratch.start_volume();
         let mut hits = Vec::new();
-        word_finder(&params, &mut scratch, &query, &mut hits);
+        let params = fixture.params(window);
+        search_range(&params, &plan, (0, 0), scratch, subject, &mut hits);
         hits
     };
-    let fresh = run(&[]);
-    assert!(!fresh.is_empty());
-    assert_eq!(run(&[&other]), fresh);
-    assert_eq!(run(&[&other, &query, &other]), fresh);
-    // NCBI's clear at a quarter of `INT4_MAX` (`RpsDiagTable::exit`) on a kept table (D3 of PS12s):
-    // a worker's offset reaches it after about 536 M letters of frames. A table whose offset is
-    // just below it searches `other` (its entries then hold values past the limit), the offset
-    // passes the limit, `query` still gets a fresh table's hits, and its exit clears the table
-    // (every entry `-window`, the offset the window), after which `query` gets them again.
-    let mut scratch = RpsWordScratch {
-        diag: RpsDiagTable::new(),
-        buckets: RpsBuckets::new(rows.len(), Default::default()),
-    };
-    scratch
-        .diag
-        .reset_for(diag_array_length(rows.len() as i32, 40), 40);
+    let fresh = |window, subject: &[u8]| search(&mut RpsWordScratch::default(), window, subject);
+    let (query, other) = (&subjects[0], &subjects[1]);
+    let expected = fresh(40, query);
+    assert!(expected.len() > 10);
+    let mut scratch = RpsWordScratch::default();
+    search(&mut scratch, 40, other);
+    assert_eq!(search(&mut scratch, 40, query), expected);
     scratch.diag.offset = i32::MAX / 4 - 5;
-    let mut ignored = Vec::new();
-    word_finder(&params, &mut scratch, &other, &mut ignored);
+    search(&mut scratch, 40, other);
     assert!(scratch.diag.offset >= i32::MAX / 4);
-    assert!(scratch
-        .diag
-        .array
-        .iter()
-        .any(|entry| entry.last_hit() > i32::MAX / 4));
-    let mut hits = Vec::new();
-    word_finder(&params, &mut scratch, &query, &mut hits);
-    assert_eq!(hits, fresh);
-    assert_eq!(scratch.diag.offset, 40);
-    assert!(scratch
-        .diag
-        .array
-        .iter()
-        .all(|entry| (entry.last_hit(), entry.flag()) == (-40, false)));
-    let mut hits = Vec::new();
-    word_finder(&params, &mut scratch, &query, &mut hits);
-    assert_eq!(hits, fresh);
-}
-
-// D3 of PS12s: a worker's table kept from one volume to the next of the same table length
-// gives a query the hits of a fresh table (the offset rule), and a volume of another length
-// gets a zeroed table of its own length.
-#[test]
-fn a_table_kept_from_another_volume_gives_the_hits_of_a_fresh_one() {
-    use crate::seqdb::rps::RPS_BACKBONE_SIZE;
-    // Two volumes whose tables have 1,024 entries (984 and 900 rows), each one profile scoring
-    // +5 on letter `letter` and -4 elsewhere; the word of three such letters hits every row.
-    let volume = |rows_count: usize, letter: usize| {
-        let mut rows = vec![[-4i32; 28]; rows_count];
-        for row in rows.iter_mut().take(rows_count - 1) {
-            row[letter] = 5;
-        }
-        rows[rows_count - 1] = [-32767; 28];
-        let mut cells = vec![[0i32; 4]; RPS_BACKBONE_SIZE + 1];
-        let mut pv = vec![0u64; RPS_BACKBONE_SIZE / 64];
-        let w = (letter << 10) | (letter << 5) | letter;
-        let entries: Vec<i32> = (2..rows_count as i32 - 1).step_by(37).collect();
-        cells[w] = [entries.len() as i32, entries[0], 0, 0];
-        pv[w / 64] |= 1 << (w % 64);
-        (rows, cells, pv, entries[1..].to_vec())
-    };
-    let (rows_a, cells_a, pv_a, overflow_a) = volume(984, 1);
-    let (rows_b, cells_b, pv_b, overflow_b) = volume(900, 3);
-    let a = RpsWordParams {
-        rows: RpsRows {
-            rows: &rows_a,
-            length: rows_a.len(),
-            past: None,
-        },
-        table: RpsTable {
-            cells: &cells_a,
-            overflow: &overflow_a,
-            pv: &pv_a,
-        },
-        window: 40,
-        cutoff: 1,
-        dropoff: 20,
-        stop: Stop::NONE,
-    };
-    let b = RpsWordParams {
-        rows: RpsRows {
-            rows: &rows_b,
-            length: rows_b.len(),
-            past: None,
-        },
-        table: RpsTable {
-            cells: &cells_b,
-            overflow: &overflow_b,
-            pv: &pv_b,
-        },
-        ..a
-    };
-    let query_a = [1u8; 40];
-    let query_b: Vec<u8> = (0..60).map(|i| if i % 7 == 6 { 20 } else { 3 }).collect();
-    let hits = |scratch: &mut RpsWordScratch, params: &RpsWordParams<'_>, rows: usize, q: &[u8]| {
-        scratch.prepare_for(rows, rows as i32, 40, q.len());
-        let mut hits = Vec::new();
-        word_finder(params, scratch, q, &mut hits);
-        hits
-    };
-    let fresh_b = hits(
-        &mut RpsWordScratch::new(Default::default()),
-        &b,
-        900,
-        &query_b,
-    );
-    assert!(!fresh_b.is_empty());
-    let mut scratch = RpsWordScratch::new(Default::default());
-    assert!(!hits(&mut scratch, &a, 984, &query_a).is_empty());
-    assert_eq!(scratch.diag.array.len(), 1024);
-    let kept = scratch.diag.array.as_ptr();
-    assert_eq!(hits(&mut scratch, &b, 900, &query_b), fresh_b);
-    assert_eq!(scratch.diag.array.as_ptr(), kept, "the table is kept");
-    // A volume whose table is larger than the bucket ring uses the bucket-sliding ring
-    // `(RPS_BUCKET_SIZE + longest).next_power_of_two()` (4,096 instead of 8,192).
-    scratch.prepare_for(5035, 5035, 40, 60);
-    assert_eq!(scratch.diag.array.len(), 4096);
-    assert_eq!(scratch.diag.offset, 40);
+    assert_eq!(search(&mut scratch, 40, query), expected);
+    assert_eq!(scratch.diag.offset, 43);
     assert!(scratch.diag.array.iter().all(|&entry| entry == 0));
+    assert_eq!(search(&mut scratch, 40, query), expected);
+    assert_eq!(search(&mut scratch, 0, query), fresh(0, query));
+    assert_eq!(scratch.diag.window, 0);
 }
 
-// PS12m: the word finders read the hits in passes of buckets; the initial HSPs (and their
-// order) are the same for one pass of every bucket and for passes of 1, 2 and 64 buckets, the
-// two-hit and the one-hit finder, the diagonals of a long query sharing the table's entries.
+// Once the caller asked to stop, a range leaves the rest of its hits, and its scratch has none of
+// them and no list: the next range on it, or the same one again, gives what a fresh one gives. An
+// entry with one diagonal (several ranges, whose list of words is kept) and with several (one range,
+// whose hits wait for the end of NCBI's scan).
 #[test]
-fn the_initial_hsps_do_not_depend_on_the_groups_of_buckets() {
-    use crate::seqdb::rps::RPS_BACKBONE_SIZE;
-    let rows_count = 9_000usize;
-    let mut rows = vec![[-4i32; 28]; rows_count];
-    for row in rows.iter_mut().take(rows_count - 1) {
-        row[1] = 5;
-    }
-    rows[rows_count - 1] = [-32767; 28];
-    let mut cells = vec![[0i32; 4]; RPS_BACKBONE_SIZE + 1];
-    let mut pv = vec![0u64; RPS_BACKBONE_SIZE / 64];
-    let w = (1 << 10) | (1 << 5) | 1;
-    // The word A A A hits every 37th row, in ascending order (five buckets, one overflow run).
-    let entries: Vec<i32> = (2..rows_count as i32 - 1).step_by(37).collect();
-    cells[w] = [entries.len() as i32, entries[0], 0, 0];
-    pv[w / 64] |= 1 << (w % 64);
-    let overflow = entries[1..].to_vec();
-    let mut query = Vec::new();
-    for run in [30usize, 12, 55, 9, 80] {
-        query.extend(std::iter::repeat_n(1u8, run));
-        query.extend([20u8, 20]);
-    }
-    let hits_of = |window: i32, group_buckets: usize| {
-        let params = RpsWordParams {
-            rows: RpsRows {
-                rows: &rows,
-                length: rows.len(),
-                past: None,
-            },
-            table: RpsTable {
-                cells: &cells,
-                overflow: &overflow,
-                pv: &pv,
-            },
-            window,
-            cutoff: 1,
-            dropoff: 20,
-            stop: Stop::NONE,
+fn a_stop_leaves_the_rest_of_a_range_and_a_sound_scratch() {
+    use crate::utils::stop::StopSignal;
+    let mut random = Random::lcg(20_270_102);
+    let fixture = random_fixture(5_000, 20, false, &mut random);
+    let subject: Vec<u8> = (0..600).map(|_| random.below(4u8) + 1).collect();
+    for (window, concat_length) in [(40, 5_000), (0, 5_000), (40, 1_600), (0, 1_600)] {
+        let shape = RpsScanShape::new(5_000, concat_length, window, SMALL);
+        let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &subject);
+        assert_eq!(plan.ranges > 1, concat_length == 5_000);
+        let search = |scratch: &mut RpsWordScratch, range: usize, signal: &Option<StopSignal>| {
+            let mut params = fixture.params(window);
+            params.rows.length = concat_length as usize;
+            params.stop = Stop::of(signal);
+            let mut hits = Vec::new();
+            search_range(&params, &plan, (0, range), scratch, &subject, &mut hits);
+            hits
         };
-        let mut scratch = RpsWordScratch {
-            diag: RpsDiagTable::new(),
-            buckets: RpsBuckets::with_group(rows_count, Default::default(), group_buckets),
-        };
-        scratch.diag.reset_for(rows_count as i32, window);
-        let mut hits = Vec::new();
-        word_finder(&params, &mut scratch, &query, &mut hits);
-        hits
-    };
-    for window in [40, 0] {
-        let whole = hits_of(window, usize::MAX / 2);
-        assert!(whole.len() > 10, "window {window}: {} HSPs", whole.len());
-        for group_buckets in [1, 2, 64] {
-            assert_eq!(
-                hits_of(window, group_buckets),
-                whole,
-                "{window} {group_buckets}"
+        let fresh = |range| search(&mut RpsWordScratch::default(), range, &None);
+        let whole = fresh(0);
+        for look in [1, 2, 4] {
+            let mut scratch = RpsWordScratch::default();
+            let part = search(&mut scratch, 0, &Some(StopSignal::at_look(look)));
+            let name = format!("window {window}, Lc {concat_length}, look {look}");
+            assert!(
+                part.len() < whole.len() && whole.starts_with(&part),
+                "{name}"
             );
-        }
-    }
-}
-
-/// The rows, table and queries of `bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit`.
-#[allow(clippy::type_complexity)]
-fn sliding_fixture() -> (
-    Vec<[i32; 28]>,
-    Vec<[i32; 4]>,
-    Vec<u64>,
-    Vec<i32>,
-    Vec<u8>,
-    Vec<u8>,
-) {
-    use crate::seqdb::rps::RPS_BACKBONE_SIZE;
-    // 140,000 rows (> 64 buckets, so 2 groups of 64 buckets; NCBI table length = 262,144,
-    // bucket ring = 4,096 for subjects <= 2,048 aa).
-    let rows_count = 140_000usize;
-    let mut rows = vec![[-4i32; 28]; rows_count];
-    for row in rows.iter_mut().take(rows_count - 1) {
-        row[1] = 5;
-        row[2] = 4;
-    }
-    rows[rows_count - 1] = [-32767; 28];
-    let mut cells = vec![[0i32; 4]; RPS_BACKBONE_SIZE + 1];
-    let mut pv = vec![0u64; RPS_BACKBONE_SIZE / 64];
-    let mut overflow = Vec::new();
-    // Place hits across buckets 0, 1, 2 (adjacent), skip buckets 3..10 (empty gap > ring slots),
-    // hit buckets 10, 11 (adjacent across gap), and cross group boundary at bucket 63 -> 64 -> 68.
-    // Step 11 (< window 40) creates dense two-hit pairs on the same diagonals across bucket bounds.
-    let mut entries_a = Vec::new();
-    for &b in &[0usize, 1, 2, 10, 11, 63, 64, 68] {
-        let base = b * RPS_BUCKET_SIZE;
-        for step in (0..RPS_BUCKET_SIZE).step_by(11) {
-            let pos = base + step;
-            if pos >= 2 && pos + 1 < rows_count {
-                entries_a.push(pos as i32);
+            if plan.ranges > 1 {
+                assert_eq!(search(&mut scratch, 1, &None), fresh(1), "{name}: next");
             }
+            assert_eq!(search(&mut scratch, 0, &None), whole, "{name}: again");
         }
     }
-    let w1 = (1 << 10) | (1 << 5) | 1;
-    cells[w1] = [entries_a.len() as i32, entries_a[0], 0, 0];
-    overflow.extend_from_slice(&entries_a[1..]);
-    pv[w1 / 64] |= 1 << (w1 % 64);
-    // Inline word (<= 3 hits) spanning group 0 and group 1.
-    let w2 = (2 << 10) | (2 << 5) | 2;
-    cells[w2] = [3, 2045, 2055, (64 * RPS_BUCKET_SIZE + 12) as i32];
-    pv[w2 / 64] |= 1 << (w2 % 64);
-
-    let mut q1 = Vec::new();
-    for run in [25usize, 9, 45, 11, 60] {
-        q1.extend(std::iter::repeat_n(1u8, run));
-        q1.extend([2u8, 2, 2, 20, 20]);
-    }
-    let mut q2 = vec![20u8; 2_500];
-    for &pos in &[0usize, 500, 1_500, 2_040, 2_450] {
-        q2[pos..pos + 30].fill(1);
-    }
-    (rows, cells, pv, overflow, q1, q2)
 }
 
-// Bucket-sliding ring parity: for both two-hit and one-hit word finders, across multiple groups,
-// empty-bucket gaps, multiple queries reusing one worker scratch, and short/long subjects where
-// `rows + subject.len() <= diag_array_length`, the bucket-sliding ring produces the exact same
-// `RpsInitHsp` list as NCBI's full diagonal table (after `sort_init_hsps_by_score`, and in fact
-// before sorting too when a group completes in one pass).
+// The entries of a range's table, not of the volume's: 65,536 at most.
 #[test]
-fn bucket_sliding_ring_matches_full_table_for_two_hit_and_one_hit() {
-    let (rows, cells, pv, overflow, q1, q2) = sliding_fixture();
-    let rows_count = rows.len();
-
-    for window in [40i32, 0] {
-        let params = RpsWordParams {
-            rows: RpsRows {
-                rows: &rows,
-                length: rows.len(),
-                past: None,
-            },
-            table: RpsTable {
-                cells: &cells,
-                overflow: &overflow,
-                pv: &pv,
-            },
-            window,
-            cutoff: 1,
-            dropoff: 20,
-            stop: Stop::NONE,
-        };
-        let ncbi_len = diag_array_length(rows_count as i32, window);
-        let mut full_scratch = RpsWordScratch {
-            diag: RpsDiagTable::new(),
-            buckets: RpsBuckets::new(rows_count, Default::default()),
-        };
-        full_scratch.diag.reset_for(ncbi_len, window);
-
-        let mut ring_scratch = RpsWordScratch::new(Default::default());
-        ring_scratch.prepare_for(rows_count, rows_count as i32, window, q2.len());
-        assert_eq!(ring_scratch.diag.array.len(), 8192);
-        assert!(ring_scratch.diag.array.len() < ncbi_len as usize);
-
-        for query in [&q1[..], &q2[..], &q1[..]] {
-            let mut full_hits = Vec::new();
-            word_finder(&params, &mut full_scratch, query, &mut full_hits);
-            let mut ring_hits = Vec::new();
-            word_finder(&params, &mut ring_scratch, query, &mut ring_hits);
-            assert!(!full_hits.is_empty());
-            assert_eq!(ring_hits, full_hits, "window={window} len={}", query.len());
-
-            // Also force the multi-pass group fallback (`max_hits = 50`) for both group 0 and
-            // group 1 and verify sorted init_hsps match the full table bit-for-bit.
-            let mut mp_scratch = RpsWordScratch::new(Default::default());
-            mp_scratch.prepare_for(rows_count, rows_count as i32, window, query.len());
-            let mut mp_hits = Vec::new();
-            let ring_len = bucket_ring_length(query.len()) as usize;
-            if window > 0 {
-                run_sliding_multipass::<true, true>(
-                    &params,
-                    &mut mp_scratch,
-                    query,
-                    ring_len,
-                    50,
-                    &mut mp_hits,
-                );
-            } else {
-                run_sliding_multipass::<false, false>(
-                    &params,
-                    &mut mp_scratch,
-                    query,
-                    ring_len,
-                    50,
-                    &mut mp_hits,
-                );
-            }
-            let sort_key = |h: &RpsInitHsp| {
-                (
-                    std::cmp::Reverse(h.ungapped.score),
-                    h.ungapped.s_start,
-                    std::cmp::Reverse(h.ungapped.length),
-                    h.ungapped.q_start,
-                )
-            };
-            full_hits.sort_by_key(sort_key);
-            mp_hits.sort_by_key(sort_key);
-            assert_eq!(
-                mp_hits,
-                full_hits,
-                "multipass window={window} len={}",
-                query.len()
-            );
-        }
-    }
+fn a_worker_holds_the_table_of_one_range() {
+    let mut random = Random::lcg(5);
+    let fixture = random_fixture(140_000, 800, false, &mut random);
+    let subject: Vec<u8> = (0..9_000).map(|_| random.below(4u8) + 1).collect();
+    let shape = RpsScanShape::new(140_000, 140_000, 40, RpsRangeSizes::SEARCH);
+    let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &subject);
+    // 148,997 diagonals.
+    assert_eq!((plan.ranges, plan.shared), (3, false));
+    let mut scratches = Default::default();
+    by_ranges(
+        &fixture.params(40),
+        &plan,
+        0,
+        &mut scratches,
+        &subject,
+        true,
+    );
+    assert_eq!(scratches[0].diag.array.len(), 65_536);
 }
 
-/// Once the caller asked to stop, each word finder leaves its hits (the multi-pass one those past
-/// the first pass of group 0), and the next search on the same scratch gives the hits of a fresh
-/// one.
-#[test]
-fn a_stop_leaves_the_rest_of_a_scan_and_a_sound_scratch() {
-    let (rows, cells, pv, overflow, _, query) = sliding_fixture();
-    let rows_count = rows.len();
-    let signal = crate::utils::stop::StopSignal::new();
-    signal.stop();
-    let asked = Some(signal);
-    for window in [40i32, 0] {
-        let params = |stop| RpsWordParams {
-            rows: RpsRows {
-                rows: &rows,
-                length: rows_count,
-                past: None,
-            },
-            table: RpsTable {
-                cells: &cells,
-                overflow: &overflow,
-                pv: &pv,
-            },
-            window,
-            cutoff: 1,
-            dropoff: 20,
-            stop,
-        };
-        let full = || {
-            let mut scratch = RpsWordScratch {
-                diag: RpsDiagTable::new(),
-                buckets: RpsBuckets::new(rows_count, Default::default()),
-            };
-            scratch
-                .diag
-                .reset_for(diag_array_length(rows_count as i32, window), window);
-            scratch
-        };
-        let sliding = || {
-            let mut scratch = RpsWordScratch::new(Default::default());
-            scratch.prepare_for(rows_count, rows_count as i32, window, query.len());
-            scratch
-        };
-        let multipass = |params: &RpsWordParams<'_>,
-                         scratch: &mut RpsWordScratch,
-                         query: &[u8],
-                         hits: &mut Vec<RpsInitHsp>| {
-            let ring = bucket_ring_length(query.len()) as usize;
-            if window > 0 {
-                run_sliding_multipass::<true, true>(params, scratch, query, ring, 50, hits);
-            } else {
-                run_sliding_multipass::<false, false>(params, scratch, query, ring, 50, hits);
-            }
-            scratch.diag.exit(query.len() as i32);
-        };
-        type Finder<'a> =
-            &'a dyn Fn(&RpsWordParams<'_>, &mut RpsWordScratch, &[u8], &mut Vec<RpsInitHsp>);
-        let finders: [(&str, RpsWordScratch, RpsWordScratch, Finder<'_>); 3] = [
-            ("full table", full(), full(), &word_finder),
-            ("sliding", sliding(), sliding(), &word_finder),
-            ("multi-pass", sliding(), sliding(), &multipass),
-        ];
-        for (name, mut fresh, mut stopped, finder) in finders {
-            let (mut whole, mut part, mut next) = (Vec::new(), Vec::new(), Vec::new());
-            finder(&params(Stop::NONE), &mut fresh, &query, &mut whole);
-            finder(&params(Stop::of(&asked)), &mut stopped, &query, &mut part);
-            finder(&params(Stop::NONE), &mut stopped, &query, &mut next);
-            // The first pass of the multi-pass finder ends inside the first word.
-            let first_pass = |hit: &&RpsInitHsp| {
-                name == "multi-pass"
-                    && window == 0
-                    && hit.s_off == 0
-                    && (hit.q_off as usize) < RPS_GROUP_BUCKETS * RPS_BUCKET_SIZE
-            };
-            let left: Vec<_> = whole.iter().filter(first_pass).copied().collect();
-            assert!(left.len() < whole.len(), "{name}, window {window}");
-            assert_eq!(part, left, "{name}, window {window}");
-            assert_eq!(next, whole, "{name}, window {window}");
-        }
-    }
-}
-
-/// LOSAT_X_RPSPAIR: `x_pair::extend_pair` gives the initial HSPs of `pssm_extend_two_hit`
-/// (`=0`), in the same order, on the full table, the bucket-sliding ring and its multi-pass
-/// fallback, with tables kept from query to query, for the rows of a whole file and of an alias
-/// `Lc` below and above them.
+/// LOSAT_X_RPSPAIR: `x_pair::extend_pair` gives the initial HSPs of `pssm_extend_two_hit` (`=0`)
+/// for the rows of a whole file and of an alias `Lc` below and above them (the row past the rows
+/// too).
 #[test]
 fn extend_pair_gives_the_hits_of_the_general_extension() {
     use super::super::RpsPastRows;
-    use std::sync::atomic::AtomicBool;
-    let (rows, cells, pv, overflow, q1, q2) = sliding_fixture();
-    let rows_count = rows.len();
+    let mut random = Random::lcg(99);
+    let num_rows = 40_000usize;
+    let fixture = random_fixture(num_rows, 30, false, &mut random);
+    let subject: Vec<u8> = (0..700).map(|_| random.below(4u8) + 1).collect();
     let past_row: [Option<i32>; 28] =
         std::array::from_fn(|letter| (!letter.is_multiple_of(3)).then_some(letter as i32 - 9));
-    let past = RpsPastRows {
-        row: &past_row,
-        concat_length: rows_count as i32 + 2,
-        overran: AtomicBool::new(false),
-    };
-    let kinds = [
-        RpsRows {
-            rows: &rows,
-            length: rows_count,
-            past: None,
-        },
-        RpsRows {
-            rows: &rows,
-            length: rows_count - 5_000,
-            past: None,
-        },
-        RpsRows {
-            rows: &rows,
-            length: rows_count,
-            past: Some(&past),
-        },
-    ];
-    let window = 40;
-    let ncbi_len = diag_array_length(rows_count as i32, window);
-    let fresh_full = || {
-        let mut scratch = RpsWordScratch {
-            diag: RpsDiagTable::new(),
-            buckets: RpsBuckets::new(rows_count, Default::default()),
+    for concat_length in [40_000, 35_000, 40_002] {
+        let past = RpsPastRows {
+            row: &past_row,
+            concat_length,
+            overran: std::sync::atomic::AtomicBool::new(false),
         };
-        scratch.diag.reset_for(ncbi_len, window);
-        scratch
-    };
-    let fresh_ring = |len: usize| {
-        let mut scratch = RpsWordScratch::new(Default::default());
-        scratch.prepare_for(rows_count, rows_count as i32, window, len);
-        scratch
-    };
-    for kind in kinds {
-        let params = RpsWordParams {
-            rows: kind,
-            table: RpsTable {
-                cells: &cells,
-                overflow: &overflow,
-                pv: &pv,
-            },
-            window,
-            cutoff: 1,
-            dropoff: 20,
-            stop: Stop::NONE,
-        };
-        let label = format!("Lc={} past={}", kind.length, kind.past.is_some());
-        let (mut full_on, mut full_off) = (fresh_full(), fresh_full());
-        let (mut ring_on, mut ring_off) = (fresh_ring(q2.len()), fresh_ring(q2.len()));
-        for query in [&q1[..], &q2[..], &q1[..]] {
-            for (on, off, path) in [
-                (&mut full_on, &mut full_off, "full"),
-                (&mut ring_on, &mut ring_off, "ring"),
-            ] {
-                let (mut on_hits, mut off_hits) = (Vec::new(), Vec::new());
-                word_finder_with::<true>(&params, on, query, &mut on_hits);
-                word_finder_with::<false>(&params, off, query, &mut off_hits);
-                assert!(!on_hits.is_empty(), "{path} {label}");
-                assert_eq!(on_hits, off_hits, "{path} {label}");
-            }
-            let ring_len = bucket_ring_length(query.len()) as usize;
-            let (mut mp_on, mut mp_off) = (fresh_ring(query.len()), fresh_ring(query.len()));
-            let (mut on_hits, mut off_hits) = (Vec::new(), Vec::new());
-            run_sliding_multipass::<true, true>(
-                &params,
-                &mut mp_on,
-                query,
-                ring_len,
-                50,
-                &mut on_hits,
-            );
-            run_sliding_multipass::<true, false>(
-                &params,
-                &mut mp_off,
-                query,
-                ring_len,
-                50,
-                &mut off_hits,
-            );
-            assert!(!on_hits.is_empty(), "multipass {label}");
-            assert_eq!(on_hits, off_hits, "multipass {label}");
+        let mut params = fixture.params(40);
+        params.rows.length = num_rows.min(concat_length as usize);
+        params.rows.past = (concat_length as usize > num_rows).then_some(&past);
+        for sizes in [RpsRangeSizes::SEARCH, SMALL] {
+            let shape = RpsScanShape::new(num_rows, concat_length, 40, sizes);
+            let plan = RpsScanPlan::new(shape, fixture.table(), fixture.table(), &subject);
+            let mut scratches = Default::default();
+            let on = by_ranges(&params, &plan, 0, &mut scratches, &subject, true);
+            let off = by_ranges(&params, &plan, 1, &mut scratches, &subject, false);
+            assert!(!on.is_empty(), "Lc {concat_length}");
+            assert_eq!(on, off, "Lc {concat_length}");
         }
     }
 }

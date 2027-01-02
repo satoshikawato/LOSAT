@@ -339,9 +339,9 @@ pub(super) struct ScanBatch<'a> {
     /// Whether the run records the sides of its switches (`xreach::recording`), read once here:
     /// the marks that every chunk of a database passes test this value.
     pub(super) x_reach_recording: bool,
-    /// Whether a chunk has something to count or to mark on its diagonal hash: LOSAT_X_STATS or
-    /// `x_reach_recording` (one test for every chunk).
-    pub(super) x_chunk_marks: bool,
+    /// Whether the chunks that read the diagonal hash are counted (LOSAT_X_STATS, `xstats::on`),
+    /// read once here: one test for every chunk.
+    pub(super) x_count_chunks: bool,
     /// LOSAT_X_MBHITPF (`x_mb_hit_prefetch`) and LOSAT_X_BNSCANTILE (`x_bn_scan_tile_on`), read
     /// once here.
     pub(super) x_hit_prefetch: bool,
@@ -557,7 +557,7 @@ impl<'a> ScanBatch<'a> {
             timing_ref: batch.timing_ref,
             timing_enabled: batch.timing_ref.is_some(),
             x_reach_recording: crate::utils::xreach::recording(),
-            x_chunk_marks: crate::utils::xreach::recording() || crate::utils::xstats::on(),
+            x_count_chunks: crate::utils::xstats::on(),
             x_hit_prefetch: super::x_mb_hit_prefetch(),
             x_scan_tile: super::x_bn_scan_tile_on(),
         }
@@ -786,17 +786,8 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         // structure) has no chain to walk. With LOSAT_X_STATS the chunks that read the diagonal
         // hash are counted, with the bounds or without (`x_diag_lv::print_summary`).
         let x_lv_ref = diag_hash.x_lv_on() && !scan.diagnostics;
-        if scan.x_chunk_marks {
-            if crate::utils::xstats::on() && !use_array_indexing {
-                x_diag_lv::x_count_chunk(x_lv_ref);
-            }
-            // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
-            // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read the memo
-            // (the strips stage of dc-megablast records its own side). Recorded only when
-            // LOSAT_X_REACH is set (`ScanBatch::x_reach_recording`).
-            if scan.x_reach_recording && diag_hash.x_lv_on() && x_diag_lv::lv2_on() {
-                crate::utils::xreach::x_reach!("LOSAT_X_DIAGLV2", false);
-            }
+        if scan.x_count_chunks && !use_array_indexing {
+            x_diag_lv::x_count_chunk(x_lv_ref);
         }
         if use_array_indexing {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:145-149

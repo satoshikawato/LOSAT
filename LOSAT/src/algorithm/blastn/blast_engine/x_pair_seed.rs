@@ -1104,9 +1104,9 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         let diag = s_ext_start as isize - q_ext_start as isize;
         let (last_hit, _hit_saved) = {
             // EXPERIMENT (LOSAT_X_DIAGLV, `x_diag_lv.rs`): the same decisions without the walk
-            // of a bucket below the bound. (A one-hit table keeps no memo, LOSAT_X_DIAGLV2.)
+            // of a bucket below the bound.
             let (level, _hit_len, hit_saved) = if x_lv {
-                diag_hash.retrieve_below::<false>(
+                diag_hash.retrieve_below(
                     diag as i32,
                     &x_lv_seeds,
                     s_ext_start + diag_offset as usize,
@@ -1176,7 +1176,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
         // (`hit_ready` is still 1 in one-hit mode; the reference keeps this test.)
         if !hit_ready {
-            part::insert_t::<PT, false, false, TRACK>(
+            part::insert_t::<PT, false, TRACK>(
                 diag_hash,
                 out,
                 x_key,
@@ -1248,7 +1248,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         if !(off_found || ungapped_score >= cutoff_score) {
             hit_ready = false;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-            part::insert_t::<PT, false, false, TRACK>(
+            part::insert_t::<PT, false, TRACK>(
                 diag_hash,
                 out,
                 x_key,
@@ -1276,7 +1276,7 @@ fn fold_t<const PT: bool, const TRACK: bool>(
         }
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:939-941
-        part::insert_t::<PT, false, false, TRACK>(
+        part::insert_t::<PT, false, TRACK>(
             diag_hash,
             out,
             x_key,
@@ -1871,10 +1871,6 @@ fn copy_hash(h: &DiagHashTable) -> DiagHashTable {
         offset: h.offset,
         window: h.window,
         max_level: h.max_level.clone(),
-        x_last: h.x_last.clone(),
-        x_memo_left: h.x_memo_left,
-        #[cfg(debug_assertions)]
-        x_last_fresh: h.x_last_fresh,
         spec: None,
         handed_over: None,
     }

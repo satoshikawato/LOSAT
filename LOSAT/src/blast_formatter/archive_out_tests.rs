@@ -436,3 +436,37 @@ fn a_failed_write_of_the_archive_holds_as_little_as_its_hand_on() {
         }
     }
 }
+
+/// The `Seq-data` of a Bioseq read from an archive is handed on inside it (`asn_types::write`), as
+/// its nests are: the encoder holds little at any `flush`, and the bytes are those of the archive
+/// written whole.
+#[test]
+fn a_long_seq_data_is_handed_on_while_it_is_written() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read::read_document;
+    let digits = "1248F".repeat(200_000);
+    let text = format!(
+        "Bioseq ::= {{ id {{ local str \"Q\" }}, inst {{ repr raw, mol na, length 1000000, \
+         seq-data ncbi4na '{digits}'H }} }}"
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.expect("a Bioseq");
+    let doc = bioseq_archive(Bioseq::of(V::new(named::BIOSEQ, &value)));
+    macro_rules! each_format {
+        ($($format:literal => $new:expr),*) => {$({
+            let mut whole = Vec::new();
+            encode_archive(&mut $new(&mut whole), &doc, &mut |_| {});
+            assert!(whole.len() >= 1_000_000, "{}", $format);
+            let (mut buf, mut handed) = (Vec::new(), Vec::new());
+            let most = held_handing_on($new(&mut buf), &doc, &mut handed);
+            assert!(handed == whole, "{}: the bytes handed on differ", $format);
+            assert!(most <= 100_000, "{}: held {most}", $format);
+        })*};
+    }
+    each_format!(
+        "ASN.1 text" => |buf| Traced::new(AsnTextEncoder::new(buf), 0),
+        "ASN.1 binary" => |buf| Traced::new(AsnBinaryEncoder::new(buf), 0),
+        "XML" => |buf| Traced::xml(XmlEncoder::archive(buf), 0)
+    );
+}

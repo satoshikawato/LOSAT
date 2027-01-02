@@ -93,21 +93,19 @@ impl Search {
         let mut later = vec![LaterPosts::default(); formats.len()];
         let mut first = Some(first);
         let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: formats
-                .iter()
-                .zip(sinks.iter_mut())
-                .map(|(outfmt, sink)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    sink: OutputSink::Writer(sink),
-                    refusal: first.take().unwrap_or(FormatRefusal::FailsAlone),
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
             later_warnings: receives.then_some(&mut later[..]),
-            hits: None,
-            observer: None,
+            ..ReportOutputs::of(
+                formats
+                    .iter()
+                    .zip(sinks.iter_mut())
+                    .map(|(outfmt, sink)| FormatOutput {
+                        outfmt: outfmt.as_bytes(),
+                        sink: OutputSink::Writer(sink),
+                        refusal: first.take().unwrap_or(FormatRefusal::FailsAlone),
+                    })
+                    .collect(),
+                &mut diagnostics,
+            )
         };
         // The ids of the reading, as `api::run::run_local_entry` sets them.
         let mut command = command();

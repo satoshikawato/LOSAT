@@ -10,8 +10,6 @@ pub(crate) fn hit(q_idx: u32, s_idx: u32, length: usize) -> PairwiseHit {
     PairwiseHit::from(Hit {
         identity: 100.0,
         length,
-        mismatch: 0,
-        gapopen: 0,
         q_start: 1,
         q_end: length,
         s_start: 1,
@@ -20,17 +18,11 @@ pub(crate) fn hit(q_idx: u32, s_idx: u32, length: usize) -> PairwiseHit {
         bit_score: 50.0,
         num_ident: length,
         query_frame: 1,
-        query_length: 0,
         q_idx,
         s_idx,
         raw_score: 25,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: None,
         num_positives: length,
+        ..Hit::blank()
     })
 }
 

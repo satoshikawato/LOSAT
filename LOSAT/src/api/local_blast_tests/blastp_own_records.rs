@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use super::support::temp_path;
 use crate::cli::Commands;
+use crate::utils::random_tests::Random;
 
 /// The id that two sequences of a search share, and the one in its place where none meet.
 const SHARED: &str = "KPA00001";
@@ -19,14 +20,8 @@ const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
 
 /// `length` residues, the same for each `seed`.
 fn protein(seed: u64, length: usize) -> String {
-    let mut state = seed;
-    let mut residue = || {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        char::from(RESIDUES[(state >> 33) as usize % RESIDUES.len()])
-    };
-    (0..length).map(|_| residue()).collect()
+    let residues = Random::lcg(seed).picks(RESIDUES, length);
+    residues.into_iter().map(char::from).collect()
 }
 
 /// `letters` with another residue at the middle of each `step`.

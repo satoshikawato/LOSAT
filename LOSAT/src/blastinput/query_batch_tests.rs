@@ -1817,6 +1817,23 @@ fn a_phi_record_without_letters_shares_its_id_with_no_query() {
     }
 }
 
+// Only PHI-BLAST's one round sets such a record apart: every other search counts the record that
+// repeats its id by the earlier record's letters, none, as NCBI's reader does.
+#[test]
+fn a_record_without_letters_keeps_its_ids_but_in_phi_blasts_round() {
+    use super::{BatchCount, QueryScopeSpan};
+    let records = parsed_records(b">q1 a\n>Q1 b\nMKAG\n");
+    for (apart, letters) in [(false, 0), (true, 4)] {
+        let mut count =
+            BatchCount::new(QueryScopeSpan::Batch, "PSIBLAST").with_letterless_apart(apart);
+        let counted: Vec<usize> = records
+            .iter()
+            .map(|record| count.count(record.believed(), record.seq().len(), false))
+            .collect();
+        assert_eq!(counted, [0, letters]);
+    }
+}
+
 #[test]
 fn the_query_that_reaches_the_batch_size_stays_in_the_batch() {
     assert_eq!(next_query_batch_end(&[19_999, 2, 1], 0, 20_000), 2);

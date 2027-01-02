@@ -300,7 +300,7 @@ pf_r22_x9_blastn_dm_rc_of6s_t1	pf_r22_x9	1	blastn	-query	qr.fna	-dust	no	-db	dm/
 pf_r22_refuse_x9_blastn_dma_p4465_of6_t1	pf_r22_x9	1	blastn	-query	p4465.fna	-dust	no	-db	dm/a	-num_threads	1	-outfmt	6
 pf_r22_refuse_x9_blastn_dma_rc_of6_t1	pf_r22_x9	1	blastn	-query	ar.fna	-dust	no	-db	dm/a	-num_threads	1	-outfmt	6
 pf_r22_refuse_x9_blastn_dma_rc_of6s_t1	pf_r22_x9	1	blastn	-query	ar.fna	-dust	no	-db	dm/a	-num_threads	1	-outfmt	6 std sseq qseq
-pf_r22_refuse_x9_tblastn_dm_rc_of6s_t1	pf_r22_x9	1	tblastn	-query	qr.faa	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6 std sseq qseq
+pf_r22_x9_tblastn_dm_rc_of6s_t1	pf_r22_x9	1	tblastn	-query	qr.faa	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6 std sseq qseq
 pf_r22_refuse_x9_tblastn_dma_rc_of6s_t1	pf_r22_x9	1	tblastn	-query	ar.faa	-seg	no	-db	dm/a	-evalue	1e-10	-num_threads	1	-outfmt	6 std sseq qseq
 pf_r22_x9_tblastx_dm_minus_e10_of6s_t1	pf_r22_x9	1	tblastx	-query	qn.fna	-strand	minus	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6 std sseq qseq
 pf_r22_s9_tblastn_dm_e10_of6_t1	pf_r22_s9	1	tblastn	-query	q.faa	-seg	no	-db	dm/ab	-evalue	1e-10	-num_threads	1	-outfmt	6

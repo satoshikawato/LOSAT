@@ -180,10 +180,6 @@ pub(super) struct ArchiveRender<'a> {
     /// The searched queries of each batch NCBI read and searched, in order (the batches before
     /// a stop; `read_query_batches`).
     pub spans: &'a [Range<usize>],
-    /// The queries whose Bioseqs every batch's archive writes in the places of the `-subject`
-    /// records that NCBI's scope finds as them (the run's `SubjectFinds::archived`, of its first
-    /// batch; line RG-XT item X7-6c); none in an ordinary run.
-    pub found: crate::report::archive::requests::FoundQueries<'a>,
 }
 
 /// The values of a batch's first query that `search-stats` and `ka-blocks` take (the
@@ -315,19 +311,15 @@ pub(super) struct ArchiveData<'a> {
 }
 
 /// Calls `each` with the queries and the archive of each batch of `render`'s spans, in order
-/// (`BatchArchive`: its request, `RunRequests::with_batch`, with the found queries' Bioseqs in their
-/// records' places, `FoundQueries::requests`, and its results).
+/// (`BatchArchive`: its request, `RunRequests::with_batch`, and its results).
 fn for_each_batch(
     data: &ArchiveData<'_>,
     render: &ArchiveRender<'_>,
     mut each: impl FnMut(Range<usize>, &BatchArchive<'_>) -> Result<()>,
 ) -> Result<()> {
-    let requests = render.found.requests(
-        requests(
-            matches!(data.shown, ShownSubjects::Fasta { .. }).then_some(data.subject_records),
-            data.mask_lowercase,
-        )
-        .with_listing(data.shown.archive_listing()),
+    let requests = requests(
+        matches!(data.shown, ShownSubjects::Fasta { .. }).then_some(data.subject_records),
+        data.mask_lowercase,
     );
     for span in render.spans.iter().cloned() {
         if span.is_empty() {

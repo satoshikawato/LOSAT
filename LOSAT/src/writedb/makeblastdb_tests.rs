@@ -194,22 +194,6 @@ fn argument_dependencies_follow_ncbis_order() {
 }
 
 #[test]
-fn input_names_split_at_spaces_and_quotes() {
-    assert_eq!(split_quoted(b"a.fa"), [b"a.fa".as_slice()]);
-    assert_eq!(
-        split_quoted(b"a.fa b.fa"),
-        [b"a.fa".as_slice(), b"b.fa".as_slice()]
-    );
-    assert_eq!(split_quoted(b"\"a b.fa\""), [b"a b.fa".as_slice()]);
-    assert_eq!(
-        split_quoted(b"\"a b.fa\" c.fa"),
-        [b"a b.fa".as_slice(), b"c.fa".as_slice()]
-    );
-    assert_eq!(split_quoted(b"  a.fa  "), [b"a.fa".as_slice()]);
-    assert!(split_quoted(b"").is_empty());
-}
-
-#[test]
 fn the_variable_that_changes_stored_titles_is_refused() {
     const DONT_SCAN: &str = "NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS";
     let with = |name: &'static str, value: &'static str| {

@@ -19,18 +19,19 @@ Length=320
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
+JHT00001 record one again                                             216     1e-72
 JHT00001.1 record one                                                 216     1e-72
 
 
 
 Query_1     144  FWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPR  203
+JHT00001    1           ........................................K...R.....M..  159
+JHT00001    163  M..KML.LRPWM..QQSSKPQLTTKIN.C.-L.YK------.ML..Q..MRNA         300
 JHT00001.1  1           ........................................K...R.....M..  159
-JHT00001.1  1           ........................................K...R.....M..  159
-JHT00001.1  163  M..KML.LRPWM..QQSSKPQLTTKIN.C.-L.YK------.ML..Q..MRNA         300
 JHT00001.1  163  M..KML.LRPWM..QQSSKPQLTTKIN.C.-L.YK------.ML..Q..MRNA         300
 
 Query_1     204  SMWDKMLFLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHHIVV  263
-JHT00001.1  160  ...N.......W...............N..........PL........LH.........F  360
+JHT00001    160  ...N.......W...............N..........PL........LH.........F  360
                                                                           \  
                                                                           |  
                                                                     GDYCPER
@@ -40,7 +41,7 @@ JHT00001.1  160  ...N.......W...............N..........PL........LH.........F  3
                                                                     GDYCPER
 
 Query_1     264  NWLTISDLI  272
-JHT00001.1  361  .YY.NGL..  387
+JHT00001    361  .YY.NGL..  387
 JHT00001.1  361  .YY.NGL..  387
 
 

@@ -6,13 +6,13 @@
 //! batch's read meets a title or Seq-id that LOSAT does not write as NCBI (K-B); and it checks the
 //! reported titles of every batch, also of those after the report whose load ended the run (the twin
 //! of TBLASTN's K-N), as its XML2 and JSON documents read the reported subjects' taxids. BLASTP
-//! (#2709) and TBLASTX look no Seq-id up, so their runs reach every batch. The rows
+//! (#2709), TBLASTN (#2736) and TBLASTX look no Seq-id up, so their runs reach every batch. The rows
 //! `db.runend.*` (`tests/db_search_manifest/*.runend.tsv`, NCBI's frozen bytes) pin the rest: the title posts
 //! of a batch after the run's end (review RVU12A F1), the reported titles that only the reports
 //! after the load that ends the run read, in that load's own batch or after the throwing `Hit`
 //! (F2), and the XML2 and JSON documents' taxid reads (N1).
-//! A refusal of a batch that the run reaches stays (before the first byte). BLASTN, BLASTP, BLASTX
-//! and TBLASTX look no Seq-id up, so their runs reach every batch.
+//! A refusal of a batch that the run reaches stays (before the first byte). BLASTN, BLASTP, BLASTX,
+//! TBLASTN and TBLASTX look no Seq-id up, so their runs reach every batch.
 //!
 //! Cells: the list `multidb/pa ids/noacc_v5` (or `multidb/na multidb/nnp`) with a database of `tchar/`, whose
 //! second query's batch looks `pa`'s (`na`'s) parsed Seq-id up in a list with a database without an

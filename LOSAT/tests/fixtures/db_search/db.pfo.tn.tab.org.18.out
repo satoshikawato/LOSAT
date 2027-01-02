@@ -25,12 +25,19 @@ Contains: RecName: Full=Hemopressin [Pan troglodytes]
 Length=142
 
                                            Organism Report                                           
-Accession                                 Description                                Score E-value 
+Accession                                       Description                           Score E-value 
 
                                    Homo sapiens (human) [primates]                                   
- 16        ENSTTEST0001.1 copy of record 1                                             286   4e-104  
- 8         ENSDART00000101709.5 cdna chromosome:GRCz11:3:55093581:55094399:1 gene:E... 151   6e-51   
- 11        ENSDART00000125092.4 cdna chromosome:GRCz11:3:55120330:55121125:-1 gene:... 144   1e-47   
- 10        ENSDART00000053077.6 cdna chromosome:GRCz11:3:55091230:55092051:-1 gene:... 102   2e-31   
- 9         ENSDART00000101713.5 cdna chromosome:GRCz11:3:55103445:55104310:-1 gene:... 90.1  1e-26   
- 12        ENSDART00000066384.5 cdna chromosome:GRCz11:12:20349865:20350629:-1 gene... 85.9  3e-25   
+ 16                   ENSTTEST0001.1 copy of record 1                                  286   4e-104  
+ ENST00000251595.11   cdna chromosome:GRCh38:16:172876:173710:1 gene:ENSG0000018853... 286   4e-104  
+ ENST00000320868.9    cdna chromosome:GRCh38:16:176680:177522:1 gene:ENSG0000020617... 286   4e-104  
+ 8                    ENSDART00000101709.5 cdna chromosome:GRCz11:3:55093581:550943... 151   6e-51   
+ 11                   ENSDART00000125092.4 cdna chromosome:GRCz11:3:55120330:551211... 144   1e-47   
+ ENST00000335295.4    cdna chromosome:GRCh38:11:5225464:5227071:-1 gene:ENSG0000024... 115   2e-36   
+ ENST00000336906.6    cdna chromosome:GRCh38:11:5253188:5254781:-1 gene:ENSG0000019... 113   5e-36   
+ 10                   ENSDART00000053077.6 cdna chromosome:GRCz11:3:55091230:550920... 102   2e-31   
+ ENST00000396895.3    cdna chromosome:GRCh38:11:5268345:5269945:-1 gene:ENSG0000021... 102   3e-31   
+ 9                    ENSDART00000101713.5 cdna chromosome:GRCz11:3:55103445:551043... 90.1  1e-26   
+ ENST00000292901.8    cdna chromosome:GRCh38:11:5232678:5234658:-1 gene:ENSG0000022... 86.7  2e-25   
+ 12                   ENSDART00000066384.5 cdna chromosome:GRCz11:12:20349865:20350... 85.9  3e-25   
+ ENST00000652335.1    cdna chromosome:GRCh38:16:142728:153964:1 gene:ENSG0000013065... 66.2  8e-18   

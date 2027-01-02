@@ -20,7 +20,7 @@ use crate::report::PairwiseHit;
 pub(super) fn shows_own_records(program: &str) -> bool {
     matches!(
         program,
-        "blastn" | "blastp" | "blastx" | "rpsblast" | "rpstblastn" | "tblastx"
+        "blastn" | "blastp" | "blastx" | "rpsblast" | "rpstblastn" | "tblastn" | "tblastx"
     )
 }
 
@@ -1214,6 +1214,46 @@ pub(super) fn assert_formats_as_alone_with(argv: &[&str], formats: &[(&str, bool
     });
 }
 
+/// The formats `formats` (outfmt 5 and another) of the `-db` command line `argv` each write
+/// alone, and the other format refuses a find whose found query lies in an earlier query batch
+/// than the reporting query's beside outfmt 5 (`refusal`), where outfmt 5 keeps the run's scope
+/// and the other format one batch's (line RG item X7-2h step 6a, lead answer L17: the interim
+/// refusal until each format writes with its own scope): the call where the formats fail alone
+/// (the Web's) writes outfmt 5's alone bytes and holds the other format's refusal; the call where
+/// every format fails the call (the library's) fails with it.
+pub(super) fn assert_refused_beside_outfmt_5(argv: &[&str], formats: &[&str], refusal: &str) {
+    let alone: Vec<Vec<u8>> = formats
+        .iter()
+        .map(|&outfmt| {
+            let (result, mut sinks, _) = search_refusing(argv, &[(outfmt, false)]);
+            assert_eq!(result, Ok(()), "outfmt {outfmt} alone");
+            sinks.remove(0)
+        })
+        .collect();
+    let fails_alone: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
+    let (result, sinks, refused) = search_refusing(argv, &fails_alone);
+    assert_eq!(result, Ok(()), "the call where the formats fail alone");
+    for (((&outfmt, sink), alone), refused) in formats.iter().zip(&sinks).zip(&alone).zip(&refused)
+    {
+        if outfmt == "5" {
+            assert_eq!(refused, &None, "outfmt 5 beside outfmt {formats:?}");
+            assert!(sink == alone, "outfmt 5 as the call of outfmt 5 alone");
+        } else {
+            assert!(
+                refused
+                    .as_ref()
+                    .is_some_and(|error| error.contains(refusal)),
+                "outfmt {outfmt} beside outfmt 5: {refused:?}"
+            );
+        }
+    }
+    let fails_call: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+    let error = search_refusing(argv, &fails_call)
+        .0
+        .expect_err("the call fails");
+    assert!(error.contains(refusal), "the call: {error}");
+}
+
 /// [`assert_formats_as_alone`] of calls through the owner of a format's run alone (as the
 /// library's `api::run` and LOSAT Web's searches call the engines, [`search_owned`]): BLASTP's
 /// later format whose batches' prefetch stops where the call's first format goes on takes its
@@ -1270,52 +1310,6 @@ fn assert_calls_as_alone(
     );
 }
 
-/// [`assert_refused_beside_outfmt_5`] in a program whose outfmt 5 refuses the find alone (BLASTX
-/// and TBLASTN, whose rows do not read the found query's letters): the other format writes alone
-/// and refuses it beside outfmt 5 (`refusal`), and outfmt 5 fails with its alone error. Where the
-/// formats fail alone, each holds its refusal; where every format fails the call, the call fails
-/// with the error of the first format whose command line alone refuses, outfmt 5's (lead answer
-/// Q1).
-pub(super) fn assert_refused_beside_refused_outfmt_5(
-    argv: &[&str],
-    formats: &[&str],
-    refusal: &str,
-) {
-    let xml_error = search_refusing(argv, &[("5", false)])
-        .0
-        .expect_err("outfmt 5 alone");
-    assert!(
-        !xml_error.contains(refusal),
-        "outfmt 5 alone refuses the query that it finds: {xml_error}"
-    );
-    let assert_error = |outfmt: &str, error: &str| match outfmt {
-        "5" => assert_eq!(error, xml_error, "outfmt 5 as the call of outfmt 5 alone"),
-        _ => assert!(
-            error.contains(refusal),
-            "outfmt {outfmt} beside outfmt 5: {error}"
-        ),
-    };
-    for &outfmt in formats.iter().filter(|&&outfmt| outfmt != "5") {
-        let (result, ..) = search_refusing(argv, &[(outfmt, false)]);
-        assert_eq!(result, Ok(()), "outfmt {outfmt} alone");
-    }
-    let fails_alone: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
-    let (result, _, refused) = search_refusing(argv, &fails_alone);
-    assert_eq!(result, Ok(()), "the call where the formats fail alone");
-    for (&outfmt, refused) in formats.iter().zip(&refused) {
-        let error = refused.as_deref().unwrap_or("no refusal");
-        assert_error(outfmt, error);
-    }
-    let fails_call: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
-    let error = search_refusing(argv, &fails_call)
-        .0
-        .expect_err("the call fails");
-    assert_eq!(
-        error, xml_error,
-        "the call fails with outfmt 5's alone error"
-    );
-}
-
 /// The FASTA file `fixture` (under `LOSAT/tests/`) with `pad` letters `letter` after its first
 /// record's residues: a first record longer than the default query batch of a `-db` search
 /// (10000 letters in blastp, `api::batches`; 5000 in blastn's first batch, `BatchSizeMixer`)
@@ -1336,25 +1330,12 @@ pub(super) fn with_padded_first_record(fixture: &str, letter: u8, pad: usize) ->
     TempFasta(path)
 }
 
-/// A call whose formats all failed alone ends the run there, as each format's run alone ended
-/// with its refusal (line RG item X7-2h, review RV2H-1 A3; X7-2h PR 1 F7h): LOSAT Web's call of
-/// outfmt 0 alone (FailsAlone; `-num_descriptions`/`-num_alignments` beside an own outfmt above 4)
-/// holds 0's alone refusal of the first query batch and returns `Ok`, where until then it went on
-/// to the second batch and failed with that batch's prefetch error, which the Web showed in place
-/// of 0's refusal. The first query (padded past its batch with `pad`) holds the letters of
+/// The command line of LOSAT Web's call of outfmt 0 alone for `program`, with its query file (kept in
+/// the returned `TempFasta`). The first query (padded past its batch with `pad`) holds the letters of
 /// `pdbnorm`'s 1AB8 (record_letters(pdup, 2) of `make_pdbchain.py`; chain 200, no Bioseq), whose
-/// description line `-show_gis` refuses; the second query is
-/// `q_dualx` (`pdbdualx`'s X, whose prefetch stops at the dual record, row
-/// `db.pdbchain.pf9b.blastp.on.6slen`). `program`'s query is back-translated where it is
-/// nucleotide (`make_pdbchain.py` BACK), and its databases the nucleotide twins where they are.
-pub(super) fn assert_all_failed_call_ends_run(program: &str, padding: (u8, usize)) {
-    let (_fasta, argv) = all_failed_call_argv(program, padding);
-    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    assert_formats_as_alone(&argv, &[("0", true)]);
-}
-
-/// The command line of [`assert_all_failed_call_ends_run`] for `program`, with its query file
-/// (kept in the returned `TempFasta`).
+/// description line `-show_gis` refuses; the second query is `q_dualx` (`pdbdualx`'s X).
+/// `program`'s query is back-translated where it is nucleotide (`make_pdbchain.py` BACK), and its
+/// databases the nucleotide twins where they are.
 pub(super) fn all_failed_call_argv(
     program: &str,
     (letter, pad): (u8, usize),
@@ -1456,121 +1437,6 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
     assert_failed_alone_as_alone(&argv, "0", &[]);
 }
 
-/// A call whose formats all failed alone at a query batch's `-parse_deflines` check of its found
-/// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch and
-/// later checks, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
-/// review RV2H-2 N1): LOSAT Web's call of outfmt 0 alone (FailsAlone) of `program` for one query
-/// of the letters of `pdbchain/q_pdb1ab1` (`.faa`, or `.fna` where the query is nucleotide) read
-/// with `-parse_deflines` and `-query_loc`, under which the scope's find of the query for a
-/// database sequence is refused, not shown (`common::database::refuse_id_of_a_query`). Against the
-/// nucleotide databases `pdbn pdbndualx` it is `pdb|1AB1|A`, the Seq-id of `pdbn`'s first record
-/// and one of the dual record's, which a later check refuses (for its Seq-align id NCBI BLAST+
-/// writes `pdbn`'s record). Under `-export_search_strategy`, whose file holds what the run alone
-/// left in it. Until then TBLASTN went on past the refusal to that refusal, which no run alone
-/// reaches.
-pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
-    let nucleotide_query = matches!(program, "blastn" | "blastx" | "tblastx");
-    let letters = fixture_letters(match nucleotide_query {
-        true => "tests/db_search/pdbchain/q_pdb1ab1.fna",
-        false => "tests/db_search/pdbchain/q_pdb1ab1.faa",
-    });
-    let (id, db) = (
-        "pdb|1AB1|A q1",
-        "tests/db_search/pdbchain/pdbn tests/db_search/pdbchain/pdbndualx",
-    );
-    let fasta = TempFasta::new(&format!("found_all_failed_{program}.fa"), &[(id, &letters)]);
-    let query = fasta.0.display().to_string();
-    let range = if nucleotide_query { "1-600" } else { "1-200" };
-    let strategy = temp_path(&format!("found_all_failed_{program}.asn"));
-    let strategy_path = strategy.display().to_string();
-    let argv = [
-        "losat",
-        program,
-        "-db",
-        db,
-        "-query",
-        &query,
-        "-parse_deflines",
-        "-query_loc",
-        range,
-        "-export_search_strategy",
-        &strategy_path,
-    ];
-    assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
-}
-
-/// A call whose formats all failed alone at the `-subject` records' finds of its first query
-/// batch ends there, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
-/// audit of the `-subject` finds checks): where the finds are resolved before the batch's search
-/// (`query_batch::SubjectFinds::resolve`: TBLASTN's
-/// `QueryBatches::resolve_run_finds`) or where the batch's reported pairs are checked after it
-/// (`report::query_bioseq::check` with `Named::Record`:
-/// TBLASTN's `SubjectFound::check`). LOSAT's call of `outfmt` alone (FailsAlone), the library's
-/// and LOSAT Web's (which takes the hits), of `program` with `options` against
-/// `tests/db_search/x76/kcn.fa` for the records of
-/// `query`, a find of which `outfmt` refuses (rows `db.x76.*.reject`), a record of `pad` letters
-/// `letter` with a hyphen and an invalid residue, which fills the batch and which the reader
-/// posts, and a second batch's record that the reader posts too, under
-/// `-export_search_strategy`: until then the call went on to the batch's request, search or
-/// reports, or to the later batch, or left out the batch's messages at the stop that its end
-/// made (`ReportOutputs::end_if_all_failed_before`), or wrote into the archive (outfmt 11) at its
-/// end the error archive of the messages saved before, where its run alone, ended by LOSAT's
-/// refusal, writes none (`ReportOutputs::finish_archive`), which no such run does.
-pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
-    program: &str,
-    query: &str,
-    (letter, pad): (u8, usize),
-    (outfmt, options): (&str, &[&str]),
-) {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(manifest.join(query)).expect(query);
-    let mut records: Vec<(String, Vec<u8>)> = text
-        .split('>')
-        .filter(|record| !record.is_empty())
-        .map(|record| {
-            let (title, letters) = record.split_once('\n').unwrap_or((record, ""));
-            let letters = letters.lines().flat_map(|line| line.trim().bytes());
-            (title.to_owned(), letters.collect())
-        })
-        .collect();
-    let mut second = records[0].1[..60].to_vec();
-    second.extend_from_slice(b"-1");
-    second.extend_from_slice(&records[0].1[60..120]);
-    let mut filler = vec![letter; pad];
-    filler.splice(60..60, *b"-1");
-    records.push(("filler a hyphen and an invalid residue".to_owned(), filler));
-    records.push(("second a hyphen and an invalid residue".to_owned(), second));
-    let named: Vec<(&str, &[u8])> = records
-        .iter()
-        .map(|(title, letters)| (title.as_str(), letters.as_slice()))
-        .collect();
-    let stem = Path::new(query)
-        .file_stem()
-        .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-    let name = format!("subject_finds_all_failed_{program}_{stem}_{outfmt}");
-    let fasta = TempFasta::new(&format!("{name}.fa"), &named);
-    let query = fasta.0.display().to_string();
-    let strategy = temp_path(&format!("{name}.asn"));
-    let strategy_path = strategy.display().to_string();
-    let mut argv = vec![
-        "losat",
-        program,
-        "-query",
-        &query,
-        "-subject",
-        KCN,
-        "-evalue",
-        "1e-10",
-        "-parse_deflines",
-        "-export_search_strategy",
-        &strategy_path,
-    ];
-    argv.extend_from_slice(options);
-    for hits in [false, true] {
-        assert_failed_alone_as_alone_with(&argv, outfmt, &[strategy.as_path()], hits);
-    }
-}
-
 /// The letters of the FASTA file `path` (of the crate), its title lines left out.
 pub(super) fn fixture_letters(path: &str) -> Vec<u8> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -1639,90 +1505,6 @@ pub(super) fn assert_failed_alone_as_alone_with(
         "the call's posts as alone"
     );
     assert_eq!(call_files, alone_files, "the files as alone");
-}
-
-/// The formats `formats` (outfmt 5 and another) of the `-db` command line `argv` each write
-/// alone, and the other format refuses a find whose found query lies in an earlier query batch
-/// than the reporting query's beside outfmt 5 (`refusal`), where outfmt 5 keeps the run's scope
-/// and the other format one batch's (line RG item X7-2h step 6a, lead answer L17: the interim
-/// refusal until each format writes with its own scope): the call where the formats fail alone
-/// (the Web's) writes outfmt 5's alone bytes and holds the other format's refusal; the call where
-/// every format fails the call (the library's) fails with it.
-pub(super) fn assert_refused_beside_outfmt_5(argv: &[&str], formats: &[&str], refusal: &str) {
-    let alone: Vec<Vec<u8>> = formats
-        .iter()
-        .map(|&outfmt| {
-            let (result, mut sinks, _) = search_refusing(argv, &[(outfmt, false)]);
-            assert_eq!(result, Ok(()), "outfmt {outfmt} alone");
-            sinks.remove(0)
-        })
-        .collect();
-    let fails_alone: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
-    let (result, sinks, refused) = search_refusing(argv, &fails_alone);
-    assert_eq!(result, Ok(()), "the call where the formats fail alone");
-    for (((&outfmt, sink), alone), refused) in formats.iter().zip(&sinks).zip(&alone).zip(&refused)
-    {
-        if outfmt == "5" {
-            assert_eq!(refused, &None, "outfmt 5 beside outfmt {formats:?}");
-            assert!(sink == alone, "outfmt 5 as the call of outfmt 5 alone");
-        } else {
-            assert!(
-                refused
-                    .as_ref()
-                    .is_some_and(|error| error.contains(refusal)),
-                "outfmt {outfmt} beside outfmt 5: {refused:?}"
-            );
-        }
-    }
-    let fails_call: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
-    let error = search_refusing(argv, &fails_call)
-        .0
-        .expect_err("the call fails");
-    assert!(error.contains(refusal), "the call: {error}");
-}
-
-/// The formats outfmt 5 and `other` of the `-db` search of `program` (the database and options
-/// `rest`) of the two records of `fixture`, whose first query finds a database sequence with the
-/// generated id of the second query (`lcl|Query_2`, without `-parse_deflines`), with the first
-/// record padded past the program's first query batch (`pad` letters `letter`,
-/// `with_padded_first_record`): outfmt 5 alone refuses that find (NCBI's scope, which that format
-/// keeps for the run, then takes the second batch's query for the sequence) and `other` alone
-/// writes it (its scope holds one batch, which does not hold that query); a call of both, in
-/// either order, judges each format as its run alone (`assert_formats_as_alone`; line RG item
-/// X7-2h, review RV2H-1 F1). The pad puts the second query in a later batch: the fields that
-/// show the found sequence (`SPLIT_FIELDS`) differ from those of the fixture as it is, one batch,
-/// where NCBI takes the second query for the sequence (LOSAT writes that or refuses), while
-/// NCBI 2.17.0 writes the same fields for the padded record as for the fixture under
-/// `BATCH_SIZE=1` (`rest` keeps the padded query's HSPs those of the fixture).
-pub(super) fn assert_later_batch_find_as_alone(
-    program: &str,
-    (fixture, letter, pad): (&str, u8, usize),
-    rest: &[&str],
-    other: &str,
-) {
-    const SPLIT_FIELDS: &str = "6 qseqid sseqid slen sseq";
-    let argv = |query: &str| -> Vec<String> {
-        ["losat", program, "-query", query]
-            .iter()
-            .chain(rest)
-            .map(|word| (*word).to_owned())
-            .collect()
-    };
-    let fasta = with_padded_first_record(fixture, letter, pad);
-    let padded = argv(&fasta.0.display().to_string());
-    let padded: Vec<&str> = padded.iter().map(String::as_str).collect();
-    let one_batch = argv(fixture);
-    let one_batch: Vec<&str> = one_batch.iter().map(String::as_str).collect();
-    let shown = |argv: &[&str]| {
-        let (result, mut sinks, _) = search_refusing(argv, &[(SPLIT_FIELDS, false)]);
-        result.map(|()| sinks.remove(0))
-    };
-    let split = shown(&padded).expect("the padded record's fields");
-    assert!(!split.is_empty(), "the padded record's fields");
-    assert_ne!(shown(&one_batch), Ok(split), "the pad splits the batch");
-    for formats in [[(other, false), ("5", true)], [("5", true), (other, false)]] {
-        assert_formats_as_alone(&padded, &formats);
-    }
 }
 
 /// The reports of the `-subject` search `argv` (`-parse_deflines`) whose one subject record NCBI's
@@ -1824,8 +1606,8 @@ pub(super) fn sseq_as_query_slices(table: &str, query: &str) -> Vec<String> {
 /// and subject row as the custom tabular report of the same call writes them (`sstart send nident
 /// sseq`, which NCBI BLAST+ 2.17.0 writes, `db.x76.*.sloc*` rows), for a pair whose Seq-align
 /// `-subject_loc`'s remap moves as for one it keeps at the searched coordinates (line WUX item
-/// D-59-3, 2026-12-18). BLASTN, BLASTP, BLASTX and TBLASTX show the `-subject` record itself, at its
-/// own coordinates, in both.
+/// D-59-3, 2026-12-18). BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX show the `-subject` record
+/// itself, at its own coordinates, in both.
 pub(super) fn assert_hit_records_as_table(
     program: &str,
     queries: &[&str],
@@ -1968,7 +1750,7 @@ impl OwnRecord {
     /// one, read from the input's letters: as they are in the rows of BLASTN and of the programs of
     /// protein subjects, else their translation (genetic code 1), made here, not by the program.
     /// `None` past the record's end.
-    fn row_letters(&self, program: &str, start: usize, end: usize) -> Option<String> {
+    pub(super) fn row_letters(&self, program: &str, start: usize, end: usize) -> Option<String> {
         const BASES: &[u8; 4] = b"TCAG";
         if matches!(
             program,

@@ -1,0 +1,279 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastp",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">lcl|q1 query one"
+                  }
+                }
+              },
+              title "lcl|q1 query one"
+            },
+            inst {
+              repr raw,
+              mol aa,
+              length 80,
+              seq-data ncbieaa "MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSW
+KVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL"
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "Query_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">Query_1 subject alpha"
+                }
+              }
+            },
+            title "subject alpha"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 64,
+            seq-data ncbieaa "VLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWPANMSWKVLMKYEF
+SSDIHPWICWIPKEQQ"
+          }
+        },
+        {
+          id {
+            swissprot {
+              accession "P12345"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">P12345 subject beta"
+                }
+              }
+            },
+            title "subject beta"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 80,
+            seq-data ncbieaa "MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWAANMSWKV
+LMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL"
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFiltering",
+          value boolean FALSE
+        },
+        {
+          name "WordThreshold",
+          value integer 11
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 8418
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 418
+          },
+          {
+            id str "blast_score",
+            value int 418
+          },
+          {
+            id str "e_value",
+            value real { 181295498105467, 10, -74 }
+          },
+          {
+            id str "bit_score",
+            value real { 165621655013498, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 79
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 79
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            swissprot {
+              accession "P12345"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            80
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      },
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 338
+          },
+          {
+            id str "blast_score",
+            value int 338
+          },
+          {
+            id str "e_value",
+            value real { 160368775392931, 10, -62 }
+          },
+          {
+            id str "bit_score",
+            value real { 134805688940109, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 64
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 64
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 805, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Query_1"
+          },
+          starts {
+            6,
+            0
+          },
+          lens {
+            64
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 323011722775749, 10, -15 },
+        k { 13493738985592, 10, -14 },
+        h { 511020675032218, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 8418",
+      "Effective search space used: 8418",
+      "Length adjustment: 11"
+    }
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [blastp] mt_mode cannot be overridden when using a
+ search strategy"
+    }
+  }
+}

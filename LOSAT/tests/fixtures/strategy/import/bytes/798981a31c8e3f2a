@@ -1,0 +1,19 @@
+# BLASTP 2.17.0+
+# Query: lcl|qp1 query protein one
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 4 hits found
+lcl|qp1	subject	89.286	140	12	1	1	140	1	137	9.28e-94	255
+lcl|qp1	AB000002.1	91.346	104	6	1	1	104	1	101	4.68e-70	194
+lcl|qp1	AB000001.1	69.930	143	37	2	2	140	2	142	4.94e-67	188
+lcl|qp1	s4	65.138	109	32	2	36	140	1	107	1.10e-45	132
+# BLASTP 2.17.0+
+# Query: lcl|qp2 unrelated protein (no hits expected)
+# Database: User specified sequence set (Input: )
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 4 hits found
+lcl|qp2	subject	66.667	6	2	0	33	38	35	40	2.7	12.7
+lcl|qp2	subject	33.333	9	6	0	24	32	1	9	3.3	12.3
+lcl|qp2	AB000002.1	33.333	9	6	0	24	32	1	9	2.7	12.3
+lcl|qp2	AB000002.1	57.143	7	3	0	33	39	35	41	3.1	12.3
+# BLAST processed 2 queries

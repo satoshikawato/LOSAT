@@ -193,7 +193,10 @@ fn search_records(
     // The environment of a search of subject records, after the subjects' warnings
     // (`native::run_inner`).
     app::check_search_environment(args.app().name(), true)?;
-    let records_parsed = if args.parse_deflines {
+    let records_parsed = if crate::report::archive::read::import::ImportRun::subject_ids_read(
+        args.import.as_ref(),
+        args.parse_deflines,
+    ) {
         // LOSAT's refusals of the records in outfmt 0 to 4, each such format's (`FormatRefusal`).
         RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             for (format, options) in outputs.formats.iter_mut().zip(&resolved) {

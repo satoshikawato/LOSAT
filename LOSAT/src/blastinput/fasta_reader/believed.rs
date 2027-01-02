@@ -79,6 +79,92 @@ pub struct BelievedIds {
     /// Bioseq for it, which NCBI's scope finds for the id. Fits in the trailing padding, as
     /// `written_ids`.
     pub hist: bool,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
+    /// Whether the tabular formats show a local id of these as the first word of the record's
+    /// title (`s_ReplaceLocalId` without `parse_local`): a subject Bioseq of a search strategy in
+    /// a run without `-parse_deflines` (`StrategySubjects`). Every other format shows the id. Fits
+    /// in the trailing padding, as `written_ids`.
+    pub titled: bool,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:354-367
+/// The ids of the subject Bioseqs of a search strategy, which the import
+/// (`report::archive::read::queries::render_subjects`) gives the reader of their text beside it, by
+/// the records' places: NCBI searches each Bioseq under its own ids, and a definition line cannot
+/// say every id.
+#[derive(Debug, Default)]
+pub(crate) struct StrategySubjects {
+    /// By the record's place (from 0), its own ids; `None`, and nothing at the end, for a Bioseq
+    /// whose one id is the `Subject_N` that the reader gives the record of that place.
+    own: Vec<Option<Box<OwnIds>>>,
+    /// Whether the run has `-parse_deflines`: a line without own ids then starts with
+    /// `lcl|Subject_N`, and the tabular formats show a local id as it is (`BelievedIds::titled`).
+    parse_deflines: bool,
+}
+
+/// The ids of a subject Bioseq of a strategy other than the reader's.
+#[derive(Debug)]
+pub(crate) struct OwnIds {
+    pub(crate) ids: Vec<ParsedSeqId>,
+    /// Where the title starts in the record's definition line, after the word that shows the ids.
+    pub(crate) title_at: usize,
+}
+
+impl StrategySubjects {
+    pub(crate) fn new(parse_deflines: bool) -> Self {
+        Self {
+            own: Vec::new(),
+            parse_deflines,
+        }
+    }
+
+    /// Adds the ids of the record of the place `place`, after those of the places before it.
+    pub(crate) fn push(&mut self, place: usize, own: OwnIds) {
+        self.own.resize_with(place, || None);
+        self.own.push(Some(Box::new(own)));
+    }
+
+    /// Whether the reader needs them: without them it reads the records as those of any `-subject`
+    /// file without `-parse_deflines`.
+    pub(crate) fn needed(&self) -> bool {
+        self.parse_deflines || !self.own.is_empty()
+    }
+
+    /// The ids of the record of the place `place` and where its title starts in its definition
+    /// line; `generated` is the id `Subject_N` that the reader gives it.
+    pub(crate) fn ids_at(&self, place: usize, generated: &str) -> SubjectIds {
+        match self.own.get(place) {
+            Some(Some(own)) => SubjectIds {
+                ids: own.ids.clone(),
+                title_at: own.title_at,
+                shown: true,
+            },
+            _ => SubjectIds {
+                ids: generated_ids(generated),
+                title_at: match self.parse_deflines {
+                    true => 1 + Self::GENERATED_PREFIX.len() + generated.len(),
+                    false => 1,
+                },
+                shown: self.parse_deflines,
+            },
+        }
+    }
+
+    /// What stands before the id `Subject_N` in a line under `-parse_deflines`.
+    pub(crate) const GENERATED_PREFIX: &'static str = "lcl|";
+
+    pub(crate) fn parse_deflines(&self) -> bool {
+        self.parse_deflines
+    }
+}
+
+/// The ids of one record of a strategy's subjects (`StrategySubjects::ids_at`).
+pub(crate) struct SubjectIds {
+    pub(crate) ids: Vec<ParsedSeqId>,
+    pub(crate) title_at: usize,
+    /// Whether the record has them (`FastaRecord::believed`): not a generated id without
+    /// `-parse_deflines`, which is shown as that of any record read without the option.
+    pub(crate) shown: bool,
 }
 
 impl BelievedIds {
@@ -135,6 +221,7 @@ impl BelievedIds {
             named_molecule: None,
             written_ids: false,
             hist: false,
+            titled: false,
         }
     }
 
@@ -301,6 +388,9 @@ pub(crate) fn refused_id(
     None
 }
 
+/// Where the ids of two records come from in the words of `duplicate_id`.
+pub(crate) const UNDER_PARSE_DEFLINES: &str = " under -parse_deflines";
+
 /// The ids that the records of a role read before have (`duplicate_id`): the subjects of a
 /// reader, the queries of a scope (`query_batch::QueryScope`): the keys of `scope_keys` and
 /// `kind_keys`, as the scope's one key store ([`crate::seqid::relation::QueryIndex`]) holds them.
@@ -438,11 +528,13 @@ impl SeenIds for HashSet<u64> {
 /// (its own keys answer none of them). A record of the other role is
 /// `crate::seqid::id_scope::IdScope::add_record`'s. `program`: the program whose rules of the
 /// queries' scope apply (BLASTN's, PSIBLAST's); `name`: the name in the refusal (`program`'s, or
-/// the running application's where it runs another program's strategy).
+/// the running application's where it runs another program's strategy). `origin` names where the
+/// ids come from: [`UNDER_PARSE_DEFLINES`], or nothing for a strategy's subjects without the option.
 pub(crate) fn duplicate_id(
     ids: &[ParsedSeqId],
     seen: &mut impl SeenIds,
     role: &str,
+    origin: &str,
     program: &str,
     name: &str,
 ) -> Option<anyhow::Error> {
@@ -473,7 +565,7 @@ pub(crate) fn duplicate_id(
                 _ => subject_pair_reason(ids, id, &*seen, fasta).into(),
             };
             return Some(anyhow::anyhow!(
-                "two {role} records have the Seq-id {} under -parse_deflines{scope} ({why}); this \
+                "two {role} records have the Seq-id {}{origin}{scope} ({why}); this \
                  is not supported by LOSAT's {name}",
                 fasta(id)
             ));
@@ -490,16 +582,16 @@ pub(crate) fn duplicate_id(
         }
         if family == Some(WeakFamily::Name) {
             return Some(anyhow::anyhow!(
-                "two {role} records have the name of {} with and without an accession under \
-                 -parse_deflines{scope} (NCBI BLAST+ shows them as one sequence); this is not \
+                "two {role} records have the name of {} with and without an \
+                 accession{origin}{scope} (NCBI BLAST+ shows them as one sequence); this is not \
                  supported by LOSAT's {name}",
                 fasta(id)
             ));
         }
         if program == "BLASTN" && family == Some(WeakFamily::Version) {
             return Some(anyhow::anyhow!(
-                "two {role} records have the accession of {} with and without a version under \
-                 -parse_deflines{scope} (NCBI BLAST+'s BLASTN writes a warning of its scope); \
+                "two {role} records have the accession of {} with and without a \
+                 version{origin}{scope} (NCBI BLAST+'s BLASTN writes a warning of its scope); \
                  this is not supported by LOSAT's {name}",
                 fasta(id)
             ));

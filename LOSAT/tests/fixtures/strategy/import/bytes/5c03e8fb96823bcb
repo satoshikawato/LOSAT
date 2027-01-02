@@ -1,0 +1,103 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           4 sequences; 488 total letters
+
+
+
+Query= lcl|qp1 query protein one
+
+Length=140
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject alpha                                                      255     9e-94
+AB000002.1 subject gamma                                              194     5e-70
+AB000001.1 subject beta                                               188     5e-67
+s4 unnamed protein product                                            132     1e-45
+
+
+
+Query_1     1    MWMEHSVLKANFAVLRKVMDDPKIRDGPMAVMKGWENYCWP----ANMSWKVLMKYEFSS  56
+s1          1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWP----ANMSWKVLMKYEFSS  56
+AB000002.1  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCWP----ANMSWKVLMKYEFSS  56
+AB000001.1  2     WMEHSVLKADQLQLRKVMDDPKIRDGPMAVMKVWESYCFILHSIANMSAHVLMKYEFQS  60
+s4          1                                       ESYCFILHSIANMSAHVLMKYEFQS  25
+
+Query_1     57   DIHPCNLWICWIPKEMATPGWWNTDTLHMSEMGLWMHKYPKCMCVMVRPTDQSLRHWKIM  116
+s1          57   DIHP---WICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHWEIN  113
+AB000002.1  57   DIHP---WICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYPKCMCVMVR              101
+AB000001.1  61   GIHPCNQWTCWIPKYMAVPGWCPTDTLHVSEMGLWMHCEP--MCHMVRETTHALRHWKIN  118
+s4          26   GIHPCNQWTCWIPKYMAVPGWCPTDTLHVSEMGLWMHCEP--MCHMVRETTHALRHWKIN  83
+
+Query_1     117  HDANFEKLKIFHYMVGHGRTASEG  140
+s1          114  TDANFEKLKILHHMVGHGRTASEG  137
+AB000001.1  119  EICNFEKLKAFPYQVPMGRAANEG  142
+s4          84   EICNFEKLKAFPYQVPMGRAANEG  107
+
+
+Lambda      K        H        a         alpha
+   0.325    0.135    0.500    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 46332
+
+
+Query= lcl|qp2 unrelated protein (no hits expected)
+
+Length=45
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 subject alpha                                                      12.7    2.7  
+AB000002.1 subject gamma                                              12.3    2.7  
+
+
+
+Query_2     24  LWKEHLTFQWCNYFWT  39
+s1          1   MWMEHSVLK         9
+s1          35           WENYCW   40
+AB000002.1  1   MWMEHSVLK         9
+AB000002.1  35           WENYCWP  41
+
+
+Lambda      K        H        a         alpha
+   0.328    0.137    0.542    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13392
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 488
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

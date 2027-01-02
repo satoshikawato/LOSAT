@@ -4871,8 +4871,8 @@ pub(super) struct SubjectKeys<'a> {
     pub(super) listed_ordinals: Option<(&'a [u32], crate::seqdb::OidMap<'a>)>,
     /// The parsed Seq-ids of a database's subjects by rank (empty without them).
     pub(super) parsed: &'a [Option<Arc<ParsedSubject>>],
-    /// The `-subject` records whose Seq-align ids `-parse_deflines` read (`id_records`; empty
-    /// without it).
+    /// The `-subject` records whose Seq-ids are their Seq-align ids (`id_records`; empty for the
+    /// others).
     pub(super) records: &'a [FastaRecord],
     /// What the PSSM reads by those Seq-align ids where it is not the subject's own letters
     /// (`ListedTitles::pssm_reads`; empty without parsed Seq-ids).
@@ -4892,14 +4892,15 @@ pub(super) struct SubjectKeys<'a> {
 }
 
 /// The records of `shown` whose ids are the keys of a search of `-subject` records
-/// (`SubjectKeys::records`): all under `-parse_deflines`, none without it.
+/// (`SubjectKeys::records`): all under `-parse_deflines` or where a search strategy's subjects have
+/// ids of their own (`StrategySubjects`), none otherwise.
 pub(super) fn id_records<'a>(
     args: &ResolvedBlastpArgs,
     shown: ShownSubjects<'a>,
 ) -> &'a [FastaRecord] {
     match shown {
         ShownSubjects::Listed(_) => &[],
-        _ if args.parse_deflines => shown.records(),
+        _ if args.subject_ids_read => shown.records(),
         _ => &[],
     }
 }

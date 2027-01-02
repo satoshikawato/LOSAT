@@ -7243,11 +7243,12 @@ fn read_cli_subjects(
     // NCBI reads the records one at a time, writes each one's messages as it reads it, and
     // checks each one's range after reading it: a range that starts past the end of a
     // record stops the reading there (`read_subjects`).
-    let mut subject_source = FastaInputSource::from_file(
-        subject_file,
+    let mut subject_source = crate::report::archive::read::import::ImportRun::subject_source(
+        args.import.as_ref(),
+        args.parse_deflines,
         ReaderConfig::subject(args.app().name(), false, settings.data_loaders)
-            .with_record_files(files)
-            .with_parse_deflines(args.parse_deflines),
+            .with_record_files(files),
+        |config| FastaInputSource::from_file(subject_file, config),
     );
     subject_source.set_id_scope(args.id_scope.clone());
     // EXPERIMENT (LOSAT_X_BNSTORE): without a subject range, each record's letters are packed as
@@ -12013,7 +12014,11 @@ fn write_reports_untimed(
     } else {
         Vec::new()
     };
-    let records_parsed = if args.parse_deflines && reported.is_none() {
+    let records_parsed = if crate::report::archive::read::import::ImportRun::subject_ids_read(
+        args.import.as_ref(),
+        args.parse_deflines,
+    ) && reported.is_none()
+    {
         crate::report::db_subject::own_records(crate::report::db_subject::parsed_records(
             subject_letters
                 .records()

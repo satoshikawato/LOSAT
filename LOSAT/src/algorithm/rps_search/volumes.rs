@@ -618,7 +618,7 @@ pub(crate) fn search_sets(
 /// ranges does.
 ///
 /// `own_records`: the program writes every hit with the record of the sequence that it is aligned
-/// to (`ResolvedBlastpArgs::shows_own_records`), so a reported profile out of the ranges is that
+/// to, so a reported profile out of the ranges is that
 /// profile, by its ordinal id past the included ones, whatever a lookup of its Seq-id gives.
 pub(crate) fn report_ordinal_ids(
     db: &SeqDb,

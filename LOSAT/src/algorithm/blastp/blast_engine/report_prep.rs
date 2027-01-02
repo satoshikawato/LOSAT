@@ -143,8 +143,7 @@ impl ReportPrep<'_, '_> {
     }
 
     /// How the format of position `format` reads the copies of one record that follow each other
-    /// in a hit list, in a call that writes every hit with its own record
-    /// (`ResolvedBlastpArgs::shows_own_records`).
+    /// in a hit list: each is written with its own record.
     fn copy_reads(&self, format: usize) -> CopyReads {
         let fields = match self.format_plans.get(format) {
             Some(BlastpReport::CustomTabular(fields)) => Some(*fields),

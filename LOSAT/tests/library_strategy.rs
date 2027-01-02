@@ -12,6 +12,8 @@ use std::path::PathBuf;
 
 use losat::api::{run, run_collect, run_to_file, validate, Error, Inputs, Program};
 
+use crate::support::{losat_in, TestDir};
+
 /// The rows `C.<program>.from.<program>` of `import_cases.tsv` that exit 0 (alone and with the
 /// command line's options).
 const C_ROWS: usize = 52;
@@ -299,16 +301,11 @@ fn a_file_that_is_not_a_strategy_is_the_command_lines_error() {
 #[test]
 fn a_strategy_that_ends_after_its_header_is_the_librarys_refusal() {
     let header = b"Blast4-request ::= ";
-    let file = std::env::temp_dir().join(format!("losat_header_only_{}", std::process::id()));
-    std::fs::write(&file, header).unwrap();
-    let command = std::process::Command::new(env!("CARGO_BIN_EXE_losat"))
-        .args(["blastp", "-import_search_strategy"])
-        .arg(&file)
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_file(&file);
-    assert_eq!(command.status.code(), Some(0), "{command:?}");
-    assert!(command.stderr.is_empty(), "{command:?}");
+    let dir = TestDir::new("library_strategy_header_only");
+    std::fs::write(dir.join("header.asn"), header).unwrap();
+    let command = losat_in(&dir, &["blastp", "-import_search_strategy", "header.asn"]);
+    assert_eq!(command.code, Some(0), "{}", command.stderr);
+    assert_eq!(command.stderr, "");
     let search = validate(Program::Blastp, &[]).unwrap();
     let error = search.read_strategy(header).unwrap_err();
     let refusal = "the search strategy ends before its first value";

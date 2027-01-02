@@ -690,10 +690,11 @@ impl Encoder for JsonEncoder<'_> {
     }
 
     /// The JSON documents (outfmt 12, 13, 15) have no OCTET STRING.
-    fn octets(&mut self, _value: &[u8]) {
+    fn octets_part(&mut self, value: &[u8], _at: usize) -> usize {
         if self.error.is_none() {
             self.error = Some(SerialError::OctetString);
         }
+        value.len()
     }
 
     /// `WriteDouble2` of `data` with `DBL_DIG` (`real::write_json_double`), which raises an error

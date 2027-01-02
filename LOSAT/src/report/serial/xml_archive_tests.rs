@@ -657,9 +657,10 @@ impl<E: Encoder> Encoder for Flushing<'_, E> {
         self.inner.real(value);
         self.flush();
     }
-    fn octets(&mut self, value: &[u8]) {
-        self.inner.octets(value);
+    fn octets_part(&mut self, value: &[u8], at: usize) -> usize {
+        let end = self.inner.octets_part(value, at);
         self.flush();
+        end
     }
     fn string_store(&mut self, value: &[u8]) {
         self.inner.string_store(value);

@@ -401,7 +401,7 @@ class StatementTest(unittest.TestCase):
             "LOSAT_X_BPQBLOCK=1",
             "NCBI C++ Exception:",
             "Query= ",
-            "[X_STATS] TBNLUTLEAN lean= chain=",
+            "[X_STATS] BPGAP fast= not_taken=",
             "0x7f",
         ):
             text = self.CITE + f"// The reader: `{span}` first.\n" + code

@@ -1,0 +1,2 @@
+Warning: The parameter -sorthsps is ignored for output formats != 0.
+Error: the archive does not hold the sequence of gb|AAA00001| that was aligned (another sequence, or none, is stored under that id); run the search again with the wanted -outfmt

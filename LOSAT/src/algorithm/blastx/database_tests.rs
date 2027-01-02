@@ -213,6 +213,25 @@ fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
     assert_eq!(reads.hits, [vec![0, 1]]);
 }
 
+/// The title of a reported sequence with parsed Seq-ids is its record's, not a copy.
+#[test]
+fn a_title_with_parsed_seqids_is_the_records() {
+    let titles = ReportedSubjects::read_titles(
+        &open("prot_ids_v4"),
+        &one_query(&[(0, 50), (2, 40)]),
+        true,
+        (false, Default::default()),
+        Default::default(),
+    )
+    .unwrap();
+    assert_eq!(titles.parsed.len(), 2);
+    for (oid, record) in &titles.parsed {
+        let title = titles.listed[oid].as_deref().expect("a reported title");
+        assert!(!title.is_empty());
+        assert!(std::ptr::eq(title, record.first_title()));
+    }
+}
+
 /// The messages of the prefetch of [`one_query`]'s batch.
 fn prefetch_text(database: &BlastxDatabase, lists: &[(usize, i32)]) -> String {
     let longest = database.x_check_stores().unwrap();
@@ -245,6 +264,9 @@ fn prefetch_text(database: &BlastxDatabase, lists: &[(usize, i32)]) -> String {
         (usize::MAX, false),
     )
     .unwrap();
+    // The titles by rank are the only ones: the records hold none.
+    assert_eq!(reported.stored_titles().len(), reported.records().len());
+    assert!(reported.records().iter().all(|it| it.title.is_empty()));
     let scope = crate::seqid::relation::QueryIndex::default;
     let messages = reported.batch_prefetch(
         database,

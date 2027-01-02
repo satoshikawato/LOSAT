@@ -18,7 +18,7 @@ fn the_defline_field_quotes_a_line_feed() {
         protein: true,
         hist: false,
     };
-    write_bioseq(&mut enc, &bioseq);
+    write_bioseq(&mut enc, &bioseq, &mut |_| {});
     assert_eq!(enc.error(), None);
     let text = String::from_utf8(buf).unwrap();
     assert!(text.contains(r#"str ">a\nb""#), "{text}");
@@ -67,7 +67,7 @@ fn a_ranged_record_s_bioseq_holds_ncbi_s_seq_hist_alignment() {
     let mut buf = Vec::new();
     let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
     for record in &records {
-        write_bioseq(&mut enc, &record.bioseq(false));
+        write_bioseq(&mut enc, &record.bioseq(false), &mut |_| {});
     }
     assert_eq!(enc.error(), None);
     let text = String::from_utf8(buf).unwrap();
@@ -165,7 +165,7 @@ fn only_a_record_read_with_the_ids_holds_the_seq_hist_alignment() {
         let mut buf = Vec::new();
         let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
         for record in &records {
-            write_bioseq(&mut enc, &record.bioseq(false));
+            write_bioseq(&mut enc, &record.bioseq(false), &mut |_| {});
         }
         assert_eq!(enc.error(), None);
         let text = String::from_utf8(buf).unwrap();
@@ -289,5 +289,60 @@ fn the_default_packs_by_four_and_through_the_table() {
         } else {
             assert_eq!(added, 0, "{name}");
         }
+    }
+}
+
+/// A Bioseq of some megabytes of packed letters is written with its bytes handed on inside its
+/// `Seq-data` (`hand_on`): the bytes are those of the Bioseq written whole, and the encoder's
+/// buffer stays small, in each encoding of the archive.
+#[test]
+fn a_long_bioseq_is_handed_on_inside_its_letters() {
+    use crate::report::archive::writer::FLUSH_BYTES;
+    use crate::report::serial::asn_ber::AsnBinaryEncoder;
+    use crate::report::serial::asn_text::AsnTextEncoder;
+    use crate::report::serial::encoder::Traced;
+    use crate::report::serial::xml::XmlEncoder;
+    let acgt = b"ACGT".repeat(1 << 21);
+    let mut with_n = acgt.clone();
+    with_n[1 << 20] = b'N';
+    for letters in [&acgt, &with_n] {
+        let bioseq = BioseqInput {
+            id: "Subject_1",
+            ids: None,
+            seq_loc: None,
+            defline: std::borrow::Cow::Borrowed(b">s"),
+            title: b"s",
+            letters: BioseqLetters::Ascii(letters),
+            protein: false,
+            hist: false,
+        };
+        macro_rules! check {
+            ($name:literal, $new:expr) => {
+                let mut whole = Vec::new();
+                write_bioseq(&mut $new(&mut whole), &bioseq, &mut |_| {});
+                assert!(whole.len() >= 2 << 20, "{}: {}", $name, whole.len());
+                let (mut buf, mut handed) = (Vec::new(), Vec::new());
+                let mut enc = $new(&mut buf);
+                write_bioseq(&mut enc, &bioseq, &mut |enc| {
+                    if enc.buffered() >= FLUSH_BYTES {
+                        enc.flush_to(&mut handed, false).unwrap();
+                    }
+                });
+                enc.flush_to(&mut handed, true).unwrap();
+                assert_eq!(enc.error(), None);
+                drop(enc);
+                assert!(handed == whole, "{}: the bytes differ", $name);
+                assert!(buf.capacity() <= 200_000, "{}: {}", $name, buf.capacity());
+            };
+        }
+        check!("ASN.1 text", |buf| Traced::new(AsnTextEncoder::new(buf), 0)
+            .passing());
+        check!("ASN.1 binary", |buf| Traced::new(
+            AsnBinaryEncoder::new(buf),
+            0
+        )
+        .passing());
+        check!("XML", |buf| Traced::xml(XmlEncoder::archive(buf), 0)
+            .passing());
     }
 }

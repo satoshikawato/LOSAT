@@ -2390,7 +2390,9 @@ fn blastx_group(
     let titles: Vec<std::sync::Arc<[u8]>> = vec![std::sync::Arc::from(&b"t"[..])];
     let group = crate::report::x_pairwise_par::QueryGroup::new(
         &[(0, &hit)],
-        crate::report::subject_titles::SubjectTitles::Shared(&titles),
+        crate::report::subject_titles::SubjectTitles::Shared(
+            &crate::report::subject_titles::SubjectTitle::texts(&titles),
+        ),
         |_, _| false,
     )
     .unwrap();

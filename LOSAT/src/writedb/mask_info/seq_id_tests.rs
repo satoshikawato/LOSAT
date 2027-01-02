@@ -280,13 +280,13 @@ fn seq_ids() -> Vec<ParsedSeqId> {
         P::Pdb(PdbSeqId {
             mol: b("1abc"),
             chain: Some(66),
-            rel: Some(Date::Str(b("1999"))),
+            rel: Some(Box::new(Date::Str(b("1999")))),
             chain_id: Some(b("A")),
         }),
         P::Pdb(PdbSeqId {
             mol: b("1abc"),
             chain: Some(32),
-            rel: Some(Date::Std(DateStd {
+            rel: Some(Box::new(Date::Std(DateStd {
                 year: 2001,
                 month: None,
                 day: None,
@@ -294,13 +294,13 @@ fn seq_ids() -> Vec<ParsedSeqId> {
                 hour: None,
                 minute: None,
                 second: None,
-            })),
+            }))),
             chain_id: None,
         }),
         P::Pdb(PdbSeqId {
             mol: b("1abc"),
             chain: Some(-191),
-            rel: Some(Date::Std(DateStd {
+            rel: Some(Box::new(Date::Std(DateStd {
                 year: 2002,
                 month: Some(12),
                 day: Some(31),
@@ -308,7 +308,7 @@ fn seq_ids() -> Vec<ParsedSeqId> {
                 hour: Some(23),
                 minute: Some(59),
                 second: Some(58),
-            })),
+            }))),
             chain_id: None,
         }),
     ];

@@ -13,7 +13,8 @@
 //!
 //! With the switch on, `ListedSubjects::x_read_titles_lean` reads the same titles, in the same
 //! order and with the same errors (the subjects of the final hit lists, query by query, each once),
-//! into one `Arc` per reported subject; the other subjects share one empty title. The reports
+//! into one `SubjectTitle` per reported subject (the record of a subject with parsed Seq-ids, whose
+//! title is not copied); the other subjects share one empty title. The reports
 //! borrow these titles for outfmt 0 and for `stitle`, and read the letters of a subject from its
 //! stored residues by `ncbistdaa_to_ascii` (`blast_engine.rs` `ShownSubjects`), which is how
 //! `read_titles` makes the records' letters. Only two readers take letters from the records: the
@@ -33,9 +34,11 @@
 //! `[TIMING] x_bplistedlean: titles=lean` (`=0`: `titles=records`), one line per search, says how
 //! the search holds the titles of its listed subjects.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use anyhow::Result;
+
+use crate::report::subject_titles::SubjectTitle;
 
 #[cfg(test)]
 use super::ncbistdaa_to_ascii;
@@ -59,7 +62,7 @@ impl ListedSubjects {
     // hit list; these are the same reads.
     /// EXPERIMENT (LOSAT_X_BPLISTEDLEAN): `read_titles` without the records: the definition lines
     /// of the subjects of the final hit lists (`hit_lists`), read in the same order with the same
-    /// errors, one `Arc` each; the other subjects share one empty title.
+    /// errors, one `SubjectTitle` each; the other subjects share one empty title.
     pub(in crate::algorithm::blastp::blast_engine) fn x_read_titles_lean<'a>(
         &'a self,
         database: &'a BlastpDatabase,
@@ -67,7 +70,7 @@ impl ListedSubjects {
         batch_starts: &[usize],
     ) -> Result<ListedTitles<'a>> {
         let ranks = self.ordinals.len();
-        let mut titles: Vec<Arc<[u8]>> = vec![Arc::from(&b""[..]); ranks];
+        let mut titles = vec![SubjectTitle::empty(); ranks];
         let mut replaced_title_bytes = vec![false; ranks];
         let mut sources = Vec::new();
         let mut reads = TitleWalk::new(&database.db, batch_starts, ranks);
@@ -93,7 +96,7 @@ impl ListedSubjects {
                         break 'reads;
                     }
                 };
-                titles[rank] = Arc::from(stored.title);
+                titles[rank] = stored.title;
                 replaced_title_bytes[rank] = stored.replaced_bytes;
                 crate::algorithm::common::database::keep_source(
                     &mut sources,

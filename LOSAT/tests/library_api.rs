@@ -1829,9 +1829,9 @@ fn punctuation_database(db: &str, records: &[(&str, &str)]) {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
 /// TBLASTX over two assemblies that hold one id (`contig_1`, 600 letters and 750 or 752, with the
-/// match on either strand): the reports that look the second one up show the first one's record,
-/// whose length NCBI's minus frames are numbered by there, and the Seq-aligns (outfmt 8, 9, 11 and
-/// 12), which look nothing up, keep the second one's own length. Each format of a call of both
+/// match on either strand): every report, and the Seq-aligns (outfmt 8, 9, 11 and 12), number the
+/// second one's minus frames by its own length; NCBI's reports look it up by its id and show the
+/// first one's record, with that one's length. Each format of a call of both
 /// kinds, in either order, writes its command line's bytes (until 2026-12-27 the Seq-aligns of
 /// such a call took the first one's length: `from 0, to 299` for `from 150, to 449`).
 #[test]
@@ -3854,7 +3854,7 @@ fn a_pssm_query_is_the_command_lines() {
     // (the fixtures `db.ps.q1b.rej.subj.pd`, `db.tbn.inpssm.q1b.rej.subj.pd`; the records of
     // `read_inputs` were read in a scope of their own), is written as itself: NCBI BLAST+ 2.17.0's
     // rows where the record has another id, its id put back (psiblast 2027-01-02, tblastn
-    // 2027-01-01).
+    // 2027-01-01, its outfmt 0 2027-01-03).
     for (program, subject, rows) in [
         (
             Program::Psiblast,
@@ -3878,7 +3878,10 @@ fn a_pssm_query_is_the_command_lines() {
                     "6",
                     "4504347\tNM_000558.5\t100.000\t30\t0\t0\t1\t30\t38\t127\t2.38e-17\t56.9\n",
                 ),
-                ("0", "\n>NM_000558.5 "),
+                (
+                    "0",
+                    "\n>NM_000558.5 a nucleotide subject with the PSSM query gi\nLength=577\n",
+                ),
             ],
         ),
     ] {

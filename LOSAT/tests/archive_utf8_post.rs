@@ -7,10 +7,10 @@
 //!
 //! The database lists (`tests/db_search/t5`, `make_t5.py --dup-only`) hold `gb|DUP00001.1|` twice:
 //! at OID 0 (`pdo_none`, `ndo_none`) with a UTF8String title, at OID 1 (`pds`, `nds`). The first
-//! query hits OID 1, whose Seq-align id the first format's prefetch looks up (the lookup gives
-//! OID 0 first and reads its header; BLASTX and TBLASTX read OID 1's own); the second hits OID 0, whose Seq-aligns read its header.
-//! With one query batch both reads are of the first query's batch; under `BATCH_SIZE=1` the
-//! archive's own run makes its read at the second query. psiblast searches one query at a time
+//! query hits OID 1, whose Seq-align id NCBI's prefetch of the first format looks up (the lookup
+//! gives OID 0 first and reads its header); LOSAT looks no hit up and reads OID 1's own record. The
+//! second query hits OID 0, whose Seq-aligns read its header: with one query batch that read is of
+//! the first query's batch, under `BATCH_SIZE=1` of the second's. psiblast searches one query at a time
 //! (`tests/psiblast_archive_join.rs` `UTF8_LATER` holds its cases of rounds). The searches of
 //! `FAILING` then fail at the second query: the archive is the error archive of outfmt 11 alone.
 //! Each environment runs in a child process of this test binary, as the variables are the
@@ -85,7 +85,7 @@ const PROGRAMS: [(Program, &str, [&str; 2]); 6] = [
 /// Searches of `PROGRAMS`' first query, then a second one whose batch fails after its read of
 /// OID 0's UTF8String title: NCBI's warning is in the error archive of outfmt 11 alone, which
 /// only the archive's own post of that read gives the archive of `[first, 11]` at `BATCH_SIZE=1`,
-/// where the first format's prefetch of the first query posted the warning before. A subject
+/// where NCBI's prefetch of the first format posts the warning at the first query. A subject
 /// listed after those of `PROGRAMS` whose header NCBI's read
 /// fails on, which the second query's Seq-aligns read after OID 0: `pz_dmg` (`make_t5.py
 /// --dmg-only`), for blastp and blastx, and its nucleotide copy `nz_dmg` for tblastn.
@@ -117,9 +117,8 @@ const FAILING: [(Program, &str, [&str; 2]); 3] = [
 ];
 
 /// The formats written before the archive: tables that read no subject (`6` and `7` with a field
-/// list of the query and the scores), and the default table, which LOSAT refuses alone on these
-/// database lists where NCBI writes the record of OID 0 for OID 1's id (BLASTX and TBLASTX write
-/// OID 1's own record). The calls whose first format is
+/// list of the query and the scores), and the default table, in which LOSAT writes OID 1's own
+/// record where NCBI writes that of OID 0, which has its id. The calls whose first format is
 /// the pairwise report (`0`) are `api/local_blast_tests/archive_after_refused.rs`'s.
 const FIRST_FORMATS: [&str; 3] = ["6 qseqid evalue bitscore", "7 qseqid evalue bitscore", "6"];
 
@@ -208,8 +207,8 @@ fn child_calls() {
             let context = format!("{env}, {program} on {database}, [{first}, 11]");
             let (reports, diagnostics, error) = call(program, database, &queries, &[first, "11"]);
             let (_, first_diagnostics, first_error) = call(program, database, &queries, &[first]);
-            // Where the first format alone fails otherwise (LOSAT's refusal of the record of
-            // OID 0 that its rows write), the call fails with its error before the archive.
+            // Where the first format alone fails otherwise, the call fails with its error before
+            // the archive.
             if (first_error.is_empty() || first_error == alone_error) && reports[1] != alone[0] {
                 differences.push(format!(
                     "{context}: the archive: {} bytes, alone {}, first difference at {:?}",

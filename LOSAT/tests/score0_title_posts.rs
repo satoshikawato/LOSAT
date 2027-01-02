@@ -5,8 +5,9 @@
 //! ' ' to '~' posts `803.7` at each read. The counts are NCBI's, frozen on ws on 2026-12-26 from
 //! databases made with its `makeblastdb`. LOSAT refuses a later batch that reads such a title where
 //! its header record may have left its slot of the volume's cache of 256 records or not. The
-//! tests with `after_a_throw` are of a title that no load of its batch reads, after a subject whose
-//! lookup throws; those with `volumes` are of subjects whose lookups give another sequence.
+//! tests with `after_a_throw` are of a title that no load of NCBI's batch reads, after a subject whose
+//! lookup throws there; those with `volumes` are of subjects whose lookups give NCBI another
+//! sequence. LOSAT looks no hit up: each is its own record.
 
 use crate::support::{makeblastdb, scratch, test_file, LosatCommand};
 use std::path::{Path, PathBuf};
@@ -862,11 +863,11 @@ enum ThrowQueries {
     LoadedBefore,
 }
 
-/// `program` in a format that goes on after a subject whose lookup throws (outfmt 15), with
+/// `program` in a format in which NCBI goes on after a subject whose lookup throws (outfmt 15), with
 /// `queries`, a batch each, that no prefetch loads. Each aligns `multidb/pa`'s (`na`'s) alpha
-/// globin first, whose lookup throws in the list with a database without an accession table, so its
-/// report is left out and loads neither x1, whose title posts, nor x257 of its slot, which it
-/// aligns next (x1 first). The database of x0 to x257 is made with `options`.
+/// globin first, whose lookup throws in the list with a database without an accession table, so
+/// NCBI's report is left out and loads neither x1, whose title posts, nor x257 of its slot, which
+/// it aligns next (x1 first). In LOSAT no subject throws and the report goes on to x1. The database of x0 to x257 is made with `options`.
 fn after_a_throw(
     name: &str,
     program: &str,
@@ -937,12 +938,11 @@ fn after_a_throw(
     output
 }
 
-// LOSAT refuses the second read of x1's title where a load that it does not model may read a header
-// of its slot: where x1 has a parsed Seq-id, which the lookup of another subject's may read, in
-// PSIBLAST, and in BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX, which look no id up, so that no
-// subject throws and the document shows the title (NCBI, whose lookup throws: 2 posts in each; in
-// BLASTX's databases without `multidb/pa` and `ids/noacc_v5`, where none throws, NCBI posts x1's
-// title 6 times, 2027-01-01).
+// LOSAT refuses the second read of x1's title, which a load that it does not model may make again:
+// no program looks an id up, so no subject throws and the document shows the title (NCBI, whose
+// lookup throws: 2 posts where x1 has a parsed Seq-id, 3 in BLASTP and PSIBLAST where it has none;
+// without `multidb/pa` and `ids/noacc_v5`, where none throws, 6 posts in BLASTX, BLASTP and
+// PSIBLAST, 2027-01-01 and 2027-01-03).
 #[test]
 fn a_title_after_a_throw_is_refused_where_a_load_may_take_its_slot() {
     for (name, program, options, sequence) in [
@@ -954,6 +954,7 @@ fn a_title_after_a_throw_is_refused_where_a_load_may_take_its_slot() {
         ("parsed_blastn", "blastn", &["-parse_seqids"], 18),
         ("tblastx", "tblastx", &[], 18),
         ("psiblast", "psiblast", &[], 16),
+        ("parsed_psiblast", "psiblast", &["-parse_seqids"], 16),
         ("tblastn", "tblastn", &[], 18),
     ] {
         let output = after_a_throw(name, program, options, &[], ThrowQueries::Two);
@@ -1367,12 +1368,7 @@ fn a_title_that_no_load_reads_is_not_refused() {
             assert_eq!(written, hits, "{program}");
             assert_eq!(stderr, "", "{program}");
         } else {
-            let throws = program != "blastn";
-            assert_eq!(
-                stderr.contains("Object-id.str"),
-                throws,
-                "{program}: {stderr}"
-            );
+            assert!(!stderr.contains("Object-id.str"), "{program}: {stderr}");
         }
         assert!(!stderr.contains("stored title"), "{program}: {stderr}");
         assert!(!stderr.contains("Bad char"), "{program}: {stderr}");

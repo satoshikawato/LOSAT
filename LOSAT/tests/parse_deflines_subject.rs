@@ -13,8 +13,7 @@
 //! it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
 //! itself: fix round 1 of line RG-X item X7-1w). A record given as both query and subject is
 //! searched, except where NCBI stops (BLASTX and TBLASTN; probe `DI7/ws/pd_self.py`, DECISIONS 15,
-//! 19). LOSAT's BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX show each subject as its own record,
-//! whatever query or subject has its id (line RG-ID). Outfmt 0 draws its masks at the first row whose
+//! 19). LOSAT's programs show each subject as its own record, whatever query or subject has its id (line RG-ID). Outfmt 0 draws its masks at the first row whose
 //! Seq-id matches the mask's and whose range meets it, as NCBI does (line RG-KB item 12d,
 //! 2026-11-29). The reports that NCBI writes as LOSAT
 //! does are the `pd.*` rows of `tests/outfmt0_manifest.tsv`.
@@ -195,10 +194,9 @@ fn two_subjects_with_one_accession_with_and_without_a_version_are_read() {
 }
 
 // The same pair with one record without a title: the reports that make a title for it may show one
-// record in the other's place in NCBI BLAST+, so LOSAT refuses the pair in them at the first query
-// in PSIBLAST and DELTABLAST (rows `db.x7.s7.v.{ps,dl}.map1.reject`). The programs here show each record
-// as itself in every report (a protein without a title has NCBI's made one, as in its run of `NP_000001 x` and
-// `NP_000009.1`, 2027-01-01).
+// record in the other's place in NCBI BLAST+. LOSAT shows each record as itself in every report (a
+// protein without a title has NCBI's made one, as in its run of `NP_000001 x` and `NP_000009.1`,
+// 2027-01-01).
 #[test]
 fn a_pair_with_an_untitled_subject_is_two_hits_with_their_own_titles() {
     for (program, query_letters, subject_letters) in PROGRAMS {

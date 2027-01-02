@@ -286,8 +286,8 @@ fn seeded_letters(seed: u64, nucleotide: bool) -> String {
 /// `gb|DUP00001.1|`; O (no hit) holds `gb|DUP00001.2|` and a title that is a UTF8String where a
 /// VisibleString is expected; S3 is S built as `gb|DUP00001.3|`, its header's version then
 /// written over with 1, so that its volume's ISAM keys are `dup00001.3` and `dup00001`; F1 to F4
-/// are fillers (no hit). A volume without the key `dup00001.1` answers the lookup of S's
-/// Seq-align id by the candidates of `dup00001`, whose headers NCBI's `x_CheckVersions` reads.
+/// are fillers (no hit). A volume without the key `dup00001.1` answers the lookup of S's id by the
+/// candidates of `dup00001`, whose headers NCBI's `x_CheckVersions` reads.
 const S: (&str, u64) = ("gb|DUP00001.1| subject record", 11);
 const O: (&str, u64) = ("gb|DUP00001.2| other record", 22);
 const S3: (&str, u64) = ("gb|DUP00001.3| subject record", 11);
@@ -296,8 +296,8 @@ const F2: (&str, u64) = ("gb|FIL00002.1| filler 2", 44);
 const F3: (&str, u64) = ("gb|FIL00003.1| filler 3", 55);
 const F4: (&str, u64) = ("gb|FIL00004.1| filler 4", 66);
 
-/// NCBI's warning of the read of O's header (803.10) in TBLASTN.
-const UTF8_WARNING: &str = "Warning: (803.10) [tblastn] CObjectIStreamAsnBinary: UTF8String \
+/// NCBI's warning of the read of O's header (803.10) in blastdbcmd.
+const UTF8_WARNING: &str = "Warning: (803.10) [blastdbcmd] CObjectIStreamAsnBinary: UTF8String \
                             data for VisibleString member Blast-def-line-set.E.title, ASN.1 \
                             specification may need an update\n";
 
@@ -359,22 +359,23 @@ fn unheld_db(
     std::fs::write(dir.join("q.faa"), format!(">q0\n{}\n", seeded_protein(11))).unwrap();
 }
 
-/// A database of `unheld_db` (its `name`, `volumes`, `rewritten` and `alias`), searched with the
-/// query S in `-outfmt "6 std stitle"`: NCBI's rc 0 and lines `hits`. TBLASTN, on the database of
-/// codons, looks S's Seq-align id up and writes NCBI's warning of the read of O's header. psiblast,
-/// on the protein database, writes each hit as its own record, looks no id up and never reads O
-/// (PD-LOSAT-NCBI-DEFECTS, line RG-ID); NCBI's psiblast writes the same lines, with the warning
-/// (2.17.0, 2027-01-03).
+/// A database of `unheld_db` (its `name`, `volumes`, `rewritten` and `alias`), of proteins and of
+/// codons. `blastdbcmd -entry DUP00001.1` looks S, the sequence `oid`, up by its id and writes NCBI's
+/// line and its warning of the read of O's header. psiblast and TBLASTN with the query S write
+/// NCBI's lines `hits` in `-outfmt "6 std stitle"`: each hit is its own record, so they look no id up
+/// and never read O (PD-LOSAT-NCBI-DEFECTS, line RG-ID); NCBI's searches look S up and write the
+/// warning too (2.17.0, all of them, 2027-01-03).
 fn assert_lookup(
     (name, volumes, rewritten, alias): (&str, &[&[(&str, u64)]], Option<usize>, &str),
+    oid: u32,
     hits: [&str; 2],
     what: &str,
 ) {
     // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     let warning = losat::wording::losat_text(UTF8_WARNING);
-    for (program, nucleotide, hits, stderr) in [
-        ("psiblast", false, hits[0], ""),
-        ("tblastn", true, hits[1], &*warning),
+    for (program, nucleotide, hits, letters) in [
+        ("psiblast", false, hits[0], 120),
+        ("tblastn", true, hits[1], 360),
     ] {
         let dir = scratch(&format!("unheld-{name}-{program}"));
         unheld_db(&dir, nucleotide, name, volumes, rewritten, alias);
@@ -388,20 +389,33 @@ fn assert_lookup(
             "6 std stitle",
         ];
         let search = losat_in(&dir, &args);
-        assert_output(&search, 0, hits, stderr, &format!("{program}: {what}"));
+        assert_output(&search, 0, hits, "", &format!("{program}: {what}"));
+        let args = [
+            "blastdbcmd",
+            "-db",
+            "db/db",
+            "-dbtype",
+            if nucleotide { "nucl" } else { "prot" },
+            "-entry",
+            "DUP00001.1",
+            "-outfmt",
+            "%o %a %l %t",
+        ];
+        let line = format!("{oid} DUP00001.1 {letters} subject record\n");
+        let what = format!("blastdbcmd, {letters} letters: {what}");
+        assert_output(&losat_in(&dir, &args), 0, &line, &warning, &what);
     }
 }
 
-/// The lookup of the reported subject's Seq-align id `gb|DUP00001.1|` checks the version of each
-/// candidate that a volume's ISAM gives (NCBI's `x_CheckVersions`), reading its header: O's,
-/// whose UTF8String title NCBI's load of the id warns of (803.10), though no OID names O. Database
+/// The lookup of the id `gb|DUP00001.1|` checks the version of each candidate that a volume's ISAM
+/// gives (NCBI's `x_CheckVersions`), reading its header: O's, whose UTF8String title NCBI's load of the id warns of (803.10), though no OID names O. Database
 /// `puf` of `probe_uh.py` (NCBI rows `puf_blastp_*`, 2 runs each): volumes `[F1 F2]` with the
 /// count 2^32 - 1, `[O F3]` and `[S F4]`; O is the second volume's local OID 0, OID -1. LOSAT read
 /// the sequence of O's OID or ordinal id instead and missed the warning (a debug build panicked).
 #[test]
 fn a_lookup_warns_of_the_utf8string_of_a_candidate_that_no_oid_names() {
     let volumes: &[&[_]] = &[&[F1, F2], &[O, F3], &[S, F4]];
-    assert_lookup(("uf", volumes, Some(0), ""), S_HITS, "O at OID -1");
+    assert_lookup(("uf", volumes, Some(0), ""), 1, S_HITS, "O at OID -1");
 }
 
 /// As above, O past the last OID: database `pul` (rows `pul_blastp_*`): volumes `[F1 F2]`, `[S3
@@ -411,7 +425,7 @@ fn a_lookup_warns_of_the_utf8string_of_a_candidate_that_no_oid_names() {
 #[test]
 fn a_lookup_warns_of_the_utf8string_of_a_candidate_past_the_last_oid() {
     let volumes: &[&[_]] = &[&[F1, F2], &[S3, O], &[F3, F4]];
-    assert_lookup(("ul", volumes, Some(2), ""), S_HITS, "O at OID 3");
+    assert_lookup(("ul", volumes, Some(2), ""), 2, S_HITS, "O at OID 3");
 }
 
 /// As above, O left out by the alias file's OID range: database `prf` (rows `prf_blastp_*`):
@@ -428,6 +442,7 @@ fn a_lookup_warns_of_the_utf8string_of_a_candidate_that_the_alias_range_leaves_o
     let range = "FIRST_OID 2\nLAST_OID 4\n";
     assert_lookup(
         ("rf", volumes, None, range),
+        2,
         hits,
         "O out of the alias range",
     );

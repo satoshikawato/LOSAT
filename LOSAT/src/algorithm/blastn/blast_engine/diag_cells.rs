@@ -18,12 +18,15 @@
 
 use super::DIAGHASH_NUM_BUCKETS;
 
-/// The cells that a walk compares at once, and the least room of a bucket that has a cell.
+/// The cells that a walk compares at once.
 const LANES: usize = 8;
+/// The least room of a bucket that has a cell: most buckets of a table with few live hits keep one
+/// or two cells, and every thread has tables.
+const LEAST_ROOM: usize = 2;
 /// The lanes of a bucket: the diagonals, the levels, and the lengths with the saved bits.
 const WORDS_PER_CELL: usize = 3;
 /// The least room for cells that a table takes, in words.
-const LEAST_WORDS: usize = 64 * LANES * WORDS_PER_CELL;
+const LEAST_WORDS: usize = 128 * LEAST_ROOM * WORDS_PER_CELL;
 
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:62-71
 /// A cell of the diagonal hash.
@@ -36,8 +39,7 @@ pub(super) struct DiagHashCell {
 }
 
 /// Where the cells of a bucket are: its room is three lanes of `room` words from word `start` on, and
-/// its `len` cells have their diagonals from word `first` on, in the first lane. `room` is a multiple
-/// of `LANES`.
+/// its `len` cells have their diagonals from word `first` on, in the first lane.
 #[derive(Clone, Copy, Default)]
 struct Bucket {
     first: u32,
@@ -181,6 +183,26 @@ impl DiagCells {
         let bucket = self.buckets[bucket];
         let room = bucket.room as usize;
         let (mut at, mut left) = (bucket.first as usize, bucket.len as usize);
+        if left == 0 {
+            return None;
+        }
+        // The first cell by itself: where the chains are short it ends most walks, and the mask of
+        // `LANES` cells takes longer than one test.
+        // SAFETY: `at` is the place of a cell of `bucket`.
+        let (first_diag, first_level) = unsafe {
+            (
+                *self.words.get_unchecked(at),
+                *self.words.get_unchecked(at + room),
+            )
+        };
+        if first_diag == diag || (STALE && first_level < stale_below) {
+            return Some(Found { at, room });
+        }
+        if left == 1 {
+            return None;
+        }
+        at += 1;
+        left -= 1;
         // (The words after the last cell hold none.)
         let cell = |lane: u32, at: usize, left: usize| {
             let lane = lane as usize;
@@ -190,8 +212,7 @@ impl DiagCells {
             })
         };
         loop {
-            // SAFETY: `at` is the place of a cell of `bucket`, or its `first` where it has none: a word
-            // of its first lane or the one after it (`of_len`).
+            // SAFETY: `at` is the place of a cell of `bucket`.
             let (diags, levels) = unsafe { self.lanes(at, room) };
             let found = lanes_bits::<true, STALE>(diags, diag, levels, stale_below);
             if found != 0 {
@@ -208,9 +229,9 @@ impl DiagCells {
     /// The diagonals and the levels of `LANES` cells from the one at word `at` on.
     ///
     /// # Safety
-    /// `at` is a word of the first lane of a bucket of `room` cells, or the word after that lane. Then
-    /// the `LANES` words from `at` and from `at + room` on end at most `LANES` words after the bucket's
-    /// second lane, and `words` has every room and `LANES` words more (`new`, `repack`).
+    /// `at` is a word of the first lane of a bucket of `room` cells. Then the `LANES` words from `at`
+    /// and from `at + room` on end at most `LANES` words after the bucket's second lane, and `words`
+    /// has every room and `LANES` words more (`new`, `repack`).
     #[inline(always)]
     unsafe fn lanes(&self, at: usize, room: usize) -> (&[i32; LANES], &[i32; LANES]) {
         debug_assert!(at + room + LANES <= self.words.len());
@@ -376,7 +397,7 @@ impl DiagCells {
     fn give_room(&mut self, bucket: usize, len: usize, head: bool) {
         let room = len
             .max(2 * self.buckets[bucket].room as usize)
-            .next_multiple_of(LANES);
+            .max(LEAST_ROOM);
         let need = room * WORDS_PER_CELL;
         if self.words.len() - LANES - self.used < need {
             self.repack(need);

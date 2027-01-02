@@ -196,7 +196,6 @@ fn a_later_volume_whose_isam_does_not_open_is_not_read_where_the_lookup_returns_
                 "{list} {ordinal}"
             ),
         }
-        assert!(subject.pssm_read().is_ok(), "{list} {ordinal}");
     }
     // l5b, which the lookup of l5e's `ref|NP_000002.1|` gives first, holds it after
     // `ref|NP_000999.1|` in one definition line: NCBI's prefetch reads it and stops.

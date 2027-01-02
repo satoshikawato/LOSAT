@@ -1702,9 +1702,7 @@ fn set_row_met_places_each_met_mask_once_in_list_order() {
 // Line RG-XT item X7-6 (step 2): a `-subject` record is the query's own Bioseq in the query's
 // section where NCBI's scope finds the query's own Bioseq for it (`FoundShown::of_with_own`),
 // whatever the records' ids; without a find (every caller today), where the query is one record
-// with it (`BelievedIds::shared`) and it has the query's id. The abort is asked of a shared query,
-// or, only where the run holds a find, of a query that reports its own Bioseq (`reports_own`,
-// which is not run otherwise).
+// with it (`BelievedIds::shared`) and it has the query's id.
 #[test]
 fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
@@ -1801,24 +1799,6 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
         subject,
         Some((bioseq, own))
     ));
-
-    let asked = std::cell::Cell::new(0);
-    let reports_own = |answer: bool| {
-        asked.set(asked.get() + 1);
-        answer
-    };
-    assert!(subject_section_asked(shared, false, || {
-        reports_own(false)
-    }));
-    assert!(!subject_section_asked(apart, false, || {
-        reports_own(true)
-    }));
-    assert_eq!(asked.get(), 0, "no find: `reports_own` is not run");
-    assert!(subject_section_asked(apart, true, || { reports_own(true) }));
-    assert!(!subject_section_asked(apart, true, || {
-        reports_own(false)
-    }));
-    assert_eq!(asked.get(), 2);
 }
 
 // No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40):

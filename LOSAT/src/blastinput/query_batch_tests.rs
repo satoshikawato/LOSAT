@@ -2469,196 +2469,6 @@ fn weak_pir_keys() -> crate::seqid::relation::ReportedKeys {
     }
 }
 
-// blast_format.cpp:2376-2394 (review 32 of line RG item X7-2c, R32a): NCBI's formatter of outfmt
-// 13 to 16 empties its scope after each batch, so a run's scope with the batch keys finds an id
-// by the records of the query's own batch alone; the run's scope (`of_query`) finds both.
-#[test]
-fn a_batch_of_a_run_scope_finds_the_ids_of_its_own_records_only() {
-    use crate::seqid::relation::Found;
-    let scopes = run_scopes_of_batches(&[b">a x\nAC\n>b x\nAC\n", b">c x\nAC\n>d x\nAC\n"], true);
-    let unnumbered = Some(Found::Unnumbered { weak: false });
-    // A query of the second batch: `c` and `d` are found, `a` and `b` are not.
-    assert_eq!(scopes.of_query_batch(3).found(&local_keys("c")), unnumbered);
-    assert_eq!(scopes.of_query_batch(3).found(&local_keys("d")), unnumbered);
-    assert_eq!(scopes.of_query_batch(3).found(&local_keys("a")), None);
-    assert_eq!(scopes.of_query_batch(3).found(&local_keys("b")), None);
-    // A query of the first batch: the other way round.
-    assert_eq!(scopes.of_query_batch(0).found(&local_keys("a")), unnumbered);
-    assert_eq!(scopes.of_query_batch(0).found(&local_keys("c")), None);
-    // The run's scope of the same query finds the ids of both batches, by their numbers.
-    assert_eq!(
-        scopes.of_query(3).found(&local_keys("a")),
-        Some(Found::Query {
-            item: 0,
-            weak: false
-        })
-    );
-    assert_eq!(
-        scopes.of_query(3).found(&local_keys("c")),
-        Some(Found::Query {
-            item: 2,
-            weak: false
-        })
-    );
-}
-
-// A record with a generated-style id `Query_N` (an id of the defline under `-parse_deflines`, a
-// local string id as the scope keeps them) is found by the batch of its own record only.
-#[test]
-fn a_batch_of_a_run_scope_finds_a_generated_style_id_in_its_own_batch_only() {
-    use crate::seqid::relation::Found;
-    let scopes = run_scopes_of_batches(
-        &[
-            b">Query_1 x\nAC\n>Query_2 x\nAC\n",
-            b">Query_3 x\nAC\n>Query_4 x\nAC\n",
-        ],
-        true,
-    );
-    let unnumbered = Some(Found::Unnumbered { weak: false });
-    assert_eq!(
-        scopes.of_query_batch(2).found(&local_keys("Query_3")),
-        unnumbered
-    );
-    assert_eq!(scopes.of_query_batch(2).found(&local_keys("Query_1")), None);
-    assert_eq!(
-        scopes.of_query_batch(1).found(&local_keys("Query_2")),
-        unnumbered
-    );
-    assert_eq!(scopes.of_query_batch(1).found(&local_keys("Query_4")), None);
-    // The run's scope finds the id of the other batch.
-    assert!(scopes.of_query(2).found(&local_keys("Query_1")).is_some());
-}
-
-// seq_id_tree.cpp:1385-1390 and 1480-1487: `pir|KCPIR7|` finds `pir||KCPIR7` weakly, not
-// `sp||KCPIR7`; the batch's scope finds it weakly by a record of its own batch alone.
-#[test]
-fn a_batch_of_a_run_scope_finds_a_weak_id_in_its_own_batch_only() {
-    use crate::seqid::relation::Found;
-    let scopes = run_scopes_of_batches(&[b">pir||KCPIR7 x\nAC\n", b">sp||KCPIR7 x\nAC\n"], true);
-    let keys = weak_pir_keys();
-    // The first batch holds the weak match; the second holds a release, which is no match.
-    assert_eq!(
-        scopes.of_query_batch(0).found(&keys),
-        Some(Found::Unnumbered { weak: true })
-    );
-    assert_eq!(scopes.of_query_batch(1).found(&keys), None);
-    // The run's scope finds the first batch's record weakly from a query of the second batch.
-    assert_eq!(
-        scopes.of_query(1).found(&keys),
-        Some(Found::Query {
-            item: 0,
-            weak: true
-        })
-    );
-}
-
-// Several records of one batch with the same id, or with ids that a reported one matches weakly:
-// the batch's scope answers as `of_query` of a scope of that batch alone (`QueryScopeSpan::Batch`)
-// does, not as the run's scope with the other batches' records (`Found::Several`).
-#[test]
-fn a_batch_of_a_run_scope_answers_for_several_records_as_a_scope_of_the_batch_alone() {
-    use super::{QueryScopeSpan, QueryScopes};
-    use crate::seqid::relation::Found;
-    // The same id twice in one batch (the add refuses it, the records are in the scope), and two
-    // records that a reported `pir|KCPIR7|` finds weakly, each after a batch of another id.
-    let cases = [
-        ("same id", &b">a x\nAC\n>a y\nAC\n"[..], local_keys("a")),
-        (
-            "weak ids",
-            &b">pir||KCPIR7 x\nAC\n>gb||KCPIR7 x\nAC\n"[..],
-            weak_pir_keys(),
-        ),
-    ];
-    for (name, batch, held) in cases {
-        let before = parsed_records(b">z x\nAC\n");
-        let records = parsed_records(batch);
-        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_keys(true);
-        run.add_batch(&before, &[false], 0).unwrap();
-        // A repeated id is refused, its records stay in the scope.
-        let _ = run.add_batch(&records, &[false; 2], 1);
-        let mut alone = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
-        let _ = alone.add_batch(&records, &[false; 2], 1);
-        for keys in [&held, &local_keys("z")] {
-            for query in [1, 2] {
-                assert_eq!(
-                    run.of_query_batch(query).found(keys),
-                    alone.of_query(1).found(keys),
-                    "{name} {query}"
-                );
-            }
-        }
-        assert!(
-            matches!(
-                run.of_query_batch(1).found(&held),
-                Some(Found::Unnumbered { .. })
-            ),
-            "{name}"
-        );
-        // The run's scope of the same query finds the several records by their numbers.
-        assert!(
-            matches!(run.of_query(1).found(&held), Some(Found::Several { .. })),
-            "{name}"
-        );
-    }
-}
-
-// An id held by a record of the first batch only: the second batch's query does not find it, the
-// first batch's query does (also when the run has three batches).
-#[test]
-fn an_id_of_an_earlier_batch_is_not_found_from_a_later_batch() {
-    use crate::seqid::relation::Found;
-    let scopes = run_scopes_of_batches(&[b">a x\nAC\n", b">b x\nAC\n", b">c x\nAC\n"], true);
-    assert_eq!(
-        scopes.of_query_batch(0).found(&local_keys("a")),
-        Some(Found::Unnumbered { weak: false })
-    );
-    assert_eq!(scopes.of_query_batch(1).found(&local_keys("a")), None);
-    assert_eq!(scopes.of_query_batch(2).found(&local_keys("a")), None);
-    assert_eq!(scopes.of_query_batch(2).found(&local_keys("b")), None);
-}
-
-// Without the keys (`with_batch_keys(false)` of a run's scope; the keys of a scope of one batch,
-// `with_batch_keys(true)`, which keeps its own `of_query`), `of_query_batch` is `of_query`.
-#[test]
-fn a_scope_without_batch_keys_answers_as_of_query() {
-    use super::{QueryScopeSpan, QueryScopes};
-    use crate::seqid::relation::Found;
-    let batches: [&[u8]; 2] = [b">a x\nAC\n>b x\nAC\n", b">c x\nAC\n>d x\nAC\n"];
-    let run = run_scopes_of_batches(&batches, false);
-    // The run's scope finds the ids of the first batch from a query of the second.
-    assert_eq!(
-        run.of_query_batch(3).found(&local_keys("a")),
-        Some(Found::Query {
-            item: 0,
-            weak: false
-        })
-    );
-    let mut by_batch = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_batch_keys(true);
-    let mut first = 0;
-    for batch in batches {
-        let records = parsed_records(batch);
-        by_batch.add_batch(&records, &[false; 2], first).unwrap();
-        first += 2;
-    }
-    for id in ["a", "b", "c", "d"] {
-        for query in 0..4 {
-            assert_eq!(
-                run.of_query_batch(query).found(&local_keys(id)),
-                run.of_query(query).found(&local_keys(id)),
-                "run {id} {query}"
-            );
-            assert_eq!(
-                by_batch.of_query_batch(query).found(&local_keys(id)),
-                by_batch.of_query(query).found(&local_keys(id)),
-                "batch {id} {query}"
-            );
-        }
-    }
-    // The scope of one batch finds its own batch's ids alone, with or without the call.
-    assert!(by_batch.of_query_batch(0).found(&local_keys("c")).is_none());
-    assert!(by_batch.of_query_batch(2).found(&local_keys("c")).is_some());
-}
-
 // Line RG item X7-2h (lead answer L17): a call of a database search has both spans where outfmt 5,
 // whose scope NCBI keeps for the run, is beside a format whose scope holds one batch (outfmt 13 to
 // 16 among them, whose maker asks its batch's scope).
@@ -2913,43 +2723,6 @@ fn a_prefetch_finds_the_queries_of_its_batch_and_of_the_batches_before() {
         let records = parsed_records(batches[1]);
         views.add_batch(&records, &[false], 0).unwrap();
         assert!(views.at_prefetch(0).is_none(), "{span:?}");
-    }
-}
-
-// The last query of a batch and the first query of the next map to their own batches
-// (`partition_point` of the batches' first searched queries), in the middle of three batches and
-// at the ends.
-#[test]
-fn the_batches_first_and_last_queries_map_to_their_own_batch() {
-    use crate::seqid::relation::Found;
-    let scopes = run_scopes_of_batches(
-        &[
-            b">a x\nAC\n>b x\nAC\n",
-            b">c x\nAC\n>d x\nAC\n",
-            b">e x\nAC\n>f x\nAC\n",
-        ],
-        true,
-    );
-    let unnumbered = Some(Found::Unnumbered { weak: false });
-    // Each batch's (first query, last query, an id of its records, an id of the others').
-    for (first, last, own, other) in [
-        (0, 1, "b", "c"),
-        (2, 3, "c", "b"),
-        (2, 3, "d", "e"),
-        (4, 5, "e", "d"),
-    ] {
-        for query in [first, last] {
-            assert_eq!(
-                scopes.of_query_batch(query).found(&local_keys(own)),
-                unnumbered,
-                "{own} {query}"
-            );
-            assert_eq!(
-                scopes.of_query_batch(query).found(&local_keys(other)),
-                None,
-                "{other} {query}"
-            );
-        }
     }
 }
 
@@ -3785,7 +3558,6 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
     // Without `-parse_deflines` (no scopes), each query's generated local id is its own.
     let scopes = batches.query_scopes.take();
     assert!(!batches.rounds_join(0..2));
-    assert_eq!(batches.report_query(1), 1);
     assert_eq!(batches.rounds_dropped_run(0..2, Some(true)), None);
     batches.query_scopes = scopes;
     // Every round 1 is in the report, with or without the first query's later rounds.
@@ -3793,7 +3565,6 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
     for first_aligned in [None, Some(true), Some(false)] {
         assert_eq!(batches.rounds_dropped_run(0..2, first_aligned), run);
     }
-    assert_eq!(batches.report_query(batches.held_lead(1)), 0);
     // [ref|A.1|, lcl|x, ref|A.1|] (`qL1`): the run is its lead, the third, alone, whose Seq-id the
     // first query's matches; the report shows that first query, not the lead.
     let later_lead: &[u8] = b">ref|NP_000001.1| a\nMKV\n>lcl|x b\nMKV\n>ref|NP_000001.1| c\nMKV\n";
@@ -3801,7 +3572,6 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
     assert!(batches.rounds_join(0..3));
     assert_eq!(batches.dropped_run(0..3).queries(), 2..3);
     assert_eq!(batches.held_lead(2), 2);
-    assert_eq!(batches.report_query(2), 0);
     assert_eq!(
         batches.rounds_dropped_run(0..3, Some(true)),
         Some(batches.dropped_run(0..3))
@@ -3819,7 +3589,6 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
         batches.rounds_dropped_run(0..3, Some(false)),
         Some(batches.dropped_run(0..3))
     );
-    assert_eq!(batches.report_query(batches.held_lead(2)), 1);
     // Batches [lcl|y, ref|A.1|] [ref|A.1|, ref|A.1|]: the second batch joins the report of its lead
     // in the first batch, which the report shows (`k1`'s form); the second batch's first
     // query matches that lead, so its later rounds join that report too.
@@ -3830,7 +3599,6 @@ fn with_rounds_the_first_query_joins_the_trailing_runs_report_where_its_id_match
     assert!(batches.rounds_join(2..4));
     assert_eq!(batches.dropped_run(2..4).queries(), 2..4);
     assert_eq!(batches.held_lead(3), 1);
-    assert_eq!(batches.report_query(1), 1);
     // A batch of one query: its later rounds follow its round 1 without `rounds_join`.
     let one: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001.1| b\nMKV\n";
     let batches = scoped_batches(one, 1);

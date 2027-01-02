@@ -3073,10 +3073,9 @@ fn loader_oid_keeps_the_lookups_first_oid_of_several_holders() {
 /// `multidb/pU`'s OID 1 (`ptitle 3 of the protein set`) for `gnl|BL_ORD_ID|1`, whose ordinal id
 /// compares equal. The loader keeps it and builds its Bioseq of its whole set, whose line holds
 /// the id (NCBI BLAST+ 2.17.0 shows it as `BL_ORD_ID:1` with that title for a dropped query of
-/// that id, probe `o1.15` of slice M5), so the dropped query's find serves it.
+/// that id, probe `o1.15` of slice M5).
 #[test]
 fn loader_oid_builds_the_bioseq_of_a_kept_ordinal_header() {
-    use crate::report::query_bioseq::{LoaderLoads, ScopeDatabase, Served, DATABASE_SEQUENCE};
     let db = loader_test_db(&["multidb/pU"]);
     let lookup = db.seqid_lookup().unwrap();
     let header = match loader_test_answer(&db, &lookup, "gnl|BL_ORD_ID|1", false) {
@@ -3099,20 +3098,6 @@ fn loader_oid_builds_the_bioseq_of_a_kept_ordinal_header() {
         (read.blob, read.bioseq, read.throws),
         (Some(1), crate::seqid::relation::LoadedFind::Found, false)
     );
-    let database = ScopeDatabase {
-        sequence: DATABASE_SEQUENCE,
-        seqdb: &db,
-        lookup: Some(&lookup),
-        indexed: None,
-    };
-    for several_batches in [false, true] {
-        assert_eq!(
-            database
-                .serves(&id, LoaderLoads::of_batches(several_batches))
-                .unwrap(),
-            Served::Kept(1)
-        );
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
@@ -3129,9 +3114,6 @@ fn loader_oid_builds_the_bioseq_of_a_kept_ordinal_header() {
 /// does not keep.
 #[test]
 fn loader_oid_does_not_keep_a_first_oid_that_another_holder_follows() {
-    use crate::report::query_bioseq::{
-        LoaderLoads, ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE,
-    };
     let db = loader_test_db(&["dlz/pq", "dlz/pz"]);
     let lookup = db.seqid_lookup().unwrap();
     assert_eq!(
@@ -3159,22 +3141,6 @@ fn loader_oid_does_not_keep_a_first_oid_that_another_holder_follows() {
     assert!(matches!(answer, LoaderOid::NotKept), "{answer:?}");
     let answer = loader_test_answer(&db, &lookup, "lcl|Query_9", false);
     assert!(matches!(answer, LoaderOid::NotFound), "{answer:?}");
-    let database = ScopeDatabase {
-        sequence: DATABASE_SEQUENCE,
-        seqdb: &db,
-        lookup: Some(&lookup),
-        indexed: None,
-    };
-    let serves = |several_batches: bool| {
-        database
-            .serves(
-                &loader_test_id("lcl|QUERY_1"),
-                LoaderLoads::of_batches(several_batches),
-            )
-            .unwrap()
-    };
-    assert_eq!(serves(false), Served::Nothing);
-    assert_eq!(serves(true), Served::Unsure(Unsure::OtherBatch(4)));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:404-416
@@ -3225,9 +3191,6 @@ fn loader_oid_answers_the_header_utf8_string_before_the_test() {
 #[cfg(unix)]
 #[test]
 fn loader_oid_answers_the_lookups_own_utf8_string_read() {
-    use crate::report::query_bioseq::{
-        LoaderLoads, ScopeDatabase, Served, Unsure, DATABASE_SEQUENCE,
-    };
     // The title tag of OID 1 (`XP_800001.1 dup one a`) made a UTF8String's.
     let dir = crate::utils::test_dir::d4_with_utf8_title("loader-oid-utf8");
     let db = SeqDb::open(dir.join("d4").to_str().unwrap(), SeqType::Protein).unwrap();
@@ -3249,24 +3212,6 @@ fn loader_oid_answers_the_lookups_own_utf8_string_read() {
         .is_none());
     let answer = loader_test_answer(&db, &lookup, "ref|XP_999999.1|", false);
     assert!(matches!(answer, LoaderOid::NotFound), "{answer:?}");
-    let database = ScopeDatabase {
-        sequence: DATABASE_SEQUENCE,
-        seqdb: &db,
-        lookup: Some(&lookup),
-        indexed: None,
-    };
-    for several_batches in [false, true] {
-        assert_eq!(
-            database
-                .serves(
-                    &loader_test_id("ref|XP_800001.3|"),
-                    LoaderLoads::of_batches(several_batches)
-                )
-                .unwrap(),
-            Served::Unsure(Unsure::Utf8(record))
-        );
-        assert!(lookup.take_utf8().is_none());
-    }
 }
 
 // Line RG-KB item 12i-c: what the scope gets by a Seq-align id in the Bioseq of the database

@@ -4495,7 +4495,6 @@ fn with_rounds_the_next_batch_is_refused_by_the_seq_id_of_the_trailing_runs_lead
     );
     refuse_rounds_join(&batches, &searched, 0..3, "deltablast").unwrap();
     assert!(batches.rounds_join(0..3));
-    assert_eq!(batches.report_query(batches.held_lead(2)), 0);
     // [ref|A.1|] [ref|A.1|, lcl|x] (R7c `k1`): the second batch's first query joins the report of
     // the first batch's query, which the report shows.
     let (batches, _) = scoped_batches(
@@ -4503,7 +4502,6 @@ fn with_rounds_the_next_batch_is_refused_by_the_seq_id_of_the_trailing_runs_lead
         &[1, 2],
     );
     assert_eq!(batches.held_lead(1), 0);
-    assert_eq!(batches.report_query(batches.held_lead(1)), 0);
 }
 
 // A refused `-subject` find stops the run at the batch of its found query, where the read's

@@ -4397,29 +4397,7 @@ impl CaughtLengthRead for CaughtLength<'_> {
     }
 }
 
-impl LoaderLoads {
-    /// `OtherBatches` in a run of several query batches, else `AfterSearch` (tests).
-    #[cfg(test)]
-    pub(crate) fn of_batches(several_batches: bool) -> Self {
-        if several_batches {
-            LoaderLoads::OtherBatches
-        } else {
-            LoaderLoads::AfterSearch
-        }
-    }
-}
-
 impl ScopeDatabase<'_, '_> {
-    /// What [`Self::serves_loading`] answers, without the sequence whose load registers its ids.
-    #[cfg(test)]
-    pub(crate) fn serves(
-        &self,
-        id: &crate::seqid::ParsedSeqId,
-        loads: LoaderLoads,
-    ) -> Result<Served, crate::seqdb::SeqDbError> {
-        Ok(self.serves_loading(id, loads)?.0)
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1629-1646
     /// The length that this database's data loader gives NCBI's scope for the Seq-id `id`

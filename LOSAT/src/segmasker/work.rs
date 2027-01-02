@@ -16,32 +16,25 @@ use crate::seqmasks_io::fasta_reader::{
     seq_map_exception, seq_vector_exception, MaskFastaReader, MaskReadError,
 };
 use crate::seqmasks_io::run::{
-    file_failure, finish, post_read_texts, report, serial_write_failure, Failure,
+    file_failure, finish, post_read_texts, read_failure, report, serial_write_failure, Failure,
 };
 use crate::seqmasks_io::writer::{MaskWriter, MaskedBioseq, Serial};
 use crate::utils::dust::MaskedInterval;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
 use crate::utils::seg::{SegMasker, SegParams};
 
-/// LOSAT's refusal of `what` (a noun phrase).
-fn unsupported(what: &str) -> String {
-    crate::seqmasks_io::run::unsupported(what, super::PROGRAM)
-}
-
 /// An error of the database reader: NCBI's exception, which `Run` catches and writes with the
 /// place of its throw (`e.what()`), or LOSAT's refusal where LOSAT does not know the place.
 fn database_failure(error: BdbError) -> Failure {
     match error {
-        BdbError::Ncbi(exception) if !exception.places_known() => {
-            Failure::Refused(unsupported(&format!(
-                "the report of the database error '{}', which names the place in NCBI's source \
+        BdbError::Ncbi(exception) if !exception.places_known() => Failure::Unsupported(format!(
+            "the report of the database error '{}', which names the place in NCBI's source \
                  that throws it,",
-                crate::wording::quoted_ncbi_message(exception.get_msg())
-            )))
-        }
+            crate::wording::quoted_ncbi_message(exception.get_msg())
+        )),
         BdbError::Ncbi(exception) => Failure::Caught(exception),
         BdbError::Refused(reason) => Failure::Refused(reason),
-        BdbError::Unsupported(what) => Failure::Refused(unsupported(&what)),
+        BdbError::Unsupported(what) => Failure::Unsupported(what),
     }
 }
 
@@ -58,7 +51,10 @@ pub(super) fn run(
     out: &mut dyn Write,
     diag: &mut Diag,
 ) -> i32 {
-    report(run_masks(args, settings, stdin, out, diag), diag)
+    report(
+        run_masks(args, settings, stdin, out, diag).map(|()| 0),
+        diag,
+    )
 }
 
 // No NCBI counterpart: LOSAT Web's check of the words (line NP WW4c; line NP WW4f, 2026-11-28).
@@ -73,7 +69,7 @@ pub(super) fn check(
     out: &mut dyn Write,
     diag: &mut Diag,
 ) -> i32 {
-    report(opened(args, settings, stdin, out, diag).map(drop), diag)
+    report(opened(args, settings, stdin, out, diag).map(|_| 0), diag)
 }
 
 /// The body of `Run`'s `try` block, and the writer's destruction after it.
@@ -104,7 +100,7 @@ fn run_masks(
             let Some(record) = next? else {
                 break;
             };
-            post_read_texts::<Failure>(&record.texts, diag)?;
+            post_read_texts(&record.texts, diag)?;
             let masks = seg_masks(&masker, &record.stdaa);
             let mask: Vec<(u32, u32)> = masks
                 .iter()
@@ -120,11 +116,11 @@ fn run_masks(
                 protein: true,
             };
             writer.print(&seq, &mask, parse_seqids, &mut out, diag)?;
-            serial_write_failure::<Failure>(&out, outfmt, super::PROGRAM)?;
+            serial_write_failure(&out, outfmt)?;
         }
         Ok(())
     })();
-    finish(writer, &mut out, diag, result, outfmt, super::PROGRAM)
+    finish(writer, &mut out, diag, result, outfmt)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/segmask/segmask.cpp:73-77
@@ -226,7 +222,7 @@ fn opened<'a, 'o>(
     diag.cerr_lines(source.take_cerr());
     let out = args.output_file("out", out).map_err(file_failure)?;
     if let Some(reason) = out.refusal() {
-        return Err(Failure::Refused(unsupported(reason)));
+        return Err(Failure::Unsupported(reason.to_string()));
     }
     Ok((source, out))
 }
@@ -265,11 +261,6 @@ fn reader<'a>(
     }
 }
 
-/// A failed read of `-in`: the `std::ios_base::failure` of NCBI's stream, which leaves `Run`.
-fn read_failure(error: std::io::Error) -> Failure {
-    crate::seqmasks_io::run::read_failure(error, super::PROGRAM)
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seg.c:1480-1503 (`s_CompOn`)
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seg.c:1683-1686 (`s_ShiftWin1`)
 // (`FENCE_SENTRY` is 201, blast_util.h:364.) A database byte of 128 or more indexes NCBI's table
@@ -298,7 +289,7 @@ impl Source<'_> {
                         MaskReadError::Read(error) => read_failure(error),
                         MaskReadError::OutOfMemory => Failure::Std("std::bad_alloc".to_string()),
                         MaskReadError::Std(what) => Failure::Std(what),
-                        MaskReadError::Refused(what) => Failure::Refused(unsupported(&what)),
+                        MaskReadError::Refused(what) => Failure::Unsupported(what),
                         // The lookup of the first segment throws as it is; `CanGetRange`
                         // catches what the walk over the range throws.
                         MaskReadError::SeqMap {
@@ -340,10 +331,10 @@ impl Source<'_> {
                     }
                 };
                 if let Some(&code) = record.residues.iter().find(|&&code| code >= 128) {
-                    return Err(Failure::Refused(unsupported(&format!(
+                    return Err(Failure::Unsupported(format!(
                         "a database residue byte {code}, above 127 (NCBI's SEG reads it as a \
                          negative char, and stops its window at 201),"
-                    ))));
+                    )));
                 }
                 Ok(Some(Record {
                     ids: record.ids,

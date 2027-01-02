@@ -10,14 +10,12 @@ use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::{open_input_file, Cin};
 use crate::ncbi_app::Diag;
+use crate::seqmasks_io::run::{report, Failure};
 use crate::utils::winmask::{MaskerParams, PctSettings};
 
 use super::counts;
 use super::ids::{fill_id_list, IdLists, IdSet, SeqIdSet, TextMatchIds};
-use super::work::{
-    self, closed_post, config_exception, report, unsupported, Failure, Options, CONFIG,
-    INCONSISTENT,
-};
+use super::work::{self, closed_post, config_exception, Options, CONFIG, INCONSISTENT};
 
 /// `CWinMaskApplication::Run` on `args`; the exit status.
 ///
@@ -34,20 +32,17 @@ pub(super) fn run(
         let infmt = args.value("infmt").expect("-infmt has a default");
         return match id_lists(args, infmt, true, diag) {
             Ok(lists) => counts::mk_counts(args, settings, &lists, out, diag),
-            Err(failure) => report(failure, diag),
+            Err(failure) => report(Err(failure), diag),
         };
     }
     if args.flag("convert") {
         return counts::convert(args, out, diag);
     }
     if !args.given("ustat") {
-        return report(no_mode(), diag);
+        return report(Err(no_mode()), diag);
     }
     let options = options(args, settings);
-    match masking_run(args, &options, stdin, out, diag) {
-        Ok(status) => status,
-        Err(failure) => report(failure, diag),
-    }
+    report(masking_run(args, &options, stdin, out, diag), diag)
 }
 
 // No NCBI counterpart: LOSAT Web's check of the words (line NP WW3a, D-WW3-10, 2026-11-23; review
@@ -90,10 +85,7 @@ pub(super) fn check(
     } else {
         Err(no_mode())
     };
-    match checked {
-        Ok(()) => 0,
-        Err(failure) => report(failure, diag),
-    }
+    report(checked.map(|()| 0), diag)
 }
 
 /// The error of an argv of no mode (`CWinMaskConfig::s_DetermineAppType`).
@@ -205,7 +197,7 @@ fn masking_opened<'a, 'o>(
     let source = work::reader(options, input)?;
     let output = args.output_file("out", out).map_err(Failure::Arg)?;
     if let Some(reason) = output.refusal() {
-        return Err(Failure::Refused(unsupported(reason)));
+        return Err(Failure::Unsupported(reason.to_string()));
     }
     Ok((source, output))
 }

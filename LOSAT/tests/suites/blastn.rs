@@ -104,6 +104,8 @@ mod blastn_sort_in_place;
 mod blastn_strand;
 #[path = "../blastn_subject_pack_par.rs"]
 mod blastn_subject_pack_par;
+#[path = "../blastn_subject_ranges.rs"]
+mod blastn_subject_ranges;
 #[path = "../blastn_subject_store.rs"]
 mod blastn_subject_store;
 #[path = "../blastn_subject_stream.rs"]

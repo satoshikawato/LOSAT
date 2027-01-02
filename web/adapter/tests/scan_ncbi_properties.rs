@@ -758,7 +758,9 @@ fn check(input: &[u8], random: &mut Random, context: &str, coverage: &mut Covera
                     if refused_with_loaders[protein as usize] {
                         coverage.seq_id_read += 1;
                     }
-                    for (index, (record, got)) in records.iter().zip(&scanned.records).enumerate() {
+                    for (index, (record, got)) in
+                        records.iter().zip(scanned.records.iter()).enumerate()
+                    {
                         check_record(record, got, &context, index);
                         coverage.records += 1;
                         if got.length == 0 {
@@ -1392,7 +1394,7 @@ fn check_letters(input: &[u8], random: &mut Random, context: &str, coverage: &mu
             assert!(got.iter().eq(want), "{context}: records {wanted:?}");
         }
         coverage.several += usize::from(some.len() > 1);
-        for (index, (want, place)) in want.iter().zip(&scanned).enumerate() {
+        for (index, (want, place)) in want.iter().zip(scanned.iter()).enumerate() {
             let context = format!("{context} record {index}");
             let own = &input[place.header_offset as usize..place.end_offset as usize];
             let piece = 1 + random.below(9000) as usize;

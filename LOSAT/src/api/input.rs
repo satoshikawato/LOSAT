@@ -14,8 +14,8 @@ use super::packed::PackedRecords;
 use super::program::Program;
 use super::search::Search;
 use crate::blastinput::fasta_reader::{
-    read_all, read_queries, BytesReader, FastaInputSource, FastaRecord, InputBytes, ParseErrorCode,
-    QueryRecords, ReadError, ReaderConfig,
+    read_all, read_queries, BytesReader, FastaInputSource, FastaRecord, Growth, InputBytes,
+    ParseErrorCode, QueryRecords, ReadError, ReaderConfig,
 };
 use crate::blastinput::input_files::{open_file_input, read_to_failure};
 use crate::blastinput::packed_records::PackedSides;
@@ -40,7 +40,7 @@ pub enum Role {
 pub(super) fn is_protein(program: Program, role: Role) -> bool {
     match (program, role) {
         (Program::Blastn, _) | (Program::Tblastx, _) => false,
-        (Program::Blastp | Program::Psiblast | Program::Rpsblast, _) => true,
+        (Program::Blastp | Program::Psiblast | Program::Deltablast | Program::Rpsblast, _) => true,
         (Program::Tblastn, Role::Query) => true,
         (Program::Tblastn, Role::Subject) => false,
         (Program::Blastx | Program::Rpstblastn, Role::Query) => false,
@@ -172,8 +172,8 @@ pub fn read_fasta(program: Program, role: Role, bytes: &[u8]) -> Result<Vec<Fast
 /// queries ends (`ReadError::into_app_error`, `GetNextSeqBatch` rethrows the reader's exception).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:205-214
-fn read_source<R: std::io::Read>(
-    mut source: FastaInputSource<R>,
+fn read_source<R: std::io::Read, G: Growth>(
+    mut source: FastaInputSource<R, G>,
     role: Role,
 ) -> Result<Vec<FastaRecord>, InputError> {
     read_all(&mut source, &mut |_| Ok(())).map_err(|error| {
@@ -587,8 +587,8 @@ pub fn read_query_records<I: InputBytes + ?Sized>(
 }
 
 /// `read_query_records` of a source made of `bytes`.
-fn read_query_source<R: std::io::Read, I: InputBytes + ?Sized>(
-    mut source: FastaInputSource<R>,
+fn read_query_source<R: std::io::Read, G: Growth, I: InputBytes + ?Sized>(
+    mut source: FastaInputSource<R, G>,
     bytes: &I,
 ) -> (Vec<FastaRecord>, QueryEnd) {
     if bytes.is_blank() {
@@ -610,7 +610,8 @@ pub fn parse_deflines_of(command: &Commands) -> bool {
         Commands::Psiblast(args) => args.parse_deflines,
         Commands::Rpsblast(args) => args.parse_deflines,
         Commands::Rpstblastn(args) => args.parse_deflines,
-        Commands::Deltablast(_) | Commands::Makedb(_) | Commands::Rpsbproc(_) => false,
+        Commands::Deltablast(args) => args.parse_deflines,
+        Commands::Makedb(_) | Commands::Rpsbproc(_) => false,
     }
 }
 
@@ -774,7 +775,7 @@ impl<'c> SearchReading<'c> {
         }
     }
 
-    fn source<R: BytesReader>(&self, role: Role, reader: R) -> FastaInputSource<R> {
+    fn source<R: BytesReader>(&self, role: Role, reader: R) -> FastaInputSource<R, R::Growth> {
         let config = reader_config(self.program, role, self.files, self.data_loaders)
             .with_parse_deflines(self.read_options.parse_deflines());
         let config = match strand_of(self.command) {
@@ -844,12 +845,12 @@ pub fn set_id_scope(
     match command {
         Commands::Blastp(args) => args.id_scope = scope.cloned(),
         Commands::Psiblast(args) => args.id_scope = scope.cloned(),
+        Commands::Deltablast(args) => args.id_scope = scope.cloned(),
         Commands::Blastn(args) => args.id_scope = scope.cloned(),
         Commands::Tblastx(args) => args.id_scope = scope.cloned(),
         Commands::Tblastn(args) => args.id_scope = scope.cloned(),
         Commands::Blastx(args) => args.id_scope = scope.cloned(),
         Commands::Rpsblast(_)
-        | Commands::Deltablast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {}

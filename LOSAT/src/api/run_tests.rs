@@ -663,7 +663,7 @@ fn psiblast_archive_beside_formats_that_cut_after_the_pssm_is_its_own_searchs() 
 
 /// Asserts that each report of `run_collect(search, inputs, formats)` for each list of `formats`
 /// is the one of its format alone.
-fn each_report_is_its_formats_alone(
+pub(super) fn each_report_is_its_formats_alone(
     search: &Search,
     inputs: Inputs<'_>,
     formats: &[&[&str]],

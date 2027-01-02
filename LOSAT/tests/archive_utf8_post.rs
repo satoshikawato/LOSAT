@@ -268,7 +268,7 @@ const DELTABLAST_RPSDB: &str = "tests/db_search/delta/deltatest";
 /// deltablast's runs of outfmt 11 alone on blastp's database list and queries of `PROGRAMS`:
 /// `-num_iterations`, `PRE_FETCH_SEQS_LIMIT` (unset, or `INT_MAX`), the number of archives the
 /// output holds and the indices of the archives that hold the warning, as NCBI BLAST+ 2.17.0
-/// writes them. One round writes one archive, which holds the warning of its reads. Two rounds
+/// writes them where no two sequences share an id. One round writes one archive, which holds the warning of its reads. Two rounds
 /// write an archive of each query's each round (q0's two, then q1's two), and the read of q1's hit,
 /// OID 0, posts the warning in q1's first archive, whether the archive alone prefetches (`INT_MAX`)
 /// or not: q0's prefetch reads q0's own hit, OID 1. NCBI's prefetch looks that hit up by its id,
@@ -282,9 +282,10 @@ const DELTABLAST_RUNS: [(&str, Option<&str>, usize, &[usize]); 4] = [
 ];
 
 /// deltablast's archive on the command line (`DELTABLAST_RUNS`): the warning in the archive of the
-/// query whose hit's own header makes it, once, and once on the diagnostics. The blastp engine writes deltablast's
-/// posts as it makes them (`posts_as_made`), and the archive saves a prefetch's posts only where
-/// a run of the archive alone prefetches too (`ResolvedBlastpArgs::archive_prefetches`).
+/// query whose hit's own header makes it, once, and once on the diagnostics. The blastp engine
+/// writes deltablast's posts as it makes them (`posts_as_made`), and the archive saves a prefetch's
+/// posts only where a run of the archive alone prefetches too
+/// (`ResolvedBlastpArgs::archive_prefetches`).
 #[test]
 fn deltablast_archive_posts_where_its_hits_are_read() {
     let (_, database, queries) = PROGRAMS[0];

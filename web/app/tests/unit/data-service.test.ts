@@ -3,8 +3,9 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type BlobSource, EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, recordKeys, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
-import type { Compression, FileInflater, InputChecker, InputSource, RecordScanner } from 'losat/ports';
+import type { Compression, FileInflater, InputChecker, InputSource, RecordScanner, ScanResponse } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
+import { untilAborted } from '../../src/domain/until-aborted';
 import { recordTableOf, tableRecord, type DatasetRevision, type RecordTable } from '../../src/domain/dataset';
 import { DataService, runInputRanges, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
@@ -1677,21 +1678,28 @@ describe('DataService checkInput: the run input read from its sources, a window 
       reads.push([this, 0, this.size]);
       return blobArrayBuffer.call(this);
     });
+    /** Whether a source is being added: the check that begins with its scan then waits until it is ended. */
+    let adding = false;
+    const checker: DataServiceDeps['checker'] = overrides.checker ?? {
+      check: async (reader, input) => {
+        const before = [...reads];
+        const bytes = await readAhead(input);
+        given.push({ reader, bytes, before, made: reads.slice(before.length) });
+        return { ok: true, records: recordKeys([]) };
+      },
+    };
     const { data } = service({
       ...sizes,
-      checker: {
-        check: async (reader, input) => {
-          const before = [...reads];
-          const bytes = await readAhead(input);
-          given.push({ reader, bytes, before, made: reads.slice(before.length) });
-          return { ok: true, records: recordKeys([]) };
-        },
-      },
       ...overrides,
+      checker: { check: (reader, input, stop) => (adding ? untilAborted(new Promise(() => undefined), stop) : checker.check(reader, input, stop)) },
     });
+    /** Adds a source without the check that began with its scan, which a run's input ends: the tests here are of a check that begins when it is asked for. */
     const addFile = async (file: File, excluded: readonly number[] = []) => {
       const { sourceId } = await data.addSource(file);
+      adding = true;
       const revision = await data.indexSource(sourceId, NUCLEOTIDE);
+      await data.buildRunInput([revision.revisionId]);
+      adding = false;
       return excluded.length === 0 ? revision : { ...revision, ...(await data.reviseDataset(revision.revisionId, excluded)) };
     };
     const add = (parts: BlobPart[], name = 'x.fa', excluded: readonly number[] = []) => addFile(new File(parts, name), excluded);
@@ -2126,6 +2134,213 @@ describe('DataService checkInput: the run input read from its sources, a window 
     await until('a read');
     end('a');
     await expect(a).resolves.toEqual({ ok: true, records: 1 });
-    await expect((data as unknown as { largeCheck: Promise<unknown> }).largeCheck).resolves.toBeUndefined();
+    // Nothing of it is left where a check waits, runs or is kept for checkInput.
+    expect(data).toMatchObject({ largeWaiting: [], largeRuns: false, checks: new Set(), earlyChecks: new Map() });
+  });
+  describe('the check of a whole source that begins with its scan', () => {
+    const TWO = '>a\nACGT\n>b\nGG\n';
+    /** A service whose scans and checks read their input and then wait for `scans[i]` and `checks[i]`; `log` has the order of the checks, by the letter of the first defline. */
+    function beside() {
+      const log: string[] = [];
+      const scans: Array<(end?: { readonly error?: Error; readonly stop?: NonNullable<ScanResponse['reader_error']> }) => void> = [];
+      const checks: Array<{ readonly name: string; readonly reader: FastaReader; readonly stop: AbortSignal; readonly end: (error?: Error) => void }> = [];
+      const fake = new FakeScanner();
+      const scanner: RecordScanner = {
+        scan: async (reader, chunks, signal) => {
+          const found = await fake.scan(reader, chunks);
+          const end = await untilAborted(new Promise<Parameters<(typeof scans)[number]>[0]>((resolve) => scans.push(resolve)), signal);
+          if (end?.error !== undefined) throw end.error;
+          return end?.stop === undefined ? found : { ...(await fake.scan(reader, new File([TWO.slice(0, end.stop.offset)], 'x.fa').stream())), reader_error: end.stop };
+        },
+      };
+      const checker: DataServiceDeps['checker'] = {
+        check: async (reader, input, stop) => {
+          const name = decoder.decode(await readAhead(input)).slice(1, 2);
+          log.push(`${name} begins`);
+          try {
+            await untilAborted(new Promise<void>((resolve, reject) => checks.push({ name, reader, stop: stop!, end: (error) => (error === undefined ? resolve() : reject(error)) })), stop);
+            return { ok: true, records: recordKeys([{ id: name, length: 4 }]) };
+          } finally {
+            log.push(`${name} ends`);
+          }
+        },
+      };
+      const { data } = service({ checkPieceBytes: PIECE, readChunkBytes: PIECE, scanner, checker });
+      const add = async (text: string) => (await data.addSource(new File([text], 'x.fa'))).sourceId;
+      /** Begins the scan of a source and waits until it, and the checks that should have begun by then, wait. */
+      const index = async (text: string, begun = checks.length + 1) => {
+        const sourceId = await add(text);
+        const before = scans.length;
+        const stop = new AbortController();
+        const indexed = data.indexSource(sourceId, NUCLEOTIDE, undefined, stop.signal);
+        indexed.catch(() => undefined);
+        await until(() => scans.length === before + 1 && checks.length === begun);
+        return { sourceId, indexed, stop, scanned: scans[before]!, check: checks[begun - 1]! };
+      };
+      const nothingLeft = () => expect(data).toMatchObject({ largeWaiting: [], largeRuns: false, checks: new Set(), earlyChecks: new Map() });
+      return { data, log, scans, checks, add, index, nothingLeft };
+    }
+    const VERDICT = { ok: true, records: 1 };
+
+    it('runs while the source is scanned, and is the one that checkInput gives, whether it ends before or after that', async () => {
+      for (const first of ['check', 'scan']) {
+        const { data, checks, index, nothingLeft } = beside();
+        const { indexed, scanned, check } = await index(TWO);
+        if (first === 'check') check.end();
+        scanned();
+        const { revisionId } = await indexed;
+        const verdict = data.checkInput(NUCLEOTIDE, [revisionId]);
+        if (first === 'scan') check.end();
+        await expect(verdict).resolves.toEqual(VERDICT);
+        expect(checks).toHaveLength(1);
+        await settle();
+        nothingLeft();
+        // It is given once.
+        const again = data.checkInput(NUCLEOTIDE, [revisionId]);
+        await until(() => checks.length === 2);
+        checks[1]!.end();
+        await expect(again).resolves.toEqual(VERDICT);
+      }
+    });
+
+    it.each([
+      ['another reader', { ...NUCLEOTIDE, dataLoaders: false }, [], undefined],
+      ['a selection of its records', NUCLEOTIDE, [1], undefined],
+      ["a source whose reading ends with the reader's error", NUCLEOTIDE, [], { offset: 8, defline: true, message: 'no' }],
+    ] as const)('is ended for %s, which is checked anew', async (_, reader, excluded, stop) => {
+      const { data, checks, index, nothingLeft } = beside();
+      const { indexed, scanned, check } = await index(TWO);
+      scanned(stop === undefined ? {} : { stop });
+      let { revisionId } = await indexed;
+      if (excluded.length > 0) ({ revisionId } = await data.reviseDataset(revisionId, excluded));
+      const verdict = data.checkInput(reader, [revisionId]);
+      await until(() => checks.length === 2);
+      expect(check.stop.aborted).toBe(true);
+      expect(checks[1]!.reader).toEqual(reader);
+      checks[1]!.end();
+      await expect(verdict).resolves.toEqual(VERDICT);
+      await settle();
+      nothingLeft();
+    });
+
+    it('is ended when its scan fails or is stopped, when its source is dropped or scanned again, and for a run that nobody checked', async () => {
+      const ends = {
+        fails: ({ scanned }) => scanned({ error: new Error('no') }),
+        stopped: ({ stop }) => stop.abort(new Error('no')),
+        dropped: ({ sourceId }, { data }) => data.dropSource(sourceId),
+        run: async ({ indexed, scanned }, { data }) => {
+          scanned();
+          await data.buildRunInput([(await indexed).revisionId]);
+        },
+      } satisfies Record<string, (given: Awaited<ReturnType<ReturnType<typeof beside>['index']>>, all: ReturnType<typeof beside>) => unknown>;
+      for (const [how, end] of Object.entries(ends)) {
+        const all = beside();
+        const given = await all.index(TWO);
+        expect(given.check.stop.aborted, how).toBe(false);
+        await end(given, all);
+        await until(() => given.check.stop.aborted);
+        await settle();
+        all.nothingLeft();
+      }
+
+      const { data, scans, checks, index } = beside();
+      const first = await index(TWO);
+      const second = data.indexSource(first.sourceId, NUCLEOTIDE);
+      await until(() => scans.length === 2 && checks.length === 2);
+      expect(first.check.stop.aborted).toBe(true);
+      // The end of the first scan is not that of the second's check.
+      first.scanned({ error: new Error('no') });
+      await expect(first.indexed).rejects.toThrow('no');
+      expect(checks[1]!.stop.aborted).toBe(false);
+      scans[1]!();
+      const verdict = data.checkInput(NUCLEOTIDE, [(await second).revisionId]);
+      checks[1]!.end();
+      await expect(verdict).resolves.toEqual(VERDICT);
+      expect(checks).toHaveLength(2);
+    });
+
+    it.each(['one block', 'several blocks'])('says that the file, of %s, was changed after the check had read it and before checkInput asked', async (blocks) => {
+      const { data } = service({ checkPieceBytes: PIECE, readChunkBytes: blocks === 'one block' ? 64 : PIECE, checker: { check: async (_, input) => {
+        await readAhead(input);
+        return { ok: true, records: recordKeys([]) };
+      } } });
+      const file = new DiskFile(TWO, 'x.fa');
+      const { revisionId } = await data.indexSource((await data.addSource(file)).sourceId, NUCLEOTIDE);
+      await settle();
+      // In its first block, which the check read first.
+      file.now = TWO.replace('a', 'c');
+      await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject({ name: 'ChangedFileError' });
+    });
+
+    it('has the words of a dropped source once checkInput has taken it', async () => {
+      const { data, index, nothingLeft } = beside();
+      const { sourceId, indexed, scanned, check } = await index(TWO);
+      scanned();
+      const { revisionId } = await indexed;
+      const verdict = data.checkInput(NUCLEOTIDE, [revisionId]);
+      verdict.catch(() => undefined);
+      await settle();
+      await data.dropSource(sourceId);
+      await expect(verdict).rejects.toThrow(`unknown dataset revision ${revisionId}`);
+      expect(check.stop.aborted).toBe(true);
+      await settle();
+      nothingLeft();
+    });
+
+    it('takes its turn among the large inputs, after those that checkInput asked for', async () => {
+      const { data, log, checks, index, nothingLeft } = beside();
+      const a = await index('>a\nACGT\n');
+      const b = await index('>b\nACGT\n', 1);
+      const c = await index('>c\nACGT\n', 1);
+      const d = await index('>d\nACGT\n', 1);
+      c.scanned();
+      const verdict = data.checkInput(NUCLEOTIDE, [(await c.indexed).revisionId]);
+      await data.dropSource(d.sourceId);
+      // The check of b's first scan is not made in its turn: that of its second is.
+      data.indexSource(b.sourceId, NUCLEOTIDE).catch(() => undefined);
+      await settle();
+      expect(log).toEqual(['a begins']);
+      a.check.end();
+      await until(() => checks.length === 2);
+      checks[1]!.end();
+      await expect(verdict).resolves.toEqual(VERDICT);
+      await until(() => checks.length === 3);
+      checks[2]!.end();
+      await settle();
+      expect(log).toEqual(['a begins', 'a ends', 'c begins', 'c ends', 'b begins', 'b ends']);
+      for (const { sourceId } of [a, b]) await data.dropSource(sourceId);
+      nothingLeft();
+    });
+
+    it('tells its failure only to the checkInput that took it: one before that is followed by a new check, and none is unhandled', async () => {
+      const unhandled = vi.fn();
+      process.on('unhandledRejection', unhandled);
+      try {
+        const { data, checks, index } = beside();
+        const before = await index(TWO);
+        before.check.end(new Error('early'));
+        await settle();
+        before.scanned();
+        const anew = data.checkInput(NUCLEOTIDE, [(await before.indexed).revisionId]);
+        await until(() => checks.length === 2);
+        checks[1]!.end();
+        await expect(anew).resolves.toEqual(VERDICT);
+
+        const after = await index(TWO);
+        after.scanned();
+        const taken = data.checkInput(NUCLEOTIDE, [(await after.indexed).revisionId]);
+        after.check.end(new Error('late'));
+        await expect(taken).rejects.toThrow('late');
+        expect(checks).toHaveLength(3);
+
+        const dropped = await index(TWO);
+        await data.dropSource(dropped.sourceId);
+        await settle();
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(unhandled).not.toHaveBeenCalled();
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
+    });
   });
 });

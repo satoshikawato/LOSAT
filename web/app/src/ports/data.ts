@@ -141,7 +141,7 @@ export interface DatasetStore {
    * told, after each range of the source that the scan has taken, how many bytes it has taken and the
    * source's size; never after the call has settled. Rejects with the reader's error, or its refusal
    * in the CLI's words, and with InputMemoryError when the records need more memory than there is. `signal` ends the reading
-   * at its next range.
+   * at its next range. The engine's check of the whole source runs beside the scan, for `checkInput`.
    */
   indexSource(
     sourceId: string,

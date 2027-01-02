@@ -133,6 +133,22 @@ interface FirstScan {
   readonly scanned: Settled<ScanResponse>;
 }
 
+/** A check of an input larger than a window, which runs alone among those (`inTurn`). */
+interface Turn {
+  /** Whether checkInput asked for it: those go before the early checks that wait. */
+  asked: boolean;
+  /** Whether it has begun. */
+  begun: boolean;
+}
+
+/** The check of a whole source that begins with its scan (indexSource), until checkInput takes it. */
+interface EarlyCheck {
+  readonly reader: FastaReader;
+  readonly turn: Turn;
+  readonly stop: AbortController;
+  readonly verdict: Promise<InputVerdict>;
+}
+
 /** Block names of a run, tmp/<session-token>/runs/<run-token>/<name> in OPFS: those of a session file (domain/saved-session.ts). */
 const BLOCK_NAMES: Readonly<Record<OutputStream, SessionStream>> = {
   ...OUTPUT_BLOCKS,
@@ -257,6 +273,8 @@ const TOOL_FILE_KEY = /^file:(\d+)$/;
 export class DataService implements DataGateway {
   private readonly sources = new Map<string, SourceFile>();
   private readonly firstScans = new Map<string, FirstScan>();
+  /** The early checks that go on or have a verdict, by source. One that failed is none: checkInput makes the check anew. */
+  private readonly earlyChecks = new Map<string, EarlyCheck>();
   private readonly revisions = new Map<string, DatasetRevision>();
   private readonly runs = new Map<string, StagedRun | CommittedRun | LoadingRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
@@ -266,11 +284,10 @@ export class DataService implements DataGateway {
   private readonly chunkBytes: number;
   private readonly checkPieceBytes: number;
   private readonly maxInputBytes: number;
-  /**
-   * Settles, never with an error, when the last check of an input larger than one window has ended (checkInput). It holds no
-   * answer: the records of a large input are not kept for the session.
-   */
-  private largeCheck: Promise<void> = Promise.resolve();
+  /** The checks of inputs larger than one window that wait for the one that runs (`inTurn`), in the order in which they came. */
+  private readonly largeWaiting: Array<{ readonly turn: Turn; readonly begin: () => Promise<unknown> }> = [];
+  /** Whether one of them runs. */
+  private largeRuns = false;
   /** The checks that run, with the revisions that each reads: `dropSource` ends those of its source. */
   private readonly checks = new Set<{ readonly revisions: readonly DatasetRevision[]; readonly stop: AbortController }>();
   private cleanup: CleanupState = { state: 'pending' };
@@ -346,18 +363,36 @@ export class DataService implements DataGateway {
     signal?: AbortSignal,
   ): Promise<DatasetRevision> {
     const file = this.source(sourceId);
+    const early = this.startEarlyCheck(sourceId, file.size, reader);
+    try {
+      const { records, reader_error: stop } = await withinMemory(
+        async () =>
+          this.firstScan(sourceId, reader) ??
+          (await this.deps.scanner.scan(reader, file.blocks(onRead, signal), signal)),
+      );
+      if (stop !== undefined) this.endEarlyCheck(sourceId, early);
+      return await this.keepRecords(sourceId, file.size, reader, records, stop);
+    } catch (error) {
+      this.endEarlyCheck(sourceId, early);
+      throw error;
+    }
+  }
+
+  /** Keeps the record table of a source; gives the page its own. */
+  private keepRecords(
+    sourceId: string,
+    size: number,
+    reader: FastaReader,
+    records: RecordColumns,
+    stop: ScanResponse['reader_error'],
+  ): Promise<DatasetRevision> {
     const parser = fastaParser(programById(reader.program), reader.role);
-    const { records, reader_error: stop } = await withinMemory(
-      async () =>
-        this.firstScan(sourceId, reader) ??
-        (await this.deps.scanner.scan(reader, file.blocks(onRead, signal), signal)),
-    );
     return pageMemory(() => {
       const revision: DatasetRevision = {
         revisionId: this.deps.newToken(),
         sourceId,
         parser,
-        records: recordTable(records, file.size, stop?.offset),
+        records: recordTable(records, size, stop?.offset),
         excluded: Object.freeze([]),
         ...(stop === undefined ? {} : { readerError: Object.freeze({ offset: stop.offset, defline: stop.defline, message: stop.message }) }),
       };
@@ -397,6 +432,8 @@ export class DataService implements DataGateway {
   }
 
   async buildRunInput(revisionIds: readonly string[]): Promise<RunInput> {
+    // A check that nobody asked for would hold the engine's memory for the input beside the run's.
+    for (const revisionId of revisionIds) this.endEarlyCheck(this.revisions.get(revisionId)?.sourceId);
     return pageMemory(async () => {
       const { ranges, parts, assembled } = await this.assembleRunInput(revisionIds);
       const bytes = await readWhole(ranges);
@@ -477,11 +514,16 @@ export class DataService implements DataGateway {
    *
    * Inputs larger than one window (`checkPieceBytes`) are checked one after another: the engine's memory of a check is about its
    * input, and two large inputs given together would fill both at the same time (line WPUB-BIGFA, 2026-12-26). A smaller input,
-   * such as a query typed meanwhile, waits for none. What the sizes refuse is refused at once; a source dropped while its check
-   * waits is let go, and never read, and one dropped during its check ends the check.
+   * such as a query typed meanwhile, waits for none. Those asked for here go before the early checks that wait. What the sizes
+   * refuse is refused at once; a source dropped while its check waits is let go, and never read, and one dropped during its
+   * check ends the check.
+   *
+   * The check of a whole source began with its scan (`startEarlyCheck`): it is taken, unless the reader is another one.
    */
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputVerdict> {
+    const early = this.takeEarlyCheck(reader, revisionIds);
     return withinMemory(async () => {
+      if (early !== undefined) return this.finishEarlyCheck(early.check, early.revision);
       const check = async () => {
         // Those that the input reads: none after one that the reader ends it in (`assembleRunInput`).
         const given = revisionIds.map((revisionId) => this.revision(revisionId));
@@ -493,27 +535,129 @@ export class DataService implements DataGateway {
           // The list of the ranges to read is the page's too: an entry for each run of included records. A source may be dropped
           // while the line ends between the inputs are read.
           const { ranges } = await untilAborted(pageMemory(() => this.assembleRunInput(revisionIds)), signal);
-          const source = new BlobSource(ranges, this.deps.readBlob);
-          const ended = await this.deps.checker.check(reader, source, signal).then(
-            (checked) => ({ checked }),
-            (error: unknown) => ({ error }),
-          );
-          signal.throwIfAborted();
-          for await (const piece of readPieces(ranges, source.unread, signal)) {
-            void piece;
-            signal.throwIfAborted();
-          }
-          if ('error' in ended) throw source.failed ? pageError(ended.error) : ended.error;
-          // The IDs and lengths that the engine read end here: the page keeps the verdict of each selection, and reads their number.
-          const { checked } = ended;
-          return checked.ok ? { ...checked, records: checked.records.count } : checked;
+          return await this.checkRanges(reader, ranges, signal);
         } finally {
           this.checks.delete(running);
         }
       };
       const bytes = await pageMemory(() => this.checkRunInputBytes(revisionIds));
-      return bytes <= this.checkPieceBytes ? check() : this.afterLargeCheck(check);
+      return this.inTurn(bytes, { asked: true, begun: false }, check);
     });
+  }
+
+  /** The engine's verdict on the bytes of `ranges`; whatever it is, all of them have been read. */
+  private async checkRanges(reader: FastaReader, ranges: BlobRanges, signal: AbortSignal): Promise<InputVerdict> {
+    const source = new BlobSource(ranges, this.deps.readBlob);
+    const ended = await this.deps.checker.check(reader, source, signal).then(
+      (checked) => ({ checked }),
+      (error: unknown) => ({ error }),
+    );
+    signal.throwIfAborted();
+    await readRest(ranges, source.unread, signal);
+    if ('error' in ended) throw source.failed ? pageError(ended.error) : ended.error;
+    // The IDs and lengths that the engine read end here: the page keeps the verdict of each selection, and reads their number.
+    const { checked } = ended;
+    return checked.ok ? { ...checked, records: checked.records.count } : checked;
+  }
+
+  /**
+   * Begins the check of a whole source beside its scan: the two read the same bytes on different threads. It takes the place
+   * of the source's last one. Its failure is no one's: checkInput then makes the check as it would without it.
+   */
+  private startEarlyCheck(sourceId: string, size: number, reader: FastaReader): EarlyCheck {
+    this.endEarlyCheck(sourceId);
+    const stop = new AbortController();
+    const turn: Turn = { asked: false, begun: false };
+    const check = async () => {
+      stop.signal.throwIfAborted();
+      return this.checkRanges(reader, this.wholeSource(sourceId), stop.signal);
+    };
+    const early: EarlyCheck = { reader, turn, stop, verdict: withinMemory(() => this.inTurn(size, turn, check)) };
+    this.earlyChecks.set(sourceId, early);
+    early.verdict.catch(() => this.endEarlyCheck(sourceId, early));
+    return early;
+  }
+
+  /** Ends the early check of a source, or `early` alone if that is given, unless checkInput has taken it. */
+  private endEarlyCheck(sourceId: string | undefined, early?: EarlyCheck): void {
+    if (sourceId === undefined) return;
+    const current = this.earlyChecks.get(sourceId);
+    if (current === undefined || (early !== undefined && current !== early)) return;
+    this.earlyChecks.delete(sourceId);
+    current.stop.abort();
+  }
+
+  /** The early check of the input that the revisions make, if it is that of a whole source with `reader`; ends any other of their sources. */
+  private takeEarlyCheck(
+    reader: FastaReader,
+    revisionIds: readonly string[],
+  ): { readonly check: EarlyCheck; readonly revision: DatasetRevision } | undefined {
+    const revision = this.revisions.get(revisionIds[0] ?? '');
+    const check = revision === undefined ? undefined : this.earlyChecks.get(revision.sourceId);
+    if (revisionIds.length === 1 && check !== undefined && revision!.excluded.length === 0 && sameReader(check.reader, reader)) {
+      this.earlyChecks.delete(revision!.sourceId);
+      return { check, revision: revision! };
+    }
+    for (const revisionId of revisionIds) this.endEarlyCheck(this.revisions.get(revisionId)?.sourceId);
+    return undefined;
+  }
+
+  /**
+   * The verdict of an early check that checkInput took. What it has read by now may have been changed since: the source is read
+   * once more beside the rest of the check, so that it says so as a check that begins now.
+   */
+  private async finishEarlyCheck({ turn, stop, verdict }: EarlyCheck, revision: DatasetRevision): Promise<InputVerdict> {
+    const running = { revisions: [revision], stop };
+    this.checks.add(running);
+    turn.asked = true;
+    try {
+      if (turn.begun) await readRest(this.wholeSource(revision.sourceId), 0, stop.signal);
+      return await verdict;
+    } catch (error) {
+      stop.abort(error);
+      throw error;
+    } finally {
+      this.checks.delete(running);
+    }
+  }
+
+  /** All bytes of a source as the ranges of an input. */
+  private wholeSource(sourceId: string): BlobRanges {
+    const file = this.source(sourceId);
+    return new BlobRanges(file.size === 0 ? [] : [{ blob: file.file, start: 0, end: file.size, read: file.reader() }], this.checkPieceBytes);
+  }
+
+  /**
+   * Runs `check`, the check of an input of `bytes`: at once if it is no larger than one window, else once the large one that runs
+   * has ended, well or not, and before the early checks that wait if it was asked for. A closure that waits holds no source.
+   */
+  private async inTurn(bytes: number, turn: Turn, check: () => Promise<InputVerdict>): Promise<InputVerdict> {
+    if (bytes <= this.checkPieceBytes) {
+      turn.begun = true;
+      return check();
+    }
+    return new Promise((resolve) => {
+      const begin = () => {
+        const checked = check();
+        resolve(checked);
+        return checked;
+      };
+      this.largeWaiting.push({ turn, begin });
+      this.nextLargeCheck();
+    });
+  }
+
+  private nextLargeCheck(): void {
+    if (this.largeRuns) return;
+    const asked = this.largeWaiting.findIndex(({ turn }) => turn.asked);
+    const [next] = this.largeWaiting.splice(Math.max(0, asked), 1);
+    if (next === undefined) return;
+    this.largeRuns = next.turn.begun = true;
+    const ended = () => {
+      this.largeRuns = false;
+      this.nextLargeCheck();
+    };
+    next.begin().then(ended, ended);
   }
 
   async indexInput(reader: FastaReader, bytes: Blob): Promise<InputIndex> {
@@ -590,18 +734,9 @@ export class DataService implements DataGateway {
     if (held > 0) yield concatBytes(parts);
   }
 
-  /** Runs `check` once the check of the last large input has ended, well or not. Its closure holds no source. */
-  private afterLargeCheck(check: () => Promise<InputVerdict>): Promise<InputVerdict> {
-    const checked = this.largeCheck.then(check);
-    this.largeCheck = checked.then(
-      () => undefined,
-      () => undefined,
-    );
-    return checked;
-  }
-
   async dropSource(sourceId: string): Promise<void> {
     this.sources.delete(sourceId);
+    this.endEarlyCheck(sourceId);
     this.firstScans.delete(sourceId);
     for (const [revisionId, revision] of this.revisions) {
       if (revision.sourceId === sourceId) {
@@ -1572,6 +1707,14 @@ function includedPlaces(parts: readonly InputPart[]): Pick<RunInput, 'recordStar
     });
   }
   return { recordStarts, recordEnds };
+}
+
+/** Reads the bytes of `ranges` from `from` on, a window at a time, for the error of a read alone. */
+async function readRest(ranges: BlobRanges, from: number, signal: AbortSignal): Promise<void> {
+  for await (const piece of readPieces(ranges, from, signal)) {
+    void piece;
+    signal.throwIfAborted();
+  }
 }
 
 /** The bytes of a Blob in ranges of `chunkBytes`, in order; InputMemoryError at a range that the page has no memory for (readRange). */

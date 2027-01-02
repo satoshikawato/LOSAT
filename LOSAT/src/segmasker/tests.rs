@@ -190,6 +190,24 @@ fn the_full_versions_are_segmasker_s() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4092-4095
+// A protein title of punctuation, which NCBI's `x_CleanAndCompress` reads past the end of: the
+// writer's refusal, which the run's end completes with the program's name. The record before it
+// is written.
+#[test]
+fn a_title_that_the_writer_refuses_ends_the_run_with_the_program_s_name() {
+    assert_eq!(
+        run_words(&["-outfmt", "fasta"], b">a\nQQQ\n>b , ,\nQQQ\n>c\nQQQ\n"),
+        (
+            1,
+            ">a\nQQQ\n".to_string(),
+            "Error: a title on which NCBI's defline generator reads past its end is not supported \
+             by LOSAT's SEGMASKER\n"
+                .to_string()
+        )
+    );
+}
+
 /// A pipe whose reader has closed.
 #[cfg(not(windows))]
 struct ClosedPipe;

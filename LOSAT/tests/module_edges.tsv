@@ -146,7 +146,6 @@ cli	wording	code
 cli	writedb	code
 convert2blastmask	blastinput	code
 convert2blastmask	ncbi_app	code
-convert2blastmask	ncbi_exception	code
 convert2blastmask	ncbi_version	test
 convert2blastmask	report	code
 convert2blastmask	seqdb	code
@@ -305,7 +304,7 @@ rpsbproc	wording	code
 segmasker	blastinput	code
 segmasker	cli	test
 segmasker	ncbi_app	code
-segmasker	ncbi_exception	code
+segmasker	ncbi_exception	test
 segmasker	ncbi_version	test
 segmasker	report	code
 segmasker	seqdb	code

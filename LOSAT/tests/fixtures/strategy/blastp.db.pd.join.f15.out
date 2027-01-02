@@ -20,35 +20,35 @@
         "search": {
           "query_id": "NP_000001.1",
           "query_title": "first",
-          "query_len": 50,
+          "query_len": 60,
           "hits": [
             {
               "num": 1,
               "description": [
                 {
-                  "id": "gnl|BL_ORD_ID|1",
-                  "accession": "1",
-                  "title": "sp2 subject protein beta, distant"
+                  "id": "gnl|BL_ORD_ID|0",
+                  "accession": "0",
+                  "title": "sp1 subject protein alpha"
                 }
               ],
-              "len": 142,
+              "len": 137,
               "hsps": [
                 {
                   "num": 1,
-                  "bit_score": 13.0826,
-                  "score": 22,
-                  "evalue": 1.24399,
-                  "identity": 4,
-                  "positive": 6,
-                  "query_from": 18,
-                  "query_to": 28,
-                  "hit_from": 131,
-                  "hit_to": 141,
-                  "align_len": 11,
-                  "gaps": 0,
-                  "qseq": "YSVRFGKAIED",
-                  "hseq": "YQVPMGRAANE",
-                  "midline": "Y V  G+A  +"
+                  "bit_score": 12.3122,
+                  "score": 20,
+                  "evalue": 2.45075,
+                  "identity": 8,
+                  "positive": 14,
+                  "query_from": 20,
+                  "query_to": 57,
+                  "hit_from": 28,
+                  "hit_to": 67,
+                  "align_len": 40,
+                  "gaps": 2,
+                  "qseq": "PKIIRFTWHNH--PSLEGWNGRQFYDIGENTGMFRLGFPK",
+                  "hseq": "PMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPK",
+                  "midline": "P  +   W N+  P+   W     Y+   +   +    PK"
                 }
               ]
             }
@@ -56,8 +56,8 @@
           "stat": {
             "db_num": 2,
             "db_len": 279,
-            "hsp_len": 12,
-            "eff_space": 9690,
+            "hsp_len": 13,
+            "eff_space": 11891,
             "kappa": 0.041,
             "lambda": 0.267,
             "entropy": 0.14
@@ -87,35 +87,35 @@
         "search": {
           "query_id": "NP_000001.1",
           "query_title": "first",
-          "query_len": 50,
+          "query_len": 60,
           "hits": [
             {
               "num": 1,
               "description": [
                 {
-                  "id": "gnl|BL_ORD_ID|1",
-                  "accession": "1",
-                  "title": "sp2 subject protein beta, distant"
+                  "id": "gnl|BL_ORD_ID|0",
+                  "accession": "0",
+                  "title": "sp1 subject protein alpha"
                 }
               ],
-              "len": 142,
+              "len": 137,
               "hsps": [
                 {
                   "num": 1,
-                  "bit_score": 13.0826,
-                  "score": 22,
-                  "evalue": 1.24399,
-                  "identity": 4,
-                  "positive": 6,
-                  "query_from": 18,
-                  "query_to": 28,
-                  "hit_from": 131,
-                  "hit_to": 141,
-                  "align_len": 11,
-                  "gaps": 0,
-                  "qseq": "YSVRFGKAIED",
-                  "hseq": "YQVPMGRAANE",
-                  "midline": "Y V  G+A  +"
+                  "bit_score": 12.3122,
+                  "score": 20,
+                  "evalue": 2.45075,
+                  "identity": 8,
+                  "positive": 14,
+                  "query_from": 20,
+                  "query_to": 57,
+                  "hit_from": 28,
+                  "hit_to": 67,
+                  "align_len": 40,
+                  "gaps": 2,
+                  "qseq": "PKIIRFTWHNH--PSLEGWNGRQFYDIGENTGMFRLGFPK",
+                  "hseq": "PMAVMKGWENYCWPANMSWKVLMKYEFSSDIHPWICWIPK",
+                  "midline": "P  +   W N+  P+   W     Y+   +   +    PK"
                 }
               ]
             }
@@ -123,8 +123,8 @@
           "stat": {
             "db_num": 2,
             "db_len": 279,
-            "hsp_len": 12,
-            "eff_space": 9690,
+            "hsp_len": 13,
+            "eff_space": 11891,
             "kappa": 0.041,
             "lambda": 0.267,
             "entropy": 0.14

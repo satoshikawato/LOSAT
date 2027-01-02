@@ -465,9 +465,9 @@ impl SubjectPasses<'_> {
     }
 
     /// One pass over the subjects in subject order: the preliminary stage gives each subject's
-    /// preliminary HSPs (`kept` is `None`) without those that `bars` reject, the traceback saves the
-    /// final HSPs of the kept preliminary HSPs in the final hit lists of `hitlist_size` subjects
-    /// (`Blast_HSPResultsInsertHSPList`).
+    /// preliminary HSPs (`kept` is `None`) without lists that `bars` reject (most of them), the
+    /// traceback saves the final HSPs of the kept preliminary HSPs in the final hit lists of
+    /// `hitlist_size` subjects (`Blast_HSPResultsInsertHSPList`).
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1427
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1700-1707
     /// Each subject's results go to `sink` in OID order, which fills the hit lists as NCBI's
@@ -776,7 +776,7 @@ impl SubjectPasses<'_> {
     /// `database::search_blocks` (one instance of it for each sink, each `UNGAPPED` and each kernel: the
     /// batch's statistics, or the statistics of each subject apart, `special_subject`, chosen once per
     /// call). The subject set's and the database's drivers are the same for the HSP collector and the
-    /// culling writer. The HSPs that `bars` reject do not come to `sink`.
+    /// culling writer. Most lists that `bars` reject do not come to `sink`.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1413 (the loop on the subjects,
     /// which `search_subjects` and `database::search_blocks` replace)

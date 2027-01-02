@@ -158,7 +158,7 @@ fn paths(program: Program, database: bool) -> Vec<&'static str> {
 const UNORDERED: &[&str] = &["unordered subjects"];
 
 /// Each program, `-db` and `-subject`, at 1 and 4 threads. In a child with a taxonomy database on the
-/// search path: without one PSI-BLAST's prefetch posts nothing, and LOSAT does not follow it.
+/// search path: without one BLASTP's prefetch posts nothing, and LOSAT does not follow it.
 #[test]
 fn a_stop_after_the_search_ends_each_step_of_the_reports() {
     let test = "a_stop_after_the_search_ends_each_step_of_the_reports";

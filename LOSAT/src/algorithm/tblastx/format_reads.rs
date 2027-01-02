@@ -15,7 +15,7 @@ use crate::algorithm::tblastx::report::{self, TblastxOutputFormat};
 use crate::api::local_blast::FormatOutput;
 use crate::blastinput::app::ReportFormat;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::{xml_report_cut, QueryScopesFrom};
+use crate::blastinput::query_batch::{batch_report_cut, QueryScopes};
 use crate::report::diag_log::Posts;
 use crate::report::pairwise::{PairwiseReading, PairwiseView};
 use crate::report::query_warnings::QueryReads;
@@ -217,8 +217,8 @@ pub(super) struct BatchReads<'a> {
     /// The number of its first query in the run, and its queries.
     pub(super) start: usize,
     pub(super) queries: &'a [FastaRecord],
-    /// How the run's batches show each query's result (`-parse_deflines`), from `start`.
-    pub(super) query_scopes: Option<QueryScopesFrom<'a>>,
+    /// How the run's batches show each query's result (`-parse_deflines`).
+    pub(super) query_scopes: Option<&'a QueryScopes>,
     /// The genetic codes of the queries and the database.
     pub(super) codes: (&'a GeneticCode, &'a GeneticCode),
 }
@@ -276,10 +276,8 @@ impl FormatsReads {
     ) -> Result<()> {
         let span = batch.start..batch.start + batch.queries.len();
         let run = batch.database.taxdb_run();
-        let cut = |query: usize| {
-            let (scopes, query) = (batch.query_scopes, query - batch.start);
-            xml_report_cut(scopes, query, (batch.queries, None), false, None)
-        };
+        let queries = (batch.start, batch.queries);
+        let cut = |query: usize| batch_report_cut(batch.query_scopes, queries, query);
         self.runs
             .read_batch(run, &span, &cut, formats, warnings, |format, cuts| {
                 let reads = self.own[format].as_ref().expect("a run of its own");

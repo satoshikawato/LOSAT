@@ -4835,7 +4835,7 @@ fn run_batch_loop(
                 ordered,
                 start,
                 queries: &query_records[start..end],
-                query_scopes: scopes.as_ref().map(|scopes| scopes.numbered_from(start)),
+                query_scopes: scopes.as_ref(),
                 codes: (&query_code, &db_code),
             };
             match formats_reads.first_texts(&batch_reads) {

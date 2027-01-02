@@ -10925,7 +10925,8 @@ fn run_in_pool(
                             .formats
                             .first()
                             .and_then(crate::api::local_blast::FormatOutput::report_format),
-                        (output_formats.first()).and_then(BlastnOutputFormat::tabular_spec),
+                        (output_formats.first().copied())
+                            .and_then(BlastnOutputFormat::tabular_spec),
                     )
                 } else {
                     crate::algorithm::common::database::RowLookups::None

@@ -16,7 +16,7 @@ use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnOutputFormat};
 use crate::algorithm::common::database as shared;
 use crate::algorithm::common::format_runs::{AloneReads, OwnRuns, RowReads};
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::{xml_report_cut, QueryScopes};
+use crate::blastinput::query_batch::{batch_report_cut, QueryScopes};
 use crate::report::diag_log::Posts;
 use crate::report::query_warnings::QueryReads;
 use crate::report::tabular::SubjectFetch;
@@ -85,11 +85,8 @@ pub(super) fn read_batch(
     warnings: &mut [Posts],
 ) -> Result<()> {
     let run = batch.database.taxdb_run();
-    let cut = |query: usize| {
-        let first = batch.span.start;
-        let scopes = (batch.query_scopes).map(|scopes| scopes.numbered_from(first));
-        xml_report_cut(scopes, query - first, (batch.queries, None), false, None)
-    };
+    let queries = (batch.span.start, batch.queries);
+    let cut = |query: usize| batch_report_cut(batch.query_scopes, queries, query);
     runs.read_batch(run, &batch.span, &cut, formats, warnings, |format, cuts| {
         batch.posts(&output_formats[format], cuts)
     })

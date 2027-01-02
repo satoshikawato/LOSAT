@@ -4295,6 +4295,17 @@ pub(crate) fn xml_report_cut(
     })
 }
 
+/// [`xml_report_cut`] of the run's query `query`, one of the nucleotide queries `queries` of a
+/// batch that starts at `first`; `scopes`: the run's.
+pub(crate) fn batch_report_cut(
+    scopes: Option<&QueryScopes>,
+    (first, queries): (usize, &[FastaRecord]),
+    query: usize,
+) -> bool {
+    let scopes = scopes.map(|scopes| scopes.numbered_from(first));
+    xml_report_cut(scopes, query - first, (queries, None), false, None)
+}
+
 /// Where the held report of the last of a call's `queries` starts (`blast_xml::written_queries`):
 /// that query, or the first of the queries before it whose results it joins
 /// (`XmlShow::joins_held`), 0 where it starts in an earlier call; the last query without the run's

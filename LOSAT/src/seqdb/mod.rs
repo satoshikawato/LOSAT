@@ -3275,8 +3275,7 @@ impl SeqDb {
     /// use and takes the same lists). A run that opens no database ([`DbUse::opens_database`])
     /// reads none of them. The id lists of the alias files (`GILIST`, `TILIST`, `SEQIDLIST`,
     /// `TAXIDLIST`) add the files that look their ids up
-    /// ([`DbUse::note_list`]), for every volume of the tree, and a filter of theirs the lookups of
-    /// the profiles that it leaves out ([`DbUse::note_alias_filters`], of a search alone). The LMDB file of a version 5 volume is
+    /// ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a version 5 volume is
     /// the one that its index file names ([`SeqDb::volume_lmdb_file`]), with the files beside it;
     /// a version 4 volume has none; where the index does not read, the run stops at it and the
     /// names beside the volume are counted. With them, whether `volumes` are some and none of
@@ -3300,9 +3299,6 @@ impl SeqDb {
                 use_v4.note_list(kind);
             }
         });
-        if alias::has_filters(&tree.root) {
-            db_use.note_alias_filters();
-        }
         let (columns, gi_mask_files, gi_of_oids) = db_use.masks().files(tree.gi_masks.is_some());
         let mut alias_files = std::collections::BTreeSet::new();
         alias::collect_alias_files(&tree.root, &mut alias_files);
@@ -4851,10 +4847,11 @@ impl SeqDb {
     }
 
     /// The ordinal id by which the reports read the profile of the OID `oid` that the alias
-    /// files' ranges or a list leave out (`included_ordinal` gives none): one whose Seq-align id's
-    /// lookup throws on the id itself, so that NCBI's reports write it as they write an included
-    /// profile whose id throws, and one without a Seq-align, whose header alone is read
-    /// (`rps_search::volumes::report_ordinal_ids`): an ordinal id
+    /// files' ranges or a list leave out (`included_ordinal` gives none): in RPSBLAST and RPSTBLASTN
+    /// every such hit, which they write as the profile itself; in DELTABLAST's domain search one
+    /// whose Seq-align id's lookup throws on the id itself, so that NCBI's reports write it as they
+    /// write an included profile whose id throws; in all three one without a Seq-align, whose header
+    /// alone is read (`rps_search::volumes::report_ordinal_ids`): an ordinal id
     /// past the included ones (`OidFilter::outside_ordinal`), which [`SeqDb::oid`] maps back to
     /// `oid` and every read by ordinal id takes. `None` for an included OID or one past the
     /// volumes.

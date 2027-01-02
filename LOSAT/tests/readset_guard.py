@@ -130,7 +130,7 @@ def write_inputs(root: Path) -> None:
         # the search makes its formatter (line D35-E1, row blastn-l0-13).
         "n0.nal": "TITLE n0\nDBLIST n4\nLENGTH 0\n",
         # An alias that leaves every profile of the domain database but its first out of its range:
-        # the search reports them all, and rpstblastn looks the ids of those left out up (row
+        # the search reports them all, and rpstblastn looks no id of them up (row
         # rpstblastn-range).
         "dltr.pal": "TITLE dltr\nDBLIST dlt\nFIRST_OID 1\nLAST_OID 1\n",
         ".ncbirc": "[BLAST]\n",

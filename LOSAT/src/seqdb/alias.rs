@@ -3204,7 +3204,7 @@ pub(super) fn compute_masks_recording(
 
 /// Whether some node of the tree has a filter, an OID range, an OID list, an id list or a
 /// membership bit (`CSeqDB_FilterTree::HasFilter`).
-pub(super) fn has_filters(node: &AliasNode) -> bool {
+fn has_filters(node: &AliasNode) -> bool {
     node.range.is_some()
         || node.oid_list.is_some()
         || !node.lists.is_empty()

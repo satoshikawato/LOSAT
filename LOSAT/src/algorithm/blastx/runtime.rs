@@ -77,8 +77,8 @@ pub struct BatchResults {
     /// last search unit's (`rps_search::volumes::RpsUnits::request_space`). `None`: the search
     /// space of context 0.
     pub request_space: Option<i64>,
-    /// RPSTBLASTN: the HSPs of each query's profiles that the alias files' OID range leaves out
-    /// past the formatter's cut, which left the query's merged lists
+    /// RPSTBLASTN: the HSPs of each query's profiles past the formatter's cut whose definition
+    /// lines the alias files all remove, over several volumes, which left the query's merged lists
     /// (`rps_search::volumes::report_ordinal_ids`): outfmt 7's count and the prefetch's limit
     /// still count them (`BatchResults::unlisted_hsps`). Empty where none left.
     pub unlisted: Vec<usize>,

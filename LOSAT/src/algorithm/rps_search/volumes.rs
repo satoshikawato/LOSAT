@@ -694,8 +694,14 @@ pub(crate) fn report_ordinal_ids(
             continue;
         };
         list.hsplist_array.truncate(list.hsplist_count);
-        let cut = formatter_kept(db, list, cut, bare, own_records)
-            .map_err(|error| crate::algorithm::common::database::database_error(error, program))?;
+        // With `own_records` the cut decides about the profiles without a line of bare volumes alone.
+        let cut = if own_records && !(erasing && bare) {
+            cut
+        } else {
+            formatter_kept(db, list, cut, bare, own_records).map_err(|error| {
+                crate::algorithm::common::database::database_error(error, program)
+            })?
+        };
         let mut position = 0usize;
         let mut dropped_hsps = 0usize;
         let mut dropped_gap_start = false;
@@ -836,7 +842,7 @@ pub(crate) struct Unlisted {
 }
 
 /// What NCBI's reports find of a reported profile that the alias files' ranges leave out
-/// (`found_as_copy`).
+/// (`found_as_copy`, which DELTABLAST's domain search alone asks: `report_ordinal_ids`).
 enum Found {
     /// An included copy of its record, under this ordinal id.
     Copy(u32),
@@ -950,7 +956,8 @@ fn thrown_ordinal(
 /// the Seq-align id of every Seq-align of the batch, past the cut too, and catches the exception
 /// of one whose lookup throws on the id with its warning (`common::database::batch_prefetch`, at
 /// the subjects of its `prefetch_selection`; the reports ask `BatchPrefetch::prefetch_fails_in`).
-/// Such a profile keeps its list, under the ordinal id past the included
+/// DELTABLAST's domain search alone asks it: RPSBLAST and RPSTBLASTN keep every such profile's list
+/// (`own_records`). Such a profile keeps its list, under the ordinal id past the included
 /// ones that the reports read it by (`thrown_ordinal`), so that their prefetch meets it as it
 /// meets an included one (probe x13 of review 1 of line DBID pig-rps-range: `rpsblast` and
 /// `rpstblastn -max_target_seqs 1` over `DBLIST dbone dtie`, `FIRST_OID 1`, `LAST_OID 3`, whose

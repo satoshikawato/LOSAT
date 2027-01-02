@@ -456,9 +456,6 @@ pub(crate) struct DbUse {
     /// The trace-id index (`.nti`/`.ntd`): a search's lookups of its hits ([`IdLookups::Held`])
     /// in a database with trace ids, a trace-id list.
     trace_index: IdLookups,
-    /// `rpstblastn`, whose search reports profiles that the database's alias files leave out and
-    /// looks the ids of those alone up ([`DbUse::note_alias_filters`]).
-    looks_up_left_out: bool,
     /// Whether an alias file's `TILIST` asked for the trace-id ISAM (which opens `.nti`/`.ntd`
     /// even on version 5 volumes, unlike `-entry` and hit lookups).
     ti_list: bool,
@@ -574,7 +571,6 @@ impl DbUse {
         string_index: IdLookups::None,
         gi_index: IdLookups::None,
         trace_index: IdLookups::None,
-        looks_up_left_out: false,
         ti_list: false,
         numeric_fallback: false,
         numeric_label: false,
@@ -697,13 +693,8 @@ impl DbUse {
                 },
                 ..Self::SEARCH
             },
-            "rpsblast" => Self {
+            "rpsblast" | "rpstblastn" => Self {
                 rps: true,
-                ..Self::OWN_RECORDS
-            },
-            "rpstblastn" => Self {
-                rps: true,
-                looks_up_left_out: true,
                 ..Self::OWN_RECORDS
             },
             "dustmasker" | "segmasker" | "windowmasker" | "makembindex" => Self::SEQUENCES,
@@ -924,24 +915,6 @@ impl DbUse {
         }
     }
 
-    /// Takes in that the database's alias files have a filter (`alias::has_filters`: an OID range,
-    /// an OID list, an id list or a membership bit). The search of `rpstblastn` reports profiles
-    /// that a filter leaves out, and looks the id of each such profile up
-    /// (`rps_search::volumes::report_ordinal_ids`): the ids that the volumes' sequences hold
-    /// ([`IdLookups::Held`]), unless the run ends before its search
-    /// ([`DbUse::ending_at_xinclude`]). No other program's use changes.
-    pub(super) fn note_alias_filters(&mut self) {
-        if self.looks_up_left_out {
-            for index in [
-                &mut self.string_index,
-                &mut self.gi_index,
-                &mut self.trace_index,
-            ] {
-                *index = (*index).max(IdLookups::Held);
-            }
-        }
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1179-1214
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:320-347
     /// The use that the run's options make, once they are all read: `blastdbcmd`'s mode, in
@@ -1115,7 +1088,6 @@ impl DbUse {
             string_index: asked(self.string_index),
             gi_index: asked(self.gi_index),
             trace_index: asked(self.trace_index),
-            looks_up_left_out: false,
             oid_taxids: self.oid_taxids && self.negative_taxid_list,
             masks: self.masks.min(MaskUse::Algorithms),
             rps: false,

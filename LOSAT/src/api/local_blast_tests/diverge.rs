@@ -13,7 +13,9 @@
 //! writes alone; the engines' own calls (`support::search_called`) still refuse there (their
 //! callers' owner runs the formats alone).
 
-use super::support::{call_with_receivers_as_alone, search_called_to, search_owned};
+use super::support::{
+    call_with_receivers_as_alone, search_called_to, search_owned, shows_own_records,
+};
 use crate::lib_child_support;
 
 /// What the command line of each format of `outfmts` of `argv` alone writes (`Ok`: its bytes)
@@ -243,7 +245,7 @@ fn each_format_reads_a_stored_title_as_alone_k1() {
 // K2: one walk of the reported subjects with one merged throw answer and the first format's
 // prefetch (`FormatThrow::and`): a list mixing a database of parsed Seq-ids with a plain one, in
 // which the formats' runs alone end apart at a lookup that throws, refused in every format
-// (PLAN_X72H's example, GRCA row db.mdb.bn.mixed.6: LOSAT Web's [8*,6,7,11,0]).
+// (PLAN_X72H's example, GRCA row db.pfo.bn.tab.slen.7: LOSAT Web's [8*,6,7,11,0]).
 #[test]
 fn each_format_ends_at_a_throwing_lookup_as_alone_k2() {
     let argv = [
@@ -452,7 +454,7 @@ fn a_format_beside_one_that_does_not_prefetch_writes_its_own_answers_subjects_k3
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // K3 of one or two throw answers where one format refuses alone the joined hits of two database
 // sequences whose Seq-align ids it counts as one sequence (`common::database::refuse_joined_hits`): database
-// sequences 1 and 0 of `tests/db_search/ids/njoined` (BLASTN, TBLASTN) and gb|DDD00004| beside
+// sequences 1 and 0 of `tests/db_search/ids/njoined` (TBLASTN) and gb|DDD00004| beside
 // gb|DDD00004.1| of `pfound_v5` (BLASTX); outfmt 5 beside outfmt 6 (two answers, both
 // prefetching) and the same columns with and without qcovs (one answer). Each format writes or
 // refuses as its command line alone (the kept tests of a32fa1743a, c8e1c6b55d and 54191c190a,
@@ -460,15 +462,7 @@ fn a_format_beside_one_that_does_not_prefetch_writes_its_own_answers_subjects_k3
 #[test]
 fn formats_of_one_or_two_answers_write_or_refuse_joined_hits_as_alone_k3() {
     let columns = ["6 qseqid evalue", "6 qseqid evalue qcovs"];
-    let blastn = [
-        "losat",
-        "blastn",
-        "-db",
-        "tests/db_search/ids/njoined",
-        "-query",
-        "tests/seqid/fasta/qnucl.fa",
-    ];
-    let mut unlike = owned_unlike_alone(&blastn, &columns, &[true, false]);
+    let mut unlike = Vec::new();
     let tblastn = [
         "losat",
         "tblastn",
@@ -498,24 +492,22 @@ fn formats_of_one_or_two_answers_write_or_refuse_joined_hits_as_alone_k3() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// K3 where every format of the call fails alone in the checks of its answer (database sequences 1
-// and 0 of `tests/db_search/ids/njoined`, whose Seq-align ids BLASTN's outfmt 5 and `qcovus` count
-// as one sequence: rows `db.id.blastn.joined.5.reject` and `.qcovus.10.reject`): each format holds
-// its alone error and the bytes that its run alone writes before it, and the call, whose formats all
-// fail alone, succeeds (the kept test of 18f106620a, branch -2lktx, whose TBLASTX writes since it
-// shows each hit's own record: the test below).
+// K3 where every format of the call fails alone (a hit of `tests/db_search/idlist/pn` with a
+// definition line without a Seq-id, whose `sallacc` LOSAT refuses: row `db.il.bn.pn.q1.rej.6`):
+// each format holds its alone error and the bytes that its run alone writes before it, and the
+// call, whose formats all fail alone, succeeds (the kept test of 18f106620a, branch -2lktx).
 #[test]
 fn formats_that_all_fail_alone_write_their_alone_bytes_k3() {
     let argv = [
         "losat",
         "blastn",
         "-db",
-        "tests/db_search/ids/njoined",
+        "tests/db_search/idlist/pn",
         "-query",
-        "tests/seqid/fasta/qnucl.fa",
+        "tests/db_search/idlist/lnq1.fna",
     ];
-    let columns = "10 qseqid sseqid qcovs qcovus";
-    for outfmts in [["5", columns], [columns, "5"]] {
+    let (rows, commented) = ("6 qseqid sallacc", "7 qseqid sallacc");
+    for outfmts in [[rows, commented], [commented, rows]] {
         let alone: Vec<(Option<String>, Vec<u8>)> = outfmts
             .iter()
             .map(|&outfmt| {
@@ -546,56 +538,58 @@ fn formats_that_all_fail_alone_write_their_alone_bytes_k3() {
 }
 
 /// Two database sequences whose Seq-align ids match (`gb|AF000040|` and `gb|AF000040.1|`) are two
-/// hits of TBLASTX, each with its own record, in every format (NCBI BLAST+ 2.17.0's outfmt 0 and 5
-/// show them as one).
+/// hits of BLASTN and TBLASTX, each with its own record, in every format (NCBI BLAST+ 2.17.0's
+/// outfmt 0 and 5 show them as one).
 #[test]
-fn tblastx_writes_two_sequences_whose_ids_match_as_two_hits() {
-    let argv = [
-        "losat",
-        "tblastx",
-        "-db",
-        "tests/db_search/ids/njoined",
-        "-query",
-        "tests/seqid/fasta/qnucl.fa",
-        "-max_hsps",
-        "1",
-        "-evalue",
-        "1e-10",
-    ];
-    for outfmts in [["5", "0"], ["0", "5"], ["6", "16"]] {
-        assert_owned_as_alone(&argv, &outfmts);
-    }
+fn two_sequences_whose_ids_match_are_two_hits() {
     let own = super::support::fasta_own_records(&[
         "tests/db_search/ids/njoined_a.fna",
         "tests/db_search/ids/njoined_b.fna",
     ]);
-    let reported = ["gb|AF000040|", "gb|AF000040.1|"];
-    super::support::assert_rows_show_their_records(&argv, &own, &reported);
-    for (outfmt, hit) in [("5", "<Hit_num>"), ("0", "\n>")] {
-        let report = alone(&argv, &[outfmt]).remove(0).0.expect("the report");
-        let report = String::from_utf8_lossy(&report);
-        assert_eq!(report.matches(hit).count(), 2, "outfmt {outfmt}: {report}");
+    for program in ["blastn", "tblastx"] {
+        let argv = [
+            "losat",
+            program,
+            "-db",
+            "tests/db_search/ids/njoined",
+            "-query",
+            "tests/seqid/fasta/qnucl.fa",
+            "-max_hsps",
+            "1",
+            "-evalue",
+            "1e-10",
+        ];
+        for outfmts in [["5", "0"], ["0", "5"], ["6", "16"]] {
+            assert_owned_as_alone(&argv, &outfmts);
+        }
+        let reported = ["gb|AF000040|", "gb|AF000040.1|"];
+        super::support::assert_rows_show_their_records(&argv, &own, &reported);
+        for (outfmt, hit) in [("5", "<Hit_num>"), ("0", "\n>")] {
+            let report = alone(&argv, &[outfmt]).remove(0).0.expect("the report");
+            let report = String::from_utf8_lossy(&report);
+            let hits = report.matches(hit).count();
+            assert_eq!(hits, 2, "{program}, outfmt {outfmt}: {report}");
+        }
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-// A format that fails alone on its subject ids is read by no other (review RV-L2K3TX B1): the
-// formatters do not find the sequence gim|456 of `tests/db_search/ids/psr_gimn`, so LOSAT refuses
-// a table that prints its subject id (rows db.id.psr.gim.bnm6.reject and .bnm6q): outfmt
-// "6 qseqid sseqid evalue" refuses alone, "6 qseqid evalue" writes alone, and in one call each does
-// as alone, in both orders (the kept test of 497f096fa9, branch -2lk, whose pdb|1ABC| of
-// `tests/db_search/kb12i/pn4` LOSAT writes since #2239).
+// A format that fails alone on its subject ids is read by no other (review RV-L2K3TX B1): a hit in
+// `tests/db_search/idlist/pn` has a definition line without a Seq-id, so LOSAT refuses a table that
+// prints `sallacc` (row db.il.bn.pn.q1.rej.6): outfmt "6 qseqid sallacc" refuses alone, "6 qseqid
+// evalue" writes alone, and in one call each does as alone, in both orders (the kept test of
+// 497f096fa9, branch -2lk).
 #[test]
 fn a_format_that_fails_alone_on_its_subject_ids_is_read_by_no_other_k3() {
     let argv = [
         "losat",
         "blastn",
         "-db",
-        "tests/db_search/ids/psr_gimn",
+        "tests/db_search/idlist/pn",
         "-query",
-        "tests/db_search/ids/psr_qm.fna",
+        "tests/db_search/idlist/lnq1.fna",
     ];
-    let (reads, plain) = ("6 qseqid sseqid evalue", "6 qseqid evalue");
+    let (reads, plain) = ("6 qseqid sallacc", "6 qseqid evalue");
     let each = alone(&argv, &[reads, plain]);
     assert!(each[0].0.is_err(), "{reads} refuses alone");
     assert!(each[1].0.is_ok(), "{plain} writes alone");
@@ -1261,10 +1255,16 @@ fn the_formats_after_a_first_that_ends_the_search_have_their_runs_whole_texts() 
 // `common::database::check_shown_parsed_subject`)
 /// As [`the_formats_after_a_first_that_ends_the_search_have_their_runs_whole_texts`], with a format
 /// whose reports write lines of their own (outfmt 8's Seq-annot over `tdel`): its text holds them
-/// once.
+/// once. The first format ends at a hit in `idlist/pn` with a definition line without a Seq-id, whose
+/// `sallacc` LOSAT refuses (row `db.il.bn.pn.q1.rej.6`).
 #[test]
 fn a_format_after_a_first_that_ends_the_search_has_its_own_lines_once() {
-    let text = std::fs::read("tests/db_search/seqannot/q2n_del.fa").unwrap();
+    let mut text = std::fs::read("tests/db_search/seqannot/q2n_del.fa").unwrap();
+    text.extend_from_slice(b">lcl|qpn\n");
+    text.extend(super::support::fixture_letters(
+        "tests/db_search/idlist/lnq1.fna",
+    ));
+    text.push(b'\n');
     let query = hyphened_query("receivers_own_lines.fna", &text);
     let query = query.0.display().to_string();
     let argv = [
@@ -1273,7 +1273,7 @@ fn a_format_after_a_first_that_ends_the_search_has_its_own_lines_once() {
         "-query",
         &query,
         "-db",
-        "tests/db_search/seqannot/tdel",
+        "tests/db_search/seqannot/tdel tests/db_search/idlist/pn",
         "-parse_deflines",
     ];
     let eight = alone(&argv, &["8"]).remove(0).1;
@@ -1282,7 +1282,11 @@ fn a_format_after_a_first_that_ends_the_search_has_its_own_lines_once() {
         eight.contains("Hyphens are invalid") && eight.contains("Seq-annot"),
         "outfmt 8 alone writes the reader's warning and lines of its own: {eight:?}"
     );
-    assert_eq!(ended_alone(&argv, &["6", "8", "0"], false), [true; 3]);
+    let refused = "6 qseqid sallacc";
+    let error = alone(&argv, &[refused]).remove(0).0.unwrap_err();
+    assert!(error.contains("without a Seq-id"), "{error}");
+    let formats = [refused, "8", "0"];
+    assert_eq!(ended_alone(&argv, &formats, false), [true; 3]);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
@@ -1375,10 +1379,10 @@ fn formats_beside_one_that_refuses_a_title_alone_have_their_own_title_posts() {
 /// which are refused alone (finding L5 of round 5 of PR #2426's review). NCBI BLAST+ 2.17.0, on the
 /// inputs of the tests below: outfmt 6 with `qseqid evalue bitscore` writes "Error pre-fetching
 /// sequence data" and its rows; 6 and 7 write that line and stop with a null pointer (exit status
-/// 255; LOSAT refuses them); 8 and 11 write no such line. TBLASTX, which shows each hit's own record
-/// and looks no sequence up, has no such line in any format and refuses none.
+/// 255; LOSAT refuses them); 8 and 11 write no such line. BLASTN, BLASTX and TBLASTX, which show each hit's
+/// own record and look no sequence up, have no such line in any format and refuse none.
 fn assert_archive_without_prefetch_lines(argv: &[&str]) {
-    let throws = argv[1] != "tblastx";
+    let throws = !super::support::shows_own_records(argv[1]);
     let served = "6 qseqid evalue bitscore";
     let outfmts = [served, "8", "11"];
     for (outfmt, (result, posts)) in outfmts.iter().zip(alone(argv, &outfmts)) {
@@ -1456,6 +1460,18 @@ fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_blastx() {
         "blastx",
         "tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 tests/db_search/t5/ppig1",
     );
+    assert_dup5_rows(&[
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/t5/pdo5_same tests/db_search/t5/pds5 tests/db_search/t5/ppig1",
+        "-query",
+        "tests/db_search/t5/hd_q10.fna",
+        "-evalue",
+        "1e-5",
+        "-max_target_seqs",
+        "1",
+    ]);
 }
 
 /// [`assert_archive_without_prefetch_lines`] of TBLASTX (row `db.t5d.tblastx.dup5.pig.b2.6e`).
@@ -1483,21 +1499,18 @@ fn an_archive_after_refused_formats_has_no_line_of_their_prefetch_tblastx() {
     ]);
 }
 
-/// The rows of TBLASTX's search `argv` of `ndo5_same nds5 npig1` are the hits' own records: hd0 of
-/// `make_t5.py` as `gb|DUP00005.1|` and hd1 as `gnl|PIG|x001`, whose lookup NCBI's loader throws on.
+/// The rows of BLASTN's or TBLASTX's search `argv` of `ndo5_same nds5 npig1`, or of BLASTX's of
+/// `pdo5_same pds5 ppig1`, are the hits' own records: hd0 of `make_t5.py` as `gb|DUP00005.1|` and
+/// hd1 as `gnl|PIG|x001`, whose lookup NCBI's loader throws on.
 fn assert_dup5_rows(argv: &[&str]) {
+    let letters = if argv[1] == "blastx" { "faa" } else { "fna" };
     let own = [
-        (
-            "gb|DUP00005.1| subject record",
-            "tests/db_search/t5/hd_q0.fna",
-        ),
-        (
-            "gnl|PIG|x001 throwing record",
-            "tests/db_search/t5/hd_q1.fna",
-        ),
+        ("gb|DUP00005.1| subject record", "hd_q0"),
+        ("gnl|PIG|x001 throwing record", "hd_q1"),
     ]
-    .map(|(defline, letters)| {
-        super::support::OwnRecord::new(defline, &super::support::fixture_letters(letters))
+    .map(|(defline, name)| {
+        let path = format!("tests/db_search/t5/{name}.{letters}");
+        super::support::OwnRecord::new(defline, &super::support::fixture_letters(&path))
     });
     let reported = ["gb|DUP00005.1|", "gnl|PIG|x001"];
     super::support::assert_rows_show_their_records(argv, &own, &reported);
@@ -1816,8 +1829,9 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         argv.extend(["-evalue", "1e-5", "-max_target_seqs", "1"]);
         argv.push("-parse_deflines");
         // The counts of NCBI BLAST+ 2.17.0: its outfmt 6 ends in the second query's batch, the
-        // others read the four queries, as TBLASTX's outfmt 6 does, which looks no sequence up.
-        let read = if program == "tblastx" { 4 } else { 2 };
+        // others read the four queries, as the outfmt 6 of BLASTN, BLASTX and TBLASTX does, which
+        // look no sequence up.
+        let read = if shows_own_records(program) { 4 } else { 2 };
         for (outfmt, count) in [("5", 4), ("6", read), ("8", 4)] {
             let posts = alone(&argv, &[outfmt]).remove(0).1;
             assert_eq!(
@@ -1835,7 +1849,7 @@ fn a_search_apart_has_the_reader_s_warnings_after_its_first_format_s_stop() {
         ] {
             ended_alone(&argv, &formats, web);
         }
-        if program == "tblastx" {
+        if shows_own_records(program) {
             assert_dup5_rows(&argv);
         }
     }

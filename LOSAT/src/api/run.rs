@@ -101,7 +101,8 @@ fn strand(protein: bool, start: usize, end: usize) -> Option<Strand> {
 pub struct HspRecord {
     /// 0-based position of the HSP in the final, sorted hit list; the same HSP has the same
     /// index in every report (`Report::spans`). With psiblast's rounds the hit lists of the
-    /// rounds of each query follow one another, as the reports write them.
+    /// rounds of each query follow one another, as the reports write them (but deltablast's with
+    /// `-num_iterations 0`, which write round 1 of every query of a batch first).
     pub index: usize,
     /// 0-based index of the query record in the inputs (records without residues count; with
     /// `-query_loc`, a query record that NCBI skips because it ends two letters or more before the
@@ -197,10 +198,14 @@ pub struct HspRecord {
     /// The composition-based statistics method that scored the HSP, where the program has one:
     /// 0 none, 1 `Composition-based stats`, 2 `Compositional matrix adjust`.
     pub comp_adjust_method: Option<u8>,
-    /// The aligned query row, `-` for gaps, where the search renders it. In blastn, blastx, tblastn,
-    /// tblastx and rpstblastn its masked letters are in lower case, as in outfmt 0.
+    /// The aligned query row, `-` for gaps, where the search renders it. Its masked letters are in
+    /// lower case where outfmt 0 shows them so: in every program but psiblast, whose rounds show
+    /// none of the query (its PHI-BLAST round does), and tblastn with a PSSM. To compare the letters
+    /// of the two rows, compare them in one case.
     pub query_aligned: Option<String>,
-    /// The aligned subject row, `-` for gaps, where the search renders it.
+    /// The aligned subject row, `-` for gaps, where the search renders it. Its masked letters
+    /// (`-lcase_masking`, `-db_soft_mask`, `-db_hard_mask`) are in lower case where outfmt 0 shows
+    /// them so (tblastn, tblastx and psiblast's PHI-BLAST round show none of the subjects' masks).
     pub subject_aligned: Option<String>,
 }
 
@@ -558,8 +563,8 @@ impl FormatObserver for RangeRecorder {
         self.parts.found_subjects(subjects);
     }
 
-    fn round_begin(&mut self, query: usize, round: u32) {
-        self.parts.round_begin(query, round);
+    fn round_begin(&mut self, query: usize, round: u32, subject: usize) {
+        self.parts.round_begin(query, round, subject);
         // A round's report starts its subjects' headings again.
         self.heading_start.fill(None);
         self.heading.fill(None);
@@ -573,6 +578,13 @@ impl FormatObserver for RangeRecorder {
     fn round_again(&mut self, nth: usize) {
         self.parts.round_again(nth);
         // The round's report of a format's run alone starts its subjects' headings again.
+        self.heading_start.fill(None);
+        self.heading.fill(None);
+    }
+
+    fn round_result(&mut self, query: usize, round: u32, subject: usize) {
+        self.parts.round_result(query, round, subject);
+        // The result's report starts its subjects' headings again.
         self.heading_start.fill(None);
         self.heading.fill(None);
     }
@@ -1199,8 +1211,9 @@ fn psiblast_args(
 /// in the ids of the call's own reading of them all (`call_reading`), where the search writes or
 /// refuses the finds as the command line does for the same records in one file. Without the ids of
 /// any reading (`Inputs::new`), a query that the subjects find as a record with other contents ends
-/// the queries. A query that is one record with a subject carries that mark in a call of a
-/// query-anchored format (outfmt 1 to 4), as in one reading of both.
+/// the queries, except in BLASTX and TBLASTX (`input::hits_are_own_records`). A query that is one
+/// record with a subject carries that mark in a call of a query-anchored format (outfmt 1 to 4), as
+/// in one reading of both.
 pub(super) fn check_inputs(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1397,7 +1410,7 @@ pub(super) struct CallParts {
 /// (`check_inputs`), as one reading of both reads them (`call_reading`): `read_inputs`' refusal
 /// (`input::subject_find_end`, the search's program's words) of the first query that the subjects
 /// find as a record with other contents, with the number of the queries before it, where it ends
-/// them, and the queries that it marks as one record with a subject and their own reading did not
+/// them (none where the program's hits are their own records), and the queries that it marks as one record with a subject and their own reading did not
 /// (`CallReading`); none where the ids of the subjects find no query
 /// (`pssm_search::scope_of_subjects`): the ordinary call ends there. `paired`: two subjects are of
 /// one weak family (`input::subject_pair`), which the search judges in the scope of the subjects,
@@ -1431,10 +1444,10 @@ fn left_reading(search: &Search, inputs: Inputs<'_>, paired: bool) -> CallReadin
     let (program, mut inputs, mut end) = (search.program(), inputs, None);
     loop {
         let reading = call_reading(program, inputs, paired);
-        let refused = reading.scope.as_deref().and_then(|scope| {
-            let name = program.reader_name();
-            super::input::subject_find_end(scope, name, inputs.query)
-        });
+        let refused = reading
+            .scope
+            .as_deref()
+            .and_then(|scope| super::input::subject_find_end(scope, program, inputs.query));
         let Some((at, refusal)) = refused else {
             return CallReading { end, ..reading };
         };
@@ -2108,6 +2121,25 @@ fn taken_row(row: Option<String>) -> Option<String> {
     })
 }
 
+/// What the records of a search's hit lists share (`records`): the ids, each read once, and how many
+/// records each query has so far in the round of the list.
+pub(super) struct SharedRecords {
+    query_ids: Vec<Option<Id>>,
+    subject_ids: Vec<Option<Id>>,
+    ranks: std::collections::HashMap<usize, usize>,
+}
+
+impl SharedRecords {
+    /// Those of a search of `inputs`, before its first list.
+    pub(super) fn new(inputs: Inputs<'_>) -> Self {
+        Self {
+            query_ids: vec![None; inputs.query.len()],
+            subject_ids: vec![None; inputs.subject.len()],
+            ranks: std::collections::HashMap::new(),
+        }
+    }
+}
+
 /// The HSP records of the final hit list of a search of `inputs`, which take the hits' aligned
 /// rows: a copy would hold the two rows of each HSP twice, for long alignments most of the list's
 /// memory. `qlen` is the record's length
@@ -2119,9 +2151,14 @@ fn taken_row(row: Option<String>) -> Option<String> {
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
+/// `subject_base` is the `-subject` record that it numbers 0: deltablast's round 1 has a hit list
+/// for each record, and the ranks of a query go on over the lists of a round, which come in the
+/// order of the records (0 in every other search, whose lists each start the ranks again).
+/// `shared`: what the lists of the search share.
 /// `occurrences`: PHI-BLAST's result of each HSP by its index (`FormatObserver::phi_occurrences`),
 /// whose query is the record's (the query that NCBI's reports name, `PhiOccurrence::query`, with
 /// its `query_length`) and whose pattern occurrence is its `occurrence`; `None` in every other search.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn records(
     program: Program,
     inputs: Inputs<'_>,
@@ -2129,7 +2166,8 @@ pub(super) fn records(
     query_range: Option<SequenceRange>,
     ordinals: Option<&[usize]>,
     (database_subjects, found_subjects): (Option<&[ReportedSubject]>, Option<&[FoundSubject]>),
-    (query_base, occurrences): (usize, Option<&[PhiOccurrence]>),
+    (query_base, subject_base, occurrences): (usize, usize, Option<&[PhiOccurrence]>),
+    shared: &mut SharedRecords,
 ) -> Vec<HspRecord> {
     let query_protein = is_protein(program, Role::Query);
     let subject_protein = is_protein(program, Role::Subject);
@@ -2138,9 +2176,14 @@ pub(super) fn records(
         Program::Blastx | Program::Tblastx | Program::Rpstblastn
     );
     let translated_subject = matches!(program, Program::Tblastn | Program::Tblastx);
-    let mut ranks: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    let mut query_ids = vec![None; inputs.query.len()];
-    let mut subject_ids = vec![None; inputs.subject.len()];
+    let SharedRecords {
+        query_ids,
+        subject_ids,
+        ranks,
+    } = shared;
+    if subject_base == 0 {
+        ranks.clear();
+    }
     let mut records: Vec<HspRecord> = hits
         .into_iter()
         .enumerate()
@@ -2157,17 +2200,22 @@ pub(super) fn records(
             let this_rank = *rank;
             *rank += 1;
             // A database's sequences are the hit list's (`FormatObserver::database_subjects`).
+            let record_index = subject_base + s_idx;
             let (subject_index, subject_id, subject_length) = match database_subjects {
                 Some(subjects) => {
                     let subject = &subjects[s_idx];
                     (subject.oid as usize, subject.id.clone(), subject.length)
                 }
                 None => (
-                    s_idx,
-                    shared_id(&mut subject_ids, s_idx, || {
-                        report_id(&inputs.subject[s_idx], Role::Subject, subject_protein)
+                    record_index,
+                    shared_id(subject_ids, record_index, || {
+                        report_id(
+                            &inputs.subject[record_index],
+                            Role::Subject,
+                            subject_protein,
+                        )
                     }),
-                    length(Role::Subject, s_idx),
+                    length(Role::Subject, record_index),
                 ),
             };
             let (subject_id, subject_length) = match found_subjects
@@ -2183,8 +2231,8 @@ pub(super) fn records(
             // fewer where the query is masked (rpsblast's in the searches that do not count them
             // again, `counts_identities_again`), and have the positives of outfmt 0: the record
             // counts both on the rows, as the tables do, whose positives are the identities. The
-            // query's row shows its masked letters in lower case
-            // (`blastx::report::lower_row_masks`); the tables count them as the letters they are.
+            // query's row shows its masked letters in lower case; the tables count them as the
+            // letters they are.
             let on_rows = match program {
                 Program::Rpsblast | Program::Rpstblastn => record
                     .query_seq
@@ -2215,7 +2263,7 @@ pub(super) fn records(
                 rank: this_rank,
                 round: 1,
                 occurrence: occurrence.map(|occurrence| occurrence.number),
-                query_id: shared_id(&mut query_ids, q_idx, || inputs.query_report_id(q_idx)),
+                query_id: shared_id(query_ids, q_idx, || inputs.query_report_id(q_idx)),
                 subject_id,
                 raw_score: hit.raw_score,
                 bit_score: hit.bit_score,
@@ -2626,7 +2674,7 @@ fn collect(
             let places = |recorded: &mut Vec<Vec<Vec<Option<Range<usize>>>>>| {
                 let mut places = Vec::with_capacity(hsps.len());
                 if ordinal == 0 {
-                    for (part, &length) in finished.lengths.iter().enumerate() {
+                    for &(part, length) in &finished.lengths {
                         places.extend(RangeRecorder::places(recorded, part, slot, length));
                     }
                 }
@@ -2658,6 +2706,10 @@ fn collect(
 #[cfg(test)]
 #[path = "run_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "delta_records_tests.rs"]
+mod delta_records_tests;
 
 // The room for a call's files before its threads start (`with_run_pool`), on Linux.
 #[cfg(all(test, target_os = "linux", feature = "parallel"))]

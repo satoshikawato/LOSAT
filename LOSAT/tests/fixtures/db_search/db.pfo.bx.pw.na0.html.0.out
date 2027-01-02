@@ -31,3 +31,67 @@ Length=577
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
+<a title="Show report for P69905.2" href="https://www.ncbi.nlm.nih.gov/protein/P69905.2?report=genbank&log$=prottop&blast_rank=1&RID=" >P69905.2 </a>RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  <a href=#P69905.2>286</a>     2e-104
+<a title="Show report for P01923.1" href="https://www.ncbi.nlm.nih.gov/protein/P01923.1?report=genbank&log$=prottop&blast_rank=2&RID=" >P01923.1 </a>RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  <a href=#P01923.1>282</a>     8e-103
+<a title="Show report for Q9TS35.2" href="https://www.ncbi.nlm.nih.gov/protein/Q9TS35.2?report=genbank&log$=prottop&blast_rank=3&RID=" >Q9TS35.2 </a>RecName: Full=Hemoglobin subunit alpha-1; AltName: Full=...  <a href=#Q9TS35.2>281</a>     2e-102
+<a title="Show report for P63107.2" href="https://www.ncbi.nlm.nih.gov/protein/P63107.2?report=genbank&log$=prottop&blast_rank=4&RID=" >P63107.2 </a>RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  <a href=#P63107.2>278</a>     3e-101
+<a title="Show report for P67818.1" href="https://www.ncbi.nlm.nih.gov/protein/P67818.1?report=genbank&log$=prottop&blast_rank=5&RID=" >P67818.1 </a>RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  <a href=#P67818.1>275</a>     7e-100
+<a title="Show report for P01935.1" href="https://www.ncbi.nlm.nih.gov/protein/P01935.1?report=genbank&log$=prottop&blast_rank=6&RID=" >P01935.1 </a>RecName: Full=Hemoglobin subunit alpha-3; AltName: Full=...  <a href=#P01935.1>265</a>     3e-96 
+<a title="Show report for P01942.2" href="https://www.ncbi.nlm.nih.gov/protein/P01942.2?report=genbank&log$=prottop&blast_rank=7&RID=" >P01942.2 </a>RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  <a href=#P01942.2>253</a>     3e-91 
+<a title="Show report for P01966.2" href="https://www.ncbi.nlm.nih.gov/protein/P01966.2?report=genbank&log$=prottop&blast_rank=8&RID=" >P01966.2 </a>RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  <a href=#P01966.2>252</a>     6e-91 
+<a title="Show report for P07405.1" href="https://www.ncbi.nlm.nih.gov/protein/P07405.1?report=genbank&log$=prottop&blast_rank=9&RID=" >P07405.1 </a>RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  <a href=#P07405.1>250</a>     3e-90 
+<a title="Show report for P60529.1" href="https://www.ncbi.nlm.nih.gov/protein/P60529.1?report=genbank&log$=prottop&blast_rank=10&RID=" >P60529.1 </a>RecName: Full=Hemoglobin subunit alpha; AltName: Full=Al...  <a href=#P60529.1>242</a>     5e-87 
+<a title="Show report for P01946.3" href="https://www.ncbi.nlm.nih.gov/protein/P01946.3?report=genbank&log$=prottop&blast_rank=11&RID=" >P01946.3 </a>RecName: Full=Hemoglobin subunit alpha-1/2; AltName: Ful...  <a href=#P01946.3>209</a>     1e-73 
+<a title="Show report for P01994.2" href="https://www.ncbi.nlm.nih.gov/protein/P01994.2?report=genbank&log$=prottop&blast_rank=12&RID=" >P01994.2 </a>RecName: Full=Hemoglobin subunit alpha-A; AltName: Full=...  <a href=#P01994.2>208</a>     2e-73 
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 222780
+
+
+<b>Query=</b> mix2_u qp1 of ids/noacc_v5 back-translated
+
+Length=420
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+qp1 query protein one                                                 <a href=#BL_ORD_ID:0>293</a>     7e-108
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 155520
+
+
+  Database: multidb pa
+    Posted date:  Nov 1, 2026  11:22 AM
+  Number of letters in database: 1,699
+  Number of sequences in database:  12
+
+  Database: noacc_v5 (no parsed Seq-ids)
+    Posted date:  Oct 30, 2026  11:50 PM
+  Number of letters in database: 221
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

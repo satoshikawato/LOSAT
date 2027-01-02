@@ -482,7 +482,8 @@ fn test_build_ncbi_lookup_respects_interval_boundaries() {
 // `Int4`, cited at `BackboneCell`). A cursor below 2^31 is NCBI's `Int4` in
 // `entries[0]` (and 0 in `entries[1]`); a cursor of 2^31 or more, which NCBI's `Int4` cannot
 // hold (`-threshold 3e9`: 21,952 entries per word position, so 97,827 positions fill 2^31),
-// reads back whole, as every scanner reads it (`cursor`, `x_cursor_at`), where
+// reads back whole, as every scanner reads it (`cursor`, `x_cursor_at`,
+// `x_cursor_from`), where
 // `entries[0] as usize` gave 0xffff_ffff_8000_0000.
 #[test]
 fn cursor_holds_positions_past_int4() {
@@ -502,6 +503,8 @@ fn cursor_holds_positions_past_int4() {
             cursor,
             "{cursor:#x}"
         );
+        let [first, second, _] = cell.entries.map(|entry| entry as u32);
+        assert_eq!(BackboneCell::x_cursor_from(first, second), cursor);
         if cursor < 1 << 31 {
             assert_eq!(cell.entries, [cursor as i32, 0, 0]);
         }

@@ -19,7 +19,7 @@ Length=927
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-KCW91004 skipped_1                                                    556     1e-162
+KCW91004 dbtitle_rec                                                  556     1e-162
 other1 other_title                                                    521     4e-152
 
 
@@ -100,7 +100,7 @@ Length=947
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-KCW91004 skipped_1                                                    556     1e-162
+KCW91004 dbtitle_rec                                                  556     1e-162
 other1 other_title                                                    496     2e-144
 
 

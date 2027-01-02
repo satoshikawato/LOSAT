@@ -678,8 +678,7 @@ pub struct PairwiseHit {
     /// `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot hold `-`
     /// (`RowSequence::gap_letters` unset), else from the scan of its letters (`stored_gap_columns`
     /// there, `row_letters::shown_gap_columns`). BLASTX's search marks them column by column as it
-    /// builds the row (`row_letters::shown_subject_letter` past a shorter holder's end,
-    /// `blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
+    /// builds the row (`blastx::report`). Empty when the subject holds none. BLASTN's search leaves them empty:
     /// only its rows' masks read such columns, which it scans for as it places them
     /// (`blastn::pairwise::shown_rows_gaps`: a found query's letters, a shorter holder's, a
     /// `-` of the subject's own letters in the HSP's range). NCBI counts the coordinates of the rows
@@ -4545,6 +4544,11 @@ fn section_hsps_of(
                 0,
                 strands,
             );
+            // Another copy of the row's record (`record_rows`).
+            let record = parsed.get(own as usize).and_then(Option::as_ref);
+            if row != own && record.is_some_and(|subject| subject.own_record().is_some()) {
+                hsps.set_copy(own);
+            }
         }
     }
     hsps
@@ -8050,7 +8054,9 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         let parsed = self.found.parsed_of(&report.parsed_subjects, q_idx);
         write_blastn_description_table(
             writer,
-            (described, &|key| group.description_subject(key)),
+            (described, &|key| {
+                group.named_subject(key, group.description_subject(key), &parsed)
+            }),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             GivenRows::of(self.config, &group.subject_hit_indices),
@@ -8855,6 +8861,15 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         let (_, rejoins) =
             crate::report::db_subject::rank_search_joins(&self.report.parsed_subjects);
         rejoins(previous, s_idx)
+    }
+
+    fn loaded_subject(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        key: HitKey,
+        s_idx: u32,
+    ) -> u32 {
+        group.named_subject(key, s_idx, &self.report.parsed_subjects)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -9883,6 +9898,8 @@ impl BlastxSections<'_> {
         // holds no binary definition lines (`ParsedSubject::heading_of_bioseq`), else by its
         // definition lines (`>Subject_1 s1 subject one` of a `-subject` Bioseq that holds them).
         let heading_of = |key: HitKey, s_idx: u32| {
+            // A joined hit has the names of its copy with the lowest ordinal id (`group_heading`).
+            let s_idx = group.named_subject(key, s_idx, self.database_parsed());
             // For each subject asked, those of the hits before this one too (`group_heading`).
             let record = self.found.record_in(self.database_parsed(), group, s_idx);
             match (record, self.database) {
@@ -10023,6 +10040,15 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         rejoins(previous, s_idx)
     }
 
+    fn loaded_subject(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        key: HitKey,
+        s_idx: u32,
+    ) -> u32 {
+        group.named_subject(key, s_idx, self.database_parsed())
+    }
+
     fn head<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
@@ -10076,7 +10102,9 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         let parsed = self.found.parsed_of(self.database_parsed(), q_idx);
         write_subject_summary_table_with_sum_n(
             writer,
-            (descriptions, &|key| group.description_subject(key)),
+            (descriptions, &|key| {
+                group.named_subject(key, group.description_subject(key), &parsed)
+            }),
             order.len() <= self.options.num_descriptions,
             grouped,
             given,

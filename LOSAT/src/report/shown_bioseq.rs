@@ -73,7 +73,7 @@ pub struct FoundQuery {
     /// The letters of the whole record as NCBI's scope holds its Bioseq (residues in upper case,
     /// a FASTA reader's mask lifted), which the rows of a reported pair read in the sequence's
     /// place (line RG item X7-2b, decision XT-X7-2c; empty where the caller has none: a row then
-    /// shows the gap character, `row_letters::shown_subject_letter`). The callers give them where
+    /// shows the gap character, `row_letters::shown_subject_row`). The callers give them where
     /// a report reads them (BLASTN: `BlastnOutputFormat::reads_letters`); empty letters allocate
     /// nothing, so a run whose reports read none keeps no allocation per found query (X7-2b P4-2:
     /// one per found query cost every later allocation of a found-heavy run).

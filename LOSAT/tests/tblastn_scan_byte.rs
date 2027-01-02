@@ -18,15 +18,13 @@
 //! candidate stage; `steps=` counts the scan calls that did, and `the_list_masks_change_no_report`
 //! compares it with `=0`. `LOSAT_X_COPYHOLD` (in the strict set) lists the words' subject offsets
 //! and copies on pointers held through the block in the vector forms; `holds=` counts the scan calls
-//! that did, and `the_held_copy_changes_no_report` compares it with `=0`. The same searches check
-//! `LOSAT_X_TBNHITSTEP` (in the strict set), the two-hit loop of the units after the scan
-//! (`the_hit_steps_change_no_report`).
+//! that did, and `the_held_copy_changes_no_report` compares it with `=0`.
 //!
 //! The queries are the first protein of `tests/fasta/PemoMJNVA.faa` (few candidate words, a sparse
 //! table) and all 115 of them (four query batches, no sparse table; the offset array fills, so the
 //! scan stops and resumes); the
 //! subject is `tests/fasta/MelaMJNV.fasta`. The last test changes the offset array size
-//! (`LOSAT_X_TBNPAIRCAP`) instead.
+//! (`LOSAT_X_TBNSCANRESUME`) instead.
 
 use std::path::Path;
 
@@ -86,7 +84,6 @@ const OFF: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "0");
 const CHAINRUN_OFF: (&str, &str) = ("LOSAT_X_CHAINRUN", "0");
 const LISTSTEP_OFF: (&str, &str) = ("LOSAT_X_LISTSTEP", "0");
 const COPYHOLD_OFF: (&str, &str) = ("LOSAT_X_COPYHOLD", "0");
-const HITSTEP_OFF: (&str, &str) = ("LOSAT_X_TBNHITSTEP", "0");
 const PLAIN: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "2");
 const SPARSE: (&str, &str) = ("LOSAT_X_TBNSCANBYTE", "3");
 const RESUME_OFF: (&str, &str) = ("LOSAT_X_TBNSCANRESUME", "0");
@@ -321,36 +318,6 @@ fn the_held_copy_changes_no_report() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-552 (the tests of each hit
-// of the two-hit loop). The units' loop takes each hit's outcomes from one compare, two hits a step
-// (`LOSAT_X_TBNHITSTEP`, on by default; the unit tests of `tblastn/x_tbn_hitbf.rs` compare it with
-// the loop before and with the reference's statements on random tables): every search gives the
-// report of `=0`, at one and four threads, with the same scan calls.
-#[test]
-fn the_hit_steps_change_no_report() {
-    for query in &queries().files {
-        let (expected, stderr) = tblastn(query, 1, &[HITSTEP_OFF]);
-        assert!(
-            !expected.is_empty(),
-            "{query:?}: the search must report hits"
-        );
-        let off = byte_scans(&stderr).map(|(counts, _)| counts);
-        for threads in [1, 4] {
-            let (report, stderr) = tblastn(query, threads, &[]);
-            assert!(
-                report == expected,
-                "{query:?}: {threads} threads: LOSAT_X_TBNHITSTEP changed the report"
-            );
-            if threads == 1 {
-                let on = byte_scans(&stderr).map(|(counts, _)| counts);
-                assert_eq!(on, off, "{query:?}: the same scan units and calls");
-            }
-        }
-    }
-}
-
-const PAIRCAP_OFF: (&str, &str) = ("LOSAT_X_TBNPAIRCAP", "0");
-
 /// The scan calls of whichever scan line `stderr` holds.
 fn scan_calls(stderr: &str) -> u64 {
     byte_scans(stderr)
@@ -360,26 +327,18 @@ fn scan_calls(stderr: &str) -> u64 {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/lookup_wrap.c:264-266
-// `LOSAT_X_TBNPAIRCAP` (in the strict set) gives the offset array 32768 + the longest chain where
-// that is less than 1024 x the longest chain (`=0`), and `LOSAT_X_TBNSCANRESUME` (in the strict
-// set) NCBI's 4096 + the longest chain to the scan on presence bytes, whose calls resume in the
+// The offset array holds 32768 + the longest chain, and with `LOSAT_X_TBNSCANRESUME` (in the strict
+// set) NCBI's 4096 + the longest chain for the scan on presence bytes, whose calls resume in the
 // block where the call before stopped. The size only decides where the scan calls stop: the
-// search of all proteins (whose array fills) gives the same report with and without the switches,
-// at one and four threads, and takes more scan calls with each (the smaller arrays).
+// search of all proteins (whose array fills) gives the same report with and without the switch,
+// at one and four threads, and takes more scan calls with it (the smaller array).
 #[test]
 fn the_offset_array_size_changes_only_the_scan_calls() {
     let files = queries();
     let query = &files.files[1];
-    let (expected, stderr) = tblastn(query, 1, &[PAIRCAP_OFF, RESUME_OFF]);
+    let (expected, stderr) = tblastn(query, 1, &[RESUME_OFF]);
     assert!(!expected.is_empty(), "the search must report hits");
     let off = scan_calls(&stderr);
-    let (report, stderr) = tblastn(query, 1, &[RESUME_OFF]);
-    assert!(report == expected, "LOSAT_X_TBNPAIRCAP changed the report");
-    let cap = scan_calls(&stderr);
-    assert!(
-        cap > off,
-        "{cap} scan calls with LOSAT_X_TBNPAIRCAP, {off} without: the array did not get smaller"
-    );
     let (report, stderr) = tblastn(query, 1, &[]);
     assert!(
         report == expected,
@@ -387,16 +346,16 @@ fn the_offset_array_size_changes_only_the_scan_calls() {
     );
     let on = scan_calls(&stderr);
     // Without the scan on presence bytes (a CPU without the vector forms: this table is not
-    // sparse) the array keeps LOSAT_X_TBNPAIRCAP's size.
+    // sparse) the array keeps its 32768 + the longest chain.
     assert_eq!(byte_scans(&stderr).is_some(), vector_forms());
     if byte_scans(&stderr).is_some() {
         assert!(
-            on > cap,
-            "{on} scan calls with LOSAT_X_TBNSCANRESUME, {cap} without: the array did not get \
+            on > off,
+            "{on} scan calls with LOSAT_X_TBNSCANRESUME, {off} without: the array did not get \
              smaller"
         );
     }
-    for variables in [&[][..], &[RESUME_OFF], &[PAIRCAP_OFF, RESUME_OFF]] {
+    for variables in [&[][..], &[RESUME_OFF]] {
         let (report, _) = tblastn(query, 4, variables);
         assert!(report == expected, "{variables:?}: four threads");
     }

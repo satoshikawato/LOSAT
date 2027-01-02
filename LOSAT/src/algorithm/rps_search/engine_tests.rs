@@ -886,7 +886,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
     let volume = &volumes.volumes[0];
     let mut setup = RpsVolumeSetup::new("RPSTBLASTN");
     assert!(setup.check(volume, false).unwrap().is_ok());
-    let Ok(files) = setup.reopen(volume, false).unwrap() else {
+    let Ok((files, _)) = setup.reopen(volume, false).unwrap() else {
         panic!("rps_mini opens");
     };
     // The profiles' fragments (tests/db_search/rps/build.sh) as the frames of queries: windows
@@ -1092,7 +1092,7 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
         let volume = &volumes.volumes[0];
         let mut setup = RpsVolumeSetup::new("RPSBLAST");
         assert!(setup.check(volume, false).unwrap().is_ok());
-        let Ok(files) = setup.reopen(volume, false).unwrap() else {
+        let Ok((files, _)) = setup.reopen(volume, false).unwrap() else {
             panic!("rps_mini opens");
         };
         let consensus = ProfileLetters::new(&setup, volume, 0);
@@ -1192,7 +1192,7 @@ fn a_volumes_hit_lists_leave_exact_and_the_worker_keeps_the_array() {
     let volume = &volumes.volumes[0];
     let mut setup = RpsVolumeSetup::new("RPSBLAST");
     assert!(setup.check(volume, false).unwrap().is_ok());
-    let Ok(files) = setup.reopen(volume, false).unwrap() else {
+    let Ok((files, _)) = setup.reopen(volume, false).unwrap() else {
         panic!("rps_mini opens");
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);
@@ -1286,7 +1286,7 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
     let volume = &volumes.volumes[0];
     let mut setup = RpsVolumeSetup::new("RPSBLAST");
     assert!(setup.check(volume, false).unwrap().is_ok());
-    let Ok(files) = setup.reopen(volume, false).unwrap() else {
+    let Ok((files, _)) = setup.reopen(volume, false).unwrap() else {
         panic!("rps_mini opens");
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);
@@ -1509,7 +1509,7 @@ fn the_bit_scores_read_lambda_as_the_first_e_value_at_the_scale_leaves_it() {
     let volume = &volumes.volumes[0];
     let mut setup = RpsVolumeSetup::new("RPSBLAST");
     assert!(setup.check(volume, true).unwrap().is_ok());
-    let Ok(files) = setup.reopen(volume, true).unwrap() else {
+    let Ok((files, _)) = setup.reopen(volume, true).unwrap() else {
         panic!("rps_mini opens");
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);
@@ -1682,7 +1682,7 @@ fn only_a_batch_with_preliminary_e_values_has_moved_lengths() {
     let volume = &volumes.volumes[0];
     let mut setup = RpsVolumeSetup::new("RPSBLAST");
     assert!(setup.check(volume, false).unwrap().is_ok());
-    let Ok(files) = setup.reopen(volume, false).unwrap() else {
+    let Ok((files, _)) = setup.reopen(volume, false).unwrap() else {
         panic!("rps_mini opens");
     };
     let consensus = ProfileLetters::new(&setup, volume, 0);
@@ -1788,46 +1788,71 @@ fn only_a_query_row_gap_start_is_refused() {
     assert!(!starts_with_query_gap(&hsp(0, 1e-5, 0, 99)));
 }
 
-/// The set-up refuses a volume of another matrix or other gap costs than the run's: after a volume
-/// of others, and where the read before the set-up (`RpsScoring::of_database`) found none in an
-/// `.aux` that the set-up reads (an edited one: line ends past the bytes read first).
+/// The set-up gives each volume its own matrix and gap costs, also after a volume of others; a run
+/// that read others before the set-up (`RpsScoring::of_database`: none in an `.aux` whose values lie
+/// past the bytes read first) is refused.
 #[test]
-fn a_volume_of_another_scoring_than_the_runs_is_refused() {
+fn a_volume_has_the_scoring_of_its_own_aux() {
     use crate::algorithm::rps_search::scoring::RpsScoring;
     use crate::algorithm::rps_search::volumes::{RpsVolumeSet, RpsVolumeSetup};
-    use crate::blastinput::ncbi_environment::MatrixSearch;
+    use crate::config::{ProteinScoringSpec, ScoringMatrix};
     let (dir, db) = rps_mini("scoring");
     let volumes = RpsVolumeSet::of(&db);
     let volume = volumes.first();
     let aux = dir.join("rps_mini.aux");
     let text = std::fs::read_to_string(&aux).unwrap();
     let values = text.strip_prefix("BLOSUM62\n11\n1\n").unwrap();
-    let refusal =
-        |setup: &mut RpsVolumeSetup| setup.check(volume, false).err().unwrap().to_string();
-    let read = || RpsScoring::of_database(&db, "RPSBLAST").map(|scoring| scoring.spec);
+    // An only volume is the first and the last one.
+    let read = || {
+        let scorings = RpsScoring::of_database(&db, "RPSBLAST");
+        assert_eq!(scorings.first, scorings.last);
+        scorings.last
+    };
 
     let mut setup = RpsVolumeSetup::new("RPSBLAST");
-    assert!(setup.check(volume, false).unwrap().is_ok());
-    // The set-up reads a file again where its times differ.
-    std::thread::sleep(std::time::Duration::from_millis(40));
+    let mut set_up = || {
+        // The set-up reads a file again where its times differ.
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        setup.check(volume, false).unwrap().ok().unwrap()
+    };
+    assert_eq!(set_up(), RpsScoring::default());
     for header in ["BLOSUM45\n14\n2\n", "BLOSUM45\x0b14\x0b2\x0b"] {
         std::fs::write(&aux, format!("{header}{values}")).unwrap();
-        assert!(refusal(&mut setup).contains("whose volumes differ in the matrix"));
-        let spec = read().unwrap();
-        assert_eq!(spec.matrix, crate::config::ScoringMatrix::Blosum45);
-        let mut own = RpsVolumeSetup::new("RPSBLAST").with_scoring(&MatrixSearch::default(), spec);
-        assert!(own.check(volume, false).unwrap().is_ok());
+        let scoring = set_up();
+        assert_eq!(scoring.spec.matrix, ScoringMatrix::Blosum45);
+        assert_eq!(read().as_ref(), Some(&scoring));
+        let checked = scoring.check_read_before((0, 1), &scoring.spec, &scoring, "RPSBLAST");
+        assert!(checked.is_ok());
     }
+    let (first, last) = (ProteinScoringSpec::default(), RpsScoring::default());
+    let refused = |scoring: RpsScoring, place| {
+        let checked = scoring.check_read_before(place, &first, &last, "RPSBLAST");
+        checked.is_err_and(|refusal| refusal.to_string().contains("in its first 4096 bytes"))
+    };
     for header in ["BLOSUM45\n14\n2\n", "BLOSUM62\n9\n2\n"] {
         let late = "\n".repeat(5000);
         std::fs::write(&aux, format!("{late}{header}{values}")).unwrap();
         assert_eq!(read(), None);
-        assert!(refusal(&mut RpsVolumeSetup::new("RPSBLAST")).contains("in its first 4096 bytes"));
+        for place in [(0, 1), (0, 3), (2, 3)] {
+            assert!(refused(set_up(), place), "{header:?} {place:?}");
+        }
+        assert!(!refused(set_up(), (1, 3)), "{header:?}");
+    }
+    // Another spelling of the default's name is the last volume's alone, whose name is shown.
+    let late = "\n".repeat(5000);
+    std::fs::write(&aux, format!("{late}blosum62\n11\n1\n{values}")).unwrap();
+    assert_eq!(read(), None);
+    for (place, refusal) in [
+        ((0, 1), true),
+        ((0, 3), false),
+        ((1, 3), false),
+        ((2, 3), true),
+    ] {
+        assert_eq!(refused(set_up(), place), refusal, "{place:?}");
     }
     // One of the run's defaults needs no read before the set-up.
     std::fs::write(&aux, format!("{}{text}", "\n".repeat(5000))).unwrap();
     assert_eq!(read(), None);
-    let mut setup = RpsVolumeSetup::new("RPSBLAST");
-    assert!(setup.check(volume, false).unwrap().is_ok());
+    assert!(!refused(set_up(), (0, 1)));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -268,56 +268,6 @@ fn reports_before(
     }
 }
 
-/// `on`'s outfmt 7 report where a batch after the first stops in its rows, as NCBI's does (an
-/// empty Bioseq handle, line DBID item pdbblank): the report of the batches before (`eight`'s,
-/// the search of the queries before without hits, up to its `# BLAST processed ` line) and then
-/// what the stopped batch writes, the report of a search of its queries alone (`alone`, which
-/// stops the same way: `off`'s exit status and standard error). Its standard error is `off`'s
-/// after the beginning of `eight`'s, as in `reports_before`.
-fn stopped_after_batches_before(what: &str, off: &Run, on: &Run, eight: &Run, alone: &Run) {
-    let tail: &[u8] = b"# BLAST processed ";
-    let end = eight
-        .report
-        .windows(tail.len())
-        .rposition(|window| window == tail)
-        .unwrap_or_else(|| panic!("{what}: the eight's last line\n{eight:?}"));
-    assert_eq!(
-        alone.status, off.status,
-        "{what}: the queries alone\n{alone:?}"
-    );
-    assert_eq!(
-        alone.stderr,
-        off.stderr,
-        "{what}: the queries alone: standard error\n{}\n{}",
-        String::from_utf8_lossy(&alone.stderr),
-        String::from_utf8_lossy(&off.stderr)
-    );
-    assert!(
-        !alone.report.is_empty()
-            && !alone
-                .report
-                .windows(tail.len())
-                .any(|window| window == tail),
-        "{what}: the queries alone: the rows before the stop\n{}",
-        String::from_utf8_lossy(&alone.report)
-    );
-    let mut want = eight.report[..end].to_vec();
-    want.extend_from_slice(&alone.report);
-    assert!(
-        on.report == want,
-        "{what}: the reports of the batches before and the stopped batch's rows\n{}\n{}",
-        String::from_utf8_lossy(&on.report),
-        String::from_utf8_lossy(&want)
-    );
-    let head = &on.stderr[..on.stderr.len() - off.stderr.len()];
-    assert!(
-        eight.stderr.starts_with(head),
-        "{what}: the warnings of the batches before\n{}\n{}",
-        String::from_utf8_lossy(head),
-        String::from_utf8_lossy(&eight.stderr)
-    );
-}
-
 /// Every task, outfmt 0, 6 and 7, 1 and 4 threads: the off bytes, with every batch written by
 /// the loop and the warnings of the reader and of the invalid queries on standard error.
 #[test]
@@ -803,9 +753,10 @@ fn a_header_file_missing_in_a_later_batch_gives_the_off_bytes() {
 /// Databases with parsed Seq-ids (line DBID; `tests/db_search/ids`, `make_ids.py`), with the 25
 /// records of `nucl.fna` (variants of one sequence: every query hits every sequence) as queries
 /// in batches of four (`BATCH_SIZE=1500`): the off bytes, written batch by batch, also where
-/// LOSAT refuses a report of the first batch (the refusal before every report in both): two
-/// sequences that outfmt 0 joins (`njoined`; the tabular formats do not join them), a sequence
-/// that NCBI's formatters do not find (`nrefuse_v5`). Two that the check before the search (until
+/// LOSAT refuses a report of the first batch (the refusal before every report in both): a title
+/// with a byte outside ' ' to '~' (`title`, a copy of `nucl_v5`) that the reports read without a
+/// prefetch. Two sequences whose ids match (`njoined`) and one that NCBI's formatters do not find
+/// (`nrefuse_v5`) are written as any other. Two that the check before the search (until
 /// 2026-11-03) took for refusals stream with the off bytes: with `taxdb.bti` found, outfmt 0's
 /// titles (a taxonomy database with a wrong magic number, which writes its messages with each
 /// batch's reports) and the prefetch of a taxonomy database whose records LOSAT refuses where a row
@@ -831,6 +782,26 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
     };
     let query = ids("nucl.fna");
     let (bad_magic, btd_empty) = (taxdb("bad_magic"), taxdb("btd_empty"));
+    let dir = scratch("rptstream_parsedlate");
+    for file in std::fs::read_dir(test_file("db_search/ids")).unwrap() {
+        let file = file.unwrap().path();
+        let name = file.file_name().unwrap().to_str().unwrap();
+        let Some(kind) = name.strip_prefix("nucl_v5.") else {
+            continue;
+        };
+        let mut bytes = std::fs::read(&file).unwrap();
+        if kind == "nhr" {
+            // The sequences are equal: every query reports the last ones, this title's among them.
+            let title = b"third party embl";
+            let at = (bytes.windows(title.len()).position(|at| at == title)).expect("the title");
+            bytes[at + 5] = 0xE9;
+        }
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    let place = |db: &str| match db {
+        "title" => dir.join("nucl_v5").to_str().unwrap().to_string(),
+        _ => ids(db),
+    };
     for (db, outfmt, blastdb, threads, refused) in [
         ("nucl_v5", "0", None, 1, false),
         ("nucl_v5", "6", None, 4, false),
@@ -843,10 +814,12 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         ("nucl_v5", "17", Some(&bad_magic), 4, false),
         ("nucl_v5", "7", Some(&btd_empty), 1, false),
         ("njoined", "6", None, 4, false),
-        ("njoined", "0", None, 1, true),
-        ("nrefuse_v5", "6", None, 4, true),
+        ("njoined", "0", None, 1, false),
+        ("nrefuse_v5", "6", None, 4, false),
+        ("title", "0", None, 1, true),
+        ("title", "6", None, 4, true),
     ] {
-        let path = ids(db);
+        let path = place(db);
         let args = [
             "-task",
             "megablast",
@@ -863,6 +836,9 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         if let Some(dir) = blastdb {
             extra.push(("BLASTDB", dir.as_str()));
         }
+        if refused {
+            extra.push(("PRE_FETCH_SEQS_LIMIT", "0"));
+        }
         let what = format!("{db} outfmt {outfmt} {blastdb:?}");
         let (off, (batches, reason)) = same_two(&what, &args, threads, &extra, None);
         assert_eq!(reason, "none", "{what}");
@@ -877,7 +853,6 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
     }
     // Eight queries of 488 random letters (no hits) before the 25 records; the reports of the
     // eight alone (each query's comment lines or section).
-    let dir = scratch("rptstream_parsedlate");
     let late = hits_late(&dir, &query);
     let late = late.to_str().unwrap();
     let nohit = no_hits(&dir);
@@ -891,10 +866,12 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
     };
     for (db, outfmt, threads, refused) in [
         ("nucl_v5", "7", 4, false),
-        ("nrefuse_v5", "7", 1, true),
-        ("njoined", "0", 4, true),
+        ("nrefuse_v5", "7", 1, false),
+        ("njoined", "0", 4, false),
+        ("title", "7", 1, true),
+        ("title", "0", 4, true),
     ] {
-        let path = ids(db);
+        let path = place(db);
         let mut args = [
             "-task",
             "megablast",
@@ -908,8 +885,9 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
             "3",
         ];
         let what = format!("{db} outfmt {outfmt}, queries without hits first");
-        let extra = [("BATCH_SIZE", "1500")];
+        let mut extra = vec![("BATCH_SIZE", "1500")];
         if refused {
+            extra.push(("PRE_FETCH_SEQS_LIMIT", "0"));
             let (off, on, (batches, _)) = refused_late(&what, &args, threads, &extra);
             args[3] = nohit;
             let (eight, _) = same_two(&what, &args, threads, &extra, None);
@@ -994,17 +972,21 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         );
         assert!(batches >= 2, "{what}");
     }
-    // Seq-align ids that NCBI's formatters do not find (`nord_v5`: `gnl|BL_ORD_ID|3`) or find in
-    // another sequence first (`nlook_v5`: `lcl|300`), which the third batch reports
-    // (`db_search_manifest/` refuses them in one batch).
-    for (db, queries, refusal, threads) in [
-        ("nord_v5", "nord_qall.fna", "gnl|BL_ORD_ID|3", 1),
-        ("nlook_v5", "nlook_qall.fna", "lcl|300", 4),
+    // Sequences whose Seq-align id NCBI's formatters do not find (`nord_v5`: `gnl|BL_ORD_ID|3`) or
+    // find in another sequence first (`nlook_v5`: `lcl|300`), which the third batch reports: each is
+    // written as itself, the rows of the frozen searches of the same queries in outfmt 6.
+    for (db, queries, frozen, threads) in [
+        ("nord_v5", "nord_qall.fna", "db.id.blastn.stream.ord.6", 1),
+        (
+            "nlook_v5",
+            "nlook_qall.fna",
+            "db.id.blastn.stream.look.6.own",
+            4,
+        ),
     ] {
-        let hit_queries = ids(queries);
-        let queries = hits_late(&dir, &hit_queries);
+        let queries = hits_late(&dir, &ids(queries));
         let path = ids(db);
-        let mut args = [
+        let args = [
             "-task",
             "megablast",
             "-query",
@@ -1016,46 +998,24 @@ fn a_database_with_parsed_seqids_gives_the_off_bytes() {
         ];
         let what = format!("{db} outfmt 7, queries without hits first");
         let extra = [("BATCH_SIZE", "1500")];
-        let (off, on, (batches, _)) = refused_late(&what, &args, threads, &extra);
-        assert!(
-            String::from_utf8_lossy(&off.stderr).contains(refusal),
-            "{what}: {}",
-            String::from_utf8_lossy(&off.stderr)
+        let (off, (batches, reason)) = same_two(&what, &args, threads, &extra, None);
+        assert_eq!(off.status, Some(0), "{what}: {off:?}");
+        assert!(batches >= 3 && reason == "none", "{what}");
+        let rows: Vec<&[u8]> = (off.report.split_inclusive(|&byte| byte == b'\n'))
+            .filter(|line| !line.starts_with(b"#"))
+            .collect();
+        let frozen = test_file("fixtures/db_search").join(format!("{frozen}.out"));
+        assert_eq!(
+            String::from_utf8_lossy(&rows.concat()),
+            String::from_utf8_lossy(&std::fs::read(frozen).unwrap()),
+            "{what}"
         );
-        args[3] = nohit;
-        let (eight, _) = same_two(&what, &args, threads, &extra, None);
-        assert_eq!(eight.status, Some(0), "{what}: {eight:?}");
-        if db == "nlook_v5" {
-            // `lcl|300` (record 5): the lookup gives record 4 (`bbs|300`) first, which NCBI's
-            // data loader does not keep, so the Bioseq handle is empty (line DBID item
-            // pdbblank): the third batch writes NCBI's bytes up to the stop at its `saccver`
-            // (the rows of records 1 and 0, then `nlookq5\t`), which a search of its queries
-            // alone writes too.
-            args[3] = hit_queries.as_str();
-            let mut with = extra.to_vec();
-            with.push(SWITCH);
-            let alone = blastn(&args, threads, &with, None);
-            stopped_after_batches_before(&what, &off, &on, &eight, &alone);
-        } else {
-            reports_before(
-                &what,
-                &off,
-                &on,
-                &eight.report,
-                &eight.stderr,
-                Some(("# Query: ", 8)),
-            );
-        }
-        assert!(batches >= 2, "{what}");
     }
     // `-parse_deflines`: the same queries under ids of their own stream; under their own ids (the
-    // database's) the reports of a batch write NCBI's bytes for a sequence with the id of one of
-    // that batch's queries (NCBI empties its scope after each batch, line RG, Q1c): the tables
-    // the found query's letters in `sseq` too (line RG-XT item X7-2b), the pairwise report
-    // (outfmt 0) the found query's record and letters (line RG item X7-3). Every query reports
-    // the database's last sequences (`-max_target_seqs 3`), so with the records in reverse order
-    // the third batch holds their ids and its reports write them as found; in their own order no
-    // batch of them reports its own.
+    // database's) each sequence is still written as itself, also where a query of its batch has
+    // its id. Every query reports the database's last sequences (`-max_target_seqs 3`), so with
+    // the records in reverse order the third batch holds their ids; in their own order no batch of
+    // them reports its own.
     let reversed = dir.join("reversed.fna");
     {
         let text = std::fs::read_to_string(&query).unwrap();
@@ -1518,9 +1478,8 @@ fn custom_tabular_reports_give_the_off_bytes() {
     // names are not found and no lookup is refused), the queries that hit only from the third
     // batch on, 25 sequences each (the sequences with taxids among them). A refusal comes after
     // the comment lines of the eight queries without hits (outfmt 7), the report of those alone:
-    // with the switch (`Some(false)`: LOSAT's refusal of a parsed Seq-id), or with and without it
-    // (`Some(true)`: a lookup of the empty `taxdb.btd`, where NCBI dies at the batch's load, at the
-    // place of line DBID item rf-1).
+    // with and without the switch (`true`: a lookup of the empty `taxdb.btd`, where NCBI dies at
+    // the batch's load, at the place of line DBID item rf-1).
     let ids = |name: &str| {
         test_file("db_search/ids")
             .join(name)
@@ -1543,29 +1502,29 @@ fn custom_tabular_reports_give_the_off_bytes() {
             "6 qseqid sseqid sallseqid sallacc staxids",
             None,
             4,
-            None,
+            false,
         ),
         (
             "nucl_v5",
             "7 qseqid sseqid staxids sscinames scomnames sblastnames sskingdoms",
             Some("good"),
             1,
-            None,
+            false,
         ),
         (
             "nucl_v5",
             "6 qseqid ssciname sscinames",
             Some("bad_magic"),
             4,
-            None,
+            false,
         ),
-        ("nucl_v4", "20 qseqid sseqid staxid", Some("good"), 1, None),
+        ("nucl_v4", "20 qseqid sseqid staxid", Some("good"), 1, false),
         (
             "nucl_v5",
             "10 qseqid ssciname",
             Some("offset_mid_past_end"),
             1,
-            None,
+            false,
         ),
         // NCBI BLAST+ 2.17.0 on these arguments writes the comment lines of the eight queries
         // without hits (its version's words aside) and dies at the lookup (SIGSEGV).
@@ -1574,9 +1533,9 @@ fn custom_tabular_reports_give_the_off_bytes() {
             "7 qseqid sseqid sscinames",
             Some("btd_empty"),
             4,
-            Some(true),
+            true,
         ),
-        ("nrefuse_v5", "7 qseqid sallseqid", None, 4, Some(false)),
+        ("nrefuse_v5", "7 qseqid sallseqid", None, 4, false),
     ] {
         let path = ids(db);
         let mut args = [
@@ -1597,13 +1556,9 @@ fn custom_tabular_reports_give_the_off_bytes() {
             extra.push(("BLASTDB", dir.as_str()));
         }
         let what = format!("{db} outfmt {outfmt} {blastdb:?}");
-        if let Some(both) = refused {
+        if refused {
             let (off, on, (batches, _)) = refused_late(&what, &args, threads, &extra);
-            if both {
-                assert!(off.report == on.report, "{what}: off, the reports before");
-            } else {
-                assert!(off.report.is_empty(), "{what}: off, no row");
-            }
+            assert!(off.report == on.report, "{what}: off, the reports before");
             args[3] = nohit.to_str().unwrap();
             let (eight, _) = same_two(&what, &args, threads, &extra, None);
             assert_eq!(eight.status, Some(0), "{what}: {eight:?}");

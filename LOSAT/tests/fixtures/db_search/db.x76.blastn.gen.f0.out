@@ -18,10 +18,10 @@ Length=78
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-a                                                                     145     1e-40
+                                                                      145     1e-40
 
 
-> a
+> 
 Length=78
 
  Score = 145 bits (78),  Expect = 1e-40

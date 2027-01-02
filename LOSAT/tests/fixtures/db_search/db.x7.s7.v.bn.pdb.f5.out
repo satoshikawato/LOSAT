@@ -28,9 +28,9 @@
 <Hit>
   <Hit_num>1</Hit_num>
   <Hit_id>pdb|1ABC|A</Hit_id>
-  <Hit_def>the query</Hit_def>
+  <Hit_def>part A</Hit_def>
   <Hit_accession>1ABC_A</Hit_accession>
-  <Hit_len>870</Hit_len>
+  <Hit_len>450</Hit_len>
   <Hit_hsps>
     <Hsp>
       <Hsp_num>1</Hsp_num>
@@ -51,8 +51,17 @@
       <Hsp_hseq>TCTGCCAACGACCATGGCGAAACAGTTCACAACGGCGTTATGGCTAATGATTGGAACGGCCCGTGGGCTAGAACCGTCCCGCACGCTTGGCTGAAGGGTAGCTGCTGGCATGACGCTAAGTGGTGGCATCCACATTATGTTATTTTCGCCGATTGTCGTATTATCAGCAAATATTCTGGCGCTATTAACGGCACCATGGGTATTGAATGTTGGGAGAACTATTTCTGTTCTTTATGGGTCTGGACAATCGCCAAAATTCATCAAAAAGTCTGGATTCAGAAGATCGGCGGTTGTCAGGAGACCCCAATGTTACTGAGATACGACGAAGTCCAGCCAAACCAAAAACAACGTCAAAACGACTCTTATATGCAATACGCCATGGACTTCTTAATCGGCCGTGCCACCCACTCTGTCAACCACGATCAAATGGCCCCGAGACATTATGGTGTC</Hsp_hseq>
       <Hsp_midline>||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||</Hsp_midline>
     </Hsp>
+  </Hit_hsps>
+</Hit>
+<Hit>
+  <Hit_num>2</Hit_num>
+  <Hit_id>pdb|1ABC| </Hit_id>
+  <Hit_def>part B</Hit_def>
+  <Hit_accession>1ABC</Hit_accession>
+  <Hit_len>420</Hit_len>
+  <Hit_hsps>
     <Hsp>
-      <Hsp_num>2</Hsp_num>
+      <Hsp_num>1</Hsp_num>
       <Hsp_bit-score>776.713</Hsp_bit-score>
       <Hsp_score>420</Hsp_score>
       <Hsp_evalue>0</Hsp_evalue>

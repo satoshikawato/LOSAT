@@ -8,7 +8,7 @@ use std::fs;
 use std::process::Output;
 
 use crate::support::temp::empty_home;
-use crate::support::{losat, test_file, unique_dir};
+use crate::support::{losat, test_file, TestDir};
 
 const WARNING: &str = "The -taxids command line option requires additional data files. Please see \
      the section 'Taxonomic filtering for BLAST databases' in \
@@ -22,7 +22,7 @@ fn taxfilter() -> Vec<u8> {
 /// `losat` with `words` in a directory that holds the database `tfe_n` and `taxonomy` as its
 /// `taxonomy4blast.sqlite3`, and the path of that file.
 fn losat_with(taxonomy: Option<&[u8]>, words: &[&str]) -> (Output, String) {
-    let dir = unique_dir("losat-dbcmd-taxdamaged");
+    let dir = TestDir::new("losat-dbcmd-taxdamaged");
     let source = test_file("db_search/taxfilter");
     for ext in "ndb nhr nin nog nos not nsq ntf nto".split(' ') {
         let name = format!("tfe_n.{ext}");
@@ -39,7 +39,7 @@ fn losat_with(taxonomy: Option<&[u8]>, words: &[&str]) -> (Output, String) {
     let mut command = losat();
     empty_home(&mut command, &home);
     let output = command
-        .current_dir(&dir)
+        .current_dir(&*dir)
         .env("BLASTDB", &*dir)
         .args(words)
         .output()

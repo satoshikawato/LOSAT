@@ -14,10 +14,11 @@
 // integration tests run natively only (WASI has no `std::env::temp_dir()` or `std::process::id()`)
 #![allow(clippy::disallowed_methods)]
 
-mod run_local_support;
+mod support;
 
+use crate::support::losat;
+use crate::support::run_local::{fixture_sequence, Files, TempFasta};
 use losat::api::{Outcome, Program};
-use run_local_support::{fixture_sequence, Files, TempFasta};
 
 fn search(
     query: &TempFasta,
@@ -34,13 +35,9 @@ fn search(
 
 #[test]
 fn hit_records_and_an_observer_keep_the_reports_after_the_loop() {
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        if (text.starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(&*text, "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE")
-        {
-            std::env::remove_var(name);
-        }
+    // The variables that `losat` takes out of a run's environment, out of this process.
+    for (name, _) in losat().get_envs() {
+        std::env::remove_var(name);
     }
     std::env::set_var("LOSAT_X_RPTSTREAM", "1");
     let genome = fixture_sequence("LC738874.fasta");

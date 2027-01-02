@@ -19,20 +19,20 @@ Length=570
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-CDD:101 rps query holding the first profile's id                      349     4e-129
+CDD:101 f101 TK-TMK, chimeric thymidine and thymidylate kinase [W...  349     4e-129
 
 
 
-101  1    ATGCAGCTGATCCTGTCTCACCACCTGACCATGGCTGGTCGTGTTGAACTGGTTACCGGT  60
+101  1    MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTG  180
 101  1    ............................................................  60
 
-101  61   CCGATGTTCGCTGGTAAATCTACCTACCTGAAAAACATCTACCAGCAGGAAAACGGTGGT  120
+101  181  TIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIA  360
 101  61   ............................................................  120
 
-101  121  AACAAACACTGCCTGTTCGTTAAACACTCTCTGGAAACCCGTTACGGTTGCGGTACCGGT  180
+101  361  ALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGG  540
 101  121  ............................................................  180
 
-101  181  ACCATCGTTA  190
+101  541  AEMYAAACRD  570
 101  181  ..........  190
 
 

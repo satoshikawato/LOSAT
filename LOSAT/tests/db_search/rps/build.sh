@@ -39,6 +39,9 @@
 # xp3v01.phr, .pin, .pdb and .pos (series D, item D1b-2): rps_mini3v.01 made from profile 102 under ref|XP_000102.1|
 #   (below; the other files of that build are the same as rps_mini3v.01's), the second of three volumes searched bare
 #   (`rps-gz:rps_mini3v!01.phr=xp3v01.phr.gz...@om3vrps`).
+# id102v02.phr, .pdb and .pos (line OWN-BX): the headers of rps_mini3v.02 with profile 103 under the id of volume 01's profile,
+#   gnl|CDD|102, the files that makeblastdb -parse_seqids writes differently for that id: two profiles of two volumes under one id
+#   (`rps-gz:rps_mini3v!02.phr=id102v02.phr.gz!02.pdb=id102v02.pdb.gz!02.pos=id102v02.pos.gz`, rows db.rpstbn.sameid.*).
 # tx3v00..02.{phr,pin,pot,ptf} (line PS, PS15b-2): rps_mini3v.00 to .02 made as below with makeprofiledb -taxid 9606,
 #   10090 and 562 (`rps-gz:rps_mini3v!00.phr=tx3v00.phr.gz...`, row db.ps15b2.rps.tax3v.18).
 #

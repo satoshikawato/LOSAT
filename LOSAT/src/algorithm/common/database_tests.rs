@@ -701,7 +701,7 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
         .collect()
     };
     assert_eq!(
-        walk(None, XmlCuts::NONE),
+        walk(None, XmlCuts::of(false, &|_| false)),
         [
             (0..2, vec![2, 1], Prefetched),
             (2..4, vec![0, 3], Prefetched)
@@ -711,7 +711,7 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
     // The prefetch off (limit 2: batch 0..2 has 3 Seq-aligns, 2..4 has 3): each query's
     // report reads, by query.
     assert_eq!(
-        walk(Some(2), XmlCuts::NONE),
+        walk(Some(2), XmlCuts::of(false, &|_| false)),
         [
             (0..1, vec![2], Read(Never)),
             (1..2, vec![1], Read(Never)),
@@ -744,8 +744,11 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
     };
     assert_eq!(spans(Prefetched, XmlCuts::of(true, &cut), 1..3), [1..3]);
     assert_eq!(spans(Read(Every), XmlCuts::of(true, &cut), 1..4), [3..4]);
-    assert_eq!(spans(Read(Every), XmlCuts::NONE, 1..3), [1..2, 2..3]);
-    assert_eq!(spans(Read(Never), XmlCuts::NONE, 2..2), []);
+    assert_eq!(
+        spans(Read(Every), XmlCuts::of(false, &|_| false), 1..3),
+        [1..2, 2..3]
+    );
+    assert_eq!(spans(Read(Never), XmlCuts::of(false, &|_| false), 2..2), []);
 }
 
 /// The subjects of the database `name` of `tests/db_search/ids` by ordinal id.
@@ -952,6 +955,11 @@ const BY_PREVIOUS: JoinedHits = JoinedHits {
 };
 const BY_FIRST: JoinedHits = JoinedHits {
     by_previous: false,
+    by_first: true,
+};
+/// Of formats of both kinds in one call.
+const BY_BOTH: JoinedHits = JoinedHits {
+    by_previous: true,
     by_first: true,
 };
 
@@ -1211,10 +1219,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     // Not refused, and no subject has an empty handle.
     let hits = [(1, &held), (0, &first), (2, &second)];
     assert_eq!(refused(hits, BY_PREVIOUS), Ok(false));
-    assert_eq!(
-        refused(hits, BY_FIRST.or(BY_PREVIOUS)),
-        refused(hits, BY_FIRST)
-    );
+    assert_eq!(refused(hits, BY_BOTH), refused(hits, BY_FIRST));
     let error = refused(hits, BY_FIRST).unwrap_err();
     assert!(
         error.contains(
@@ -1227,7 +1232,7 @@ fn a_subject_is_refused_by_the_subject_of_the_hit_that_each_format_compares_it_w
     );
     let hits = [(0, &first), (1, &held), (2, &second)];
     assert_eq!(refused(hits, BY_FIRST), Ok(false));
-    for joined in [BY_PREVIOUS, BY_PREVIOUS.or(BY_FIRST)] {
+    for joined in [BY_PREVIOUS, BY_BOTH] {
         let error = refused(hits, joined).unwrap_err();
         assert!(
             error.contains(
@@ -1584,7 +1589,7 @@ fn the_check_of_the_sort_reads_no_hsp_where_no_handle_is_empty() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 // Line DBID item pdbblank, reviews 2 (S2) and 3 (S-a) (rows db.kb12i.blastp.pv4.f0s1 to f0s4, and
-// db.id.blastn.look.all.0s2): an empty Bioseq handle whose lookup gives another sequence first is
+// db.kb12i.blastn.nv4.f0s1): an empty Bioseq handle whose lookup gives another sequence first is
 // written as any subject, and with -sorthits 1 to 4 refused where the sort puts it next to a hit
 // whose Seq-align id matches its own, which NCBI then shows with it as one hit. Where the sort
 // keeps the two apart (pv4's -sorthits 1 and 3: pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A) and where no
@@ -2647,8 +2652,7 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
     let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap();
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
     scopes.add_batch(&records, &[false], 0).unwrap();
-    let local_ids = ["Query_1"];
-    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..1]);
+    let shown = AnchoredBatchScopes::new(&records, vec![0..1]);
     let refuse = |run: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>| {
         refuse_display_ids_in_run_scopes(
             0..1,
@@ -2722,8 +2726,9 @@ fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
             crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
         crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
-    let local_ids = ["Query_1"; 3];
-    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..3]);
+    // The local id of each is `Query_1`.
+    let records = [read("a"), read("b"), read("c")].concat();
+    let shown = AnchoredBatchScopes::new(&records, vec![0..3]);
     // Three batches of one query each; the second reports the sequence `gb|AAQ00001` with the
     // version `version`.
     let judged = |ids: [&str; 3], version: Option<i32>, (both_spans, keys): (bool, bool)| {

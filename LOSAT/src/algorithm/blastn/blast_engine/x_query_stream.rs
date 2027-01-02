@@ -422,7 +422,6 @@ pub(super) struct LiveBatch {
     pub(super) searched_end: usize,
     pub(super) input: Vec<FastaRecord>,
     pub(super) cut: Option<Vec<FastaRecord>>,
-    pub(super) input_lengths: Vec<usize>,
     /// Whether the `-query_loc` range skips each input record of the batch
     /// (`QueryInput::skipped`, as `query_input_of` sets it for a store read in parts).
     pub(super) skipped: Vec<bool>,
@@ -466,7 +465,6 @@ impl LiveState {
         let searched_start = self.read_searched;
         let mut input = Vec::new();
         let mut cut = self.range.is_some().then(Vec::new);
-        let mut input_lengths = Vec::new();
         let mut skipped = Vec::new();
         let mut searched_lengths = Vec::new();
         let mut placements = Vec::new();
@@ -499,7 +497,6 @@ impl LiveState {
             let ordinal = self.read_input;
             self.read_input += 1;
             let length = record.sequence.len();
-            input_lengths.push(length);
             // A record that `-query_loc` skips counts nothing (`cut_queries`).
             let searched = match &self.range {
                 Some(range) => match searched_letters(range, length) {
@@ -541,7 +538,6 @@ impl LiveState {
             searched_end: self.read_searched,
             input,
             cut,
-            input_lengths,
             skipped,
             searched_lengths,
             placements: Placements(placements),
@@ -1066,14 +1062,10 @@ impl BatchRecords<'_> {
     }
 
     /// The searched records for the batch's search: EXPERIMENT (LOSAT_X_BNQPACK) held by the loop
-    /// alone when taken out of the `Store` (the letters of the records at the positions `keep`
-    /// kept, `x_query_drop::BatchQueries::Held`), else shared.
-    pub(super) fn batch_queries<'s>(
-        &'s mut self,
-        keep: &'s [usize],
-    ) -> super::x_query_drop::BatchQueries<'s> {
+    /// alone when taken out of the `Store` (`x_query_drop::BatchQueries::Held`), else shared.
+    pub(super) fn batch_queries(&mut self) -> super::x_query_drop::BatchQueries<'_> {
         match self {
-            BatchRecords::Taken(records) => super::x_query_drop::BatchQueries::Held(records, keep),
+            BatchRecords::Taken(records) => super::x_query_drop::BatchQueries::Held(records),
             other => super::x_query_drop::BatchQueries::Shared(other.searched()),
         }
     }
@@ -1106,12 +1098,6 @@ impl<'a> Queries<'a> {
         matches!(self, Queries::Streamed(store) if store.is_live())
     }
 
-    /// The `-query_loc` flag of every record of the run (`QueryInput::skipped`) for the found
-    /// queries' check, held unless a live stream reads the records batch by batch (`Mode::Live`).
-    pub(super) fn run_skipped<'q>(&self, input: &'q QueryInput) -> Option<&'q [bool]> {
-        (!self.is_live()).then_some(input.skipped.as_slice())
-    }
-
     /// Whether the input has 0 records and ends at normal EOF (the empty-report path before the
     /// batch loop).
     pub(super) fn is_empty_input(&self, reading_is_end: bool) -> bool {
@@ -1136,14 +1122,6 @@ impl<'a> Queries<'a> {
                 store.live().lock().next_batch(batch_size)
             }
             _ => unreachable!("next_live_batch called on non-live Queries"),
-        }
-    }
-
-    /// Total number of input records when known up front (`None` for a one-pass live stream).
-    pub(super) fn total_input_records(&self) -> Option<usize> {
-        match self {
-            Queries::Streamed(store) if store.is_live() => None,
-            _ => Some(self.input_count()),
         }
     }
 

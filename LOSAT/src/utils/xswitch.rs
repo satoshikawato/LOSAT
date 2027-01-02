@@ -250,9 +250,6 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BXENDMEM` (BLASTX's end of a query batch without a table of word hashes per context and
 /// without a copy of the residues, `blastx/x_bx_mem.rs`) joined the set in the pull request that
 /// added it, after it was verified and timed with it on and off.
-/// `LOSAT_X_BXCHUNKSLICE` (BLASTX's chunks of a split query prepared without a copy of the whole
-/// query, `blastx/split.rs`) joined the set in the pull request that added it, after it was verified
-/// and timed with it on and off.
 /// `LOSAT_X_BXBUILDPAR` (BLASTX's lookup table of a capped unit built on the threads the cap
 /// leaves it, in parts by ranges of source cells, `blastx/x_bx_mem.rs`,
 /// `tblastx/lookup/x_lut_direct.rs`; in the flow across chunks, each chunk's table and its
@@ -368,7 +365,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNTBRANGE",
     "LOSAT_X_BPCELL128",
     "LOSAT_X_BPCLUT",
-    "LOSAT_X_BPCLUTSCANBF",
     "LOSAT_X_BPDBCUT",
     "LOSAT_X_BPDBKEEP",
     "LOSAT_X_BPDBWIDE",
@@ -378,7 +374,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BPGAP",
     "LOSAT_X_BPGAP128",
     "LOSAT_X_BPGAP16",
-    "LOSAT_X_BPGAPBAND",
     "LOSAT_X_BPHITBF",
     "LOSAT_X_BPHITSFLAT",
     "LOSAT_X_BPIHPOOL",
@@ -393,14 +388,12 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BPREDOLPT",
     "LOSAT_X_BPREDOPAR",
     "LOSAT_X_BPSEGWIN",
-    "LOSAT_X_BPSTRIPEFILL",
     "LOSAT_X_BPSUBJRUN",
     "LOSAT_X_BPTREECELLS",
     "LOSAT_X_BPUNGAPSENT",
     "LOSAT_X_BXBUILDPAR",
     "LOSAT_X_BXCAPFILL",
     "LOSAT_X_BXCHUNKFLOW",
-    "LOSAT_X_BXCHUNKSLICE",
     "LOSAT_X_BXCLUTPOOL",
     "LOSAT_X_BXCROSS",
     "LOSAT_X_BXCROSS128",
@@ -424,7 +417,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BXW4CAP",
     "LOSAT_X_CHAINRUN",
     "LOSAT_X_CLUTBLOCK",
-    "LOSAT_X_CLUTPAIRS",
     "LOSAT_X_COPYHOLD",
     "LOSAT_X_CSRQSKEEP",
     "LOSAT_X_DBIDXREAD",
@@ -443,7 +435,6 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_DPNEON2",
     "LOSAT_X_DPNIBBLE",
     "LOSAT_X_DPNTSO",
-    "LOSAT_X_DUSTREG",
     "LOSAT_X_FOLDLEAN",
     "LOSAT_X_GREEDYROWFUSE",
     "LOSAT_X_LISTSTEP",
@@ -475,17 +466,13 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_SEEDPIECE",
     "LOSAT_X_SEEDUNMAP",
     "LOSAT_X_TBNBATCHRULE",
-    "LOSAT_X_TBNDIAGPACK",
     "LOSAT_X_TBNFLOWHELP",
-    "LOSAT_X_TBNHITSTEP",
     "LOSAT_X_TBNKEEPFEW",
     "LOSAT_X_TBNLINKCTX",
-    "LOSAT_X_TBNLINKSETS",
     "LOSAT_X_TBNLOOPFREE",
     "LOSAT_X_TBNLUTLEAN",
     "LOSAT_X_TBNOWNPOOLS",
     "LOSAT_X_TBNPAGES",
-    "LOSAT_X_TBNPAIRCAP",
     "LOSAT_X_TBNREAPIDX",
     "LOSAT_X_TBNREDOLPT",
     "LOSAT_X_TBNSCANBYTE",
@@ -497,6 +484,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_TBNXLATE128",
     "LOSAT_X_TBNXLATESIMD",
     "LOSAT_X_TBXBOARD",
+    "LOSAT_X_TBXCELLCOPY",
     "LOSAT_X_TBXCTXTABLE",
     "LOSAT_X_TBXEXTBATCH",
     "LOSAT_X_TBXFEWGROUPS",

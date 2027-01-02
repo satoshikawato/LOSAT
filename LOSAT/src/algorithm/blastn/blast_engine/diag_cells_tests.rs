@@ -264,6 +264,28 @@ fn the_partitions_take_their_buckets_out_and_back() {
     }
 }
 
+// A table without cells has no block of words, and no partition's copy of it gets one (the text at
+// `DiagCells::words`); the first cell makes it.
+#[test]
+fn a_table_without_cells_has_no_words() {
+    let table = DiagCells::new();
+    for head in [false, true] {
+        let mut part = DiagCells::default();
+        part.copy_part(&table, 1, 4, head);
+        assert_eq!((table.words.capacity(), part.words.capacity()), (0, 0));
+        assert_eq!(part.find(5, 0), None);
+        let cell = DiagHashCell {
+            diag: 3,
+            level: 4,
+            hit_len: 5,
+            hit_saved: true,
+        };
+        push(&mut part, 5, cell, head);
+        assert!(part.words.len() >= LEAST_WORDS + LANES);
+        assert_eq!(part.find(5, 3), Some(cell));
+    }
+}
+
 // The masks of the 128-bit compares (`lanes_bits` on x86_64, aarch64 and wasm32 with simd128) are
 // the lane by lane masks: lanes and values drawn from a few values around each other and the ends of
 // `i32`, then every lane equal.

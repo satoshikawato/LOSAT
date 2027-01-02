@@ -90,7 +90,11 @@ pub(super) struct DiagCells {
     /// Empty in a table that was not used yet.
     buckets: Vec<Bucket>,
     /// The rooms, and `LANES` words more: a walk reads `LANES` words from a cell on, so past the last
-    /// cells of a lane, of the last room too (`first`).
+    /// cells of a lane, of the last room too (`first`). No block until a bucket gets a room
+    /// (`repack`): the stage's thread makes the partitions' tables (`copy_part`) and other threads
+    /// fill them. A block of a few words that it made and another thread freed would go to that
+    /// thread's next small list, and glibc's `realloc` grows a list in the heap its block came from:
+    /// the lists of all threads would grow in one heap, beside what their own keep free.
     words: Vec<i32>,
     /// The words given to buckets so far, those that a bucket left when it grew included.
     used: usize,
@@ -122,7 +126,6 @@ impl DiagCells {
     pub(super) fn new() -> Self {
         Self {
             buckets: vec![Bucket::default(); DIAGHASH_NUM_BUCKETS],
-            words: vec![0; LANES],
             ..Self::default()
         }
     }
@@ -232,7 +235,7 @@ impl DiagCells {
     /// # Safety
     /// `at` is a word of the first lane of a bucket of `room` cells. Then the `LANES` words from `at`
     /// and from `at + room` on end at most `LANES` words after the bucket's second lane, and `words`
-    /// has every room and `LANES` words more (`new`, `repack`).
+    /// has every room and `LANES` words more (`repack`).
     #[inline(always)]
     unsafe fn lanes(&self, at: usize, room: usize) -> (&[i32; LANES], &[i32; LANES]) {
         debug_assert!(at + room + LANES <= self.words.len());
@@ -400,7 +403,8 @@ impl DiagCells {
             .max(2 * self.buckets[bucket].room as usize)
             .max(LEAST_ROOM);
         let need = room * WORDS_PER_CELL;
-        if self.words.len() - LANES - self.used < need {
+        // (`LANES` more: also where there is no block yet.)
+        if self.words.len() < self.used + need + LANES {
             self.repack(need);
         }
         let old = self.buckets[bucket];

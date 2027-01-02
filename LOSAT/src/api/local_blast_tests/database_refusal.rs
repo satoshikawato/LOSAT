@@ -10,8 +10,9 @@
 
 use super::blastp::drawn_protein;
 use super::support::{
-    assert_formats_as_alone, assert_formats_as_alone_with, assert_rows_show_their_records,
-    fasta_own_records, search_refusing, shows_own_records, temp_path, OwnRecord, TempFasta,
+    assert_formats_as_alone, assert_formats_as_alone_with, assert_owned_formats_as_alone,
+    assert_refused_beside_outfmt_5, assert_rows_show_their_records, fasta_own_records,
+    search_refusing, shows_own_records, temp_path, OwnRecord, TempFasta,
 };
 use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
@@ -569,6 +570,64 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
         for formats in [[(other, false), ("5", true)], [("5", true), (other, false)]] {
             assert_formats_as_alone(&argv, &formats);
         }
+    }
+}
+
+// A database sequence, the hit of the second of two queries, whose Seq-align id is the first
+// query's, an earlier batch's: PSIBLAST, which reads one query a batch. Outfmt 5 keeps the run's
+// scope, which finds that query, and shows it; 15 and 16, which share its search
+// (`BlastpApp::list_cut`), keep one batch's, which does not hold it, and show the sequence itself.
+// By the id itself and by one that it matches weakly, both read with `-parse_deflines`, and by a
+// generated id without it. One search of outfmt 5 and another format refuses the other
+// (`query_bioseq::earlier_batch_refusal`), and the owner of a format's run alone then gives each
+// format its run alone (`api::alone`), as the library does.
+#[test]
+fn a_seq_align_id_of_an_earlier_batchs_query_beside_outfmt_5() {
+    for (subject, earlier, shown, parse, refusal) in [
+        (
+            "lcl|qz",
+            "lcl|qz earlier",
+            "earlier",
+            true,
+            "has the Seq-align id lcl|qz, the id of an earlier query batch's query read with \
+             -parse_deflines: NCBI BLAST+ keeps the run's scope",
+        ),
+        (
+            "gb|AAQ00001|",
+            "gb|AAQ00001.1| earlier",
+            "earlier",
+            true,
+            "has the Seq-align id gb|AAQ00001|, which NCBI BLAST+'s scope can match weakly to the \
+             id of an earlier query batch's query read with -parse_deflines: NCBI BLAST+ keeps",
+        ),
+        (
+            "lcl|Query_1",
+            "one earlier",
+            "one earlier",
+            false,
+            "has the Seq-align id lcl|Query_1, the generated id of an earlier query batch's query: \
+             NCBI BLAST+ keeps the run's scope",
+        ),
+    ] {
+        let options: &[&str] = if parse { &["-parse_deflines"] } else { &[] };
+        let queries = [(earlier, false, true), ("lcl|qh reporting", true, true)];
+        PSIBLAST.judged_with(subject, &queries, options, |argv| {
+            let report = |outfmt| {
+                let (result, sinks, _) = search_refusing(argv, &[(outfmt, false)]);
+                assert_eq!(result, Ok(()), "{subject}: outfmt {outfmt} alone");
+                String::from_utf8_lossy(&sinks[0]).into_owned()
+            };
+            let (xml, json) = (report("5"), report("15"));
+            let shown = format!("<Hit_def>{shown}</Hit_def>");
+            assert!(xml.contains(&shown), "{subject}: {xml}");
+            assert!(json.contains("\"title\": \"database sequence\""), "{subject}: {json}");
+            for other in ["15", "16"] {
+                for formats in [[other, "5"], ["5", other]] {
+                    assert_refused_beside_outfmt_5(argv, &formats, refusal);
+                    assert_owned_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
+                }
+            }
+        });
     }
 }
 

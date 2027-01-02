@@ -1214,6 +1214,46 @@ pub(super) fn assert_formats_as_alone_with(argv: &[&str], formats: &[(&str, bool
     });
 }
 
+/// The formats `formats` (outfmt 5 and another) of the `-db` command line `argv` each write
+/// alone, and the other format refuses a find whose found query lies in an earlier query batch
+/// than the reporting query's beside outfmt 5 (`refusal`), where outfmt 5 keeps the run's scope
+/// and the other format one batch's (line RG item X7-2h step 6a, lead answer L17: the interim
+/// refusal until each format writes with its own scope): the call where the formats fail alone
+/// (the Web's) writes outfmt 5's alone bytes and holds the other format's refusal; the call where
+/// every format fails the call (the library's) fails with it.
+pub(super) fn assert_refused_beside_outfmt_5(argv: &[&str], formats: &[&str], refusal: &str) {
+    let alone: Vec<Vec<u8>> = formats
+        .iter()
+        .map(|&outfmt| {
+            let (result, mut sinks, _) = search_refusing(argv, &[(outfmt, false)]);
+            assert_eq!(result, Ok(()), "outfmt {outfmt} alone");
+            sinks.remove(0)
+        })
+        .collect();
+    let fails_alone: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, true)).collect();
+    let (result, sinks, refused) = search_refusing(argv, &fails_alone);
+    assert_eq!(result, Ok(()), "the call where the formats fail alone");
+    for (((&outfmt, sink), alone), refused) in formats.iter().zip(&sinks).zip(&alone).zip(&refused)
+    {
+        if outfmt == "5" {
+            assert_eq!(refused, &None, "outfmt 5 beside outfmt {formats:?}");
+            assert!(sink == alone, "outfmt 5 as the call of outfmt 5 alone");
+        } else {
+            assert!(
+                refused
+                    .as_ref()
+                    .is_some_and(|error| error.contains(refusal)),
+                "outfmt {outfmt} beside outfmt 5: {refused:?}"
+            );
+        }
+    }
+    let fails_call: Vec<(&str, bool)> = formats.iter().map(|&outfmt| (outfmt, false)).collect();
+    let error = search_refusing(argv, &fails_call)
+        .0
+        .expect_err("the call fails");
+    assert!(error.contains(refusal), "the call: {error}");
+}
+
 /// [`assert_formats_as_alone`] of calls through the owner of a format's run alone (as the
 /// library's `api::run` and LOSAT Web's searches call the engines, [`search_owned`]): BLASTP's
 /// later format whose batches' prefetch stops where the call's first format goes on takes its

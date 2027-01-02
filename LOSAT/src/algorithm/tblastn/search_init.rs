@@ -75,8 +75,9 @@ impl XDiagCells {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-107
 /// The `last_hit` of a cell that no hit wrote, `level` in NCBI, raised where a hit's distance to it
 /// (position + `window` - `last_hit`, positions below `MAX_DBSEQ_LEN`) would not fit 32 bits: that
-/// takes a window over 1,071,241,823 (NCBI loses hits there, `PD-LOSAT-NCBI-DEFECTS`). The cell
-/// stays more than a window behind every hit.
+/// takes a window over 1,071,241,823 (NCBI loses hits there, `PD-LOSAT-NCBI-DEFECTS
+/// exception #2766`). A cleared cell stays more than a window behind every hit; the 0 of a new
+/// table is never raised.
 fn cell_level(level: i32, window: i32) -> i32 {
     level.max(window.saturating_sub(i32::MAX - MAX_DBSEQ_LEN as i32))
 }

@@ -2,7 +2,8 @@
 //!
 //! NCBI BLAST+ 2.17.0 keeps the end of the last hit on a diagonal as window plus position in 31
 //! bits. From a sum of 2^30 on the field comes back negative, and each hit that needs two words is
-//! lost without a message. LOSAT reports those hits (`PD-LOSAT-NCBI-DEFECTS`): a window that holds
+//! lost without a message. LOSAT reports those hits (`PD-LOSAT-NCBI-DEFECTS exception
+//! #2766`): a window that holds
 //! the whole subject gives the report of any other such window.
 //!
 //! NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_extend.h:57-71
@@ -20,7 +21,7 @@ fn a_window_near_2_to_the_30_finds_the_hits_far_into_a_subject() {
     let text = letters(&fasta("LC738874.fasta"));
     let query = write_fasta(dir.join("query.fna"), &[("q", &text[100_000..109_800])], 60);
     let subject = fasta("LC738868.fasta");
-    for task in ["blastn", "megablast", "dc-megablast"] {
+    for task in ["blastn", "megablast", "dc-megablast", "blastn-short"] {
         for threads in ["1", "4"] {
             let rows = |window: &str| {
                 let out = losat()

@@ -604,7 +604,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674
         // The window is taken from the word's end, not added to the last hit as in NCBI: positions
         // start at the window, so the difference fits 32 bits where the sum does not
-        // (`PD-LOSAT-NCBI-DEFECTS`, `-window_size` near 2^30).
+        // (`PD-LOSAT-NCBI-DEFECTS exception #2766`).
         let s_end_pos_i32 = s_end_pos as i32;
         // With `FULL_WORD` the word type is known here: a single word, not moved. The call would set
         // up its nine arguments for every hit to return this.

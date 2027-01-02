@@ -1416,7 +1416,7 @@ fn diagonals_hard_table_and_pair_clear_match_ncbi() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:87-107,162-173
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:535-551
 /// A kept table at windows up to 2^30: after the clear every position of a unit lies a window or
-/// more behind no cell, so the first word on a diagonal is stored and the second one extended
+/// more past every cell, so the first word on a diagonal is stored and the second one extended
 /// (with a cell of `-window`, position + 2 * window passes 2^31 - 1 and the words were skipped).
 /// On a small table: its length does not enter the distances.
 #[test]
@@ -1462,7 +1462,8 @@ fn a_cleared_table_gives_the_hits_of_a_new_one_at_windows_near_2_to_the_30() {
         two_hit.x_pairs_bf(1, 0, &subject, &pairs, &mut hits);
         hits
     };
-    for window in [1_068_741_823, 1_071_241_824, 1_073_741_624, 1 << 30] {
+    // With a unit this short the old cell failed at 2^30 alone.
+    for window in [1_068_741_823, 1 << 30] {
         let new = searched(window, &|_| {});
         assert!(!new.is_empty(), "window {window}");
         let kept = searched(window, &|two_hit| two_hit.exit(subject.len() as i32));

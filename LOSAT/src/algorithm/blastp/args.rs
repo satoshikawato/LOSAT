@@ -855,8 +855,6 @@ pub struct ResolvedBlastpArgs {
     /// item X7-6, `query_batch::SubjectFinds`), resolved by `search_after_formatter` after the
     /// queries are read; `None` in an ordinary run.
     pub(crate) subject_finds: Option<std::sync::Arc<crate::blastinput::query_batch::SubjectFinds>>,
-    /// `BlastpArgs::id_scope`, which `subject_finds` is resolved in.
-    pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     /// The ASCII PSSMs that psiblast writes after its round (`algorithm::psiblast::pssm`).
     pub psi_pssm: Option<crate::algorithm::psiblast::pssm::PssmRequest>,
     /// psiblast `-in_pssm`: the query given as a PSSM, read with the options
@@ -1902,7 +1900,6 @@ impl BlastpArgs {
             one_query_batch: self.one_query_batch,
             batch_scope: self.batch_scope.clone(),
             subject_finds: None,
-            id_scope: self.id_scope.clone(),
             psi_pssm,
             psi_search,
             rps_search: self.rps.clone().map(std::sync::Arc::new),

@@ -3179,47 +3179,6 @@ pub(crate) fn found_length(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<usi
     }
 }
 
-/// [`compare_found_letters`] when only the sequence's length (`subject_length`, [`found_length`]) and
-/// `unstraddled` are needed (`FoundMatch::aligned` is left `false`).
-pub(crate) fn compare_found_length(
-    length: usize,
-    subject_length: Option<usize>,
-    ranges: &[std::ops::Range<usize>],
-) -> FoundMatch {
-    let Some(subject_length) = subject_length else {
-        return FoundMatch::default();
-    };
-    FoundMatch {
-        length: subject_length == length,
-        unstraddled: ranges
-            .iter()
-            .all(|range| !(range.start < length && length < range.end)),
-        aligned: false,
-    }
-}
-
-/// The letters of the database sequence `ordinal` of `db` as `compare_found_letters` compares them (a
-/// protein's as ncbieaa letters, a nucleotide's as IUPAC letters), `None` where the database
-/// cannot read it: a caller that compares one sequence HSP by HSP reads them once.
-pub(crate) fn found_letters(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<Vec<u8>> {
-    match db.seqtype() {
-        // In a buffer of exactly the sequence's bytes (`SeqDb::x_read_protein_head` of the whole
-        // sequence: BLASTP's reports keep the pool's idle buffers for the subjects they show), the
-        // letters written over the residues in place.
-        crate::seqdb::SeqType::Protein => db
-            .x_read_protein_head(ordinal, usize::MAX, (0, 0))
-            .ok()
-            .map(|(mut letters, residues)| {
-                crate::sequence::stdaa_letters::x_protein_fasta_letters_between(
-                    &mut letters,
-                    residues,
-                );
-                letters
-            }),
-        crate::seqdb::SeqType::Nucleotide => db.loader_iupac(ordinal).ok(),
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:946-947 (a masked residue is
 // kept in upper case)
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1351-1448 (`AssembleSeq`: a gap
@@ -3261,32 +3220,6 @@ pub(crate) fn compare_found_letters(
             }
         }),
     }
-}
-
-/// The query record of `records` (a batch's input records, read without `-parse_deflines`) that
-/// NCBI's scope finds by the Seq-align id of the reported sequence `subject`: the record whose
-/// local id (`Query_N`) is that local string id, as the scope compares local ids, without case
-/// (`query_batch::GeneratedQueries::found`).
-pub(crate) fn found_record<'r>(
-    subject: &ParsedSubject,
-    records: &'r [crate::record::FastaRecord],
-) -> Option<&'r crate::record::FastaRecord> {
-    records.get(found_index(subject, records)?)
-}
-
-/// The index in `records` of [`found_record`].
-pub(crate) fn found_index(
-    subject: &ParsedSubject,
-    records: &[crate::record::FastaRecord],
-) -> Option<usize> {
-    let crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(text)) =
-        subject.alignment_id()
-    else {
-        return None;
-    };
-    records
-        .iter()
-        .position(|record| record.local_id.as_bytes().eq_ignore_ascii_case(text))
 }
 
 /// What `check` reads of a run besides the sequence: whether the run's conditions apart from its

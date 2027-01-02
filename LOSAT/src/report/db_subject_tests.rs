@@ -29,15 +29,12 @@ fn a_reported_subject_holds_what_the_reports_read() {
     let subject = subject.resolved(ScopeResolution::default());
     assert!(subject.resolution.0.is_none());
     assert_eq!(*subject.resolution, ScopeResolution::default());
-    assert!(subject.loaded_by_domain().resolution.0.is_none());
-    assert!(subject.thrown_by_domain(None).resolution.0.is_none());
     let none = subject.clone().resolved(ScopeResolution {
         found: Some(FoundInstead::Nothing),
         ..Default::default()
     });
     assert_eq!(none.resolution.found, Some(FoundInstead::Nothing));
     assert_ne!(none, subject);
-    assert_eq!(none.loaded_by_domain(), subject);
 
     let record = std::sync::Arc::new(subject);
     let title = SubjectTitle::from(&record);
@@ -9183,103 +9180,6 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
                 "{handle}"
             );
         }
-    }
-}
-
-// Line RG-X item BP-MANYQ-MEM (review R14b, H1): the record takes a block call's walk as it is, so
-// that a walk after it answers as the one walk of both calls' reports. Sequence 0 (X.3 and X) and
-// sequence 1 (Y and X) hold sequence 2's id X. In the first batch X is looked up first and gives
-// sequence 0, so the scope answers sequence 0's own load by X.3, which loads no blob by that id:
-// that blob is new in the second batch and registers X for sequence 0 again.
-#[test]
-fn a_walk_after_a_block_walk_answers_as_one_walk_of_both() {
-    let of = DbSequence::of_unrestricted;
-    let ids: [Vec<HandleKey>; 2] = [vec![1, 2], vec![2]];
-    for keeps_scope in [false, true] {
-        let load = |walk: &mut ScopeWalk, batch: usize, blob: HandleKey| {
-            walk.enter(Some(batch));
-            let id = (0, blob);
-            let new = !walk.loaded_before(id);
-            if new {
-                walk.ids.register(ids[0].iter().copied(), of(0));
-                walk.blob_ids.insert(id);
-            }
-            walk.scope.cache.insert(
-                blob,
-                CachedAnswer::new(Resolved::Blob(of(0), ShownBy::Holder, 0)),
-            );
-            new
-        };
-        let record: SharedRecord = Default::default();
-        record.write().unwrap().set_keeps_scope(Some(keeps_scope));
-        let mut one = ScopeWalk::new(LoadsBefore::none(), Some(keeps_scope));
-        for (batch, blob) in [(0, 2), (1, 1), (2, 1)] {
-            let before = LoadsBefore::new(&record, Some(batch), false);
-            let mut block = ScopeWalk::new(before, Some(keeps_scope));
-            let new = load(&mut one, batch, blob);
-            assert_eq!(load(&mut block, batch, blob), new, "batch {batch}");
-            for walk in [&mut one, &mut block] {
-                walk.ids.register(ids[1].iter().copied(), of(1));
-            }
-            for handle in [1, 2] {
-                assert_eq!(block.cached(handle), one.cached(handle), "{batch} {handle}");
-                assert_eq!(block.ids.held(handle), one.ids.held(handle));
-            }
-            record.write().unwrap().take_walk(WalkIds::whole(block));
-        }
-    }
-}
-
-// Line RG-X item BP-MANYQ-MEM: a prefetch that failed in the block before may have loaded S2's blob,
-// whose lines then registered X (`gb|AB000001.1|`). The next load of S2 registers X or not, for the
-// note of a stop's copy of the record (`common::database::TaxdbRun::loads_at_stop`) as for the next
-// block's walk.
-#[test]
-fn a_blob_that_a_failed_prefetch_may_have_loaded_stays_one_in_a_note_after_the_walk() {
-    let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
-        .in_database(DbSequence::of_unrestricted(2));
-    let x = sequence(vec![gb("AB000001", 1)], 1).id_handle().unwrap();
-    for failed in [true, false] {
-        let record: SharedRecord = Default::default();
-        record.write().unwrap().set_keeps_scope(Some(false));
-        let mut block = ScopeWalk::new(LoadsBefore::new(&record, Some(0), false), Some(false));
-        block.enter(Some(0));
-        if failed {
-            block.failed_prefetch([(0, &s2)]);
-        }
-        record.write().unwrap().take_walk(WalkIds::whole(block));
-        let mut next = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(false));
-        next.enter(Some(1));
-        next.load(&s2);
-        let mut copy = record.read().unwrap().clone();
-        copy.note_with(1, [&s2], &[], None);
-        for held in [next.ids.held(x), copy.ids.held(x)] {
-            assert_eq!(matches!(held, Held::Maybe(_)), failed, "{held:?}");
-            assert_eq!(matches!(held, Held::Present(_)), !failed, "{held:?}");
-        }
-    }
-}
-
-// Line RG-X item BP-MANYQ-MEM: a block without hits of parsed Seq-ids walks as a run that
-// reads no subject (`FormatThrow::Unread`), which does not tell that outfmt 5 keeps the run's scope:
-// the block after it still finds the scope of the block before it.
-#[test]
-fn a_block_without_hits_keeps_the_runs_scope() {
-    let s2 = sequence(vec![gb("AB000002", 1)], 2);
-    let handle = s2.id_handle().unwrap();
-    let record: SharedRecord = Default::default();
-    record.write().unwrap().set_keeps_scope(Some(true));
-    for (batch, keeps_scope) in [(0, true), (1, false), (2, true)] {
-        let before = LoadsBefore::new(&record, Some(batch), false);
-        let mut block = ScopeWalk::new(before, Some(keeps_scope));
-        block.enter(Some(batch));
-        if batch == 0 {
-            block.load(&s2);
-        }
-        if keeps_scope {
-            assert!(block.cached(handle).is_some(), "batch {batch}");
-        }
-        record.write().unwrap().take_walk(WalkIds::whole(block));
     }
 }
 

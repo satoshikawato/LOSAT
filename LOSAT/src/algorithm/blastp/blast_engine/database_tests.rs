@@ -3098,27 +3098,6 @@ fn a_block_record_returns_to_its_last_mark() {
     );
 }
 
-// EXPERIMENT (LOSAT_X_BPQBLOCK): a run handed over by its blocks (`x_hand_over`) starts again from
-// the mark before its first block, whatever number of blocks marked the records since.
-#[test]
-fn a_restarted_run_knows_no_block_calls() {
-    use crate::report::query_bioseq::ScopeFinds;
-    let database = open("prot_mv");
-    let found = ScopeFinds {
-        generated: true,
-        ..ScopeFinds::default()
-    };
-    let start = database.run_start();
-    for ordinal in 0..3 {
-        database.run_mark();
-        assert!(database.finds_after_calls(ordinal, found).generated);
-    }
-    let later = |ordinal| database.finds_after_calls(ordinal, ScopeFinds::default());
-    assert!((0..3).all(|ordinal| later(ordinal).generated));
-    database.restart_run(start);
-    assert!((0..3).all(|ordinal| !later(ordinal).generated));
-}
-
 // The readers of a call's titles list the distinct subjects of each batch, in the order of their
 // first reads, for the batches' prefetches (`BatchSeqAligns::subjects`), which `title_posts`
 // checks against the final hit lists in a debug build: a subject of a batch before is listed again,

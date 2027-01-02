@@ -1,5 +1,4 @@
 use super::*;
-use crate::report::shown_bioseq::ShownBioseq;
 
 // Review rv2011b H1 (decision KB-65-PERFMT): outfmt 5 of a call that keeps the run's scope apart
 // from one batch's reads a record set of its own, in the run's scope, made after the answers' sets

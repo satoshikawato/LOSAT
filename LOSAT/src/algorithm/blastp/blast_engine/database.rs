@@ -43,7 +43,7 @@ use crate::blastinput::query_batch::QueryScopeSpan;
 use crate::cli::NativeError;
 use crate::core::blast_hits::has_seqalign;
 use crate::report::blast_xml::HitTaxonomy;
-use crate::report::db_subject::{HitLoads, ParsedSubject};
+use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseDatabase;
 use crate::report::subject_titles::SubjectTitle;
 use crate::seqdb::{BlockRange, HeaderLoad, SeqDb, SeqType, SequenceBlock};
@@ -121,18 +121,6 @@ struct BlockRecord<V> {
 }
 
 impl<V: Copy> BlockRecord<V> {
-    /// What the record holds for the ordinal id `ordinal`.
-    fn get(&self, ordinal: u32) -> Option<V> {
-        self.since
-            .get(&ordinal)
-            .or_else(|| self.before.get(&ordinal))
-            .copied()
-    }
-
-    /// Records `value` for the ordinal id `ordinal`.
-    fn insert(&mut self, ordinal: u32, value: V) {
-        self.since.insert(ordinal, value);
-    }
 
     /// A query block's start: what the calls before it wrote is the record that a return to it
     /// keeps. Returns the number of marks, which names this one.
@@ -296,12 +284,6 @@ impl BlastpDatabase {
         self.taxdb.loads_can_post(&self.db)
     }
 
-    /// The run's warning of a short `taxdb.btd` at the load of a sequence with the taxids `taxids`
-    /// that no model of the loads holds (`shared::TaxdbRun::short_btd_line`).
-    pub(super) fn short_btd_line(&self, taxids: &[i32]) -> Result<String> {
-        self.taxdb.short_btd_line(&self.db, taxids, self.program)
-    }
-
     /// Whether a load of a sequence can post a text in this run, which a run of the same search
     /// would post at another place: a load that writes a text or throws
     /// (`shared::TaxdbRun::loads_can_post`, which holds `load_throws`) or a UTF8String header
@@ -413,52 +395,6 @@ impl BlastpDatabase {
             .restore(mark.marks);
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
-    // `ParsedSubject::hidden_by_query`)
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the finds `finds` of a block call's reporting queries for
-    /// the subject `ordinal` with those by a generated id of the block search's calls before,
-    /// which the run's record then holds (`finds_before`). Whether every scope finds a query
-    /// (`ScopeFinds::every`) is the call's own answer: its reports load the subject by the scopes
-    /// of its own batches, and where each of them finds a query none does, whatever a batch of a
-    /// block before did. The same call asks again (one ask per throw answer) and gets the same
-    /// answer.
-    pub(super) fn finds_after_calls(
-        &self,
-        ordinal: u32,
-        finds: crate::report::query_bioseq::ScopeFinds,
-    ) -> crate::report::query_bioseq::ScopeFinds {
-        let mut before = self.finds_before.lock().expect("the finds before");
-        let generated = finds.generated || before.get(ordinal).is_some();
-        if finds.generated {
-            before.insert(ordinal, ());
-        }
-        crate::report::query_bioseq::ScopeFinds { generated, ..finds }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the loads `now` of a block call for the subject `ordinal`
-    /// after those of the block search's calls before (`RunShown::after`; `keeps_scope`: a run
-    /// that keeps one scope), which the run's record then holds (`shown_before`; nothing where
-    /// they gave nothing), with the record before (`None`: no call before gave the subject
-    /// anything). The same call asks again (one ask per throw answer) and gets the same merge.
-    pub(super) fn shown_after_calls(
-        &self,
-        ordinal: u32,
-        now: crate::report::db_subject::RunShown,
-        keeps_scope: bool,
-    ) -> (
-        Option<crate::report::db_subject::RunShown>,
-        crate::report::db_subject::RunShown,
-    ) {
-        let mut before = self.shown_before.lock().expect("the loads before");
-        let prior = before.get(ordinal);
-        let merged = prior.map_or(now, |prior| now.after(prior, keeps_scope));
-        if !merged.is_empty() {
-            before.insert(ordinal, merged);
-        }
-        (prior, merged)
-    }
-
     /// The OIDs of the database's ordinal ids, which name the reported sequences without
     /// parsed Seq-ids (`gnl|BL_ORD_ID|n`).
     pub(super) fn oid_map(&self) -> crate::seqdb::OidMap<'_> {
@@ -495,34 +431,6 @@ impl BlastpDatabase {
         })
     }
 
-    /// The run's record of what NCBI's BLAST database data loader loaded for a call of
-    /// psiblast's or deltablast's rounds (`shared::TaxdbRun::note_loaded_with`), for the stop of
-    /// a later round's or query's prefetch and the walks of the later calls and of the epilog:
-    /// its own subjects (`own`, `ListedTitles::noted_subjects`), as one note of the call's batch
-    /// `batch`, with the call's walk's loads that NCBI's places answered
-    /// with another sequence (`held`, `HitLoads::held_loads`) and the walk's order of all of them
-    /// (`order`, `HitLoads::of_noted`): it tells which sequence registered an id last, also where
-    /// a sequence that the held report loads holds another's id. In the run record of the throw
-    /// answer `answer` (`db_subject::FormatAnswers`), whose walk the note is.
-    pub(super) fn note_call_loads<'s, I: IntoIterator<Item = shared::PrefetchSubject<'s>>>(
-        &self,
-        (answer, batch): (usize, usize),
-        own: impl FnOnce() -> I,
-        (held, order): (
-            &[&crate::report::db_subject::HeldLoad],
-            Option<crate::report::db_subject::WalkIds>,
-        ),
-    ) {
-        self.taxdb
-            .note_loaded_with(answer, batch, own, (held, order));
-    }
-
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the walk of a call of the block search as the state that the
-    /// next block goes on from, in the run record `record` (`shared::TaxdbRun::take_walk`).
-    pub(super) fn take_call_walk(&self, record: usize, walk: crate::report::db_subject::WalkIds) {
-        self.taxdb.take_walk(record, walk);
-    }
-
     /// `-show_gis` for the subjects of the reports (`ParsedSubject::showing_gis`).
     pub(super) fn showing_gis(mut self, show_gis: bool) -> Self {
         self.db.set_reports_show_gis(show_gis);
@@ -554,12 +462,6 @@ impl BlastpDatabase {
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_record_keeps_scope(record_keeps);
         self
-    }
-
-    /// The number of the run's throw answers that its records hold, those of a call of `answers`
-    /// answers made (`shared::TaxdbRun::answer_records`).
-    pub(super) fn answer_records(&self, answers: usize) -> usize {
-        self.taxdb.answer_records(answers)
     }
 
     /// Mirrors `CBlastFormat::ResetScopeHistory` at the end of a query batch (or of a query's
@@ -2622,49 +2524,7 @@ pub(super) struct ShownRecords {
     pub(super) scoped: Vec<(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)>,
 }
 
-/// The record that a subject's checks made in a scope (`ScopeLoads::scope`; `None`: the call's
-/// record) in place of the subject's own (`None`: its own).
-pub(super) type ScopeRecord = (
-    Option<u32>,
-    Option<crate::report::shown_bioseq::ShownBioseq>,
-);
-
 impl ShownRecords {
-    /// Keeps the records `first` and `others` (left empty) that the checks of the subject of
-    /// rank `rank` made in the scopes that read it: the one record that every scope writes in
-    /// `call` (none where that is the subject's own), else each record with the scopes that
-    /// write it in `scoped`. Returns the places in `scoped` of the records kept there.
-    pub(super) fn keep(
-        &mut self,
-        rank: usize,
-        first: Option<ScopeRecord>,
-        others: &mut Vec<ScopeRecord>,
-    ) -> std::ops::Range<usize> {
-        let start = self.scoped.len();
-        let Some((scope, record)) = first else {
-            return start..start;
-        };
-        if others.iter().all(|(_, other)| *other == record) {
-            others.clear();
-            self.call.extend(record.map(|bioseq| (rank, bioseq)));
-            return start..start;
-        }
-        for (scope, record) in std::iter::once((scope, record)).chain(others.drain(..)) {
-            let Some(bioseq) = record else {
-                continue;
-            };
-            match self.scoped[start..]
-                .iter_mut()
-                .find(|(_, _, kept)| *kept == bioseq)
-            {
-                Some((_, scopes, _)) => scopes.extend(scope),
-                None => self
-                    .scoped
-                    .push((rank, scope.into_iter().collect(), bioseq)),
-            }
-        }
-        start..self.scoped.len()
-    }
 }
 
 /// The stored titles and letters of the listed subjects as the reports read them, by rank
@@ -3085,20 +2945,6 @@ impl ListedTitles<'_> {
         ))
     }
 
-    /// The record that the description line of the subject of rank `rank` in the pairwise report
-    /// of the call's query `query` writes in place of the subject's own: the record of the query
-    /// Bioseq that the scope finds by the subject's Seq-align id (`found_at`, whose record the
-    /// reports write, line RG item X7-2b) or the subject's with the title of the query that its
-    /// display id names (`described_subject`, X7-3).
-    fn shown_query_record(&self, query: usize, rank: usize) -> Option<Arc<ParsedSubject>> {
-        match self.found_at(query, rank) {
-            Some((bioseq, _)) => Some(Arc::clone(&bioseq.record)),
-            None => self
-                .described_subject(QueryScopeSpan::Batch, query, rank)
-                .map(Arc::new),
-        }
-    }
-
     /// The records that the pairwise reports write for the subjects of the final hit lists
     /// `hit_lists` whose description line shows a found query's title (`described_subject`), by
     /// (the call's query, rank), ascending, in the notes of the scope `scope` of the record set
@@ -3340,11 +3186,6 @@ impl ListedTitles<'_> {
             }
         }
         Ok(())
-    }
-
-    /// The number of the listed subjects (their ranks, `shared::RunReads`).
-    pub(super) fn ranks(&self) -> usize {
-        self.listed.ordinals.len()
     }
 
     /// [`Self::check_reported_titles`] for one subject rank `rank`.
@@ -4017,20 +3858,6 @@ impl ListedTitles<'_> {
         )
     }
 
-    /// The subjects of ranks `ranks` that NCBI's BLAST database data loader loaded for a call's
-    /// batches, as the run's record takes them (`BlastpDatabase::note_call_loads`): none where no
-    /// subject has parsed Seq-ids (`ranks` is not asked then).
-    pub(super) fn noted_subjects<I: IntoIterator<Item = usize>>(
-        &self,
-        ranks: impl FnOnce() -> I,
-    ) -> impl Iterator<Item = shared::PrefetchSubject<'_>> {
-        (!self.parsed.is_empty())
-            .then(ranks)
-            .into_iter()
-            .flatten()
-            .map(|rank| self.prefetch_subject(rank))
-    }
-
     /// LOSAT's refusals of the subjects of ranks `ranks` of psiblast's traceback hit lists, which
     /// NCBI's prefetch reads by their Seq-align ids (`shared::prefetch_reads`) also beyond
     /// `-max_target_seqs`, where no report shows them, before `batch_prefetch` reads them all
@@ -4547,38 +4374,19 @@ impl ListedTitles<'_> {
     /// find by its Seq-align id where a format reads its Bioseq (`fetched`: outfmt 0 to 5, 13 to 16
     /// and a table whose fields read the subject, `BlastpReport::reads_subjects`;
     /// `ParsedSubject::fetched`), and a word of a title made from the taxids that a table prints
-    /// (`words`, `ParsedSubject::check_printed_word`); the hits that the reports join are checked
-    /// with the records returned (`check_joined_hits`). `finds_before`: whether the call is one of
-    /// the block search's (LOSAT_X_BPQBLOCK), whose finds of a subject come after those of the
-    /// blocks before (`BlastpDatabase::finds_after_calls`). `reads`: what the formats that read a
+    /// (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that read a
     /// subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or their
     /// names, 13 to 16, a table of taxonomy fields and the organism report). `hit_lists` are in the
-    /// order of the reports. `loads`: what the reports do at each subject's `Hit` (`hit_loads`, the one answer: a `Hit`
-    /// that throws, a subject that no report loads, one for which NCBI's places give another
-    /// sequence); `domain`: by rank (ascending), the records of deltablast's domain sequences that
-    /// NCBI's scope gives for subjects before `-db`'s loader is asked (`domain_shown`), which take
-    /// the holders' place. Returns, by rank,
-    /// the records of the holders and domain sequences that the reports write for subjects
-    /// (`shown_record`), whose own checks are made here in each scope whose reports read the
-    /// subject (`HitLoads::record_scopes`, `keep_shown`): those of every scope and those of some
-    /// query batches only (`ShownRecords`); `holder_tables`: what the tables read of a holder
-    /// besides its record (`shared::HolderTables`); `writers`: the call's reports as line RG item
-    /// X7 sorts them (`shared::ShownHolders`).
+    /// order of the reports. No record is shown for a subject's own.
     pub(super) fn check_parsed_reports(
         &self,
-        (database, finds_before): (Option<&BlastpDatabase>, bool),
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
         reads: crate::report::db_subject::BioseqReads,
-        (words, holder_tables, writers): (
-            crate::report::tabular::PrintedIds,
-            shared::HolderTables,
-            &crate::report::query_bioseq::FoundWriters<'_>,
-        ),
+        words: crate::report::tabular::PrintedIds,
     ) -> Result<ShownRecords> {
-        let mut shown_records = ShownRecords::default();
         if self.parsed.is_empty() {
-            return Ok(shown_records);
+            return Ok(ShownRecords::default());
         }
         if fetched {
             let seen = self.seen();
@@ -4612,7 +4420,7 @@ impl ListedTitles<'_> {
                 }
             }
         }
-        Ok(shown_records)
+        Ok(ShownRecords::default())
     }
 
     /// The subjects' ordinal ids, by rank.

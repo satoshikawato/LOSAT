@@ -36,7 +36,7 @@ use super::{
 use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
-use crate::algorithm::common::database::{BatchPrefetch, CopyReads, JoinedHits, RankReads};
+use crate::algorithm::common::database::{BatchPrefetch, CopyReads, RankReads};
 use crate::algorithm::psiblast::pssm::PssmFiles;
 use crate::algorithm::psiblast::rounds::searched_letters;
 use crate::api::local_blast::ReportOutputs;
@@ -244,16 +244,6 @@ impl ReportPrep<'_, '_> {
         }
     }
 
-    /// `BatchScopes::scope_records`.
-    pub(super) fn scope_records(&self, span: &Range<usize>, to_end: bool) -> &[FastaRecord] {
-        self.batch_scopes().scope_records(span, to_end)
-    }
-
-    /// `BatchScopes::in_pssm`.
-    pub(super) fn in_pssm(&self) -> Option<&crate::algorithm::pssm_search::PsiSearch> {
-        self.batch_scopes().in_pssm()
-    }
-
     /// `BatchScopes::batch_scope`.
     pub(super) fn batch_scope(
         &self,
@@ -337,17 +327,6 @@ impl<'a> BatchScopes<'a> {
         }
     }
 
-    /// The input records of the batch of the searched queries `span`, as the numbers `N` of their
-    /// generated ids `Query_N` count them (`query_batch::GeneratedQueries::new`: the last that
-    /// NCBI's scope holds at the batch's prefetch, and the last of the batches before it):
-    /// `batch_records`, any with the PSSM's query of `-in_pssm`.
-    pub(super) fn generated_batch(self, span: &Range<usize>) -> Range<usize> {
-        match self.in_pssm() {
-            Some(_) => 0..usize::MAX,
-            None => self.batch_records(span).1,
-        }
-    }
-
     /// The `-in_pssm` query of the run, if any: in `psi_round` calls (`ScopeRecords`), the run's
     /// input PSSM (`None` for FASTA queries even in later rounds and in every deltablast round,
     /// where `args.psi_search` is `PsiSearch::from_engine`); elsewhere `args.psi_search`.
@@ -355,24 +334,6 @@ impl<'a> BatchScopes<'a> {
         match self.reports.scope_records {
             Some(scope) => scope.in_pssm,
             None => self.args.psi_search.as_deref(),
-        }
-    }
-
-    /// The record of the number `item` of the batch's scope (`batch_scope` of `span`, `to_end`
-    /// true), as the reports write the Bioseq of a query that it finds by a generated id (line RG
-    /// item X7-2b, `query_batch::GeneratedQueries::with_records`): the PSSM's query of
-    /// `-in_pssm` (the scope's one query), else that record of `scope_records`, whole under
-    /// `-query_loc` as NCBI's reader adds it to its scope (`blast_fasta_input.cpp:395, 458-460`).
-    pub(super) fn found_record(
-        self,
-        span: &Range<usize>,
-        item: usize,
-    ) -> Option<crate::report::query_bioseq::QueryRecordRef<'a>> {
-        match self.in_pssm() {
-            Some(psi) => (item == 0).then(|| psi.query_ref()),
-            None => Some(crate::report::query_bioseq::QueryRecordRef::of(
-                self.scope_records(span, true).get(item)?,
-            )),
         }
     }
 
@@ -1311,7 +1272,6 @@ pub(super) fn prefetch_reported_subjects(
 ) -> Result<ReportedPrefetch> {
     let ReportPrep {
         args,
-        outputs,
         reports,
         ranges,
         query_batches,
@@ -1352,7 +1312,6 @@ pub(super) fn prefetch_reported_subjects(
     // writers read them (`PairwiseView::reading`; the formats of a run whose loads they make share
     // one view's order, `FormatThrow::and`), and psiblast's later round's previous set (its
     // two-part table, `psiblast_round`).
-    let pairwise_reading = first_pairwise_reading(args, format_plans);
     let found_before = psi_found_before
         .as_ref()
         .map(|found| found.found.as_slice());
@@ -2217,7 +2176,6 @@ fn call_title_posts(
         database,
         listed_titles,
         hit_lists,
-        batch_ranges,
         batch_prefetch,
         ..
     } = *prep;
@@ -2938,14 +2896,12 @@ fn held_joins(held: bool, reports: &BlastpReports<'_>, lists: usize) -> Vec<bool
 /// What the formats `format_plans` read of a reported subject's record, for the checks of the
 /// records that they write (`ListedTitles::check_parsed_reports`, and a held report's carried
 /// `Hit`s, `BlastpDatabase::check_held_in`): what those that read its Bioseq write of it
-/// (`BioseqReads`), the ids that a table prints (`PrintedIds`) and what the tables read of a
-/// holder besides its record (`HolderTables`).
+/// (`BioseqReads`) and the ids that a table prints (`PrintedIds`).
 pub(super) fn subject_reads(
     format_plans: &[BlastpReport],
 ) -> (
     crate::report::db_subject::BioseqReads,
     crate::report::tabular::PrintedIds,
-    crate::algorithm::common::database::HolderTables,
 ) {
     let reads = crate::report::db_subject::BioseqReads {
         taxonomy: format_plans.iter().any(|outfmt| match outfmt {
@@ -2958,14 +2914,7 @@ pub(super) fn subject_reads(
         crate::report::tabular::PrintedIds::default(),
         |words, outfmt| words.or(outfmt.printed_ids()),
     );
-    let tables = crate::algorithm::common::database::HolderTables::of(
-        crate::blastinput::app::Program::Blastp,
-        format_plans.iter().filter_map(|outfmt| match outfmt {
-            BlastpReport::CustomTabular(spec) => Some(Some(*spec)),
-            _ => None,
-        }),
-    );
-    (reads, words, tables)
+    (reads, words)
 }
 
 /// The refusals of the call's reports of the listed subjects (`ListedTitles`), in the order NCBI
@@ -3275,13 +3224,12 @@ fn check_answer_reports(
     // do (review 1 of line DBID tabfields, H1). `ListedTitles::pssm_reads` reads those, before
     // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
     // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
-    let (reads, words, tables) = subject_reads(format_plans);
+    let (reads, words) = subject_reads(format_plans);
     let shown_records = titles.check_parsed_reports(
-        (database, prep.reports.x_run_queries.is_some()),
         reported_lists,
         format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
         reads,
-        (words, tables, writers),
+        words,
     )?;
     check_holder_titles(prep, &shown_records, title_reads)?;
     refuse_scoped_records(titles, &shown_records, format_plans, args.program_name())?;
@@ -3311,9 +3259,9 @@ fn check_holder_titles(
     title_reads: crate::algorithm::common::database::TitleReads,
 ) -> Result<()> {
     let db = prep.database.expect("listed titles are a database's");
-    let scoped = (records.scoped.iter()).map(|(rank, _, bioseq)| (rank, bioseq));
-    let call = records.call.iter().map(|(rank, bioseq)| (rank, bioseq));
-    for (rank, bioseq) in call.chain(scoped) {
+    let scoped = records.scoped.iter().map(|(_, _, bioseq)| bioseq);
+    let call = records.call.iter().map(|(_, bioseq)| bioseq);
+    for bioseq in call.chain(scoped) {
         crate::algorithm::common::database::check_reported_title(
             db.seqdb(),
             bioseq.ordinal(),
@@ -3424,7 +3372,6 @@ pub(super) fn refuse_unreportable(
         reports,
         ranges,
         query_records,
-        query_batches,
         database,
         listed_titles,
         finds_queries,
@@ -3495,30 +3442,6 @@ pub(super) fn refuse_unreportable(
             _ => None,
         })
         .collect();
-    let listed_parsed = listed_titles
-        .as_ref()
-        .map_or(&[][..], |titles| titles.parsed.as_slice());
-    let described = |(pairwise, anchored): (bool, bool), q_idx: usize| -> Result<Vec<u32>> {
-        let rows = query_rows(pairwise_hits, rows_of, q_idx)?;
-        let mut described: Vec<u32> = Vec::new();
-        for &view in &pairwise_views {
-            let asked = match view {
-                crate::report::pairwise::PairwiseView::Pairwise => pairwise,
-                crate::report::pairwise::PairwiseView::QueryAnchored { .. } => anchored,
-            };
-            if !asked {
-                continue;
-            }
-            for s_idx in
-                described_subjects(view, args, &rows, listed_parsed, psi_found_before, q_idx)
-            {
-                if !described.contains(&s_idx) {
-                    described.push(s_idx);
-                }
-            }
-        }
-        Ok(described)
-    };
     // Each format of the call is checked as its command line alone (line RG item X7-2h,
     // `query_bioseq::per_format`; lead answer L8, step 5b): one walk of the writers `writers` makes
     // the refusals below in the order of a format's command line alone (the merge of a
@@ -3565,7 +3488,6 @@ pub(super) fn refuse_unreportable(
         return Ok(());
     }
     let writers = &BlastpReport::found_writers(args, format_plans, reports.psi_round);
-    let taxdb_found = database.is_some_and(database::BlastpDatabase::taxdb_found);
     // Each format of the call is checked as its command line alone (line RG item X7-2h,
     // `query_bioseq::per_format`): the walk of the reports `writers` refuses or passes; it joins
     // nothing (`Vec<()>`). Its description lines are those of its pairwise and query-anchored
@@ -3576,9 +3498,6 @@ pub(super) fn refuse_unreportable(
                 (answer, _): (usize, &dyn Fn(usize) -> bool)|
      -> Result<Vec<()>> {
         use crate::report::query_bioseq::FoundWriter;
-        let (held, scoped) = prefetched.records_of(answer);
-        let pairwise =
-            (writers.writers.iter()).any(|writer| matches!(writer, FoundWriter::Pairwise));
         let anchored =
             (writers.writers.iter()).any(|writer| matches!(writer, FoundWriter::Anchored));
         // Outfmt 1 to 4 of an `-ungapped` search that shows an HSP of length 0: the merge of NCBI's
@@ -3607,27 +3526,6 @@ pub(super) fn refuse_unreportable(
     };
     crate::report::query_bioseq::per_answer(writers, &prefetched.answers, refusals, walk)?;
     Ok(())
-}
-
-/// The holders' records by rank (ascending) that the refusals of display ids read
-/// (`refuse_unreportable`, `ListedTitles::refuse_display_ids`): the call's (`call`), then, for
-/// each record that the reports of some query batches only write (`scoped`, line DBID hlb), the
-/// call's with that one in its subject's place. So every record that some report writes is checked
-/// against the ids of every query, those of the batches that write it among them (LOSAT refuses
-/// where any matches); nothing more where the call's reports are of one query batch.
-pub(super) fn held_records<'h>(
-    call: &'h [(usize, crate::report::shown_bioseq::ShownBioseq)],
-    scoped: &'h [(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
-) -> impl Iterator<Item = std::borrow::Cow<'h, [(usize, crate::report::shown_bioseq::ShownBioseq)]>> + 'h
-{
-    std::iter::once(std::borrow::Cow::Borrowed(call)).chain(scoped.iter().map(
-        |(rank, _, bioseq)| {
-            let mut held = call.to_vec();
-            let at = held.partition_point(|&(held_rank, _)| held_rank < *rank);
-            held.insert(at, (*rank, bioseq.clone()));
-            std::borrow::Cow::Owned(held)
-        },
-    ))
 }
 
 /// The engine counts of a call, PHI-BLAST's (`phi`) or another's (`EngineCounts::of_call`: the
@@ -4451,17 +4349,6 @@ impl HeldLetters {
         .1;
         let record = self.found_records().record(q_idx, pair.1)?;
         Some((record, letters.aa_len))
-    }
-
-    /// Whether the query Bioseq that the scope of the call's query `q_idx` finds for the subject
-    /// `s_idx` is that query's own (`found_pairs`): the subject's rows in that query's
-    /// query-anchored section are the query's Bioseq (`query_anchored::Hsps::set_query_bioseq`).
-    pub(super) fn found_is_query(&self, q_idx: usize, s_idx: usize) -> bool {
-        !self.own.is_empty()
-            && self
-                .own
-                .binary_search(&(q_idx as u32, s_idx as u32))
-                .is_ok()
     }
 
     /// Whether the reports read no holder's or found query's letters.

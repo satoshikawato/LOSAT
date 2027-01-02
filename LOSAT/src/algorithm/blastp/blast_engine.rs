@@ -11484,21 +11484,6 @@ impl BlastpReports<'_> {
         let apart = self.x_queries_apart.get(format).copied().unwrap_or(0);
         self.x_queries_before.saturating_add_signed(apart)
     }
-
-    /// The run's searched queries of the batch that the call's queries `span` (numbered from the
-    /// call's first, the run's searched query `searched_base`) are of: a round call's
-    /// (`scope_records`: psiblast's round of a query, deltablast's call of a query of its batch)
-    /// from the run's batches, else the call's own (a call holds its batches whole).
-    fn run_batch(
-        &self,
-        searched_base: usize,
-        span: std::ops::Range<usize>,
-    ) -> std::ops::Range<usize> {
-        match (self.scope_records, self.run_batches) {
-            (Some(_), Some(batches)) => batches.searched_span(searched_base + span.start),
-            _ => searched_base + span.start..searched_base + span.end,
-        }
-    }
 }
 
 impl<'a> BlastpReports<'a> {
@@ -11558,17 +11543,6 @@ impl<'a> BlastpReports<'a> {
     fn fasta_queries(&self, args: &ResolvedBlastpArgs) -> bool {
         self.psi_round
             .map_or(args.psi_search.is_none(), |io| io.fasta_query)
-    }
-
-    /// Whether the call notes its loads in the run's record on its database
-    /// (`report_prep::record_answer_loads`), for the walks and prefetch stops of the calls after
-    /// it: psiblast's and deltablast's calls (a round of a query's batch), and EXPERIMENT
-    /// (LOSAT_X_BPQBLOCK) the calls of the block search (`x_run_queries`), whose record takes the
-    /// call's walk as it is, so that the next block's walks start from what the search of all
-    /// queries' walk holds there (`report_prep::record_loads`). The search of all queries
-    /// walks every batch in its one call and notes nothing.
-    fn notes_loads(&self) -> bool {
-        self.psi_round.is_some() || self.x_run_queries.is_some()
     }
 
     /// The reports of a call of the preliminary stage only (`PrelimOnly`): none (the call of the

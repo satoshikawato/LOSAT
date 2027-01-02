@@ -23,7 +23,7 @@ use crate::algorithm::blastp::encoding::{ncbistdaa_to_ascii, EncodedProtein};
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::blastinput::seq_range::Placements;
 use crate::report::query_anchored::{
-    database_label, record_label, subject_is_query_record, Mask, ReportSequences,
+    database_label, record_label, Mask, ReportSequences,
 };
 use crate::report::record::SubjectNames;
 

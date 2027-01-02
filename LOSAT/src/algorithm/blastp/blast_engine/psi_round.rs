@@ -1502,7 +1502,7 @@ fn batch_pass(
     run: &RoundsRun<'_>,
     scope_records: super::ScopeRecords<'_>,
     held: &mut [(DeltaCall<'_>, super::SearchedCall<'_>)],
-    (xml, formats): (bool, &[crate::api::local_blast::FormatOutput<'_>]),
+    xml: bool,
 ) -> Result<(
     usize,
     Vec<crate::report::db_subject::PassSubject>,
@@ -1793,12 +1793,12 @@ fn domain_call_error(
 }
 
 /// The call of a deltablast batch whose error `phase_error` places: the prefetch of a domain
-/// section's call (its error is the call's, `domain_call_error`), or round 1's of the query at
-/// this index (the round's error, `round_call_error`).
+/// section's call (its error is the call's, `domain_call_error`), or a round 1's (the round's
+/// error, `round_call_error`).
 #[derive(Clone, Copy)]
 enum FailedCall {
     Section,
-    Round(usize),
+    Round,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-369,404-417,489-491
@@ -1831,7 +1831,7 @@ fn phase_error(
         FailedCall::Section => {
             domain_call_error(error, domain.expect("the domain sections' calls"), outputs)
         }
-        FailedCall::Round(_) => {
+        FailedCall::Round => {
             round_call_error(error, run.args, 1, &[], run.subject_source, outputs)
         }
     }
@@ -2510,13 +2510,13 @@ fn search_delta_batch(
         // the reader's errors of `call_share`'s asks (`common::database::database_error`), NCBI's
         // own of that prefetch after the batch's sections, or LOSAT's refusals.
         let (pass_call, pass, others) =
-            match batch_pass(run, scope_records, &mut held, (xml, &outputs.formats)) {
+            match batch_pass(run, scope_records, &mut held, xml) {
                 Ok(pass) => pass,
                 Err(error) => {
                     return Err(phase_error(
                         error,
                         std::mem::take(&mut domain_prefetched),
-                        FailedCall::Round(batch_queries.start),
+                        FailedCall::Round,
                         (run, domain_reports.as_ref()),
                         scope_records,
                         outputs,
@@ -2623,7 +2623,7 @@ fn search_delta_batch(
                         return Err(phase_error(
                             error,
                             std::mem::take(&mut domain_prefetched),
-                            FailedCall::Round(call.query),
+                            FailedCall::Round,
                             (run, domain_reports.as_ref()),
                             scope_records,
                             outputs,

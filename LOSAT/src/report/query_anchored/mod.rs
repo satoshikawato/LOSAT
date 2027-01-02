@@ -1486,27 +1486,6 @@ pub(crate) fn database_label(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-262
-/// Whether the `-subject` record `subject` is query `query`'s own Bioseq in the query's section,
-/// whose rows `CAlnMix` tells apart by their Bioseq handles: where NCBI's scope finds a query's
-/// Bioseq for the record (`found`: `FoundFrom::of_with_own` of the call's query and the record's
-/// subject index, line RG-XT item X7-6; the callers without a find give `None`), whether that is
-/// the query's own; else whether the query is one record with the subject (the same definition
-/// line and letters, `BelievedIds::shared`) and the subject has its id.
-pub(crate) fn subject_is_query_record(
-    query: &crate::blastinput::fasta_reader::FastaRecord,
-    subject: &crate::blastinput::fasta_reader::FastaRecord,
-    found: Option<(&crate::report::shown_bioseq::FoundBioseq, bool)>,
-) -> bool {
-    if let Some((_, own)) = found {
-        return own;
-    }
-    match (query.believed(), subject.believed()) {
-        (Some(query), Some(subject)) => query.shared.is_some() && subject.best == query.best,
-        _ => false,
-    }
-}
-
 /// The refusal of a run whose query, of the ids `believed` (one record as a query and as a subject
 /// under `-parse_deflines`, or a query whose own Bioseq NCBI's scope finds for a reported sequence
 /// or `-subject` record: `subject_section_asked`), has a query-anchored section that NCBI BLAST+

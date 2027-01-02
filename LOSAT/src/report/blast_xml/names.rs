@@ -9,10 +9,6 @@ use crate::report::defline::{first_word, generate_bioseq_defline, generate_defli
 pub enum Refusal {
     /// `x_CleanAndCompress` reads past the end of the title (NCBI crashes there).
     ReadsPastEnd,
-    /// The title of a whole query Bioseq that LOSAT does not make
-    /// (`report::query_bioseq::QuerySource::titles` `Err`; the runs refuse such a query before
-    /// the XML and JSON reports, `pssm_search::in_pssm::refuse_unmade_pssm_title`).
-    BioseqTitles,
 }
 
 impl Refusal {
@@ -29,10 +25,6 @@ impl Refusal {
         match self {
             Refusal::ReadsPastEnd => {
                 "punctuation that NCBI BLAST+ 2.17.0 crashes on when it makes the definition line"
-            }
-            Refusal::BioseqTitles => {
-                "parts of its Bioseq from which LOSAT does not make the title (nor does LOSAT's \
-                 makeblastdb)"
             }
         }
     }

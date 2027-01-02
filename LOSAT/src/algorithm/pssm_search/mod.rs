@@ -413,14 +413,6 @@ impl PsiSearch {
         &self.query
     }
 
-    /// The query record made from the PSSM's Bioseq with what the Bioseq gives beyond its letters
-    /// and titles (`query_source`), as the reports write it for a database sequence that NCBI's
-    /// scope finds it for (`report::query_bioseq::FoundShown`).
-    pub(crate) fn query_ref(&self) -> crate::report::query_bioseq::QueryRecordRef<'_> {
-        crate::report::query_bioseq::QueryRecordRef::of(&self.query)
-            .with_source(self.query_source.as_deref())
-    }
-
     /// The query record of the PSSM search of `-in_pssm` as the reports show it (psiblast's,
     /// tblastn's PSI-TBLASTN): the record of the PSSM's Bioseq (`in_pssm::psi_search_and_object`),
     /// whose one local id `-parse_deflines` shows as it shows a FASTA query's ids (NCBI's formatter

@@ -445,7 +445,6 @@ impl<'a> TabularSubjects<'a> {
         s_idx: usize,
         spec: &TabularSpec,
         program: &str,
-        iteration: Option<u32>,
         light: bool,
     ) -> Result<SubjectValues<'a>> {
         let holder = match self.pair_record(q_idx, s_idx) {
@@ -464,7 +463,6 @@ impl<'a> TabularSubjects<'a> {
             holder,
             spec,
             program,
-            iteration,
             light,
         )
     }
@@ -527,7 +525,6 @@ impl<'a> TabularSubjects<'a> {
         holder: Option<(usize, &'a ParsedSubject)>,
         spec: &TabularSpec,
         program: &str,
-        iteration: Option<u32>,
         light: bool,
     ) -> Result<SubjectValues<'a>> {
         let needs = spec.needs();
@@ -1342,8 +1339,7 @@ fn write_tabular_rows<const RPS: bool>(
                         first.s_idx as usize,
                         spec,
                         tab.program,
-                        tab.iteration,
-                        light,
+                            light,
                     )?;
                 }
             }
@@ -1460,7 +1456,7 @@ fn write_tabular_rows<const RPS: bool>(
             let s_idx = first.s_idx as usize;
             let values =
                 tab.subjects
-                    .values_for(q_idx, s_idx, spec, tab.program, tab.iteration, light)?;
+                    .values_for(q_idx, s_idx, spec, tab.program, light)?;
             let qcovs = match coverage.get(list_index) {
                 Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
                     query_ranges.clear();
@@ -1488,7 +1484,6 @@ fn write_tabular_rows<const RPS: bool>(
                     kept,
                     spec,
                     tab.program,
-                    tab.iteration,
                     light,
                 )?),
                 _ => None,

@@ -3327,10 +3327,6 @@ enum SlotsAt {
 }
 
 impl<'r> PrefetchLookups<'r> {
-    /// The lookups of `run` where LOSAT does not know which of them a batch's loads meet.
-    pub(crate) fn unknown(run: &'r TaxdbRun) -> Self {
-        Self { run, slots: None }
-    }
 
     /// The lookups that `run` recorded so far, for a check made before the batch's prefetch.
     pub(crate) fn now(run: &'r TaxdbRun) -> Self {
@@ -8375,16 +8371,6 @@ impl RankReads {
         }
     }
 
-    /// Whether a report that the run makes shows the subject (a row, a description line, a `Hit`
-    /// or a name of it): a load reads it ([`RankReads::shown`] keeps the run's `shown` there
-    /// alone). For the checks of what the reports show that a program makes apart from
-    /// [`RankReads::shown`]: BLASTP's and psiblast's shown titles of each pairwise format
-    /// (`blast_engine::check_pairwise_shown_titles`), BLASTX's of each batch
-    /// (`blastx::database::ReportedSubjects::for_batch`).
-    pub(crate) fn shows(self) -> bool {
-        self == RankReads::Loaded
-    }
-
     /// The reads of the subject's definition line of [`RankReads::shown`] (`titles`, the run's
     /// where a load reads it), for a check of its stored title alone (BLASTP's and psiblast's
     /// `ListedTitles::check_reported_titles`).
@@ -8470,21 +8456,6 @@ impl<'a, K: Fn(usize) -> usize> RunReads<'a, K> {
             return RankReads::Loaded;
         }
         self.every_read(reports)[rank]
-    }
-
-    /// What the run reads of every rank ([`RunReads::of`] of each), for a check that asks them
-    /// apart from these reads (BLASTN's checks of its records on the search's pool, BLASTP's and
-    /// psiblast's shown titles of each pairwise format, `AnswerRecords::reads_of`): `None`
-    /// where every subject is loaded.
-    pub(crate) fn reads<I: IntoIterator<Item = (usize, usize)>>(
-        mut self,
-        reports: impl FnOnce() -> I,
-    ) -> Option<Vec<RankReads>> {
-        if !self.asks {
-            return None;
-        }
-        self.every_read(reports);
-        self.made
     }
 
     /// The reads of every rank, made once ([`rank_reads`] of `reports`).
@@ -9773,11 +9744,6 @@ impl AnswerRecords {
         records[answer].clone()
     }
 
-    /// The number of answers that the run has records of.
-    fn len(&self) -> usize {
-        self.0.read().expect("the run's records").len()
-    }
-
     /// A mark of each answer's record as it is now ([`TaxdbRun::mark`],
     /// `report::db_subject::ScopeRecord::mark`).
     fn marks(&self) -> Vec<crate::report::db_subject::ScopeRecordMark> {
@@ -10243,43 +10209,6 @@ impl TaxdbRun {
         );
     }
 
-    /// `TaxdbRun::note_loaded` with the loads of the batch that NCBI's places answered before
-    /// the lookup with another sequence than its (`held`, the walk's
-    /// `report::db_subject::HitLoads::held_loads`), which the record takes instead of those
-    /// subjects' own (`ScopeRecord::note_with`; review 1 of line DBID hr-3, H1), and the order of
-    /// the walk of the batch's loads (`order`: `report::db_subject::WalkIds`, consumed here so its
-    /// tables are freed before the note allocates), which tells
-    /// which of the batch's sequences registered a handle last (line DBID ord-hold), in the
-    /// record of the throw answer `answer` (`report::db_subject::FormatAnswers`), whose walk they
-    /// are.
-    pub(crate) fn note_loaded_with<'s, I>(
-        &self,
-        answer: usize,
-        batch: usize,
-        subjects: impl FnOnce() -> I,
-        (held, order): (
-            &[&crate::report::db_subject::HeldLoad],
-            Option<crate::report::db_subject::WalkIds>,
-        ),
-    ) where
-        I: IntoIterator<Item = PrefetchSubject<'s>>,
-    {
-        note_batch(
-            &mut self.loaded.of(answer).write().expect("the run's record"),
-            batch,
-            subjects(),
-            (held, order),
-        );
-    }
-
-    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the walk `walk` of a call of the block search, whose state the
-    /// record of the throw answer `answer` takes as it is (`ScopeRecord::take_walk`), where the
-    /// other programs' calls note their loads ([`TaxdbRun::note_loaded_with`]).
-    pub(crate) fn take_walk(&self, answer: usize, walk: crate::report::db_subject::WalkIds) {
-        let record = self.loaded.of(answer);
-        record.write().expect("the run's record").take_walk(walk);
-    }
-
     /// The loads before the stop of a batch's prefetch ([`batch_prefetch`]): the run's record
     /// after the loads of the call's batches before that the caller still holds (`before`, each
     /// subject with its batch's number, the batches in order), each batch a note of its own as
@@ -10354,17 +10283,6 @@ impl TaxdbRun {
         batch: Option<usize>,
     ) -> crate::report::db_subject::LoadsBefore {
         self.loads_of(&self.loaded.of(answer), batch)
-    }
-
-    /// The number of the run's throw answers that it has records of
-    /// (`report::db_subject::FormatAnswers`, [`TaxdbRun::set_record_keeps_scope`]), after it has
-    /// those of a call of `answers` answers (`AnswerRecords::of`: before the call notes any): a
-    /// call of one answer notes its walk in each.
-    pub(crate) fn answer_records(&self, answers: usize) -> usize {
-        if let Some(last) = answers.checked_sub(1) {
-            let _ = self.loaded.of(last);
-        }
-        self.loaded.len()
     }
 
     /// The loads before in the record `record` (the run's, [`TaxdbRun::loads_before`], or a stop's
@@ -10914,34 +10832,6 @@ impl TaxdbRun {
     /// leaves NCBI's warning there (`ReadLoad::of_scope_utf8`).
     fn ledger(&self) -> std::sync::Arc<crate::report::query_warnings::LoadTexts> {
         std::sync::Arc::clone(&self.load_texts)
-    }
-
-    /// The run's one warning of a short `taxdb.btd` where a load that the models of the reports'
-    /// loads do not hold looks the taxids `taxids` up (the database sequence that NCBI's scope
-    /// gives a dropped query, `report::query_bioseq::DroppedFind`), as a line of the run's program:
-    /// empty where they do not hold the last entry's or the run gave it before. The texts of
-    /// opening stay for the run's first lookup.
-    pub(crate) fn short_btd_line(
-        &self,
-        db: &SeqDb,
-        taxids: &[i32],
-        program: &str,
-    ) -> Result<String> {
-        let last = self.prefetch_texts(db).short_btd_taxid;
-        let mut messages = Vec::new();
-        if let (Some(taxid), Some(taxdb)) = (
-            last.filter(|last| taxids.contains(last)),
-            self.lazy_taxdb(db),
-        ) {
-            taxdb
-                .names_of_opened(taxid, &mut messages)
-                .map_err(|error| taxdb_error(error, program))?;
-        }
-        let prefix = self.prefix(program);
-        Ok(messages
-            .iter()
-            .map(|line| crate::seqdb::taxdb::err_post_line(prefix.as_deref(), line) + "\n")
-            .collect())
     }
 
     /// The texts of a load ([`TaxdbRun::load`]) as `ERR_POST` lines of the program `lower`.
@@ -15016,41 +14906,6 @@ pub(crate) enum KeptHeader {
 }
 
 impl KeptHeader {
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1971-1994
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2219-2241
-    /// The definition lines that NCBI's loader builds the Bioseq of the kept sequence `ordinal`
-    /// of `db` of ([`bioseq_lines`]), and what the scope gets of that load for the handle's
-    /// Seq-id `loader_id` ([`kept_bioseq`]): those of a header with parsed Seq-ids as
-    /// [`loader_oid`] read them, and of an ordinal header its whole set, whose
-    /// `gnl|BL_ORD_ID|<OID>` the loader kept (a parsed `gnl|BL_ORD_ID|n` of a subject or a
-    /// query that the lookup gives as the sequence of OID `n` without parsed Seq-ids, line RG-KB
-    /// item 12i-b; rows `db.dlz.pbo.*`). The one reader of that Bioseq for the loader's callers:
-    /// deltablast's domain loader for a subject with parsed Seq-ids
-    /// (`ListedTitles::loader_shown`) and the dropped query's find
-    /// (`report::query_bioseq::ScopeDatabase::serves`), each of which refuses the answer that
-    /// the rest of the run's handles decide (`LoadedFind::Unsure`, line RG-KB item 12i-c).
-    /// `Err`: the read of the ordinal header's set fails.
-    pub(crate) fn into_bioseq(
-        self,
-        db: &SeqDb,
-        ordinal: u32,
-        loader_id: &crate::seqid::ParsedSeqId,
-    ) -> Result<
-        (
-            crate::seqid::DeflineSet,
-            ScopeBioseq<crate::seqid::relation::LoadedFind>,
-        ),
-        SeqDbError,
-    > {
-        match self {
-            KeptHeader::Parsed(set, read) => Ok((set, read)),
-            KeptHeader::Ordinal(_) => {
-                let set = bioseq_lines(db, ordinal)?;
-                let read = kept_bioseq(&set, ordinal, loader_id);
-                Ok((set, read))
-            }
-        }
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424

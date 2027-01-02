@@ -11794,11 +11794,7 @@ impl CallScopes {
 
 // No NCBI counterpart: indexing only.
 /// The subjects that a call's walk leaves out of its loads, by report and key
-/// ([`CallReads::found`], [`HitLoads::found`]), held as (key, report) pairs in order: whether the
-/// scope of some report of a range finds a key ([`HitLoads::found_in`], asked for each subject
-/// of a batch's reports with the batch's range) is one binary search, not a test per report of
-/// the range (line PAUD PRE-FOUNDIN: a self-search, whose batches find their own queries among
-/// the subjects, tested each subject against every report of its batch). The one record of the
+/// ([`CallReads::found`], [`HitLoads::found`]), held as (key, report) pairs in order. The one record of the
 /// found subjects in the loads: made from `CallReads::found` (`HitLoads::after`) and renamed
 /// with the keys (`HitLoads::renamed`) by [`FoundSubjects::new`] alone. 16 bytes a pair, at most
 /// the pairs of `CallReads::found` (whose hash set holds 17 bytes a pair and its free slots);
@@ -11948,10 +11944,10 @@ pub struct HitLoads {
     /// (`HitLoads::unordered`, whose holders are only possible).
     writes_shown: bool,
     /// Whether NCBI keeps one scope for the run (`FormatThrow::keeps_scope`: outfmt 5), where
-    /// the formats write such records ([`HitLoads::run_shown`]).
+    /// the formats write such records.
     keeps_scope: bool,
     /// The subjects that the walk leaves out of its loads, by report and key
-    /// ([`CallReads::found`], [`HitLoads::found`], by key for [`HitLoads::found_in`]): empty
+    /// ([`CallReads::found`], [`HitLoads::found`]): empty
     /// where no reported subject is found.
     found: FoundSubjects,
     /// The subjects that the scope of every report that reaches them finds as a query and that
@@ -14505,12 +14501,13 @@ impl HitLoads {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:671-672
     /// Whether the reports `reports` (of those given: one report, or the reports of one batch,
     /// whose scope gives one answer) load the subject `key` for their rows ([`HitLoads::loaded`])
-    /// and their batch's scope does not find it as a query ([`HitLoads::found_in`]): a row of a
+    /// and their batch's scope does not find it as a query ([`HitLoads::found`]): a row of a
     /// found subject is the found query's, which looks nothing up, though a report of another
     /// batch loads the subject. A domain sequence's ([`CallReads::domain`]) is loaded.
     #[cfg(test)]
-    pub fn loaded_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
-        self.loaded(key) && (!self.found_in(reports, key) || self.domain.contains_key(&key))
+    pub fn loaded_in(&self, mut reports: std::ops::Range<usize>, key: usize) -> bool {
+        let found = reports.any(|report| self.found(report, key));
+        self.loaded(key) && (!found || self.domain.contains_key(&key))
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (the `CATCH_ALL` of
@@ -14757,13 +14754,6 @@ impl HitLoads {
             && self.shown.contains_key(&key)
             && !self.throws.contains_key(&key)
             && matches!(self.written.get(&key), Some(Some(_)))
-    }
-
-    /// Whether the run keeps one scope where its formats write another sequence's record
-    /// ([`HitLoads::run_shown`]).
-    #[cfg(test)]
-    pub fn keeps_one_scope(&self) -> bool {
-        self.keeps_scope
     }
 
     /// Whether NCBI's loader loaded the blob of the written holder of the subject `key` by the
@@ -15073,7 +15063,7 @@ impl HitLoads {
     }
 
     /// The loads whose walk leaves out the subjects `found` (report, key), whose Bioseq the
-    /// scope of the report's query finds as a query ([`HitLoads::found_in`]).
+    /// scope of the report's query finds as a query ([`HitLoads::found`]).
     #[cfg(test)]
     pub(crate) fn finding(mut self, found: &[(usize, usize)]) -> Self {
         self.found = FoundSubjects::new(self.found.pairs().chain(found.iter().copied()));

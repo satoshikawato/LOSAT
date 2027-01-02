@@ -9316,9 +9316,9 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
     );
 }
 
-// Line PAUD PRE-FOUNDIN: the found subjects by key (`FoundSubjects`) give `found`, `found_in` and
-// `loaded_in` the answers of the scan of the reports that they replace (a test of the pair per
-// report of the range), for generated sets (empty, one pair, many reports of one key, random)
+// Line PAUD PRE-FOUNDIN: the found subjects by key (`FoundSubjects`) give `found` and
+// `loaded_in` the answers of a scan of the reports (a test of the pair per report of the
+// range), for generated sets (empty, one pair, many reports of one key, random)
 // and every range of the reports around them (empty ones and a start past the end too; the
 // start inclusive, the end exclusive), keys absent too, and after `renamed`, which can give
 // two keys one name and drop others.

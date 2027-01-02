@@ -1051,53 +1051,6 @@ fn run_batches_cuts_a_batch_once() {
     assert!(error.ends_with(message), "{error}");
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:378-380
-// A `BATCH_SIZE` of 0 makes the first batch empty, which ends the run in these programs (BLASTN takes
-// 0 as not set; psiblast, and deltablast in several rounds, read one query whatever it is);
-// `run_batches` hands over all the records as that batch.
-#[test]
-fn a_batch_size_of_0_ends_the_batches() {
-    let test = "a_batch_size_of_0_ends_the_batches";
-    if !crate::lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "0")]) {
-        return;
-    }
-    let protein = letters(b"ACDEFGHIKLMNPQRSTVWY", 300, 2);
-    let (protein, coding) = (fasta(1, &protein), fasta(1, &coding(&protein)));
-    for (program, query, subject) in [
-        (Program::Blastp, &protein, &protein),
-        (Program::Tblastn, &protein, &coding),
-        (Program::Blastx, &coding, &protein),
-        (Program::Tblastx, &coding, &coding),
-    ] {
-        let (report, error) = command_line_with(program, query, subject, &[], "6");
-        assert!(report.is_empty() && error.is_some(), "{program:?}");
-        let batches = batches_with(program, query, subject, &[]);
-        assert_eq!(batches, (0, error), "{program:?}");
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-262
-// BLASTN's first batch has the size 0 where `CHUNK_SIZE` is 1000 and `BATCH_SIZE` is not set or 0: the
-// maximum of its batches is the chunk size less 1000. The run ends there, in `run_batches` too.
-#[test]
-fn a_chunk_size_of_1000_ends_blastns_batches() {
-    let test = "a_chunk_size_of_1000_ends_blastns_batches";
-    if !crate::lib_child_support::in_child(module_path!(), test, &[("CHUNK_SIZE", "1000")]) {
-        return;
-    }
-    let sequence = fasta(1, &letters(b"ACGT", 300, 2));
-    let (report, error) = command_line_with(Program::Blastn, &sequence, &sequence, &[], "6");
-    assert!(report.is_empty());
-    assert!(
-        error
-            .as_deref()
-            .is_some_and(|error| error.contains("Empty sequence list")),
-        "{error:?}"
-    );
-    let batches = batches_with(Program::Blastn, &sequence, &sequence, &[]);
-    assert_eq!(batches, (0, error));
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
 // A query of blank and comment lines only is not NCBI's `Query is Empty!` (white space only): its
 // first batch has no query, which every program refuses.

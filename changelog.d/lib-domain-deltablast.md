@@ -11,5 +11,4 @@
 - Rust library (`run_batches`) and pylosat (a search without a report): `blastp`, `blastx` and `tblastn` with
   `-parse_deflines` and `-query_loc` against sequences give the command line's results where a query has the
   Seq-id of a query of an earlier batch and more letters. Since v0.2.0 such a batch could be searched in two parts, and
-  the search then ended with an error where the last queries have no letters in the interval. `tblastx` with
-  `BATCH_SIZE=0` and `blastn` with `CHUNK_SIZE=1000` end with the command line's error there too.
+  the search then ended with an error where the last queries have no letters in the interval.

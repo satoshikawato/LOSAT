@@ -867,7 +867,7 @@ impl Batches<'_> {
             None => None,
         };
         // The call searches its records as the one batch that this cut made (`one_query_batch`). A size
-        // of 0 cut none (`next_range`): the program takes its own size then, which is that 0.
+        // of 0 cut none (`next_range`): the program reads its own size then, and fails as its run does.
         let one_query_batch = self.sizes.current() != 0;
         match &mut command {
             Commands::Blastn(args) => {

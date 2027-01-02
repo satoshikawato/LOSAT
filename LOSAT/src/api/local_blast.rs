@@ -1138,9 +1138,9 @@ impl<'s> LaterReceivers<'s> {
     /// (`report::archive::DiagTee`), and so what goes to a receiver in their place
     /// (`ReportStderr::Apart`).
     ///
-    /// `own_run`: the format's throw answer (`report::db_subject::FormatAnswers`, by index) where
+    /// `own_run`: the format's position in the call where
     /// it reads the subjects otherwise than the call's first format, in a run of its own
-    /// (`common::format_runs::OtherAnswerRuns`), whose reads' texts a later format's own
+    /// (`common::format_runs::OwnRuns`), whose reads' texts a later format's own
     /// lines write (`LaterLines::Own`); `None` where it reads them as the first.
     ///
     /// The last value gives the diagnostics back where the format's standard error goes nowhere
@@ -1222,9 +1222,9 @@ pub(crate) enum LaterLines {
     /// (`reads`), the texts of the first format's reads of the subjects that its own run makes
     /// too: its fetches one by one and its batch prefetch (`Posts::write_own`,
     /// `QueryWarnings::with_own_lines`; line WQA's walk F2, open point (ii), 2026-12-24); where
-    /// it reads the subjects otherwise than the first (`own_run`: its throw answer,
-    /// `common::format_runs::AloneReads`), the texts of its own run's reads in their place
-    /// (`Posts::other_answer`; piece (d)).
+    /// it reads the subjects otherwise than the first (`own_run`: its position,
+    /// `common::format_runs`), the texts of its own run's reads in their place
+    /// (`Posts::own_run`; piece (d)).
     Own {
         query_warnings: bool,
         reads: bool,
@@ -1984,8 +1984,8 @@ impl<'a> ReportOutputs<'a> {
     /// The posts of each query (`posts`, made for the call's first format) as the first written
     /// format (`lead`) writes them to the diagnostics (`query_warnings::lead_posts`), at the
     /// place where a program starts to write its formats, after its last refusal before them.
-    /// `own_run`: the throw answer of a format that reads the subjects in a run of its own
-    /// (`common::format_runs::OtherAnswerRuns`).
+    /// `own_run`: the position of a format that reads the subjects in a run of its own
+    /// (`common::format_runs::OwnRuns`).
     pub(crate) fn lead_posts<'p>(
         &self,
         posts: &'p [crate::report::diag_log::Posts],

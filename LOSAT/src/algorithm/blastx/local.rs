@@ -21,7 +21,7 @@ use super::{
     subjects::Subjects,
 };
 use crate::algorithm::common::database::library_subject;
-use crate::algorithm::common::format_runs::OtherAnswerRuns;
+use crate::algorithm::common::format_runs::OwnRuns;
 use crate::api::local_blast::{run_part_stderr, FormatProbe, ReportOutputs, ReportedSubject};
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
@@ -1222,7 +1222,7 @@ fn write_run(
                 // The names that its rows look up and its loads' texts are that run's.
                 (Some(run), Some(own)) => {
                     let (db, taxdb) = run.database.taxdb_run();
-                    taxdb.as_answer_run(db, own, write_report)
+                    taxdb.as_own_run(db, own, write_report)
                 }
                 _ => write_report(),
             };
@@ -1412,7 +1412,7 @@ fn write_run(
 /// run of its own where it reads the subjects otherwise than the call's first format (`own_runs`:
 /// the BLAST archive after outfmt 6).
 fn written_formats(
-    own_runs: &OtherAnswerRuns,
+    own_runs: &OwnRuns,
     refused: impl Iterator<Item = bool>,
 ) -> Vec<(usize, Option<usize>)> {
     let written = refused.enumerate().filter(|(_, refused)| !refused);

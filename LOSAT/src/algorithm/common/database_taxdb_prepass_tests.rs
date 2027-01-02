@@ -5145,7 +5145,7 @@ fn the_opening_texts_that_no_row_wrote_come_back_at_a_later_batchs_restart() {
 
 #[test]
 fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() {
-    // `TaxdbRun::as_answer_run` (line WQA's walk F2, piece (d), open point 2): the model of the
+    // `TaxdbRun::as_own_run` (line WQA's walk F2, piece (d), open point 2): the model of the
     // prefetches of the formats of another throw answer runs in the state of NCBI's run alone of
     // those formats, a process of its own, kept per answer across calls; the call's state is
     // given back as it was.
@@ -5160,49 +5160,49 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
     let wrong_magic = vec![crate::seqdb::taxdb::MSG_WRONG_MAGIC.to_string()];
     // Before the handle opens, no run has handed the texts: the first lookup, in an answer's run,
     // hands them to that run; the call's run, a process of its own, gets them at its own first.
-    assert_eq!(run.as_answer_run(&db, 1, opening), wrong_magic);
+    assert_eq!(run.as_own_run(&db, 1, opening), wrong_magic);
     assert_eq!(opening(), wrong_magic);
     assert!(opening().is_empty());
-    assert!(run.as_answer_run(&db, 1, opening).is_empty());
-    assert_eq!(run.as_answer_run(&db, 2, opening), wrong_magic);
+    assert!(run.as_own_run(&db, 1, opening).is_empty());
+    assert_eq!(run.as_own_run(&db, 2, opening), wrong_magic);
     assert!(opening().is_empty());
     // The lookups of an answer's run are its own: a load meets one of a load before only in the
     // same run.
     let looked_up = || std::mem::replace(&mut run.lookups.lock().unwrap().looked_up, true);
-    assert!(!run.as_answer_run(&db, 1, looked_up));
-    assert!(run.as_answer_run(&db, 1, looked_up));
-    assert!(!run.as_answer_run(&db, 2, looked_up));
+    assert!(!run.as_own_run(&db, 1, looked_up));
+    assert!(run.as_own_run(&db, 1, looked_up));
+    assert!(!run.as_own_run(&db, 2, looked_up));
     assert!(!looked_up());
     assert!(looked_up());
     // So are the texts of opening that wait for its rows.
     run.rows_open().lock().unwrap().push("call".to_string());
     let waiting = || run.take_rows_opening("blastp").is_empty();
-    assert!(run.as_answer_run(&db, 1, waiting));
+    assert!(run.as_own_run(&db, 1, waiting));
     assert!(!waiting());
     // NCBI's warning of a UTF8String header, once per process: a load of an answer's run that
     // claims it leaves the call's run to post it at its own read, and the reverse.
     db.note_scope_utf8();
-    assert!(run.as_answer_run(&db, 1, || db
+    assert!(run.as_own_run(&db, 1, || db
         .claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)
         && !db.take_utf8_post()));
     assert!(!db.utf8_posted());
-    assert!(run.as_answer_run(&db, 1, || db.utf8_posted()
+    assert!(run.as_own_run(&db, 1, || db.utf8_posted()
         && !db.claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)));
-    assert!(run.as_answer_run(&db, 2, || {
+    assert!(run.as_own_run(&db, 2, || {
         db.end_scope_utf8_loads();
         !db.scope_utf8_loads()
     }));
     assert!(db.scope_utf8_loads());
     assert!(db.take_utf8_post() && !db.take_utf8_post());
-    assert!(run.as_answer_run(&db, 3, || db.scope_utf8_seen() && db.take_utf8_post()));
-    assert!(run.as_answer_run(&db, 2, || !db.utf8_posted() && !db.scope_utf8_loads()));
+    assert!(run.as_own_run(&db, 3, || db.scope_utf8_seen() && db.take_utf8_post()));
+    assert!(run.as_own_run(&db, 2, || !db.utf8_posted() && !db.scope_utf8_loads()));
     assert!(db.utf8_posted());
     // `TaxdbRun::restart`: the answers' runs start again with the run's.
     run.restart();
-    assert_eq!(run.as_answer_run(&db, 1, opening), wrong_magic);
-    assert!(run.as_answer_run(&db, 1, || db
+    assert_eq!(run.as_own_run(&db, 1, opening), wrong_magic);
+    assert!(run.as_own_run(&db, 1, || db
         .claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)));
-    assert!(!run.as_answer_run(&db, 1, looked_up));
+    assert!(!run.as_own_run(&db, 1, looked_up));
     // Another run of the database, with answers' runs of its own, over the same files: each of the
     // four states takes the texts of opening once, and the files open once for all of them.
     let files = db.taxdb().unwrap();
@@ -5211,20 +5211,20 @@ fn an_other_answers_run_keeps_its_own_lookups_texts_of_opening_and_utf8_posts() 
     let second_lazy = second.taxdb(&db).unwrap();
     let second_opening = || second_lazy.open().unwrap();
     for texts in [&wrong_magic[..], &[]] {
-        assert_eq!(second.as_answer_run(&db, 1, second_opening), texts);
+        assert_eq!(second.as_own_run(&db, 1, second_opening), texts);
         assert_eq!(second_opening(), texts);
     }
     assert_eq!(opening(), wrong_magic);
-    assert!(run.as_answer_run(&db, 1, opening).is_empty());
+    assert!(run.as_own_run(&db, 1, opening).is_empty());
     assert!(std::ptr::eq(opened, files.database().unwrap()));
     // The texts of opening kept for the rows are the run's whose lookup made them.
     run.restart();
     let for_rows = || std::mem::take(&mut *run.rows_open().lock().unwrap());
-    run.as_answer_run(&db, 1, || run.open_for_rows(&db, "BLASTP").unwrap());
+    run.as_own_run(&db, 1, || run.open_for_rows(&db, "BLASTP").unwrap());
     assert!(for_rows().is_empty());
     run.open_for_rows(&db, "BLASTP").unwrap();
-    assert_eq!(run.as_answer_run(&db, 1, for_rows), wrong_magic);
-    assert!(run.as_answer_run(&db, 1, for_rows).is_empty());
+    assert_eq!(run.as_own_run(&db, 1, for_rows), wrong_magic);
+    assert!(run.as_own_run(&db, 1, for_rows).is_empty());
     assert_eq!(for_rows(), wrong_magic);
 }
 
@@ -5241,7 +5241,7 @@ fn the_reads_of_a_run_are_silent_with_a_sound_taxonomy_database_or_none() {
     }
 }
 
-/// Line LIB-SESSION: the runs of the other answers' formats (`TaxdbRun::as_answer_run`) of a held
+/// Line LIB-SESSION: the runs of the other answers' formats (`TaxdbRun::as_own_run`) of a held
 /// database: a later search that stands for a run of its own (`TaxdbRun::begin_search`,
 /// `SeqDb::begin_search`) has looked nothing up and posted no UTF8String warning there either. Red
 /// where the answers that posted stay noted, or where `begin_search` keeps their runs.
@@ -5251,18 +5251,18 @@ fn an_other_answers_run_starts_again_at_a_held_databases_later_search() {
     let state = db.search_state();
     let mut run = TaxdbRun::default();
     for search in ["the first search", "a later search"] {
-        assert!(db.utf8_answers().is_empty(), "{search}");
+        assert!(db.utf8_own_runs().is_empty(), "{search}");
         db.note_scope_utf8();
         let lazy = run.taxdb(&db).unwrap();
         for texts in [1, 0] {
             let mut messages = Vec::new();
-            let claimed = run.as_answer_run(&db, 1, || {
+            let claimed = run.as_own_run(&db, 1, || {
                 assert_eq!(lazy.names(9606, &mut messages).unwrap(), None);
                 db.claim_utf8_post(crate::seqdb::Utf8Load::Prefetch)
             });
             assert_eq!((messages.len(), claimed), (texts, texts == 1), "{search}");
         }
-        assert_eq!(db.utf8_answers(), [1], "{search}");
+        assert_eq!(db.utf8_own_runs(), [1], "{search}");
         db.db.begin_search(&state, false);
         run.begin_search(false);
     }

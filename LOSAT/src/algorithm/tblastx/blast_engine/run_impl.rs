@@ -2331,7 +2331,7 @@ pub(crate) struct TblastxReportRun<'a> {
     /// What each format of the call shows of the taxonomy database, in order.
     pub names: &'a [format_reads::FormatNames],
     /// The runs of their own of the formats that read the subjects otherwise than the first.
-    pub own_runs: &'a crate::algorithm::common::format_runs::OtherAnswerRuns,
+    pub own_runs: &'a crate::algorithm::common::format_runs::OwnRuns,
     /// `-db`, a custom tabular report that shows a taxonomy field: the taxonomy of each reported
     /// sequence by rank (`TblastxDatabase::tabular_taxonomy`; empty otherwise).
     pub tabular_taxonomy: &'a [crate::report::tabular::TabularTaxonomy],

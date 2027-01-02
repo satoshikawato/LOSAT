@@ -982,7 +982,7 @@ impl BlastnDatabase {
     }
 
     /// The database and the run's state of its taxonomy database, for the runs alone of the later
-    /// formats (`format_runs::OtherAnswerRuns`), whose lookups `reset_scope` resets too.
+    /// formats (`format_runs::OwnRuns`), whose lookups `reset_scope` resets too.
     pub(super) fn taxdb_run(&self) -> (&SeqDb, &shared::TaxdbRun) {
         (&self.db, &self.taxdb)
     }

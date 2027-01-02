@@ -148,11 +148,15 @@ impl ReportPrep<'_, '_> {
     /// in a hit list, in a call that writes every hit with its own record
     /// (`ResolvedBlastpArgs::shows_own_records`).
     fn copy_reads(&self, format: usize) -> CopyReads {
-        let fields = match self.format_plans.get(format) {
+        CopyReads::of_format(self.report_at(format), self.fields_at(format), true)
+    }
+
+    /// The field list of the format of position `format`, a tabular report with one.
+    fn fields_at(&self, format: usize) -> Option<&'static crate::report::tabular::TabularSpec> {
+        match self.format_plans.get(format) {
             Some(BlastpReport::CustomTabular(fields)) => Some(*fields),
             _ => None,
-        };
-        CopyReads::of_format(self.report_at(format), fields, true)
+        }
     }
 
     /// `copy_reads` of the format of position `format` where a batch's prefetch for it loads some
@@ -1359,7 +1363,7 @@ pub(super) struct ReportedLists {
     /// (`own_runs::own_run_texts`; `ReportedPrefetch::own_run`).
     pub(super) own_runs: Vec<usize>,
     /// The posts of those formats' reads, by format and by query, which only that format writes
-    /// (`Posts::other_answer`).
+    /// (`Posts::own_run`).
     pub(super) own_posts: Vec<(usize, BatchPosts)>,
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
     /// What NCBI writes while it makes the PSSMs of `-out_pssm`, by throw answer (its index) and

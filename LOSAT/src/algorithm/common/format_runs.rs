@@ -9,8 +9,10 @@ use anyhow::Result;
 use super::database::{
     batch_loads_failure, prefetch_seqs_limit, CopyReads, PrefetchFormat, RowLookups, TaxdbRun,
 };
+use crate::blastinput::app::ReportFormat;
 use crate::report::diag_log::Posts;
-use crate::report::tabular::SubjectFetch;
+use crate::report::pairwise::PairwiseView;
+use crate::report::tabular::{SubjectFetch, TabularSpec};
 use crate::seqdb::SeqDb;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
@@ -42,44 +44,85 @@ impl AloneReads {
     }
 }
 
-/// What the rows of a format's report read beside what [`AloneReads`] says: which of them fetch
-/// their subject where the batch's prefetch is off, and which look its taxids up themselves.
+/// What the rows of a format's report read beside what [`AloneReads`] says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RowReads {
+    /// Which of them fetch their subject where the batch's prefetch is off.
     pub(crate) fetch: SubjectFetch,
+    /// Which look its taxids up themselves.
     pub(crate) lookups: RowLookups,
+    /// Whether the report is outfmt 0 to 4, which `-sorthits` sorts before it joins the copies of a
+    /// record into hits: two copies that another report shows as two hits can be one here, whose
+    /// one read is that of the copy that names it. These five read alike: they differ in
+    /// `-sorthsps` alone, which moves no hit.
+    pub(crate) pairwise: bool,
+}
+
+impl RowReads {
+    /// Of the report `report`, whose rows fetch their subject by `fetch`; `table`: the fields of a
+    /// tabular report with a field list.
+    pub(crate) fn of(
+        report: Option<ReportFormat>,
+        table: Option<&TabularSpec>,
+        fetch: SubjectFetch,
+    ) -> Self {
+        RowReads {
+            fetch,
+            lookups: RowLookups::of_first_format(
+                report,
+                table.is_some_and(TabularSpec::looks_up_every_taxid),
+            ),
+            pairwise: report.and_then(PairwiseView::of).is_some(),
+        }
+    }
 }
 
 /// The runs alone of the call's later formats that read the subjects otherwise than its first
-/// format, across the call's batches: the one owner of them for the programs whose formats each
-/// are an answer of their own (the program gives the reads of a batch,
-/// [`OtherAnswerRuns::read_batch`]). Such a format writes none of the texts of the first format's
-/// reads, but those of its own run's (`report::diag_log::Posts::other_answer`, `write_own`,
-/// `led_by`).
-pub(crate) struct OtherAnswerRuns(Vec<OwnRun>);
-
-/// The run of its own of the format of this index in the call.
-struct OwnRun {
-    format: usize,
-    /// Its batches prefetch by the other answer of `s_PreFetchSeqs` than the first format's. Else
-    /// it differs only in which copies and rows are read, which shows in the texts of the taxonomy
-    /// database and of the UTF8String headers alone.
-    other_batches: bool,
-    /// Another text can come of its reads ([`OtherAnswerRuns::followed_where`]).
+/// format, across the call's batches: the one owner of which formats have one and of when it may be
+/// left out ([`OwnRuns::can_write`]), for every program. The program gives the reads of a
+/// batch ([`OwnRuns::read_batch`]); BLASTP, whose reports are prepared for all batches at
+/// once, goes through the runs itself ([`OwnRuns::each`]). Such a format writes none of the
+/// texts of the first format's reads, but those of its own run's
+/// (`report::diag_log::Posts::own_run`, `write_own`, `led_by`).
+pub(crate) struct OwnRuns {
+    runs: Vec<OwnRun>,
+    /// Another text can come of the call's reads ([`OwnRuns::followed_where`]).
     other_texts: bool,
 }
 
-impl OtherAnswerRuns {
+/// The run of its own of a later format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OwnRun {
+    /// The index of the format in the call.
+    pub(crate) format: usize,
+    /// Its batches prefetch by the other answer of `s_PreFetchSeqs` than the first format's. Else
+    /// it differs only in which copies and rows are read, which shows in the texts that the reads
+    /// write alone.
+    pub(crate) other_batches: bool,
+}
+
+impl OwnRuns {
     /// Of the call's formats `formats`, in order. A later format whose rows look taxids up always
     /// has a run of its own: the first lookup of a run writes the texts of opening the taxonomy
     /// database, which a format before it in the call would have taken. So has each other format
     /// behind a first one whose rows do: they open the database for its rows, not at a load. A call
     /// of one format asks no environment and allocates nothing.
     pub(crate) fn new(formats: impl ExactSizeIterator<Item = (AloneReads, RowReads)>) -> Self {
+        Self::at(prefetch_seqs_limit, formats)
+    }
+
+    /// [`OwnRuns::new`] at the limit that `limit` gives.
+    pub(crate) fn at(
+        limit: impl FnOnce() -> Option<i32>,
+        formats: impl ExactSizeIterator<Item = (AloneReads, RowReads)>,
+    ) -> Self {
         if formats.len() < 2 {
-            return Self(Vec::new());
+            return Self {
+                runs: Vec::new(),
+                other_texts: false,
+            };
         }
-        let limit = prefetch_seqs_limit();
+        let limit = limit();
         let mut first = None;
         let own = formats.enumerate().filter_map(|(format, (alone, rows))| {
             let (first, first_rows) = *first.get_or_insert((alone, rows));
@@ -88,37 +131,48 @@ impl OtherAnswerRuns {
             (format > 0 && !reads_as_first).then(|| OwnRun {
                 format,
                 other_batches: !alone.batches.batches_as(first.batches, limit),
-                other_texts: false,
             })
         });
-        Self(own.collect())
+        Self {
+            runs: own.collect(),
+            other_texts: false,
+        }
     }
 
     /// These runs, each followed in every batch where `texts`: the program's reads can write a
     /// text that is neither of the taxonomy database nor of a UTF8String header (the warning of a
-    /// prefetch that fails at a hit).
+    /// prefetch that fails at a hit, the lines of an RPS search's id lists).
     pub(crate) fn followed_where(mut self, texts: bool) -> Self {
-        for own in &mut self.0 {
-            own.other_texts |= texts;
-        }
+        self.other_texts |= texts;
         self
     }
 
     /// Whether every format of the call reads as the first.
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.runs.is_empty()
+    }
+
+    /// The runs, in the order of their formats.
+    pub(crate) fn each(&self) -> impl Iterator<Item = OwnRun> + '_ {
+        self.runs.iter().copied()
+    }
+
+    /// Whether a read of the call can write a text. While none can, a run whose batches prefetch
+    /// as the first format's do is left out: it leaves no state then that a later batch asks.
+    pub(crate) fn can_write(&self, (db, run): (&SeqDb, &TaxdbRun)) -> bool {
+        self.other_texts || !run.reads_are_silent(db)
     }
 
     /// The run of its own of the format `format` of the call, by that index; `None`: its texts are
     /// those of the first format's reads.
     pub(crate) fn own_run(&self, format: usize) -> Option<usize> {
-        (self.0.iter())
+        (self.runs.iter())
             .any(|own| own.format == format)
             .then_some(format)
     }
 
     /// The texts of the reads of a query batch (the searched queries `span`) that each run alone
-    /// makes ([`OtherAnswerRuns::reads_of_batch`]), to `warnings`, the posts of the batch's
+    /// makes ([`OwnRuns::reads_of_batch`]), to `warnings`, the posts of the batch's
     /// queries; `posts` models the reads of the format of an index, by query of the batch.
     pub(crate) fn read_batch(
         &self,
@@ -136,20 +190,19 @@ impl OtherAnswerRuns {
             .collect();
         for (format, posts) in self.reads_of_batch(run, span, &mut refusals, posts)? {
             for (query, own_posts) in warnings.iter_mut().zip(&posts) {
-                query.other_answer(format, own_posts);
+                query.own_run(format, own_posts);
             }
         }
         Ok(())
     }
 
     /// What `reads` gives of a query batch (the searched queries `span`) for the format of an
-    /// index, in the state of each run alone ([`TaxdbRun::as_answer_run`]), with that index; no
+    /// index, in the state of each run alone ([`TaxdbRun::as_own_run`]), with that index; no
     /// entry for a run that is left out. A run that stops there refuses its format as alone
     /// (`refusals`, by format; `FormatRefusal::check`): the error, where it fails the call.
     ///
-    /// NCBI writes some texts once per process, so a run is followed from the first batch. One
-    /// that prefetches as the first format does is left out while no read of the call can write a
-    /// text ([`TaxdbRun::reads_are_silent`]): it leaves no state then that a later batch asks.
+    /// NCBI writes some texts once per process, so a run is followed from the first batch, but for
+    /// those that [`OwnRuns::can_write`] leaves out.
     pub(crate) fn reads_of_batch<T>(
         &self,
         (db, run): (&SeqDb, &TaxdbRun),
@@ -157,16 +210,13 @@ impl OtherAnswerRuns {
         refusals: &mut [&mut crate::api::local_blast::FormatRefusal],
         mut reads: impl FnMut(usize) -> Result<T>,
     ) -> Result<Vec<(usize, T)>> {
-        let mut silent = None;
+        let can_write = std::cell::LazyCell::new(|| self.can_write((db, run)));
         let mut read = Vec::new();
-        for own in &self.0 {
-            if refusals[own.format].refused()
-                || !(own.other_batches || own.other_texts)
-                    && *silent.get_or_insert_with(|| run.reads_are_silent(db))
-            {
+        for own in &self.runs {
+            if refusals[own.format].refused() || !(own.other_batches || *can_write) {
                 continue;
             }
-            match run.as_answer_run(db, own.format, || reads(own.format)) {
+            match run.as_own_run(db, own.format, || reads(own.format)) {
                 Ok(of_format) => read.push((own.format, of_format)),
                 Err(error) => {
                     let (Ok((_, error)) | Err(error)) = batch_loads_failure(span.clone(), error);

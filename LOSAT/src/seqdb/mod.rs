@@ -1322,9 +1322,9 @@ struct Utf8Post {
     /// run of the archive alone may not make (a report's or a prefetch's, `Utf8Load`) posted it
     /// (`SeqDb::take_archive_utf8_post`, whose first read decides it whether it posts or not).
     archive_posted: AtomicBool,
-    /// The throw answers of later formats whose run alone posted it at a load
-    /// (`SeqDb::note_utf8_answer`), each once.
-    answers: std::sync::Mutex<Vec<usize>>,
+    /// The positions of the later formats whose own run posted it at a load
+    /// (`SeqDb::note_utf8_own_run`), each once.
+    own_runs: std::sync::Mutex<Vec<usize>>,
 }
 
 // No NCBI counterpart (scheduling only): NCBI reads the offsets in its mapping of the index
@@ -2107,7 +2107,7 @@ pub enum BlobHeld {
 #[derive(Debug)]
 pub struct ReadsMark {
     utf8_claimed: u8,
-    utf8_answers: Vec<usize>,
+    utf8_own_runs: Vec<usize>,
     scope_utf8_ended: bool,
     title_caches: Option<Box<TitleCaches>>,
 }
@@ -6104,7 +6104,7 @@ impl SeqDb {
     /// The batches are searched and their loads modelled again from the start, nothing of the
     /// first model written (BLASTP's search of the batches before a failed one): no load posts
     /// the warning yet, of the run (`claim_utf8_post`, `end_scope_utf8_loads`) or of another
-    /// answer's (`note_utf8_answer`).
+    /// answer's (`note_utf8_own_run`).
     pub fn restart_utf8_loads(&self) {
         self.utf8_post
             .claimed
@@ -6112,37 +6112,37 @@ impl SeqDb {
         self.scope_utf8_ended
             .store(false, std::sync::atomic::Ordering::Relaxed);
         self.utf8_post
-            .answers
+            .own_runs
             .lock()
-            .expect("the answers that posted")
+            .expect("the own runs that posted")
             .clear();
     }
 
-    /// Notes the throw answer `answer`, whose formats' run alone (its state `run`, as
+    /// Notes the later format of position `format`, whose own run (its state `run`, as
     /// `swap_utf8_run` took it out) posted NCBI's warning of a UTF8String header at one of its
     /// loads; nothing where none did.
-    pub fn note_utf8_answer(&self, answer: usize, run: &Utf8RunState) {
+    pub fn note_utf8_own_run(&self, format: usize, run: &Utf8RunState) {
         if run.claimed == 0 {
             return;
         }
-        let mut answers = (self.utf8_post.answers.lock()).expect("the answers that posted");
-        if !answers.contains(&answer) {
-            answers.push(answer);
+        let mut posted = (self.utf8_post.own_runs.lock()).expect("the own runs that posted");
+        if !posted.contains(&format) {
+            posted.push(format);
         }
     }
 
-    /// The throw answers whose run alone posted that warning at a load so far
-    /// (`note_utf8_answer`): the search's read posts it for the others only.
-    pub fn utf8_answers(&self) -> Vec<usize> {
-        (self.utf8_post.answers.lock())
-            .expect("the answers that posted")
+    /// The positions of the formats whose own run posted that warning at a load so far
+    /// (`note_utf8_own_run`): the search's read posts it for the others only.
+    pub fn utf8_own_runs(&self) -> Vec<usize> {
+        (self.utf8_post.own_runs.lock())
+            .expect("the own runs that posted")
             .clone()
     }
 
     /// Swaps the run's state of NCBI's warning of a UTF8String header that the order of its posts
     /// and loads decides (`take_utf8_post`, `claim_utf8_post`, `end_scope_utf8_loads`) with
-    /// `state`: the state of another run of the same search, NCBI's run alone of the formats of
-    /// another answer (`algorithm::common::database::TaxdbRun::as_answer_run`); the posted and
+    /// `state`: the state of another run of the same search, NCBI's run alone of a later
+    /// format (`algorithm::common::database::TaxdbRun::as_own_run`); the posted and
     /// claimed warning are those of every database that shares them (`share_utf8_post_of`). What a
     /// reader met (`note_scope_utf8`) is the search's and stays.
     pub fn swap_utf8_run(&self, state: &mut Utf8RunState) {
@@ -6156,12 +6156,12 @@ impl SeqDb {
     /// The state that `swap_utf8_run` swaps, as it is now (`SeqDb::search_state`).
     fn utf8_run_state(&self) -> Utf8RunState {
         use std::sync::atomic::Ordering::Relaxed;
-        // Every field, so that a new one is decided here; `restart_utf8_loads` clears `answers`.
+        // Every field, so that a new one is decided here; `restart_utf8_loads` clears `own_runs`.
         let Utf8Post {
             posted,
             claimed,
             archive_posted,
-            answers: _,
+            own_runs: _,
         } = &*self.utf8_post;
         Utf8RunState {
             posted: posted.load(Relaxed),
@@ -6333,7 +6333,7 @@ impl SeqDb {
         use std::sync::atomic::Ordering;
         ReadsMark {
             utf8_claimed: self.utf8_post.claimed.load(Ordering::Relaxed),
-            utf8_answers: self.utf8_answers(),
+            utf8_own_runs: self.utf8_own_runs(),
             scope_utf8_ended: self.scope_utf8_ended.load(Ordering::Relaxed),
             title_caches: self
                 .title_caches
@@ -6347,7 +6347,7 @@ impl SeqDb {
     pub fn restore_reads(&self, mark: ReadsMark) {
         use std::sync::atomic::Ordering;
         (self.utf8_post.claimed).store(mark.utf8_claimed, Ordering::Relaxed);
-        *(self.utf8_post.answers.lock()).expect("the answers that posted") = mark.utf8_answers;
+        *(self.utf8_post.answers.lock()).expect("the answers that posted") = mark.utf8_own_runs;
         self.scope_utf8_ended
             .store(mark.scope_utf8_ended, Ordering::Relaxed);
         *self

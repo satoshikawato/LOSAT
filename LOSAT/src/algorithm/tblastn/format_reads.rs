@@ -9,8 +9,8 @@ use super::args::ResolvedTblastnArgs;
 use super::database::{self, CallReads, ReportedSubjects, RunPrefetch, TblastnDatabase, XmlTaxa};
 use super::stage_d_results::KappaResultHitList;
 use super::tblastn_app::{pairwise_reading, FirstReads};
-use crate::algorithm::common::database::{self as shared, RowLookups};
-use crate::algorithm::common::format_runs::{AloneReads, OtherAnswerRuns, RowReads};
+use crate::algorithm::common::database as shared;
+use crate::algorithm::common::format_runs::{AloneReads, OwnRuns, RowReads};
 use crate::api::local_blast::FormatOutput;
 use crate::blastinput::app::{Program, ReportFormat};
 use crate::report::diag_log::Posts;
@@ -19,15 +19,10 @@ use crate::report::tabular::{SubjectFetch, TabularKind, TabularNames, TabularTax
 /// What decides whether two formats read the subjects alike, of the format `format`.
 fn reads_of(format: &FormatOutput<'_>) -> (AloneReads, RowReads) {
     let table = super::tabular::tabular_spec(format.outfmt);
-    let rows = RowReads {
-        fetch: (table.as_ref()).map_or(SubjectFetch::Every, |spec| {
-            spec.subject_fetch(Program::Tblastn)
-        }),
-        lookups: RowLookups::of_first_format(
-            format.report_format(),
-            (table.as_ref()).is_some_and(|spec| spec.looks_up_every_taxid()),
-        ),
-    };
+    let fetch = (table.as_ref()).map_or(SubjectFetch::Every, |spec| {
+        spec.subject_fetch(Program::Tblastn)
+    });
+    let rows = RowReads::of(format.report_format(), table.as_ref(), fetch);
     (
         AloneReads::of_each_copy(database::format_prefetch(format)),
         rows,
@@ -35,8 +30,8 @@ fn reads_of(format: &FormatOutput<'_>) -> (AloneReads, RowReads) {
 }
 
 /// The runs alone of the formats of `formats` that read the subjects otherwise than the first.
-pub(super) fn own_runs(formats: &[FormatOutput<'_>]) -> OtherAnswerRuns {
-    OtherAnswerRuns::new(formats.iter().map(reads_of))
+pub(super) fn own_runs(formats: &[FormatOutput<'_>]) -> OwnRuns {
+    OwnRuns::new(formats.iter().map(reads_of))
 }
 
 /// The query batches of a `-db` search after their search, as the later formats' runs read them.
@@ -68,12 +63,12 @@ struct OwnReads {
 }
 
 impl CallBatches<'_> {
-    /// The texts of the reads that each run alone of `runs` makes (`OtherAnswerRuns::read_batch`),
+    /// The texts of the reads that each run alone of `runs` makes (`OwnRuns::read_batch`),
     /// by query, without the queries that have none. Made after the first format's reads of every
     /// batch.
     pub(super) fn own_posts(
         &self,
-        runs: OtherAnswerRuns,
+        runs: OwnRuns,
         formats: &mut [FormatOutput<'_>],
     ) -> Result<Vec<(usize, Posts)>> {
         if runs.is_empty() {
@@ -286,12 +281,12 @@ pub(super) fn names_of_formats<'d>(
 }
 
 /// `reads` in the state of the run of its own `own` of a format over a database
-/// (`TaxdbRun::as_answer_run`); without one in the call's.
+/// (`TaxdbRun::as_own_run`); without one in the call's.
 fn in_own_run<T>(own: Option<(&TblastnDatabase, usize)>, reads: impl FnOnce() -> T) -> T {
     match own {
         Some((database, own)) => {
             let (db, run) = database.taxdb_run();
-            run.as_answer_run(db, own, reads)
+            run.as_own_run(db, own, reads)
         }
         None => reads(),
     }

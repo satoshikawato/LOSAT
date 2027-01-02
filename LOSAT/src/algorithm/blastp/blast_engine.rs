@@ -17146,7 +17146,7 @@ fn report_call(
     for (run, batches) in own_posts {
         title_posts.extend(batches.iter().map(|(first, own)| {
             let mut posts = crate::report::diag_log::Posts::new();
-            posts.other_answer(run, own);
+            posts.own_run(run, own);
             (*first, posts)
         }));
     }
@@ -17332,7 +17332,7 @@ fn report_call(
         // The writer's own lookups (XML2, JSON, the name fields, outfmt 18) are of the format's
         // run: they open the taxonomy database where no read of that run did.
         let format_result = match (own_run, database) {
-            (Some(run), Some(database)) => database.as_answer_run(run, write),
+            (Some(run), Some(database)) => database.as_own_run(run, write),
             _ => write(),
         };
         // An error of the format's report fails the call, or this format alone (`FormatRefusal`):

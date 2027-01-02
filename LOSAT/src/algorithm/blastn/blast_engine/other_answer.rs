@@ -1,6 +1,6 @@
 //! The reads of a call's later formats that read the subjects otherwise than its first: whose
 //! batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` (outfmt 6 after outfmt 8), or
-//! whose rows read or look up otherwise. As each format's run alone, a process of its own, makes
+//! whose rows read or look up otherwise (`common::format_runs`). As each format's run alone, a process of its own, makes
 //! them: BLASTN's counterpart of
 //! `blastp::blast_engine::report_prep::own_runs::own_run_posts` (line WQA's walk F2, open point
 //! (ii), piece (d)). A part of `run_in_pool`'s batch loop, whose length the function size limit
@@ -14,31 +14,29 @@ use super::database::{self, BlastnDatabase, DatabaseTitles};
 use crate::algorithm::blastn::args::BlastnArgs;
 use crate::algorithm::blastn::hsp::{BlastnHitList, BlastnOutputFormat};
 use crate::algorithm::common::database as shared;
-use crate::algorithm::common::format_runs::{AloneReads, OtherAnswerRuns, RowReads};
+use crate::algorithm::common::format_runs::{AloneReads, OwnRuns, RowReads};
 use crate::report::diag_log::Posts;
 use crate::report::query_warnings::QueryReads;
 use crate::report::tabular::SubjectFetch;
 
 /// What decides whether two formats read the subjects alike, of the format `format`.
 fn reads_of(format: &BlastnOutputFormat) -> (AloneReads, RowReads) {
-    let rows = RowReads {
-        fetch: database::format_rows(Some(format)),
-        lookups: shared::RowLookups::of_first_format(
-            Some(format.report_format()),
-            (format.tabular_spec()).is_some_and(|spec| spec.looks_up_every_taxid()),
-        ),
-    };
+    let rows = RowReads::of(
+        Some(format.report_format()),
+        format.tabular_spec(),
+        database::format_rows(Some(format)),
+    );
     (AloneReads::of_each_copy(format.prefetch_format()), rows)
 }
 
 /// The runs alone of the call's formats that read the subjects otherwise than the first, whose
-/// reads' texts their lines write (`Posts::other_answer`).
-pub(super) fn own_runs(output_formats: &[BlastnOutputFormat]) -> OtherAnswerRuns {
-    OtherAnswerRuns::new(output_formats.iter().map(reads_of))
+/// reads' texts their lines write (`Posts::own_run`).
+pub(super) fn own_runs(output_formats: &[BlastnOutputFormat]) -> OwnRuns {
+    OwnRuns::new(output_formats.iter().map(reads_of))
 }
 
 /// `write`, the writing of the report of the format `output`, in the state of its own run `own`
-/// (`TaxdbRun::as_answer_run`) where it looks the taxonomy database up: an XML2 or JSON document,
+/// (`TaxdbRun::as_own_run`) where it looks the taxonomy database up: an XML2 or JSON document,
 /// a table of a field list. Else in the call's.
 pub(super) fn write_in_own_run<T>(
     database: Option<&BlastnDatabase>,
@@ -49,7 +47,7 @@ pub(super) fn write_in_own_run<T>(
     match (database, own.filter(|_| looks_up)) {
         (Some(database), Some(own)) => {
             let (db, run) = database.taxdb_run();
-            run.as_answer_run(db, own, write)
+            run.as_own_run(db, own, write)
         }
         _ => write(),
     }
@@ -72,9 +70,9 @@ pub(super) struct AnswerBatch<'a> {
 }
 
 /// The texts of the reads of the batch `batch` that each run alone makes
-/// (`OtherAnswerRuns::read_batch`).
+/// (`OwnRuns::read_batch`).
 pub(super) fn read_batch(
-    runs: &OtherAnswerRuns,
+    runs: &OwnRuns,
     batch: &AnswerBatch<'_>,
     output_formats: &[BlastnOutputFormat],
     formats: &mut [crate::api::local_blast::FormatOutput<'_>],

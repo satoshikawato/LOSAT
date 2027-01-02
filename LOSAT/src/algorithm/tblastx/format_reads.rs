@@ -2,8 +2,8 @@
 
 use anyhow::Result;
 
-use crate::algorithm::common::database::{self as shared, CopyReads, RowLookups};
-use crate::algorithm::common::format_runs::{AloneReads, OtherAnswerRuns, RowReads};
+use crate::algorithm::common::database::{self as shared, CopyReads};
+use crate::algorithm::common::format_runs::{AloneReads, OwnRuns, RowReads};
 use crate::algorithm::tblastx::args::TblastxArgs;
 use crate::algorithm::tblastx::blast_engine::TblastxHsp;
 use crate::algorithm::tblastx::database::{
@@ -39,7 +39,7 @@ pub(crate) struct FormatNames {
 pub(super) fn names_of_formats(
     args: &TblastxArgs,
     database: Option<(&TblastxDatabase, &ReportedSubjects)>,
-    (formats, runs): (&mut [FormatOutput<'_>], &OtherAnswerRuns),
+    (formats, runs): (&mut [FormatOutput<'_>], &OwnRuns),
     hits: &[TblastxHsp],
     taxonomy: &[TabularTaxonomy],
 ) -> Result<Vec<FormatNames>> {
@@ -91,7 +91,7 @@ fn names_of(
 }
 
 /// `reads` in the state of the run of its own `own` of a format over `database`
-/// (`TaxdbRun::as_answer_run`); without one of the two in the call's.
+/// (`TaxdbRun::as_own_run`); without one of the two in the call's.
 fn in_own_run<T>(
     database: Option<&TblastxDatabase>,
     own: Option<usize>,
@@ -100,7 +100,7 @@ fn in_own_run<T>(
     match (database, own) {
         (Some(database), Some(own)) => {
             let (db, run) = database.taxdb_run();
-            run.as_answer_run(db, own, reads)
+            run.as_own_run(db, own, reads)
         }
         _ => reads(),
     }
@@ -145,27 +145,21 @@ fn reads_of(format: Option<&FormatOutput<'_>>) -> (AloneReads, RowReads) {
         batches: database::prefetch_format(format.map(std::slice::from_ref).unwrap_or_default()),
         copies: CopyReads::of_format(report, table, false),
     };
-    let rows = RowReads {
-        // NCBI's formatters fetch the Bioseqs one by one where `PRE_FETCH_SEQS_LIMIT` turns a
-        // batch's prefetch off: a custom tabular report's only for fields that read them.
-        fetch: table.map_or(SubjectFetch::Every, |spec| {
-            spec.subject_fetch(crate::blastinput::app::Program::Tblastx)
-        }),
-        // A custom tabular report with a plural name looks every taxid of its rows up, taxid 0
-        // too, and the XML2 and JSON `Hit`s each taxid that is not 0, which the prefetch does not:
-        // the rows of a batch with hits may open the taxonomy database before a later batch's
-        // prefetch.
-        lookups: RowLookups::of_first_format(
-            report,
-            table.is_some_and(|spec| spec.looks_up_every_taxid()),
-        ),
-    };
-    (alone, rows)
+    // NCBI's formatters fetch the Bioseqs one by one where `PRE_FETCH_SEQS_LIMIT` turns a batch's
+    // prefetch off: a custom tabular report's only for fields that read them.
+    let fetch = table.map_or(SubjectFetch::Every, |spec| {
+        spec.subject_fetch(crate::blastinput::app::Program::Tblastx)
+    });
+    // A custom tabular report with a plural name looks every taxid of its rows up, taxid 0 too, and
+    // the XML2 and JSON `Hit`s each taxid that is not 0, which the prefetch does not: the rows of a
+    // batch with hits may open the taxonomy database before a later batch's prefetch
+    // (`RowReads::lookups`).
+    (alone, RowReads::of(report, table, fetch))
 }
 
 /// The runs alone of the formats of `formats` that read the subjects otherwise than the first.
-pub(super) fn own_runs(formats: &[FormatOutput<'_>]) -> OtherAnswerRuns {
-    OtherAnswerRuns::new(formats.iter().map(|format| reads_of(Some(format))))
+pub(super) fn own_runs(formats: &[FormatOutput<'_>]) -> OwnRuns {
+    OwnRuns::new(formats.iter().map(|format| reads_of(Some(format))))
 }
 
 impl FormatReads {
@@ -198,7 +192,7 @@ impl FormatReads {
 /// the call's, and the later ones in a run of their own.
 pub(super) struct FormatsReads {
     first: FormatReads,
-    runs: OtherAnswerRuns,
+    runs: OwnRuns,
     /// By format, those with a run of their own (empty where none has one).
     own: Vec<Option<FormatReads>>,
 }
@@ -260,7 +254,7 @@ impl FormatsReads {
     }
 
     /// The texts of the reads of the batch that each run alone makes, to `warnings`, the posts of
-    /// its queries (`OtherAnswerRuns::read_batch`). `utf8`: the first read of the batch's search
+    /// its queries (`OwnRuns::read_batch`). `utf8`: the first read of the batch's search
     /// that met a UTF8String header.
     pub(super) fn own_texts(
         &self,

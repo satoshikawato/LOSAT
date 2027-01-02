@@ -2,100 +2,71 @@
 //! own in NCBI, where it reads the subjects otherwise than the call's first format.
 
 use super::*;
-use crate::algorithm::common::database::{RowLookups, XmlCuts};
-use crate::algorithm::common::format_runs::AloneReads;
+use crate::algorithm::common::database::{PrefetchFormat, RowLookups, XmlCuts};
+use crate::algorithm::common::format_runs::{AloneReads, OwnRun, OwnRuns, RowReads};
 use crate::report::db_subject::{FormatAnswers, HitLoads};
 use crate::report::diag_log::Posts;
 use crate::report::query_bioseq::HeldRefusals;
 use crate::report::tabular::SubjectFetch;
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
-// `shared::FormatBatches`)
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:773-785
-/// What decides which texts the reads of a format write in its run alone: two formats with the
-/// same values write the same.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FormatReads {
-    alone: AloneReads,
-    /// The rows that read their subject where the batch's prefetch is off.
-    rows: SubjectFetch,
-    /// Whether the report is outfmt 0 to 4, which then reads only the subjects that it shows.
-    pairwise: bool,
-}
-
-/// Whether a format has a run of its own in the call.
-enum OwnReads {
-    /// Its batches prefetch by the other answer of `s_PreFetchSeqs`.
-    Batches,
-    /// Its batches are the first format's, its texts its own: without a text to make, it has none.
-    Texts,
-}
-
 impl ReportPrep<'_, '_> {
     /// Which rows of the format of position `format` look their subject's taxid up themselves.
     pub(super) fn row_lookups(&self, format: usize) -> RowLookups {
-        RowLookups::of_first_format(
-            self.report_at(format),
-            matches!(
-                self.format_plans.get(format),
-                Some(BlastpReport::CustomTabular(spec)) if spec.looks_up_every_taxid()
-            ),
+        self.row_reads(format, SubjectFetch::Every).lookups
+    }
+
+    /// What the rows of the format of position `format` read, which fetch their subject by
+    /// `fetch`.
+    fn row_reads(&self, format: usize, fetch: SubjectFetch) -> RowReads {
+        RowReads::of(self.report_at(format), self.fields_at(format), fetch)
+    }
+
+    /// What decides whether the run alone of the format of position `format`, whose rows fetch
+    /// their subject by `fetch`, reads as the first format's (`common::format_runs`): in blastp and
+    /// rpsblast, which write every hit with its own record, all of it. In psiblast and deltablast
+    /// the batches alone: they write, for each copy of a record, the one that NCBI's lookup of its
+    /// Seq-id gives (`ResolvedBlastpArgs::shows_own_records`), so their formats read the same subject
+    /// for a hit, and those whose batches prefetch alike share the first's texts (also where the
+    /// rows alone read otherwise).
+    fn format_reads(&self, format: usize, fetch: SubjectFetch) -> (AloneReads, RowReads) {
+        let after_prefetch = self.args.archive_after_prefetch();
+        // As the format asks for its prefetch, not as its writer reads (PHI-BLAST's archive).
+        let batches = (self.outputs.formats.get(format))
+            .and_then(crate::api::local_blast::FormatOutput::report_format)
+            .map_or(self.prefetch_format, |report| {
+                PrefetchFormat::of(report.number(), after_prefetch)
+            });
+        if !self.args.shows_own_records() {
+            let rows = RowReads::of(None, None, SubjectFetch::Every);
+            return (AloneReads::of_each_copy(batches), rows);
+        }
+        let copies = self.copy_reads(format);
+        (
+            AloneReads { batches, copies },
+            self.row_reads(format, fetch),
         )
     }
 
-    fn format_reads(&self, format: usize, rows: SubjectFetch) -> FormatReads {
-        let after_prefetch = self.args.archive_after_prefetch();
-        FormatReads {
-            alone: AloneReads {
-                batches: (self.format_plans.get(format)).map_or(self.prefetch_format, |plan| {
-                    plan.prefetch_format(after_prefetch)
-                }),
-                copies: self.copy_reads(format),
-            },
-            rows,
-            pairwise: self.pairwise_reading_of(self.report_at(format)).is_some(),
-        }
-    }
-
-    /// Whether the later format of position `format` has a run of its own: where its batches
-    /// prefetch by the other answer (`by_other`), and in blastp and rpsblast, which write every
-    /// hit with its own record, where its run alone reads otherwise than the first format's or
-    /// the rows of one of the two open the taxonomy database themselves, before or without a load.
-    fn own_reads(
-        &self,
-        format: usize,
-        by_other: bool,
-        rows_at: &dyn Fn(usize) -> SubjectFetch,
-    ) -> Option<OwnReads> {
-        if format == 0 {
-            return None;
-        }
-        if by_other {
-            return Some(OwnReads::Batches);
-        }
-        if !self.args.shows_own_records() {
-            return None;
-        }
-        let (first, own) = (
-            self.format_reads(0, rows_at(0)),
-            self.format_reads(format, rows_at(format)),
-        );
-        let alike = own.alone.alike(first.alone, self.batch_prefetch.limit())
-            && (own.rows, own.pairwise) == (first.rows, first.pairwise);
-        let opens = [0, format].map(|format| self.row_lookups(format) != RowLookups::None);
-        (!alike || opens.contains(&true)).then_some(OwnReads::Texts)
-    }
-
-    /// Whether a load of the call's batches can write a text: the taxonomy database's, NCBI's
-    /// warning of a UTF8String header or of a failed prefetch, or rpsblast's lines of the alias
+    /// The runs of their own of the call's later formats; `rows_at`: the rows of a format that
+    /// fetch their subject. Beside the taxonomy database's texts and NCBI's warning of a UTF8String
+    /// header, their loads can write that of a failed prefetch, or rpsblast's lines of the alias
     /// files' id lists.
-    fn loads_write_texts(&self) -> bool {
-        self.database.is_some_and(|database| {
-            database.taxdb_writes()
-                || database.seqdb().scope_utf8_seen()
-                || self.batch_prefetch.fails_somewhere()
-                || (self.scope_is_rps() && database.scope_writes())
-        })
+    fn own_runs(&self, rows_at: &dyn Fn(usize) -> SubjectFetch) -> OwnRuns {
+        let formats = match self.database {
+            Some(_) => self.format_plans.len(),
+            None => 0,
+        };
+        let runs = OwnRuns::at(
+            || self.batch_prefetch.limit(),
+            (0..formats).map(|format| self.format_reads(format, rows_at(format))),
+        );
+        if runs.is_empty() {
+            return runs;
+        }
+        let scope_writes = || {
+            self.scope_is_rps() && (self.database).is_some_and(|database| database.scope_writes())
+        };
+        runs.followed_where(self.batch_prefetch.fails_somewhere() || scope_writes())
     }
 
     /// Whether the run is rpsblast's, whose scope builds the OID list at its first read
@@ -178,7 +149,7 @@ pub(super) struct ReadModels<'r> {
 }
 
 /// A later format that reads the subjects in a run of its own.
-struct OwnRun<'r> {
+struct AloneRun<'r> {
     /// Its position, rows and throw answer's answer to a load that throws.
     reads_as: ReadsAs,
     /// Whether its batches prefetch by the other answer.
@@ -195,7 +166,7 @@ struct OwnRun<'r> {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:773-785
 /// The posts of the run alone of the format of `run`, by query, in that run's state
-/// (`TaxdbRun::as_answer_run`): of each batch its prefetch's, or where that is off or fails at a
+/// (`TaxdbRun::as_own_run`): of each batch its prefetch's, or where that is off or fails at a
 /// subject whose lookup throws on the id, those of each query's loads one by one, which go
 /// before the query's report after its result warnings (`Posts::reads_after_results`); up to the
 /// batch whose prefetch stops. The reads are the call's own models' (`prefetch_reported_subjects`).
@@ -203,7 +174,7 @@ struct OwnRun<'r> {
 /// reads one by one there, each after its query's report.
 fn own_run_posts(
     prep: &ReportPrep<'_, '_>,
-    run: &OwnRun<'_>,
+    run: &AloneRun<'_>,
     models: &ReadModels<'_>,
 ) -> Result<(BatchPosts, PssmLoadTexts)> {
     let mut posts = Vec::new();
@@ -354,8 +325,8 @@ pub(super) struct OwnRunTexts {
 }
 
 /// The texts of each later format that reads the subjects otherwise than the call's first
-/// (`ReportPrep::own_reads`), as its run alone makes them (`own_run_posts`), in that run's own
-/// state of the lookups and posts (`TaxdbRun::as_answer_run`, by the format's position); none of
+/// (`ReportPrep::own_runs`), as its run alone makes them (`own_run_posts`), in that run's own
+/// state of the lookups and posts (`TaxdbRun::as_own_run`, by the format's position); none of
 /// a format that has failed alone or that a line apart of a psiblast query's rounds writes, whose
 /// own rounds make these loads in that state. A run that stops, or that LOSAT refuses, fails its
 /// format alone (`posts_or_refusals`). The PSSMs' texts are the same for the formats of one throw
@@ -386,29 +357,29 @@ pub(super) fn own_run_texts(
             own.pssm_texts.push((answer, first_texts.clone()));
         }
     }
-    let formats = prep.format_plans.len();
-    if formats < 2 {
+    let Some(database) = prep.database else {
         return Ok(own);
-    }
-    // Asked where a format reads otherwise alone: a call whose formats read nothing opens no
+    };
+    let formats = prep.format_plans.len();
+    let runs = prep.own_runs(models.rows_at);
+    // Asked where a format has a run of its own: a call whose formats read nothing opens no
     // taxonomy database.
-    let texts = std::cell::LazyCell::new(|| prep.loads_write_texts());
-    for format in 1..formats {
+    let can_write = std::cell::LazyCell::new(|| runs.can_write(database.taxdb_run()));
+    for OwnRun {
+        format,
+        other_batches,
+    } in runs.each()
+    {
         let answer = answers.answer_of(format);
         let of = answers.answers()[answer];
-        let Some(reads) = prep.own_reads(format, of.by_other, models.rows_at) else {
-            continue;
-        };
-        let members: Vec<usize> = match (*texts, reads) {
-            (false, OwnReads::Texts) => continue,
-            (false, OwnReads::Batches) => answer_formats(answers, formats, answer).collect(),
+        debug_assert_eq!(of.by_other, other_batches, "format {format}");
+        let members: Vec<usize> = match (*can_write, other_batches) {
+            (false, false) => continue,
+            (false, true) => answer_formats(answers, formats, answer).collect(),
             (true, _) => vec![format],
         };
         own.formats.push(format);
-        let Some(database) = prep.database.filter(|_| members[0] == format) else {
-            continue;
-        };
-        if none_stays(refusals, members.iter().copied()) {
+        if members[0] != format || none_stays(refusals, members.iter().copied()) {
             continue;
         }
         let end = (other.filter(|_| of.by_other))
@@ -418,7 +389,7 @@ pub(super) fn own_run_texts(
             true => answer_pssm_held(prep, (answers, walks, domain), answer)?,
             false => None,
         };
-        let run = OwnRun {
+        let run = AloneRun {
             reads_as: (format, (models.rows_at)(format), of.throw),
             by_other: of.by_other,
             walk: &walks[answer],
@@ -426,7 +397,7 @@ pub(super) fn own_run_texts(
             held: held.as_ref().map(|(held, _)| held),
             domain: domain.map_or(&[][..], |domain| domain.records.as_slice()),
         };
-        let posts = database.as_answer_run(format, || own_run_posts(prep, &run, models));
+        let posts = database.as_own_run(format, || own_run_posts(prep, &run, models));
         let Some((posts, texts)) = posts_or_refusals(refusals, members.iter().copied(), posts)?
         else {
             continue;

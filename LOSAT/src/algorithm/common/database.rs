@@ -1862,7 +1862,7 @@ impl Utf8Read {
     /// name, `[blastp]`; `None`: none), where the run of `db` has not posted it (`SeqDb::take_utf8_post`):
     /// the posts that a program writes there (`Posts::write` makes it a message of a BLAST
     /// archive), `None` once posted. It comes once per process, so the run alone of a later format
-    /// that posted it at a load before (`SeqDb::utf8_answers`) does not post it here
+    /// that posted it at a load before (`SeqDb::utf8_own_runs`) does not post it here
     /// (`Posts::once`).
     pub(crate) fn post(
         &self,
@@ -1872,7 +1872,7 @@ impl Utf8Read {
         db.take_utf8_post().then(|| {
             crate::report::diag_log::Posts::once(
                 crate::seqid::ber::utf8_string_warning(program, &self.path),
-                db.utf8_answers(),
+                db.utf8_own_runs(),
             )
         })
     }
@@ -1906,7 +1906,7 @@ impl Utf8Read {
             db.take_archive_utf8_post(archive_prefetches).then(|| {
                 crate::report::diag_log::Posts::archive_alone(
                     crate::seqid::ber::utf8_string_warning(program, &self.path),
-                    db.utf8_answers(),
+                    db.utf8_own_runs(),
                 )
             })
         })
@@ -9552,10 +9552,11 @@ enum RunPrefix {
 /// a volume (`CSeqDBVol::m_TaxCache`) decides no text; a lookup that can fault is asked each time
 /// ([`TaxdbRun::volume_load`]).
 ///
-/// It lives on the database of the search, so a `run_local` call that writes outfmt 15 and 16
-/// of one `-db` search shares it: the open and the volume-lookup messages are written for the
-/// first of the two only (the CLI writes one format). NCBI, which runs each format alone, writes
-/// them for both; the ABI callers that ask for both do not see them twice.
+/// It lives on the database of the search, which the formats of a call share: its state is that of
+/// the run of the call's first format. NCBI runs each format alone, so a later format that reads
+/// the subjects otherwise has a state of its own here ([`TaxdbRun::as_own_run`],
+/// `common::format_runs`), and its messages go to its receiver; one that reads as the first does
+/// takes the first's.
 ///
 /// A later search of a held database ([`TaxdbRun::begin_search`]) keeps what the searches before
 /// read of the taxonomy database's files here, and makes the records of its own lookups and loads
@@ -9595,26 +9596,25 @@ pub(crate) struct TaxdbRun {
     /// Whether calls of the run before this one loaded sequences that no record here holds
     /// ([`TaxdbRun::note_calls_before`]).
     calls_before: bool,
-    /// The state of the run alone of the formats of each other answer of NCBI's `s_PreFetchSeqs`
-    /// that the model of the call's loads keeps apart from the run's, by answer
-    /// ([`TaxdbRun::as_answer_run`]).
-    answer_runs: std::sync::Mutex<Vec<(usize, AnswerRun)>>,
+    /// The state of the run alone of each later format that reads the subjects otherwise than the
+    /// call's first, by the format's position ([`TaxdbRun::as_own_run`]).
+    own_runs: std::sync::Mutex<Vec<(usize, OwnRunState)>>,
     /// Whether the scope of a format's own run has read a subject
     /// ([`TaxdbRun::own_scope_posts`]); the call's own run asks the database
     /// (`SeqDb::take_search_cerr`).
     scope_read: std::sync::atomic::AtomicBool,
 }
 
-/// What of a run's lookups and loads the order of its batches' prefetches decides, for NCBI's run
-/// alone of the formats of another answer than the call's first format's
-/// ([`TaxdbRun::as_answer_run`]): its lookups ([`RunLookups`]), whether the handle has
+/// What of a run's lookups and loads the order of its reads decides, for NCBI's run alone of a
+/// later format that reads the subjects otherwise than the call's first format
+/// ([`TaxdbRun::as_own_run`]): its lookups ([`RunLookups`]), whether the handle has
 /// handed over the texts of opening (`LazyTaxDb::swap_handed`), the posts of NCBI's warning of
 /// a UTF8String header (`SeqDb::swap_utf8_run`), the texts of its loads that NCBI does not make
 /// (`TaxdbRun::load_texts`, `LoadTexts::swap`), the texts of opening that its rows have not
 /// written yet (`TaxdbRun::rows_open`), and whether its scope read a subject. A new run's looked
 /// nothing up.
 #[derive(Default)]
-struct AnswerRun {
+struct OwnRunState {
     lookups: RunLookups,
     handed: bool,
     warned: bool,
@@ -9626,12 +9626,12 @@ struct AnswerRun {
     scope_read: bool,
 }
 
-impl AnswerRun {
+impl OwnRunState {
     /// The run as it is now, with a ledger of its own ([`TaxdbRun::mark`]).
     fn marked(&self) -> Self {
         let texts = crate::report::query_warnings::LoadTexts::default();
         texts.restore(self.texts.mark());
-        AnswerRun {
+        OwnRunState {
             lookups: self.lookups.clone(),
             texts,
             rows_open: self.rows_open.clone(),
@@ -9805,8 +9805,8 @@ pub(crate) struct TaxdbMark {
     /// A mark of the run's records of loads (`TaxdbRun::loaded`), which the calls of the block's
     /// batches note (EXPERIMENT LOSAT_X_BPQBLOCK, `blastp::report_prep::record_loads`).
     loaded: Vec<crate::report::db_subject::ScopeRecordMark>,
-    /// The runs of the other answers' formats (`TaxdbRun::as_answer_run`).
-    answer_runs: Vec<(usize, AnswerRun)>,
+    /// The own runs of later formats (`TaxdbRun::as_own_run`).
+    own_runs: Vec<(usize, OwnRunState)>,
 }
 
 /// The lookups of a run ([`TaxdbRun`]) as far as they decide the texts of opening, which only a
@@ -9859,15 +9859,12 @@ impl TaxdbRun {
             app,
             opening_before: _,
             calls_before: _,
-            answer_runs,
+            own_runs,
             scope_read: _,
         } = std::mem::take(self);
         // A later batch is searched for one format (`api::batches`), which has no other answer.
         debug_assert!(
-            !later_batch
-                || (answer_runs.into_inner())
-                    .expect("the answers' runs")
-                    .is_empty(),
+            !later_batch || (own_runs.into_inner()).expect("the own runs").is_empty(),
             "a later batch of a call of several formats: the other answers' runs go on there"
         );
         let opening_before = if later_batch {
@@ -9926,34 +9923,29 @@ impl TaxdbRun {
     /// out, as its model of the calls before left them (a new run's at the first). The run's own
     /// state is kept as it was for the call's reports and the calls after. What a reader met and
     /// what the database can write are the search's and stay.
-    pub(crate) fn as_answer_run<T>(
-        &self,
-        db: &SeqDb,
-        answer: usize,
-        model: impl FnOnce() -> T,
-    ) -> T {
+    pub(crate) fn as_own_run<T>(&self, db: &SeqDb, answer: usize, model: impl FnOnce() -> T) -> T {
         let mut run = {
-            let mut runs = self.answer_runs.lock().expect("the answers' runs");
+            let mut runs = self.own_runs.lock().expect("the own runs");
             match runs.iter().position(|(of, _)| *of == answer) {
                 Some(index) => runs.swap_remove(index).1,
-                None => AnswerRun::default(),
+                None => OwnRunState::default(),
             }
         };
         self.swap_run(db, &mut run);
         let modelled = model();
         self.swap_run(db, &mut run);
         // The search's read posts the warning for the other formats only (`Utf8Read::post`).
-        db.note_utf8_answer(answer, &run.utf8);
-        self.answer_runs
+        db.note_utf8_own_run(answer, &run.utf8);
+        self.own_runs
             .lock()
-            .expect("the answers' runs")
+            .expect("the own runs")
             .push((answer, run));
         modelled
     }
 
     /// Swaps the run's state that the order of its prefetches decides with `run`'s
-    /// ([`TaxdbRun::as_answer_run`]).
-    fn swap_run(&self, db: &SeqDb, run: &mut AnswerRun) {
+    /// ([`TaxdbRun::as_own_run`]).
+    fn swap_run(&self, db: &SeqDb, run: &mut OwnRunState) {
         std::mem::swap(
             &mut *self.lookups.lock().expect("the lookups"),
             &mut run.lookups,
@@ -9980,7 +9972,7 @@ impl TaxdbRun {
     /// What does not depend on the lookups (`found`, the texts the database can write) is kept.
     /// The run's handle stays and writes the texts of opening again at its next lookup
     /// (`LazyTaxDb::restart`), as a new handle would, unless batches before this search wrote them.
-    /// The runs of the other answers' formats ([`TaxdbRun::as_answer_run`]) start again too.
+    /// The own runs of later formats ([`TaxdbRun::as_own_run`]) start again too.
     pub(crate) fn restart(&self) {
         let before = &self.opening_before;
         if let Some(lazy) = self.lazy.get() {
@@ -9992,7 +9984,7 @@ impl TaxdbRun {
         };
         *self.rows_open().lock().expect("the rows' texts") = before.for_rows.clone();
         self.load_texts.clear();
-        self.answer_runs.lock().expect("the answers' runs").clear();
+        self.own_runs.lock().expect("the own runs").clear();
     }
 
     // No NCBI counterpart: NCBI searches and formats each query batch once; LOSAT searches a
@@ -10001,7 +9993,7 @@ impl TaxdbRun {
     /// lookups, the rows' texts, the loads' texts left out, whether the run's handle handed over the
     /// texts of opening and gave the warning of a short `taxdb.btd`, the run's records of loads (`loaded`, which the
     /// calls of the block search note, EXPERIMENT LOSAT_X_BPQBLOCK), and the same of the runs of
-    /// the other answers' formats ([`TaxdbRun::as_answer_run`]) ([`TaxdbMark`]).
+    /// the other answers' formats ([`TaxdbRun::as_own_run`]) ([`TaxdbMark`]).
     /// [`TaxdbRun::restore`] goes back to it, as [`TaxdbRun::restart`] goes back to the run's
     /// start, for the search again of the block's batches before a failed one: their prefetch and
     /// reports write the texts of the lookups that the blocks before did not make, as the first
@@ -10017,7 +10009,7 @@ impl TaxdbRun {
                 .map(|rows| rows.lock().expect("the rows' texts").clone()),
             load_texts: self.load_texts.mark(),
             loaded: self.loaded.marks(),
-            answer_runs: (self.answer_runs.lock().expect("the answers' runs").iter())
+            own_runs: (self.own_runs.lock().expect("the own runs").iter())
                 .map(|(answer, run)| (*answer, run.marked()))
                 .collect(),
         }
@@ -10035,7 +10027,7 @@ impl TaxdbRun {
         }
         self.load_texts.restore(mark.load_texts);
         self.loaded.restore(mark.loaded);
-        *self.answer_runs.lock().expect("the answers' runs") = mark.answer_runs;
+        *self.own_runs.lock().expect("the own runs") = mark.own_runs;
     }
 
     /// Records the run's throw answers (`report::db_subject::FormatAnswers`) by whether each
@@ -10396,10 +10388,11 @@ impl TaxdbRun {
     }
 
     /// Whether no load of this run and no lookup of its rows can post anything or fail: the
-    /// taxonomy database is absent or sound, and no reader met a UTF8String header so far. Once
-    /// false it stays false.
+    /// taxonomy database is absent or sound (one whose loads throw does not open), and no reader
+    /// met a UTF8String header so far. Once false it stays false.
     pub(crate) fn reads_are_silent(&self, db: &SeqDb) -> bool {
-        !self.loads_can_post(db) && !self.prefetch_texts(db).open_failed && !db.scope_utf8_seen()
+        let texts = self.prefetch_texts(db);
+        !texts.can_post() && !texts.open_failed && !db.scope_utf8_seen()
     }
 
     /// Whether [`subject_read_texts`] on `db` can write any text or fail: `db` has a UTF8String
@@ -10548,14 +10541,7 @@ impl TaxdbRun {
         })
     }
 
-    /// Whether a lookup of the run can write a text, or the database does not open. A sound
-    /// database gives neither, whatever a run reads.
-    pub(crate) fn can_write(&self, db: &SeqDb) -> bool {
-        let texts = self.prefetch_texts(db);
-        texts.can_post() || texts.open_failed
-    }
-
-    /// The lines of [`scope_cerr_lines`] in a format's own run ([`TaxdbRun::as_answer_run`]), at
+    /// The lines of [`scope_cerr_lines`] in a format's own run ([`TaxdbRun::as_own_run`]), at
     /// its first batch whose subjects the scope reads (`reads`).
     pub(crate) fn own_scope_posts(
         &self,

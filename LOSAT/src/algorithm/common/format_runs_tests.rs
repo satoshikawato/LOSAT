@@ -1,4 +1,4 @@
-//! Which formats of a call have a run of their own (`OtherAnswerRuns::new`).
+//! Which formats of a call have a run of their own (`OwnRuns::new`).
 
 use super::*;
 
@@ -7,18 +7,19 @@ fn reads(outfmt: i32, copies: CopyReads) -> (AloneReads, RowReads) {
     let rows = RowReads {
         fetch: SubjectFetch::Every,
         lookups: RowLookups::None,
+        pairwise: matches!(outfmt, 0..=4),
     };
     (AloneReads { batches, copies }, rows)
 }
 
 /// The formats of a run of their own, and whether each prefetches by the other answer.
 fn own(formats: &[(AloneReads, RowReads)]) -> Vec<(usize, bool)> {
-    let runs = OtherAnswerRuns::new(formats.iter().copied());
+    let runs = OwnRuns::new(formats.iter().copied());
     for format in 0..formats.len() {
-        let own = runs.0.iter().any(|own| own.format == format);
+        let own = runs.each().any(|own| own.format == format);
         assert_eq!(runs.own_run(format), own.then_some(format));
     }
-    (runs.0.iter())
+    (runs.each())
         .map(|own| (own.format, own.other_batches))
         .collect()
 }
@@ -27,13 +28,14 @@ fn own(formats: &[(AloneReads, RowReads)]) -> Vec<(usize, bool)> {
 fn a_later_format_that_reads_as_the_first_has_no_run_of_its_own() {
     use CopyReads::{AtHit, Each};
     let (pairwise, xml, table) = (reads(0, AtHit), reads(5, AtHit), reads(6, Each));
+    let anchored = reads(3, AtHit);
     assert!(own(&[]).is_empty());
     assert!(own(&[table]).is_empty());
-    assert!(own(&[pairwise, xml]).is_empty());
-    assert_eq!(
-        own(&[pairwise, table, xml, table]),
-        [(1, false), (3, false)]
-    );
+    assert!(own(&[pairwise, anchored]).is_empty());
+    assert!(own(&[xml, reads(15, AtHit)]).is_empty());
+    // `-sorthits` can join two hits of outfmt 5 into one of outfmt 0 to 4.
+    assert_eq!(own(&[pairwise, xml, anchored]), [(1, false)]);
+    assert_eq!(own(&[xml, table, xml, table]), [(1, false), (3, false)]);
     // The BLAST archive's batches prefetch nothing.
     let archive = reads(11, AtHit);
     assert_eq!(own(&[archive, pairwise, archive]), [(1, true)]);

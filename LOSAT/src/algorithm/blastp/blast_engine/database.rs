@@ -1018,10 +1018,9 @@ impl BlastpDatabase {
         self.taxdb.found(&self.db)
     }
 
-    /// Whether a lookup of the taxonomy database can write a text or fail
-    /// (`shared::TaxdbRun::can_write`).
-    pub(super) fn taxdb_writes(&self) -> bool {
-        self.taxdb.can_write(&self.db)
+    /// The database and the run of its taxonomy lookups.
+    pub(super) fn taxdb_run(&self) -> (&SeqDb, &shared::TaxdbRun) {
+        (&self.db, &self.taxdb)
     }
 
     /// Whether the first read of a subject by the run's scope writes lines
@@ -1037,9 +1036,9 @@ impl BlastpDatabase {
     }
 
     /// `model` in the state of NCBI's run alone of the format of position `answer`, which reads
-    /// the subjects otherwise than the call's first format (`shared::TaxdbRun::as_answer_run`).
-    pub(super) fn as_answer_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
-        self.taxdb.as_answer_run(&self.db, answer, model)
+    /// the subjects otherwise than the call's first format (`shared::TaxdbRun::as_own_run`).
+    pub(super) fn as_own_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
+        self.taxdb.as_own_run(&self.db, answer, model)
     }
 
     /// Takes `main`'s state of NCBI's warning of a UTF8String header for this database's reads

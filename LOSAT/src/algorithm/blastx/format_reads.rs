@@ -11,8 +11,8 @@ use super::empty_rows::SubjectLoc;
 use super::native;
 use super::runtime::BatchResults;
 use super::PROTEIN_SUBJECTS;
-use crate::algorithm::common::database::{CopyReads, RowLookups, Utf8Read};
-use crate::algorithm::common::format_runs::{AloneReads, OtherAnswerRuns, RowReads};
+use crate::algorithm::common::database::{CopyReads, Utf8Read};
+use crate::algorithm::common::format_runs::{AloneReads, OwnRuns, RowReads};
 use crate::api::local_blast::FormatRefusal;
 use crate::blastinput::app::{Program, ReportFormat};
 use crate::report::tabular::SubjectFetch;
@@ -28,22 +28,16 @@ fn reads_of(options: &ResolvedOptions) -> (AloneReads, RowReads) {
         batches: options.prefetch_format(),
         copies: CopyReads::of_format(format, table, PROTEIN_SUBJECTS),
     };
-    let rows = RowReads {
-        fetch: table.map_or(SubjectFetch::Every, |spec| {
-            spec.subject_fetch(Program::Blastx)
-        }),
-        lookups: RowLookups::of_first_format(
-            format,
-            table.is_some_and(|spec| spec.looks_up_every_taxid()),
-        ),
-    };
-    (alone, rows)
+    let fetch = table.map_or(SubjectFetch::Every, |spec| {
+        spec.subject_fetch(Program::Blastx)
+    });
+    (alone, RowReads::of(format, table, fetch))
 }
 
 /// The runs alone of the later formats of `resolved` that read the subjects otherwise than the
 /// first.
-pub(super) fn own_runs(resolved: &[ResolvedOptions]) -> OtherAnswerRuns {
-    OtherAnswerRuns::new(resolved.iter().map(reads_of))
+pub(super) fn own_runs(resolved: &[ResolvedOptions]) -> OwnRuns {
+    OwnRuns::new(resolved.iter().map(reads_of))
 }
 
 /// The reads of a query batch that the later formats made in runs of their own, by format.
@@ -60,11 +54,11 @@ struct OwnTexts {
 impl OwnReads {
     /// Of the batch of the run's queries `span`, whose hit lists are `results` and sequences
     /// `reported`, after the reads of the first format (`native::reported_batch`), in the state of
-    /// each of `runs` (`OtherAnswerRuns::reads_of_batch`). A format that is refused there is
+    /// each of `runs` (`OwnRuns::reads_of_batch`). A format that is refused there is
     /// refused in `refusals`. `utf8`: the first read of the batch's titles that met a UTF8String
     /// header (`BatchTitles::utf8`), which comes before the loads of every run.
     pub(super) fn of_batch(
-        runs: &OtherAnswerRuns,
+        runs: &OwnRuns,
         (database, reported): (&BlastxDatabase, &mut ReportedSubjects),
         resolved: &[ResolvedOptions],
         refusals: &mut [&mut FormatRefusal],

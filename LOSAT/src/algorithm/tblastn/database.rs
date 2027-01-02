@@ -135,7 +135,7 @@ impl TblastnDatabase {
     }
 
     /// The database and the run's state of its taxonomy database, for the runs alone of the later
-    /// formats (`format_runs::OtherAnswerRuns`).
+    /// formats (`format_runs::OwnRuns`).
     pub(super) fn taxdb_run(&self) -> (&SeqDb, &shared::TaxdbRun) {
         (&self.db, &self.taxdb)
     }

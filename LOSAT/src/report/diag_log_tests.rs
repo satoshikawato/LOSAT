@@ -146,8 +146,8 @@ fn the_first_written_format_writes_its_own_run_s_posts() {
     let mut posts = Posts::of_lines(line("reader"));
     posts.first_format(&own);
     posts.later(&line("result"));
-    posts.other_answer(1, &Posts::of_lines(line("other 1")));
-    posts.other_answer(2, &Posts::of_lines(line("other 2")));
+    posts.own_run(1, &Posts::of_lines(line("other 1")));
+    posts.own_run(2, &Posts::of_lines(line("other 2")));
     posts.append(&Posts::once(line("once"), vec![1]));
     posts.append(&Posts::archive_alone(line("archive"), Vec::new()));
     let led = |lead| {
@@ -179,7 +179,7 @@ fn the_first_written_format_writes_its_own_run_s_posts() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-262
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
-// The prefetch of the other answer (`Posts::other_answer`) comes where its own run makes it: after
+// The prefetch of the other answer (`Posts::own_run`) comes where its own run makes it: after
 // the reader's messages of the batch and its titles' posts, before the query's result warnings
 // (`query_warnings::query_posts`; review R-2426b, L4, 2026-12-27).
 #[test]
@@ -187,7 +187,7 @@ fn another_answers_prefetch_comes_after_the_readers_messages() {
     let line = |text: &str| format!("Warning: [blastp] {text}\n").into_bytes();
     let (reader, result) = (line("reader"), line("result"));
     let mut other = Posts::new();
-    other.other_answer(1, &Posts::of_lines(line("other")));
+    other.own_run(1, &Posts::of_lines(line("other")));
     let posts = crate::report::query_warnings::query_posts(
         vec![reader.clone()],
         Vec::new(),
@@ -214,7 +214,7 @@ fn another_answers_reads_one_by_one_come_after_the_result_warnings() {
     let mut run = Posts::of_lines(b"prefetch\n".to_vec());
     run.reads_after_results(&Posts::of_lines(b"read\n".to_vec()));
     let mut posts = Posts::of_lines(b"reader\n".to_vec());
-    posts.other_answer(1, &run);
+    posts.own_run(1, &run);
     posts.later(b"result\n");
     let own = |results| {
         let (mut text, reads) = (Vec::new(), std::sync::Arc::default());

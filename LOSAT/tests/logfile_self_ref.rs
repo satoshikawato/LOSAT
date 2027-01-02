@@ -1685,6 +1685,24 @@ fn windowmasker_fa_list_entries_are_refused() {
     assert_eq!(snapshot(&entry), entry_snap, "m.fa changed");
     assert!(dir.join("c.out").exists(), "c.out not written");
 
+    // `-`, also as the default of `-in`, is the file of that name: the counts do not read the
+    // standard input.
+    let dash = dir.join("-");
+    fs::write(&dash, NUCL_FASTA).unwrap();
+    let before = snapshot(&dash);
+    for more in [vec![], vec!["-in", "m.fa,-"], vec!["-fa_list", "true"]] {
+        let words = [
+            "windowmasker",
+            "-mk_counts",
+            "-out",
+            "d.out",
+            "-logfile",
+            "./-",
+        ];
+        let out = run_in(&dir, &[&words[..], &more].concat(), &[]);
+        assert_refused_and_unchanged(&out, &[(&dash, &before)], &format!("-mk_counts {more:?}"));
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
 

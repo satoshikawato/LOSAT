@@ -659,16 +659,19 @@ pub(crate) fn windowmasker_read_parts<S: AsRef<OsStr>>(
     let mut databases = Vec::new();
     let databases_for_out = mk_counts && !convert;
     if mk_counts && !convert {
+        // NCBI reference (598d8ae6): c++/src/algo/winmask/win_mask_gen_counts.cpp:228-237
+        // NCBI reference (598d8ae6): c++/src/algo/winmask/win_mask_util.cpp:175-177
+        // The counts open each name themselves: `-` is a file here, not the standard input.
         if fa_list {
-            push_non_stdin_file(&mut for_log, &input);
+            push_non_empty_file(&mut for_log, &input);
         }
         for entry in crate::windowmasker::counts::file_list(&input, fa_list) {
             let entry_os = crate::utils::os_bytes::os_string_from_bytes(entry);
             if infmt_blastdb {
                 push_db_list(&mut databases, &entry_os);
             } else {
-                push_non_stdin_file(&mut for_log, &entry_os);
-                push_non_stdin_file(&mut for_out, &entry_os);
+                push_non_empty_file(&mut for_log, &entry_os);
+                push_non_empty_file(&mut for_out, &entry_os);
             }
         }
     } else if infmt_blastdb && !convert {

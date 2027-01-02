@@ -9191,16 +9191,18 @@ pub(crate) mod tests {
         assert_eq!(added.concat(), b"a\nb\nt\n");
     }
 
-    /// The archive of a psiblast run that writes a PSSM file has a search of its own, which posts
-    /// its `Bad char` of the query's title and then the PSSM file's, as every format's run does:
-    /// stream 3 has each post of the archive with its title (found in PR #2426's follow-up).
+    /// The archive of a psiblast run of one round that saves its PSSM has a search of its own
+    /// (`archive_joins`) or, beside the argv's `-outfmt 18`, a run alone (`Diagnostics::alone`),
+    /// which posts its `Bad char` of the query's title and then the PSSM file's, as every format's
+    /// run does: stream 3 has each post of the archive with its title (found in PR #2426's
+    /// follow-up). With two rounds the archive shares the tabular search.
     #[test]
     fn the_archives_posts_keep_their_title_beside_those_of_a_pssm_file() {
         let letters = "MKVLAAGIVGLCAKAYWEHNPDRQSTFMKRLEDWYHCNPQGITSVAKELMRWDHFYCGNPQISTVKLAE";
         let query = format!(">q t\u{e9}\n{letters}\n");
         let subject = format!(">s one\n{letters}\n");
         // Each round writes the PSSM file.
-        for (rounds, of_pssm) in [("1", 2), ("2", 4)] {
+        for (rounds, outfmt, of_pssm) in [("1", "6", 2), ("1", "18", 2), ("2", "6", 4)] {
             let words = [
                 "psiblast",
                 "-query",
@@ -9213,7 +9215,7 @@ pub(crate) mod tests {
                 "r.pssm",
                 "-save_pssm_after_last_round",
                 "-outfmt",
-                "6",
+                outfmt,
             ];
             let streams = registered_streams(&words, query.as_bytes(), subject.as_bytes());
             let diagnostics = String::from_utf8_lossy(&streams[&STREAM_DIAGNOSTICS]).into_owned();
@@ -9229,13 +9231,13 @@ pub(crate) mod tests {
             assert_eq!(
                 (pssm.len(), archive.len()),
                 (of_pssm, 2),
-                "{rounds}: {diagnostics}"
+                "{rounds} {outfmt}: {diagnostics}"
             );
             for at in pssm.into_iter().chain(archive) {
                 assert!(lines[at + 1].starts_with("Bad char ["), "{diagnostics}");
                 assert!(
                     lines[at + 2].ends_with("t\u{e9}"),
-                    "{rounds}: {diagnostics}"
+                    "{rounds} {outfmt}: {diagnostics}"
                 );
             }
         }

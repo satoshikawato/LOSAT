@@ -57,8 +57,8 @@ export function archiveCommand(words: readonly string[]): string[] | undefined {
  * tabular search after 6 and 7, and before 0 where 0 shares that search and is not the argv's own format". For an own format of
  * 0 or above 4 (all that the walk's runs have: walk/steps.ts EXTRAS draws -outfmt 10 and custom columns of 6 and 7) this is 6, 7,
  * custom, the archive, 0, with one search or two (§7: the tabular search and that of format 0, the argv's own first), but in one
- * case: in psiblast, where the archive keeps a search of its own (§7: a PSSM file written, `-phi_pattern`, `-subject` with
- * `-in_pssm` or `-in_msa`; with an own -outfmt 18, which the walk does not draw, it would join that one) and format 0 shares the
+ * case: in psiblast, where the archive keeps a search of its own (§7: a PSSM file saved after one round with
+ * `-save_pssm_after_last_round`, `-phi_pattern`, `-subject` with `-in_pssm` or `-in_msa`; with an own -outfmt 18, which the walk does not draw, it would join that one) and format 0 shares the
  * tabular search, the engine (search_groups,
  * web/adapter/src/run.rs) writes the own output, 6, 7, 0, then the archive. The walk keeps 0 last there too, as where it comes
  * changes no text: sharing the own output's search, format 0 adds no line (expectedWarnings) - the search's lines (the queries')

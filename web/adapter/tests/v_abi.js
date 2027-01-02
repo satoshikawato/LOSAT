@@ -662,7 +662,10 @@ function hitListSize(argv, number) {
 }
 
 // The lines of `text` (each with its line end) that it has more times than `held` (line -> copies),
-// in order; `held` then holds them (the adapter's `Diagnostics`). The adapter compares the error
+// in order; `held` then holds them (the adapter's `Diagnostics`, which counts the same but leaves
+// out first the copies that every format's run writes, where this leaves out the first ones: a row
+// of psiblast that saves the PSSM of one round, or of PHI-BLAST rounds, and whose query title is not
+// ASCII would need that rule here). The adapter compares the error
 // of a format that failed alone as one text (`Diagnostics::error`), and this compares its lines
 // too: the two agree while no line of an error is a line that stream 3 already holds from another
 // text. NCBI's exception reports and posts end with an empty line, so a case where two such texts

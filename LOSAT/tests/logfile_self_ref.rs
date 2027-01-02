@@ -827,8 +827,8 @@ fn tools_refuse_self_referencing_logfile() {
 // Line WQA D26 round 1: a name that the run cannot open is the run's log, as NCBI writes it. The
 // mask column of a masked database is read with `-db_soft_mask` only, the id-lookup files with an
 // id list or a taxonomy option, an id index only where the volume has both files of its pair (line
-// WQA D41: the lookups of the ids that the database holds; `blastn`, `blastp`, `rpsblast` and
-// `tblastx` look no id of a hit up), the RPS files by `rpsblast` and `rpstblastn`: a plain
+// WQA D41: the lookups of the ids that the database holds; `blastn`, `blastp`, `rpsblast`, `tblastn`
+// and `tblastx` look no id of a hit up), the RPS files by `rpsblast` and `rpstblastn`: a plain
 // `blastn` or `blastp` search of a database made without `-parse_seqids` may name them as its
 // `-logfile` (the refusals with the option are the tests above).
 #[test]
@@ -920,6 +920,37 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             ],
             name,
         );
+    }
+    // blastn, tblastn and tblastx write each hit with its own record and look no id up, so the GI index of a
+    // database that has one is the run's log too: the report is the one without `-logfile`, and the
+    // index's bytes stay, with the run's message behind them in tblastx as in a log of its own (the
+    // messages of a tblastn run go to standard error, with `-logfile` too).
+    fs::write(dir.join("gd.faa"), b">p1\nMRTXLASXLASXLASXLASX\n").unwrap();
+    for (program, query) in [("tblastn", "gd.faa"), ("tblastx", "in.fa")] {
+        let run = |log: Option<&str>| {
+            let mut args = vec![program, "-query", query, "-db", "gd", "-outfmt", "6"];
+            args.extend(["-evalue", "1000", "-seg", "no", "-window_size", "0"]);
+            // For the message "Examining 5 or more matches is recommended".
+            args.extend(["-max_target_seqs", "1"]);
+            args.extend(log.iter().flat_map(|log| ["-logfile", *log]));
+            let out = run_in(&dir, &args, &[]);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(0), "{program} {log:?}: {stderr}");
+            let logged = program == "tblastx" && log.is_some();
+            assert_eq!(out.stderr.is_empty(), logged, "{program} {log:?}: {stderr}");
+            out.stdout
+        };
+        let plain = run(None);
+        let rows = String::from_utf8_lossy(&plain);
+        assert!(rows.contains("AB000001.1"), "{program}: {rows}");
+        let own_log = format!("{program}.log");
+        assert!(run(Some(&own_log)) == plain, "{program} -logfile {own_log}");
+        let message = fs::read(dir.join(&own_log)).unwrap();
+        assert_eq!(message.is_empty(), program == "tblastn", "{program}");
+        let before = fs::read(dir.join("gd.nnd")).unwrap();
+        assert!(run(Some("gd.nnd")) == plain, "{program} -logfile gd.nnd");
+        let after = fs::read(dir.join("gd.nnd")).unwrap();
+        assert!(after == [before, message].concat(), "{program}: gd.nnd");
     }
     // The RPS files belong to the RPS searches; the IPG index needs `-ipglist`; pd has no GI index.
     for name in ["pd.rps", "pd.loo", "pd.aux", "pd.freq", "pd.ppd", "pd.pnd"] {

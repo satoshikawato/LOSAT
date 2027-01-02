@@ -4,4 +4,3 @@ Error: [tblastn] Failed s_BlastXMLAddIteration Q(0/1NCBI C++ Exception:
     T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/serial/objostrxml.cpp", line 1519: Error: (CStringException::eConvert) ncbi::CObjectOStreamXml::WriteClass() -  Frame type= eFrameClass, Object type= Iteration (m_Pos = 0)
 
 Error: [tblastn] Error: Tax database file has wrong magic number.
-BLAST Database error: DB contains no accession info.

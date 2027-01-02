@@ -2178,7 +2178,12 @@ fn the_prefetch_looks_up_the_sequences_with_hsps_once_per_run() {
     let cwd = temp_dir("prefetch");
     let text = |database: &BlastnDatabase, hit_lists: &[Option<BlastnHitList>]| -> String {
         let titles = DatabaseTitles::new();
-        String::from_utf8(database.prefetch_messages(&titles, hit_lists).unwrap()).unwrap()
+        String::from_utf8(
+            database
+                .prefetch_messages(&titles, hit_lists, None)
+                .unwrap(),
+        )
+        .unwrap()
     };
     let database = open_with_taxdb("x16_ntaxid_99990", Some("offset_last_past_end"), &cwd);
     assert!(database.taxdb_found());

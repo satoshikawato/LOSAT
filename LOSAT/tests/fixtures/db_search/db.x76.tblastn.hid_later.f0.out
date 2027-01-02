@@ -11,3 +11,88 @@ protein database search programs", Nucleic Acids Res. 25:3389-3402.
 Database: User specified sequence set (Input: tests/db_search/x76/kcn.fa).
            20 sequences; 9,600 total letters
 
+
+
+Query= KCW91004.1 q hid_later
+
+Length=110
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004 kc12c weak_unver subject                                     237     1e-86
+
+
+>KCW91004 kc12c weak_unver subject
+Length=360
+
+ Score = 237 bits (605),  Expect = 1e-86, Method: Compositional matrix adjust.
+ Identities = 110/110 (100%), Positives = 110/110 (100%), Gaps = 0/110 (0%)
+ Frame = +1
+
+Query  1    FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR  60
+            FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR
+Sbjct  1    FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR  180
+
+Query  61   YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTE  110
+            YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTE
+Sbjct  181  YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTE  330
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.131    0.440    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 195580
+
+
+Query= KCW91004 kc12c weak_unver subject
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004 kc12c weak_unver subject                                     258     1e-94
+
+
+>KCW91004 kc12c weak_unver subject
+Length=360
+
+ Score = 258 bits (659),  Expect = 1e-94, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR  60
+            FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR
+Sbjct  1    FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR  180
+
+Query  61   YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA  120
+            YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA
+Sbjct  181  YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA  360
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.130    0.433    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 216720
+
+
+  Database: User specified sequence set (Input: tests/db_search/x76/kcn.fa).
+    Posted date:  Unknown
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

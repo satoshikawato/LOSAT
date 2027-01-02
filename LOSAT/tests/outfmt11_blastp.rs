@@ -438,14 +438,6 @@ const KEPT_REFUSALS: &[Kept] = &[
             UNSURE_FIND,
         )
     },
-    kept(
-        "tn_q_ns1",
-        "tblastn",
-        &[],
-        "na_q.faa",
-        "na_ns1.fna",
-        UNSURE_FIND,
-    ),
 ];
 
 #[test]
@@ -532,18 +524,19 @@ fn blastp_writes_the_record_that_was_hit_where_a_query_has_its_id() {
     }
 }
 
-/// BLASTN, BLASTX and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then `pir|AB12|`,
-/// whose Seq-ids match. NCBI BLAST+ 2.17.0's archives (`na_bn_nq_ns1.out`, `na_bx_nq_s1.out`,
-/// `na_tx_nq_ns1.out`) list the first record in both places; where the second one has the name
-/// `ZZ12`, which matches no other, NCBI lists it after the first as the subject file
-/// (`tests/fasta/outfmt11/na_s1.faa`, `na_ns1.fna`) holds it (2026-12-31, 2027-01-01), and nothing
-/// else of the archive differs.
+/// BLASTN, BLASTX, TBLASTN and TBLASTX list each hit's own record: `lcl|AB12|gb||AB12`, then
+/// `pir|AB12|`, whose Seq-ids match. NCBI BLAST+ 2.17.0's archives (`na_bn_nq_ns1.out`,
+/// `na_bx_nq_s1.out`, `na_tn_q_ns1.out`, `na_tx_nq_ns1.out`) list the first record in both places;
+/// where the second one has the name `ZZ12`, which matches no other, NCBI lists it after the first
+/// as the subject file (`tests/fasta/outfmt11/na_s1.faa`, `na_ns1.fna`) holds it (2026-12-31,
+/// 2027-01-01), and nothing else of the archive differs.
 #[test]
-fn blastn_blastx_and_tblastx_list_a_name_alone_record_as_itself() {
-    for (program, frozen, subject) in [
-        ("blastn", "na_bn_nq_ns1.out", "na_ns1.fna"),
-        ("blastx", "na_bx_nq_s1.out", "na_s1.faa"),
-        ("tblastx", "na_tx_nq_ns1.out", "na_ns1.fna"),
+fn blastn_blastx_tblastn_and_tblastx_list_a_name_alone_record_as_itself() {
+    for (program, query, frozen, subject) in [
+        ("blastn", "na_nq.fna", "na_bn_nq_ns1.out", "na_ns1.fna"),
+        ("blastx", "na_nq.fna", "na_bx_nq_s1.out", "na_s1.faa"),
+        ("tblastn", "na_q.faa", "na_tn_q_ns1.out", "na_ns1.fna"),
+        ("tblastx", "na_nq.fna", "na_tx_nq_ns1.out", "na_ns1.fna"),
     ] {
         let ncbi = std::fs::read(engine().join("tests/fixtures/outfmt11").join(frozen)).unwrap();
         let mut want =
@@ -560,7 +553,7 @@ fn blastn_blastx_and_tblastx_list_a_name_alone_record_as_itself() {
             let second = want.rfind(found).unwrap();
             want.replace_range(second..second + found.len(), own);
         }
-        let query = input("na_nq.fna");
+        let query = input(query);
         let subject = input(subject);
         let args = [
             "-query",

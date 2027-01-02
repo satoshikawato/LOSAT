@@ -20,6 +20,7 @@ Length=340
 Sequences producing significant alignments:                          (Bits)  Value
 
 LOCUSN other                                                          712     0.0  
+LOCUSN subject                                                        220     3e-72
 
 
 >LOCUSN other
@@ -71,6 +72,9 @@ Query  101  DSVLQQVPMQWARWMLSVTMDSNTFNHRYNHCLMTLFKYWDHHHSCHMDTRHAGIC  156
              S L+ +P+ W +     T  SNT     +  ++ +      +  C    R  G+C
 Sbjct  647  SSTLRNLPVTWVK-----TCTSNTSLAVSSAAVVVVLTVSWLNACCSSTCRRPGLC  799
 
+
+>LOCUSN subject
+Length=1350
 
  Score = 220 bits (560),  Expect = 3e-72, Method: Compositional matrix adjust.
  Identities = 101/107 (94%), Positives = 104/107 (97%), Gaps = 0/107 (0%)

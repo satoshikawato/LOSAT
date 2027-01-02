@@ -1075,14 +1075,6 @@ fn a_query_of_comment_lines_only_is_a_batch_without_a_query() {
     }
 }
 
-/// The programs whose hits are their own records (`input::hits_are_own_records`) among `cases`.
-const OWN_RECORDS: [Program; 4] = [
-    Program::Blastn,
-    Program::Blastp,
-    Program::Blastx,
-    Program::Tblastx,
-];
-
 // Line RG-XT item lib-refusal-order-fmt: under `-parse_deflines`, a query of records of two
 // readings (one `read_inputs` of the queries, one of the subjects) that a subject record finds as
 // a record with other contents, which LOSAT refuses as `read_inputs` refuses it in one reading of
@@ -1091,70 +1083,72 @@ const OWN_RECORDS: [Program; 4] = [
 // command line's run of those queries and a record that its reader fails on in that place fails,
 // and `run_batches` gives the rows of those batches, then the refusal (before: both refused the
 // records before any batch). Its search meets it after the options and the formats
-// (`tests/library_api.rs`). BLASTN, BLASTP, BLASTX and TBLASTX refuse no such query (the next test).
+// (`tests/library_api.rs`). psiblast, whose batches are of one query (deltablast refuses such a query
+// too: `input_tests.rs`); BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX refuse none (the next test).
 #[test]
 fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
     let options = ["-parse_deflines"];
     let found = ["lcl|kfound".to_string()];
-    for case in cases() {
-        if OWN_RECORDS.contains(&case.program) {
-            continue;
+    let protein = letters(b"ACDEFGHIKLMNPQRSTVWY", 1100, 7);
+    let case = Case {
+        program: Program::Psiblast,
+        query: protein.clone(),
+        subject: protein,
+        records: 2,
+    };
+    let name = case.program.name();
+    let records = fasta(case.records, &case.query);
+    // A subject record of the query's id with other letters.
+    let mut query = records.clone();
+    query.extend_from_slice(&fasta_named(&found, &other_letters(&case.query)));
+    let mut subject = fasta_named(&["s1".to_string()], &case.subject);
+    subject.extend_from_slice(&fasta_named(&found, &case.subject));
+    let search = validate(case.program, &options).unwrap();
+    let refused = read_inputs(&search, &query, &subject).unwrap_err();
+    assert!(
+        refused.to_string().contains("lcl|kfound"),
+        "{name}: {refused}"
+    );
+    let refusal = Error::Search(refused.message().to_vec());
+    let (cli_report, cli_error) = command_line_with(
+        case.program,
+        &with_bad_record(records),
+        &subject,
+        &options,
+        "6",
+    );
+    let cli_error = cli_error.unwrap_or_else(|| panic!("{name}: the command line fails"));
+    assert!(cli_error.starts_with(&bad_line()), "{name}: {cli_error}");
+    assert!(!cli_report.is_empty(), "{name}: a batch before the error");
+    let (queries, _) = read_inputs(&search, &query, b"").unwrap();
+    let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
+    let two = Inputs::new(&queries, &subjects);
+    let mut report = Vec::new();
+    let mut diagnostics = Vec::new();
+    let error = run(&search, two, &mut [("6", &mut report)], &mut diagnostics).unwrap_err();
+    assert_eq!(error, refusal, "{name}");
+    assert!(
+        report == cli_report,
+        "{name}: the reports of the batches before"
+    );
+    let mut rows = 0;
+    let mut batches_error = None;
+    for batch in run_batches(&search, two).unwrap() {
+        match batch {
+            Ok(batch) => rows += batch.hsps.len(),
+            Err(error) => batches_error = Some(error),
         }
-        let name = case.program.name();
-        let records = fasta(case.records, &case.query);
-        // A subject record of the query's id with other letters (TBLASTN's: of the other molecule
-        // type).
-        let mut query = records.clone();
-        query.extend_from_slice(&fasta_named(&found, &other_letters(&case.query)));
-        let mut subject = fasta_named(&["s1".to_string()], &case.subject);
-        subject.extend_from_slice(&fasta_named(&found, &case.subject));
-        let search = validate(case.program, &options).unwrap();
-        let refused = read_inputs(&search, &query, &subject).unwrap_err();
-        assert!(
-            refused.to_string().contains("lcl|kfound"),
-            "{name}: {refused}"
-        );
-        let refusal = Error::Search(refused.message().to_vec());
-        let (cli_report, cli_error) = command_line_with(
-            case.program,
-            &with_bad_record(records),
-            &subject,
-            &options,
-            "6",
-        );
-        let cli_error = cli_error.unwrap_or_else(|| panic!("{name}: the command line fails"));
-        assert!(cli_error.starts_with(&bad_line()), "{name}: {cli_error}");
-        assert!(!cli_report.is_empty(), "{name}: a batch before the error");
-        let (queries, _) = read_inputs(&search, &query, b"").unwrap();
-        let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
-        let two = Inputs::new(&queries, &subjects);
-        let mut report = Vec::new();
-        let mut diagnostics = Vec::new();
-        let error = run(&search, two, &mut [("6", &mut report)], &mut diagnostics).unwrap_err();
-        assert_eq!(error, refusal, "{name}");
-        assert!(
-            report == cli_report,
-            "{name}: the reports of the batches before"
-        );
-        let mut rows = 0;
-        let mut batches_error = None;
-        for batch in run_batches(&search, two).unwrap() {
-            match batch {
-                Ok(batch) => rows += batch.hsps.len(),
-                Err(error) => batches_error = Some(error),
-            }
-        }
-        assert_eq!(
-            rows,
-            cli_report.split(|&byte| byte == b'\n').count() - 1,
-            "{name}"
-        );
-        assert_eq!(batches_error, Some(refusal), "{name}");
     }
+    assert_eq!(
+        rows,
+        cli_report.split(|&byte| byte == b'\n').count() - 1,
+        "{name}"
+    );
+    assert_eq!(batches_error, Some(refusal), "{name}");
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
-// BLASTN, BLASTP, BLASTX and TBLASTX show each hit as the record that it is aligned to (line RG-ID), so a
+// BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX show each hit as the record that it is aligned to (line RG-ID), so a
 // query whose id a subject record has with other contents is searched like the others: `read_inputs`
 // reads it, and the records of one reading, of two readings (one of the queries, one of the
 // subjects) and of `read_input_records` give the command line's report, whose last batch holds that
@@ -1163,7 +1157,7 @@ fn a_query_that_two_readings_refuse_ends_the_search_in_its_batch() {
 fn a_query_whose_id_a_subject_has_is_searched_where_hits_are_their_own_records() {
     let options = ["-parse_deflines"];
     let found = ["lcl|kfound".to_string()];
-    for case in (cases().into_iter()).filter(|case| OWN_RECORDS.contains(&case.program)) {
+    for case in cases() {
         let name = case.program.name();
         let mut query = fasta(case.records, &case.query);
         query.extend_from_slice(&fasta_named(&found, &other_letters(&case.query)));

@@ -1062,7 +1062,7 @@ fn two_sequences_whose_ids_match_are_two_hits() {
 // BLASTX: a call whose formats all failed alone ends the run, as each format's run alone ended with
 // its refusal (line RG item X7-2h PR 1, F7h): no later batch is read or searched, also where the call
 // takes the hits (LOSAT Web's). (Until the hits were shown as their own records the case was outfmt 0
-// of `pdbnorm`'s 1AB8, `support::assert_all_failed_call_ends_run`, which LOSAT's BLASTX now writes:
+// of `pdbnorm`'s 1AB8, `support::all_failed_call_argv`, which LOSAT's BLASTX now writes:
 // the test below.)
 #[test]
 fn a_call_whose_formats_all_failed_alone_ends_the_run() {
@@ -1107,7 +1107,7 @@ fn a_hit_that_no_lookup_gives_is_shown_as_itself() {
 // first record has that Seq-id and whose second one's load throws in NCBI BLAST+ 2.17.0 (rows
 // `db.pdbchain.pf9.*`): every hit is written with its own title and letters. Until the hits were
 // shown as their own records LOSAT refused the first one at the batch's check of its found queries
-// (`support::assert_all_failed_at_the_found_check_ends_there`, a refusal that BLASTX no longer has).
+// (a refusal that BLASTX no longer has).
 // Each record differs from the query's protein in one letter (`record_letters` of
 // `make_pdbchain.py`).
 #[test]

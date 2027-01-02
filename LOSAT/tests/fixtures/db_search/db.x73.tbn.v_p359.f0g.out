@@ -19,10 +19,25 @@ Length=359
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-kco1q plus len359                                                     256     8e-90
+kco1kc12c own_lcl subject                                             256     8e-90
 
 
-Sequence with id kco1 no longer exists in database...alignment skipped
+>kco1 kc12c own_lcl subject
+Length=360
+
+ Score = 256 bits (653),  Expect = 8e-90, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  60
+            IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW
+Sbjct  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  180
+
+Query  61   IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  120
+            IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW
+Sbjct  181  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  360
+
+
 
 Lambda      K        H        a         alpha
    0.325    0.138    0.506    0.792     4.96 

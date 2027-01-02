@@ -38,23 +38,23 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-gb|KCW91006.1|KCNAMEFq weak_alone holder                              254     2e-92
+gb||KCNAMEFkc12c weak_alone subject                                   254     2e-92
 
 
->KCW91006.1 q weak_alone holder
-Length=120
+>KCNAMEF kc12c weak_alone subject
+Length=360
 
  Score = 254 bits (649),  Expect = 2e-92, Method: Compositional matrix adjust.
- Identities = 0/120 (0%), Positives = 0/120 (0%), Gaps = 0/120 (0%)
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
  Frame = +1
 
 Query  1    GDCPTQTPKEGPAPDTMLFALKGNCQEHRFEQCCQQSDHCDTRLQIGGGKCWGPSNFVCF  60
-                                                                        
-Sbjct  1    XXXHXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX--------------------  180
+            GDCPTQTPKEGPAPDTMLFALKGNCQEHRFEQCCQQSDHCDTRLQIGGGKCWGPSNFVCF
+Sbjct  1    GDCPTQTPKEGPAPDTMLFALKGNCQEHRFEQCCQQSDHCDTRLQIGGGKCWGPSNFVCF  180
 
 Query  61   VWYALCIGPSTALCMMGRNSWTAHMRVGGFGLFVFMILCINEDTPRTYGMERLQEEKIDA  120
-                                                                        
-Sbjct  181  ------------------------------------------------------------  360
+            VWYALCIGPSTALCMMGRNSWTAHMRVGGFGLFVFMILCINEDTPRTYGMERLQEEKIDA
+Sbjct  181  VWYALCIGPSTALCMMGRNSWTAHMRVGGFGLFVFMILCINEDTPRTYGMERLQEEKIDA  360
 
 
 

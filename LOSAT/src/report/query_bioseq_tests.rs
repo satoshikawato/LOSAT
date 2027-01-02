@@ -108,9 +108,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
     let span = (0..usize::MAX, 0..usize::MAX);
     let mut seen = FoundShown::default();
     assert!(!seen.describes_any());
-    // Nothing found nor described: the reports walk no hit list for found records.
-    // A result with such notes keeps none for its reports (`CallPrefetch::subject_seen`).
-    assert!(!seen.numbered_from(0).shows_any());
+    // A result with no such notes keeps none for its reports (`CallPrefetch::subject_seen`).
     assert!(FoundShown::default().kept_from(3).is_none());
     let disp = subject("gi|779|lcl|qd1");
     assert!(disp.display_other_id().is_some());
@@ -128,14 +126,8 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         seen.described_query(0, 4).map(FoundBioseq::length),
         Some(120)
     );
-    // A description alone: the view shows it, though it finds no query (`FoundFrom::any`).
-    let from = seen.numbered_from(0);
-    assert!(from.shows_any() && !from.any());
-    assert!(matches!(
-        from.shown_query(0, 4),
-        Some(ShownQuery::Described(found)) if found.length() == 120
-    ));
-    assert!(from.shown_query(1, 4).is_none());
+    // A description alone finds no query (`FoundFrom::any`).
+    assert!(!seen.numbered_from(0).any());
     assert!(seen.described_query(1, 4).is_none());
     assert!(seen.of(0, 4).is_none());
     // Several queries hold the display id (item b5-2 of line RG-KB, probe `m53/b5` sevd): the
@@ -190,10 +182,6 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         .is_err());
     assert!(seen.described_query(0, 7).is_none());
     assert_eq!(seen.of(0, 7).map(FoundBioseq::length), Some(179));
-    assert!(matches!(
-        seen.numbered_from(0).shown_query(0, 7),
-        Some(ShownQuery::Found(found)) if found.length() == 179
-    ));
     // Notes with something to show are kept whole.
     let kept = seen.kept_from(2).unwrap();
     assert_eq!(kept.1, 2);
@@ -1125,30 +1113,6 @@ fn tables_that_read_letters_keep_the_refusal() {
     assert!(!tabular_shows(None, Program::Blastp));
     assert!(tabular_shows(None, Program::Blastn));
     assert!(!tabular_shows(None, Program::Blastx));
-}
-
-#[test]
-fn ncbi_frame_matches_get_frame_formula() {
-    // Plus strand: `(start0 % 3) + 1` regardless of Bioseq length.
-    assert_eq!(ncbi_frame(true, 301, 50), 1);
-    assert_eq!(ncbi_frame(true, 302, 50), 2);
-    assert_eq!(ncbi_frame(true, 303, 50), 3);
-    // Minus strand: `-(((len - start0 - 1) % 3) + 1)` with C++ signed remainder.
-    assert_eq!(ncbi_frame(false, 659, 660), -2);
-    assert_eq!(ncbi_frame(false, 659, 661), -3);
-    assert_eq!(ncbi_frame(false, 659, 662), -1);
-    assert_eq!(ncbi_frame(false, 659, 50), -1);
-    assert_eq!(ncbi_frame(false, 659, 51), 1);
-    assert_eq!(ncbi_frame(false, 659, 52), 0);
-    assert_eq!(ncbi_frame(false, 360, 220), 1);
-    assert_eq!(ncbi_frame(false, 360, 221), 0);
-    // Subject starts of 2^31 or more (line RG-D2 item ls): the same formula in 64 bits.
-    assert_eq!(ncbi_frame(true, (1 << 31) + 1, 50), 3);
-    assert_eq!(ncbi_frame(true, 1 << 32, 50), 1);
-    assert_eq!(ncbi_frame(true, (1 << 33) + 6, 50), 2);
-    assert_eq!(ncbi_frame(false, 1 << 32, 50), 1);
-    assert_eq!(ncbi_frame(false, 360, 222), -1);
-    assert_eq!(ncbi_frame(false, 194, 220), -3);
 }
 
 #[test]
@@ -7931,24 +7895,17 @@ fn a_subject_record_identical_to_a_later_query_is_a_find_of_an_earlier_one() {
         ),
         Err((Some(0), vec![], words("gb|KCW91004.1|", "TBLASTX")))
     );
-    // TBLASTN's refusal is at the batch of the later query with the record's id (NCBI's remap may
-    // end the run in a batch before), alike in every format; BLASTX's at the found query's.
+    // BLASTX's refusal is at the found query's batch, alike in every format.
     for writer in [table(), FoundWriter::Pairwise, FoundWriter::SubjectArchive] {
         for queries in [
             "gb|KCW91004.1| / lcl|qa / =gb|KCW91004|",
             "gb|KCW91004.1| / lcl|qa / gb|KCW91004|",
         ] {
-            for (program, stop) in [
-                ((Program::Tblastn, "TBLASTN"), 2),
-                ((Program::Blastx, "BLASTX"), 0),
-            ] {
-                assert_eq!(
-                    resolve(queries, writer, program),
-                    Err((Some(stop), vec![], words("gb|KCW91004.1|", program.1))),
-                    "{writer:?} {queries} {}",
-                    program.1
-                );
-            }
+            assert_eq!(
+                resolve(queries, writer, (Program::Blastx, "BLASTX")),
+                Err((Some(0), vec![], words("gb|KCW91004.1|", "BLASTX"))),
+                "{writer:?} {queries}"
+            );
         }
     }
 }

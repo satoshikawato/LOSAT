@@ -38,23 +38,23 @@ Length=160
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-gb|KCW91004.1|q weak_unver holder                                     258     8e-94
+gb|KCW91004|kc12c weak_unver subject                                  258     8e-94
 
 
->KCW91004.1 q weak_unver holder
-Length=120
+>KCW91004 kc12c weak_unver subject
+Length=360
 
  Score = 258 bits (659),  Expect = 8e-94, Method: Compositional matrix adjust.
- Identities = 0/120 (0%), Positives = 0/120 (0%), Gaps = 0/120 (0%)
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
  Frame = +1
 
 Query  1    FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR  60
-                                                                        
-Sbjct  1    XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX--------------------  180
+            FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR
+Sbjct  1    FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR  180
 
 Query  61   YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA  120
-                                                                        
-Sbjct  181  ------------------------------------------------------------  360
+            YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA
+Sbjct  181  YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA  360
 
 
 

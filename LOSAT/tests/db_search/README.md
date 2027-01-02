@@ -799,7 +799,7 @@ with taxid 99990, the last entry of the taxonomy databases of `../seqdb/taxdb`),
 (`pdupe.faa`, without a title, without a taxid and with 9606), and the aliases `ids/pdup_at.pal`, `ids/pdup_tu.pal`,
 `ids/pdup_no.pal`, `ids/pdupe_at.pal` and `ids/ndup_at.nal` (queries `pdup_q.faa` and `ndup_q.fna`). NCBI shows for
 both copies the one its lookup gives first, with its taxids: the same rows where no report writes taxids, which
-LOSAT writes. TBLASTN, PSIBLAST and DELTABLAST refuse the sequence in the formats of taxids and their names (the other
+LOSAT writes. PSIBLAST and DELTABLAST refuse the sequence in the formats of taxids and their names (the other
 programs write each copy's own taxids: the sections `... rows whose ids meet` below), for `pdupe_at` with the
 taxonomy database (a title made from the taxids), and with a taxonomy database on `BLASTDB` whose texts depend on
 the copy NCBI fetches (`bad_magic` for `pdup_at`, `offset_last_past_end` for the copies of 99990 in `pdup_no`).
@@ -1439,8 +1439,9 @@ Review 2 (`ids/psr_gz.faa`: `gb|SSS00001.1|` identical to the query, `gb|AAA0000
 and `gb|NNN00001.1|`, queries `ids/psr_qp.fna` and `ids/psr_qm.fna`): `db.id.psr.last.k2.*` is `psr_k` with
 `-inclusion_ethresh 1e-135 -max_target_seqs 2` (outfmt 6 and 0, the last row of the PSSM's multiple alignment) and
 `db.id.psr.gz.r2m2.6` the same search of `psr_gz`. A giim id is refused wherever a report reads its sequence, but
-for a `-db` hit of BLASTN, BLASTP, BLASTX and TBLASTX, which write it as itself (`db.id.psr.gim.bnm6`, `bp6`, `tbx6s`,
-`tbx0`: NCBI's bytes with `bbm|456` in the place of `gim|456`, put back). The rows
+for a `-db` hit of BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX, which write it as itself (`db.id.psr.gim.bnm6`, `bp6`,
+`tbx6s`, `tbx0`, and `tn6s`, `tn0` with the query `ids/psr_qg.faa`, a part of `gim|456` in frame 3: NCBI's bytes with
+`bbm|456` in the place of `gim|456`, put back). The rows
 `db.id.psr.gim.bp6q`, `bnm6q` and `tbx6q` (`qseqid`, which reads nothing of the subject; the blastn row without the
 `Error pre-fetching sequence data` warning of NCBI's own run) are NCBI's bytes, and `db.id.psr.gim.ni.reject` (psiblast
 with three rounds; `sseqid`, where NCBI writes `Unknown`) is LOSAT's refusal.
@@ -1526,6 +1527,10 @@ lookups of its taxids. `tests/taxonomy_read_order.rs` compares LOSAT's merged st
 before F's description line, where the sorted report reads first. With `-db "ids/txr_p ids/txr_s"` and `-db "ids/txr_n
 ids/txr_sn"` (A in both), and with `ids/pdup_tu`, `ids/pdupe_at` and `ids/ndup_at`, two copies of one record are one hit:
 NCBI loads the first database's copy alone (BLASTX and TBLASTX; cases `*.pf*` with the prefetch on).
+
+TBLASTN reads such a hit once too (cases `tblastn.cp*` and `tblastn.pf*`): the protein query `ids/txr_q.faa` with `-db
+"ids/txr_n ids/txr_sn"`, and `ids/pdup_q.faa` with `ids/ndup_at`, of whose copies only the second has a taxid, which nothing
+asks for.
 
 Review 3 of pssmread (rows `db.id.prd3.*`; `ids/prd_np` and its version 4 copy `ids/prd_np_4` from `ids/prd_np.faa`, A and B
 without `-parse_seqids` and taxid 99990 by `-taxid 99990`, and `ids/prd_tc` from `ids/prd_tc.faa`, A taxid 99990 and B taxid
@@ -2767,8 +2772,8 @@ BLASTN and TBLASTN inputs of the query-anchored rows (rows `db.of1.bn.*` and `db
   the query's 61-80), `t_fr` (two plus frames over 46-55), `t_ins`, `t_mins` (insertions on a plus and a minus
   frame), `t_mdel`, `t_code` (codons that genetic code 2 translates otherwise: AGA, AGG, ATA, TGA);
   `tnsids.fa`: four of them under parsed ids; `tnqid.fa` (`lcl|Query_1`) and `tnqgi.fa` (`gi|778|lcl|Query_1`):
-  the refusals `db.of1.tn.qid.reject` and `db.of1.tn.qgi.reject` (NCBI's merge reads the protein query as the
-  sequence's nucleotides; its description line shows the query's title).
+  the row `db.of1.tn.qgi` (NCBI's merge reads the protein query as the
+  sequence's nucleotides; its description line shows the query's title; LOSAT shows the sequence that was hit).
 - `bnsr.nal`: an alias of the OIDs 2 to 4 of `bns` (rows labelled by OID).
 
 The databases (version 4; `.njs` deleted). Run from `LOSAT/`:
@@ -3269,6 +3274,7 @@ The rows `db.tmask.tx.hard.{nib,nia_nib}.nident.6` (PR #2579) read inputs writte
 aligned to `ni_q.fna` in frames 1/-3 with one identical residue, whose codon has the masked base (61); and
 `ni_a.fna`, another sequence of the same id (`nid1`). The frame's masked part starts one residue past that codon, so the
 HSP holds the residue, and the engine leaves it out of its count: NCBI's `nident` is 0 alone and 1 beside `pident`.
+`db.tmask.tn.hard.nia_nib.nident.6` is TBLASTN's search of the two with `ni_qp.faa`, the residues of `ni_q.fna` in frame 1.
 
 ```
 python3 ../make_dbmaskt_nident.py .
@@ -3672,7 +3678,7 @@ then FAM's A, B, A), `tc_qv5u2` (w1, then `tc_qu8`'s second query), `tc_qv5du` (
 (w1, then V5Z's letters), a batch each with `BATCH_SIZE=50`, read batches after the one that stops
 (`tests/prefetch_stop_title_posts.rs`, line RG-XT unit U10), and `multidb/u10_mpa.faa` (`multidb/mix2_qt`'s mix2_u,
 then one query of P69905's letters followed by those of FAM's A) shows A after a `Hit` that throws in one batch
-(row `db.tchar.tblastn.u10.mpa15`); `tc_u8_*` holds a UTF8String title,
+(row `db.tchar.tblastn.u10.mpa15.reject`); `tc_u8_*` holds a UTF8String title,
 which `tc_qu8`'s first query reads (NCBI's warning 803.10), and titles with 0xE9 for the second query. `tc_tax_*`
 holds `tc_*`'s subjects with taxid 9606 (rows `tax.*`, with the taxonomy databases of `tests/seqdb/taxdb`);
 `tc_fam_*` holds 14 titles with 0xE9 in three families (OIDs 0 to 5, 6 to 10, 11 to 13), one query each, which
@@ -5124,16 +5130,16 @@ of `g`. Made with NCBI BLAST+ 2.17.0 from `LOSAT/tests/blast_formatter`:
 
     makeblastdb -in ../db_search/sh1_ids/t.faa -dbtype prot -parse_seqids -title t -out ../db_search/sh1_ids/t
 
-## BLASTN and TBLASTX rows whose ids meet, or whose id NCBI does not find (line RG-ID items E1, #2579, and E4, #2700)
+## BLASTN, TBLASTN and TBLASTX rows whose ids meet, or whose id NCBI does not find (line RG-ID items E1, #2579, E2, #2736, and E4, #2700)
 
-BLASTN and TBLASTX write each hit with the title, ids, length and letters of the sequence
-that was hit (`AGENTS.md` rule 3). Where the sections above say what NCBI's own run writes for a BLASTN or TBLASTX row (another
+BLASTN, TBLASTN and TBLASTX write each hit with the title, ids, length and letters of the sequence
+that was hit (`AGENTS.md` rule 3). Where the sections above say what NCBI's own run writes for a BLASTN, TBLASTN or TBLASTX row (another
 record's title or letters, `Unknown`, length 0, a hit left out or joined with the next one, a stop at a database without an
 accession table, the line `Error pre-fetching sequence data`), or that LOSAT refuses the search, the row's frozen bytes are now those
 of NCBI's run in which each hit is found as itself: parts `ncbi-own:` and `ncbi-changed:` of the row's covers cell
-(`db_search_manifest/README.md`). Rows that tested the same thing as a row that is left were taken out (about 430 of TBLASTX, 331 of BLASTN), so a
-BLASTN or TBLASTX row named above may be gone, and a BLASTN row named above with `.reject` at its end may now be a written row
-without it; the rows of the other programs are as they were.
+(`db_search_manifest/README.md`). Rows that tested the same thing as a row that is left were taken out (about 430 of TBLASTX,
+about 400 of TBLASTN, 331 of BLASTN), so a BLASTN, TBLASTN or TBLASTX row named above may be gone, and a BLASTN or TBLASTN row
+named above with `.reject` at its end may now be a written row without it; the rows of the other programs are as they were.
 
 - `of1/txself_q.fa`, `of1/txrep2_q.fa`: copies of `of1/txself.fa` and `of1/txrep2.fa`, the queries of rows whose query is
   the `-subject` file too (`db.of1.tx.self.ql.f1`, `db.of1.tx.throw.si.f1`): the judge gives the two files new ids apart.

@@ -1,0 +1,110 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nv6.fna
+           4 sequences; 1,800 total letters
+
+
+
+Query= qh1
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC blank line                                                       173     9e-62
+
+
+
+Query_1  1    HMDGGLCDCEEDCHDTYRFDQCDMFLEYHHRIYDYTTHHNKNWNRGIVAKNRWQDRDRCA  60
+1ABC     1    ............................................................  180
+
+Query_1  61   NPGFLMSPKCWETPGICDHK  80
+1ABC     181  ....................  240
+
+
+Lambda      K        H        a         alpha
+   0.326    0.142    0.540    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 31200
+
+
+Query= qi
+
+Length=140
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00002 own title of I                                               296     7e-110
+
+
+
+Query_2   1    KNISYKWFLHTMQMQIDSHDRLCQCNQPQISQGEERCWWGNVNCCDKFACEDRQKETLYV  60
+AAA00002  1    ............................................................  180
+
+Query_2   61   DDLKAPYCNRKQVTFTQWTAIYCRAKKEYHSNCIRIIGTMNDQETAPVPIFLHCHPDWPY  120
+AAA00002  181  ............................................................  360
+
+Query_2   121  DSFTWDNHHYYSSRPCVVQC  140
+AAA00002  361  ....................  420
+
+
+Lambda      K        H        a         alpha
+   0.325    0.136    0.500    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 57500
+
+
+Query= qh2
+
+Length=80
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC blank line                                                       173     9e-62
+
+
+
+Query_3  1    HMDGGLCDCEEDCHDTYRFDQCDMFLEYHHRIYDYTTHHNKNWNRGIVAKNRWQDRDRCA  60
+1ABC     1    ............................................................  180
+
+Query_3  61   NPGFLMSPKCWETPGICDHK  80
+1ABC     181  ....................  240
+
+
+Lambda      K        H        a         alpha
+   0.326    0.142    0.540    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 31200
+
+
+  Database: nv6.fna
+    Posted date:  Dec 26, 2026  10:41 PM
+  Number of letters in database: 1,800
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

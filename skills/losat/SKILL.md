@@ -149,7 +149,7 @@ print(outcome.reports[0].text)
 
 `outcome.hsps` is a `pylosat.HspTable` (Arrow PyCapsule; `pylosat` itself needs no `pyarrow`). Convert it with `polars.DataFrame(outcome.hsps)`, `pyarrow.table(outcome.hsps)`, or `pandas.DataFrame.from_arrow(outcome.hsps)` (requires pandas 3.0+ and `pyarrow`), or index `outcome.hsps[i]` (1-based coordinates and 0-based plus-strand slices `hsp.query_range`, `hsp.subject_range`).
 
-`pylosat` runs `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, and 8 database, masking, and archive tools; `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, and `cleanup-blastdb-volumes.py` are CLI-only. See [Python (`pylosat`)](https://satoshikawato.github.io/LOSAT/libraries/python.html).
+`pylosat.Search` runs all nine search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`), and top-level `pylosat` functions of the same names run the 12 database, masking, archive, and domain tools; the only CLI-only program is `cleanup-blastdb-volumes.py`. Search strategy files (`-import_search_strategy`, `-export_search_strategy`) also need the CLI. `pylosat` 0.2.0 lacks `deltablast`, `rpsblast`, `rpstblastn`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`, and `rpsbproc`; use the CLI for them there. See [Python (`pylosat`)](https://satoshikawato.github.io/LOSAT/libraries/python.html).
 
 ## 8. Privacy
 

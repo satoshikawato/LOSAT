@@ -93,7 +93,9 @@ fn hit_lists_are_the_same_without_the_rejected_lists() {
     };
     let mut random = Random::xorshift(0x2545_f491_4f6c_dd1d);
     let mut dropped = 0;
-    for _ in 0..300 {
+    for round in 0..300 {
+        // Every other round without the e-values that count as 0, so that its bars are e-values.
+        let evalues = &EVALUES[3 * (round % 2)..];
         let num_queries = 1 + random.below(6usize);
         let size = 1 + random.below(4usize);
         let bars = HitListBars::new(num_queries);
@@ -103,7 +105,7 @@ fn hit_lists_are_the_same_without_the_rejected_lists() {
         for oid in 0..60 {
             let mut hits: Vec<PrelimHit> = (0..random.below(9u32))
                 .map(|_| {
-                    let evalue = random.pick(&EVALUES);
+                    let evalue = random.pick(evalues);
                     hit(
                         random.below(num_queries) as u32,
                         evalue,

@@ -41,7 +41,8 @@
 //!   before (`block_bytes`), so every sequence is searched once;
 //! - the owner hands the blocks' results over in ordinal order, and a block's results in the
 //!   order of its sequences (blast_engine.c:1553-1554), so the hit lists receive the one-thread
-//!   order's updates. No floating-point operation changes order;
+//!   order's updates, but for those they would reject (`hit_list_bars.rs`). No floating-point
+//!   operation changes order;
 //! - a thread makes one scratch (`new_scratch`, `ScratchUse::Worker`) when it claims its first
 //!   block and keeps it for the blocks it claims after, in increasing order, so what its scratch
 //!   searched before a sequence changes from one execution to the next (as with the rounds'

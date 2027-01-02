@@ -8,7 +8,9 @@
 //! The subjects are 400 copies of 1,500 letters of LC738874 with 0 to 159 changed letters each, in no
 //! order of their similarity, so the hit lists (10 preliminary lists at `-max_target_seqs 1`) go on
 //! taking better subjects, and meet equal ones, until late. The queries are all 1,500 letters, whose
-//! best e-values compare as equal to 0, and eight pieces of 150 letters, whose e-values do not.
+//! best e-values compare as equal to 0, and eight pieces of 150 letters, whose e-values do not. A
+//! second file has one more query of 3,000 letters: with more than 8,000 letters on both strands a
+//! search keeps its diagonals in a hash table, whose hand-over has its own path, not in an array.
 
 use crate::support::nucl::{genome, push_record, Prng};
 use crate::support::{argument, losat, makeblastdb, scratch, LosatCommand};
@@ -18,7 +20,8 @@ const SUBJECTS: usize = 400;
 #[test]
 fn the_report_is_the_same_when_rejected_lists_do_not_wait() {
     let dir = scratch("losat-hit-list-bars");
-    let letters = &genome("LC738874.fasta").to_ascii_uppercase()[20_000..21_500];
+    let genome = genome("LC738874.fasta").to_ascii_uppercase();
+    let letters = &genome[20_000..21_500];
     let mut random = Prng(0x9e37_79b9_7f4a_7c15);
     let mut text = Vec::new();
     for i in 0..SUBJECTS {
@@ -38,16 +41,24 @@ fn the_report_is_the_same_when_rejected_lists_do_not_wait() {
     for (i, piece) in letters.chunks(150).take(8).enumerate() {
         push_record(&mut text, format!("piece{i}").as_bytes(), piece, 70);
     }
-    let queries = dir.join("queries.fna");
-    std::fs::write(&queries, text).unwrap();
+    let array = dir.join("array.fna");
+    std::fs::write(&array, &text).unwrap();
+    push_record(&mut text, b"long", &genome[20_000..23_000], 70);
+    let hash = dir.join("hash.fna");
+    std::fs::write(&hash, text).unwrap();
 
     let subjects = argument(&subjects);
-    for target in [["-subject", &subjects], ["-db", &db]] {
+    for (queries, target) in [
+        (&array, ["-subject", &subjects]),
+        (&array, ["-db", &db]),
+        (&hash, ["-subject", &subjects]),
+        (&hash, ["-db", &db]),
+    ] {
         for task in ["megablast", "blastn", "dc-megablast", "blastn-short"] {
             let search = |threads: u32, extra: &[&str]| {
                 losat()
                     .args(["blastn", "-task", task, "-outfmt", "6"])
-                    .query(&queries)
+                    .query(queries)
                     .args(target)
                     .args(["-evalue", "1e-5"])
                     .args(extra)
@@ -73,7 +84,7 @@ fn the_report_is_the_same_when_rejected_lists_do_not_wait() {
                 let one_thread = search(1, extra);
                 assert!(rows(&one_thread.text(), "whole") > 0, "{task} {extra:?}");
                 for threads in [2, 8] {
-                    let what = format!("{target:?} {task} {extra:?} threads {threads}");
+                    let what = format!("{queries:?} {target:?} {task} {extra:?} threads {threads}");
                     assert!(search(threads, extra) == one_thread, "{what}");
                 }
             }

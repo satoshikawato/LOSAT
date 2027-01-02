@@ -17,8 +17,8 @@
 //!   (the ordinal ids differ and no e-value is a NaN: a search space times the exponential of a
 //!   finite number). So the root only goes towards better lists, and a list that is after any
 //!   earlier root is after the root at its own hand-over: a thread may read an old bar;
-//! - the e-value and the score of a list's first HSP are the best of its HSPs, so a list is after
-//!   the root exactly when each of its HSPs is, taken alone. Where a bar does not decide (an equal
+//! - a list's first HSP by e-value has the best e-value, and the best score of the HSPs with that
+//!   e-value, so a list is after the root exactly when each of its HSPs is, taken alone. Where a bar does not decide (an equal
 //!   e-value, an equal score, whose order the ordinal ids give), the list is kept and the hit list
 //!   decides.
 
@@ -83,16 +83,17 @@ impl HitListBars {
     }
 
     /// Drops the HSPs of the queries whose hit lists will reject this subject's list. The others
-    /// stay, in their order and with every HSP of their query.
+    /// stay, in their order and with every HSP of their query. Where no HSP is rejected (no hit
+    /// list is full), one look at the bars is all that it costs.
     #[inline]
     pub(super) fn drop_rejected(&self, hits: &mut Vec<PrelimHit>) {
-        if !hits.is_empty() {
-            self.drop_rejected_of(hits);
+        if hits.iter().any(|hit| self.rejects(hit)) {
+            self.drop_rejected_lists(hits);
         }
     }
 
     #[inline(never)]
-    fn drop_rejected_of(&self, hits: &mut Vec<PrelimHit>) {
+    fn drop_rejected_lists(&self, hits: &mut Vec<PrelimHit>) {
         let Some(first) = hits.iter().position(|hit| !self.rejects(hit)) else {
             *hits = Vec::new();
             return;

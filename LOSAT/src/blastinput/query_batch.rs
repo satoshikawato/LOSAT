@@ -274,11 +274,11 @@ pub(crate) struct BatchCount {
 /// The ids by which a query record of `length` letters meets the other queries of its scope: none
 /// for a record without letters where the search reports it apart (`letterless_apart`,
 /// `QueryScopes::with_letterless_apart`).
-fn scope_ids<'r>(
+fn scope_ids(
     letterless_apart: bool,
-    believed: Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>,
+    believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     length: usize,
-) -> Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds> {
+) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds> {
     believed.filter(|_| length > 0 || !letterless_apart)
 }
 

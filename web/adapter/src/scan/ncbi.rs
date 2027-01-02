@@ -628,14 +628,14 @@ const LETTERS: [u8; 53] = *b"*ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 /// the counts of the letters that the reader stores for them. A byte has four counts side by side,
 /// that the bytes take in turn, so that in a run of one letter an addition does not wait for the
 /// one before.
-pub(crate) struct Tally([[u64; 4]; 256]);
+pub(crate) struct Tally(Box<[[u64; 4]; 256]>);
 
 /// The most bytes that one call counts.
 const TALLY_BYTES: usize = 64 * 1024;
 
 impl Tally {
     pub fn new() -> Self {
-        Self([[0; 4]; 256])
+        Self(Box::new([[0; 4]; 256]))
     }
 
     /// Counts `bytes`.
@@ -648,7 +648,7 @@ impl Tally {
     /// Not inlined: a browser runs a function that is new in slow code until it is called again.
     #[inline(never)]
     fn add_stretch(&mut self, bytes: &[u8]) {
-        let counts = &mut self.0;
+        let counts = &mut *self.0;
         let mut fours = bytes.chunks_exact(4);
         for four in &mut fours {
             counts[four[0] as usize][0] += 1;
@@ -824,7 +824,7 @@ struct Records<S> {
     need_defline: bool,
     current: Option<Builder>,
     /// The bytes of the current record's data lines.
-    tally: Box<Tally>,
+    tally: Tally,
     /// The current record's `sequence_offset` is the next byte that the line reader
     /// reads after its defline.
     awaiting_sequence: bool,
@@ -846,7 +846,7 @@ impl<S: Sink> Records<S> {
             first_line: None,
             need_defline: true,
             current: None,
-            tally: Box::new(Tally::new()),
+            tally: Tally::new(),
             awaiting_sequence: false,
             sink,
             error: None,

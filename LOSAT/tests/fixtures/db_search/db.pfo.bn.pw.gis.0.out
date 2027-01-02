@@ -523,7 +523,7 @@ Length=1620
 Sequences producing significant alignments:                          (Bits)  Value
 
 loadord the unparsed hit at OID 0                                     1927    0.0  
-ref|NM_000002.1|Unknown                                               1066    0.0  
+ref|NM_000002.1|loadord packed number 2                               1066    0.0  
 
 
 >loadord the unparsed hit at OID 0
@@ -606,7 +606,54 @@ Query  1598  TAAATAAAATCCAGTTTGAAAGC  1620
 Sbjct  1021  TAAATAAAATCCAGTTTGAAAGC  1043
 
 
-Sequence with id NM_000002 no longer exists in database...alignment skipped
+>NM_000002.1 loadord packed number 2
+Length=577
+
+ Score = 1066 bits (577),  Expect = 0.0
+ Identities = 577/577 (100%), Gaps = 0/577 (0%)
+ Strand=Plus/Plus
+
+Query  1    ACTCTTCTGGTCCCCACAGACTCAGAGAGAACCCACCATGGTGCTGTCTCCTGCCGACAA  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    ACTCTTCTGGTCCCCACAGACTCAGAGAGAACCCACCATGGTGCTGTCTCCTGCCGACAA  60
+
+Query  61   GACCAACGTCAAGGCCGCCTGGGGTAAGGTCGGCGCGCACGCTGGCGAGTATGGTGCGGA  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   GACCAACGTCAAGGCCGCCTGGGGTAAGGTCGGCGCGCACGCTGGCGAGTATGGTGCGGA  120
+
+Query  121  GGCCCTGGAGAGGATGTTCCTGTCCTTCCCCACCACCAAGACCTACTTCCCGCACTTCGA  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  GGCCCTGGAGAGGATGTTCCTGTCCTTCCCCACCACCAAGACCTACTTCCCGCACTTCGA  180
+
+Query  181  CCTGAGCCACGGCTCTGCCCAGGTTAAGGGCCACGGCAAGAAGGTGGCCGACGCGCTGAC  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  CCTGAGCCACGGCTCTGCCCAGGTTAAGGGCCACGGCAAGAAGGTGGCCGACGCGCTGAC  240
+
+Query  241  CAACGCCGTGGCGCACGTGGACGACATGCCCAACGCGCTGTCCGCCCTGAGCGACCTGCA  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  CAACGCCGTGGCGCACGTGGACGACATGCCCAACGCGCTGTCCGCCCTGAGCGACCTGCA  300
+
+Query  301  CGCGCACAAGCTTCGGGTGGACCCGGTCAACTTCAAGCTCCTAAGCCACTGCCTGCTGGT  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  CGCGCACAAGCTTCGGGTGGACCCGGTCAACTTCAAGCTCCTAAGCCACTGCCTGCTGGT  360
+
+Query  361  GACCCTGGCCGCCCACCTCCCCGCCGAGTTCACCCCTGCGGTGCACGCCTCCCTGGACAA  420
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  361  GACCCTGGCCGCCCACCTCCCCGCCGAGTTCACCCCTGCGGTGCACGCCTCCCTGGACAA  420
+
+Query  421  GTTCCTGGCTTCTGTGAGCACCGTGCTGACCTCCAAATACCGTTAAGCTGGAGCCTCGGT  480
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  421  GTTCCTGGCTTCTGTGAGCACCGTGCTGACCTCCAAATACCGTTAAGCTGGAGCCTCGGT  480
+
+Query  481  GGCCATGCTTCTTGccccttgggcctccccccagcccctcctccccttcctgcacccgta  540
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  GGCCATGCTTCTTGCCCCTTGGGCCTCCCCCCAGCCCCTCCTCCCCTTCCTGCACCCGTA  540
+
+Query  541  cccccGTGGTCTTTGAATAAAGTCTGAGTGGGCGGCA  577
+            |||||||||||||||||||||||||||||||||||||
+Sbjct  541  CCCCCGTGGTCTTTGAATAAAGTCTGAGTGGGCGGCA  577
+
+
 
 Lambda      K        H
     1.33    0.621     1.12 

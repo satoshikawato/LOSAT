@@ -18,6 +18,7 @@ use crate::algorithm::rps_search::engine::{
     batch_gapped_k, RpsFrame, RpsQuery, RpsRun, RpsSearch, RpsWorkers,
 };
 use crate::algorithm::rps_search::scoring::RpsScoring;
+use crate::algorithm::rps_search::unit_scoring::{QueryBlocks, UnitScoring};
 use crate::algorithm::rps_search::volumes::{
     mask_unsupported_letters, merge_volume, report_ordinal_ids, shift_ordinal_ids, ProfileLetters,
     RpsUnits, RpsVolumeError, RpsVolumeSet, RpsVolumeSetup,
@@ -29,7 +30,7 @@ use crate::algorithm::tblastx::lookup::{
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::QueryScopesFrom;
-use crate::config::ScoringMatrix;
+use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::stats::setup::ContextEffLengths;
 use crate::stats::KarlinParams;
 
@@ -132,14 +133,10 @@ pub(super) fn note_handle_sets(
         .then(|| Param::new(fields::COMPOSITION_BASED_STATS, ParamValue::Integer(0)))
         .into_iter()
         .collect();
-    // The volumes' matrix and gap costs as the first volume's files read them (the search sets the
-    // volumes up again, `rps_search`), after `x_AdjustDbSize`'s length (`RpsUnits`).
     let db_length = database.rps_units().and_then(RpsUnits::strategy_db_length);
-    let volumes = RpsVolumeSet::of(database.seqdb());
-    let costs = RpsVolumeSetup::new(rps.program()).costs(volumes.first());
     handle.set_search_sets(
         before_batches,
-        crate::algorithm::rps_search::volumes::search_sets(db_length, costs),
+        crate::algorithm::rps_search::volumes::search_sets(db_length, &rps.shown),
         Vec::new(),
     )
 }
@@ -166,10 +163,12 @@ pub(super) fn with_units(
     database.with_rps_search(args.searchsp.unwrap_or(0), args.dbsize)
 }
 
-/// The scoring of the database's `.aux` (`RpsScoring`) in place of the run's defaults, as NCBI's
-/// set-up of each batch writes it into the options: read once at the formatter, after the check of
+/// The scorings of the database's volumes (`RpsScoring::of_database`) in place of the run's
+/// defaults, as NCBI's set-up of each volume writes them into the options: the first volume's is
+/// the run's (the queries' set-up and the footers' Karlin blocks), the last volume's the shown one
+/// (`RpsSearch::shown`). Read once at the formatter, after the check of
 /// the XInclude formats (a run that ends there opens no RPS file, `DbUse::ending_at_xinclude`) and
-/// before the queries are set up. A database whose `.aux` names no scoring that LOSAT searches
+/// before the queries are set up. An `.aux` that names no scoring that LOSAT searches
 /// keeps the defaults: the volume's set-up meets its error. The formatter, made before the first
 /// batch, keeps BLOSUM62 (`ResolvedBlastpArgs::shown_matrix`).
 ///
@@ -178,10 +177,12 @@ pub(super) fn with_units(
 #[cold]
 #[inline(never)]
 pub(super) fn take_scoring(args: &mut ResolvedBlastpArgs, database: &database::BlastpDatabase) {
-    let Some(rps) = args.rps_search.as_deref() else {
+    let Some(rps) = args.rps_search.as_mut() else {
         return;
     };
-    if let Some(scoring) = RpsScoring::of_database(database.seqdb(), rps.program()) {
+    let scorings = RpsScoring::of_database(database.seqdb(), rps.program());
+    std::sync::Arc::make_mut(rps).shown = scorings.last.unwrap_or_default();
+    if let Some(scoring) = scorings.first {
         args.matrix_bytes = scoring.name.as_bytes().to_vec();
         args.matrix_name = scoring.name;
         args.scoring = scoring.spec;
@@ -221,7 +222,9 @@ pub(super) struct RpsSearchRun<'a> {
     /// in the error of an `.aux` without a matrix name.
     pub(super) query_records: &'a [FastaRecord],
     pub(super) query_scopes: Option<QueryScopesFrom<'a>>,
-    /// `kbp_gap_std`: the table's values of the `.aux` matrix and gap costs.
+    /// `kbp_gap_std` of the first volume's `.aux` matrix and gap costs: the table's values, whose
+    /// K the footers show (`batch_gapped_k`). Each unit is searched with its own
+    /// (`UnitScoring::gapped`).
     pub(super) gapped_params: &'a KarlinParams,
     /// Whether the search has the Gumbel block (none with `-searchsp`, at any value, or
     /// `OLD_FSC`): each unit's is made from its length (`RpsUnits::gumbel_length`).
@@ -363,7 +366,7 @@ pub(super) fn rps_set_up(
     };
     let volumes = RpsVolumeSet::with_order(database.seqdb(), units.order().to_vec());
     let setup = RpsVolumeSetup::new(rps.program())
-        .with_scoring(&rps.matrix_search, args.scoring)
+        .with_matrix_search(&rps.matrix_search)
         .with_database(database.name(), volumes.volumes.len(), rps.domain_search);
     match setup.set_up(volumes.first(), cbs_mode(args) > 0)? {
         Ok(()) => Ok(()),
@@ -410,12 +413,26 @@ pub(super) fn rps_search(
     } = RpsVolumeSet::with_order(db, units.order().to_vec());
     let cbs = cbs_mode(args);
     let searchsp = args.searchsp.unwrap_or(0);
-    // Each query's effective search space in the unit being searched, with the effective lengths
-    // of the unit it was computed for (`RpsUnits::eff_lengths`): the set-up's are the first unit's;
-    // a unit of other lengths computes its own (`RpsUnits::search_space`; in the common case
-    // every unit's lengths are the first's).
-    let mut spaces: ((i64, i32), Vec<i64>) = (
-        units.eff_lengths(units.first()),
+    // The first query of each query's batch.
+    let mut batch_firsts = vec![0usize; run.contexts.len()];
+    for batch in &run.batches {
+        batch_firsts[batch.clone()].fill(batch.start);
+    }
+    // The scoring of the unit being searched and the queries' blocks with its matrix: the run's
+    // set-up made the first unit's (`take_scoring`).
+    let mut scoring = UnitScoring::of(args.scoring, cbs > 0)?;
+    let mut blocks = QueryBlocks::new(
+        (run.contexts.iter())
+            .map(|ctx| (ctx.is_valid && ctx.aa_len > 0).then_some(ctx.karlin_params))
+            .collect(),
+        &batch_firsts,
+    );
+    // Each query's effective search space in the unit being searched, with the scoring and the
+    // effective lengths of the unit it was computed for (`RpsUnits::eff_lengths`): the set-up's are
+    // the first unit's; a unit of another scoring or other lengths computes its own
+    // (`RpsUnits::search_space`).
+    let mut spaces: ((ProteinScoringSpec, (i64, i32)), Vec<i64>) = (
+        (args.scoring, units.eff_lengths(units.first())),
         run.contexts
             .iter()
             .zip(run.search_spaces)
@@ -428,45 +445,11 @@ pub(super) fn rps_search(
             })
             .collect(),
     );
-    let lambda = run.gapped_params.lambda;
-    // The score block for the matrix information of the redo.
-    let sbp = if cbs > 0 {
-        Some(crate::algorithm::rps_search::redo::redo_score_block(
-            args.scoring.matrix,
-            crate::core::psi::KarlinBlk {
-                lambda,
-                k: run.gapped_params.k,
-                h: run.gapped_params.h,
-            },
-        )?)
-    } else {
-        None
-    };
     // The X-drops in bits and the gap trigger (`RpsSearch::x_drop_bits`); the engine converts
     // them at each volume's scale (`RpsRun::cutoffs`, `RpsRun::gapped_x_drops`).
     let x_drops = rps.x_drop_bits();
     // The reports' identities (`RpsSearchRun::recount_identities`).
     let recount_identities = run.recount_identities;
-    // The first query of each query's batch: its length (`-qcov_hsp_perc`) and, among the batch's
-    // valid queries, the ungapped block that the redo's score block copy holds (`kbp_psi[0]`).
-    let mut first_query_length = vec![0usize; run.contexts.len()];
-    let mut batch_kbp: Vec<KarlinParams> =
-        run.contexts.iter().map(|ctx| ctx.karlin_params).collect();
-    for batch in &run.batches {
-        if let Some(first) = run.contexts.get(batch.start) {
-            for length in &mut first_query_length[batch.clone()] {
-                *length = first.aa_len;
-            }
-        }
-        if let Some(valid) = run.contexts[batch.clone()]
-            .iter()
-            .find(|ctx| ctx.is_valid && ctx.aa_len > 0)
-        {
-            for kbp in &mut batch_kbp[batch.clone()] {
-                *kbp = valid.karlin_params;
-            }
-        }
-    }
     let mut gapped_k = Vec::new();
     let mut moved_lengths = Vec::new();
     // The volumes' set-up kept from search to search of the database (`RpsRunState`); worker
@@ -474,13 +457,13 @@ pub(super) fn rps_search(
     // or DELTABLAST's main `-db` rounds.
     let mut state = database.rps_state();
     let state = &mut *state;
-    // Another scoring: the `.aux` has changed since the search that made the set-up.
-    if (state.setup.as_ref()).is_some_and(|setup| !setup.is_of(&rps.matrix_search, args.scoring)) {
+    // (A volume whose `.aux` has changed since gives its scoring where it opens again.)
+    if (state.setup.as_ref()).is_some_and(|setup| !setup.is_of(&rps.matrix_search)) {
         state.setup = None;
     }
     let setup = state.setup.get_or_insert_with(|| {
         RpsVolumeSetup::new(program)
-            .with_scoring(&rps.matrix_search, args.scoring)
+            .with_matrix_search(&rps.matrix_search)
             .with_database(database.name(), db_volumes.len(), rps.domain_search)
     });
     let workers = RpsWorkers::new(pool.threads());
@@ -499,23 +482,8 @@ pub(super) fn rps_search(
         // the run only when it is batch 0; otherwise the later volumes go on for the batches
         // before it (one of them may fail there first), as `search_window` of RPSTBLASTN does.
         let live = failed.as_ref().map_or(spans.len(), |(batch, _)| *batch);
-        // The unit's Gumbel block (none with `-searchsp`, at any value, or `OLD_FSC`), from its
-        // own length (`RpsUnits::gumbel_length`).
-        let gumbel = if run.gumbel {
-            Some(
-                crate::stats::lookup_protein_gumbel_params(
-                    &args.scoring,
-                    units.gumbel_length(unit),
-                )
-                .ok_or_else(|| {
-                    anyhow::anyhow!("missing NCBI gumbel parameters for supported blastp scoring")
-                })?,
-            )
-        } else {
-            None
-        };
-        let files = match setup.open(volume, cbs > 0)? {
-            Ok(files) => files,
+        let (files, opened) = match setup.open(volume, cbs > 0)? {
+            Ok(opened) => opened,
             Err(error) => {
                 let first = run.batches.first().cloned().unwrap_or_default();
                 return Err(rps_volume_error(
@@ -526,6 +494,33 @@ pub(super) fn rps_search(
                 )
                 .into());
             }
+        };
+        // The run read the first volume's scoring and the last one's before (`take_scoring`).
+        let place = (position, order.len());
+        opened.check_read_before(place, &args.scoring, &rps.shown, program)?;
+        if scoring.take(opened.spec)? {
+            blocks = QueryBlocks::of_matrix(
+                opened.spec.matrix,
+                run.contexts.iter().map(|ctx| {
+                    (ctx.is_valid && ctx.aa_len > 0).then(|| &ctx.aa_seq[1..ctx.aa_seq.len() - 1])
+                }),
+                &batch_firsts,
+            );
+        }
+        // The unit's Gumbel block (none with `-searchsp`, at any value, or `OLD_FSC`), from its
+        // own length (`RpsUnits::gumbel_length`).
+        let gumbel = if run.gumbel {
+            Some(
+                crate::stats::lookup_protein_gumbel_params(
+                    &scoring.spec,
+                    units.gumbel_length(unit),
+                )
+                .ok_or_else(|| {
+                    anyhow::anyhow!("missing NCBI gumbel parameters for supported blastp scoring")
+                })?,
+            )
+        } else {
+            None
         };
         // The unit's concatenated length where NCBI's engine meets it, in the unit's search of the
         // first batch with a valid query (after the queries' set-up and the unit's setup, which
@@ -546,19 +541,20 @@ pub(super) fn rps_search(
         };
         // Each query's effective search space in this unit (`spaces`).
         let lengths = units.eff_lengths(unit);
-        if lengths != spaces.0 {
+        if (scoring.spec, lengths) != spaces.0 {
             spaces = (
-                lengths,
+                (scoring.spec, lengths),
                 run.contexts
                     .iter()
-                    .map(|ctx| {
-                        if !(ctx.is_valid && ctx.aa_len > 0) {
+                    .zip(&blocks.queries)
+                    .map(|(ctx, block)| {
+                        if block.is_none() {
                             Ok(0)
                         } else {
                             units.search_space(
                                 unit,
                                 ctx.aa_len as i64,
-                                run.gapped_params,
+                                &scoring.gapped,
                                 searchsp,
                                 program,
                             )
@@ -575,15 +571,16 @@ pub(super) fn rps_search(
             .map(|(length, count)| {
                 run.contexts
                     .iter()
-                    .map(|ctx| {
-                        if !(ctx.is_valid && ctx.aa_len > 0) {
+                    .zip(&blocks.queries)
+                    .map(|(ctx, block)| {
+                        if block.is_none() {
                             Ok(0)
                         } else {
                             Ok(crate::stats::setup::calc_eff_lengths(
                                 ctx.aa_len as i64,
                                 length,
                                 count,
-                                run.gapped_params,
+                                &scoring.gapped,
                                 0,
                                 program,
                             )?
@@ -597,19 +594,19 @@ pub(super) fn rps_search(
             queries: run
                 .contexts
                 .iter()
-                .zip(&first_query_length)
+                .zip(&batch_firsts)
                 .zip(&masked)
-                .zip(&batch_kbp)
+                .zip(blocks.queries.iter().zip(&blocks.batches))
                 .zip(search_spaces)
                 .map(
-                    |((((ctx, &first), masked), &batch_kbp), &search_space)| RpsQuery {
+                    |((((ctx, &first), masked), (block, &batch_kbp)), &search_space)| RpsQuery {
                         frames: vec![RpsFrame {
                             frame: 0,
                             search_space,
                             aa_seq: masked.as_deref().unwrap_or(&ctx.aa_seq),
-                            valid: ctx.is_valid && ctx.aa_len > 0,
-                            kbp_std: ctx.karlin_params,
-                            first_query_length: first,
+                            valid: block.is_some(),
+                            kbp_std: block.unwrap_or_default(),
+                            first_query_length: run.contexts[first].aa_len,
                             // The letters as read where the searched ones are masked: before
                             // SEG and the lower-case masks (`aa_seq_nomask`), else before the
                             // 26-column mask. The tabular report with a field list counts its
@@ -629,8 +626,8 @@ pub(super) fn rps_search(
                     },
                 )
                 .collect(),
-            matrix: args.scoring.matrix,
-            gapped: *run.gapped_params,
+            matrix: scoring.spec.matrix,
+            gapped: scoring.gapped,
             gumbel: gumbel.as_ref(),
             batches: &spans,
             eff_lengths: lengths,
@@ -642,7 +639,7 @@ pub(super) fn rps_search(
             evalue: args.evalue,
             prelim_evalue,
             cbs,
-            sbp: sbp.as_ref(),
+            sbp: scoring.sbp.as_ref(),
             hitlist_size: args.traceback_hitlist_size(),
             prelim_hitlist_size: run.prelim_hitlist_size,
             window: args.window_size,
@@ -795,23 +792,21 @@ pub(super) fn rps_search(
 
 /// The `EffectiveSearchSpace` option that the search of a query batch leaves in NCBI's options
 /// handle, which the search strategy's next request holds, for the batch's first query `ctx`
-/// (`RpsUnits::request_space` of the last unit; `-searchsp` as given, also for an invalid query,
-/// whose space is 0 without it).
+/// (`RpsUnits::request_space` of the last unit, with the gapped block of its scoring,
+/// `RpsSearch::shown`; `-searchsp` as given, also for an invalid query, whose space is 0 without
+/// it).
 #[cold]
 #[inline(never)]
 pub(super) fn request_space(
     units: &RpsUnits,
     args: &ResolvedBlastpArgs,
+    rps: &RpsSearch,
     ctx: &QueryContext,
-    gapped: &KarlinParams,
 ) -> Result<i64> {
-    let program = args
-        .rps_search
-        .as_deref()
-        .map_or("RPSBLAST", RpsSearch::program);
     match args.searchsp.unwrap_or(0) {
         0 if ctx.is_valid && ctx.aa_len > 0 => {
-            units.request_space(ctx.aa_len as i64, gapped, program)
+            let gapped = crate::stats::lookup_protein_params(&rps.shown.spec);
+            units.request_space(ctx.aa_len as i64, &gapped, rps.program())
         }
         0 => Ok(0),
         searchsp => Ok(searchsp),

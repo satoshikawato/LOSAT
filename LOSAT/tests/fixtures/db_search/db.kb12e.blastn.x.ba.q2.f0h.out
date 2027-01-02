@@ -27,10 +27,11 @@ Length=730
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-<a title="Show report for AB111111.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB111111.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB111111.1 </a>a                                                          <a href=#1234>665</a>     0.0  
+<a title="Show report for AB222222.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB222222.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >AB222222.1 </a>b                                                          <a href=#1234>665</a>     0.0  
+<a title="Show report for AB111111.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB111111.1?report=genbank&log$=nucltop&blast_rank=2&RID=" >AB111111.1 </a>a                                                          <a href=#1234>665</a>     0.0  
 
 
-><a title="Show report for AB111111.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB111111.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AB111111.1</a><a name=1234></a> a
+><a title="Show report for AB222222.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB222222.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >AB222222.1</a><a name=1234></a> b
 Length=830
 
  Score = 665 bits (360),  Expect = 0.0
@@ -43,11 +44,11 @@ Sbjct  1    TTTGATTCAAACTAGGCCAAGATCTACCGATTACTTGTTAGAGGTCGTGTTTTAGTCCCA  60
 
 Query  431  TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAG<font color="#000000">aaaaaaaaaaaaaaaaaaaa</font>  490
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  61   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAG<font color="#000000">aaaaaaaaaaaaaaaaaaaa</font>  120
+Sbjct  61   TAGACCCTGTGGTGCAGTGTCCGAAGGGGATAATCTCAAGAAAAAAAAAAAAAAAAAAAA  120
 
 Query  491  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>GATCCTCGCCGAAGTTAGGA  550
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  121  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>GATCCTCGCCGAAGTTAGGA  180
+Sbjct  121  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGATCCTCGCCGAAGTTAGGA  180
 
 Query  551  GGCCCTGCGGTGGGCATTCTAATTTTATTTAAAAGAGTCAATTTGAATACTGCGCACTTA  610
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
@@ -72,11 +73,11 @@ Sbjct  511  CGCTGTAATGCGATGCTCTTGACAGGGCACTCGACTACGTCGATAAGTTTTGGCTTCTGA  570
 
 Query  61   TACTTGAGCCTTAGCGCCTCGACATATCCTTCCAAACTTATCCGTGTAAGTTTGAGG<font color="#000000">aaa</font>  120
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  571  TACTTGAGCCTTAGCGCCTCGACATATCCTTCCAAACTTATCCGTGTAAGTTTGAGG<font color="#000000">aaa</font>  630
+Sbjct  571  TACTTGAGCCTTAGCGCCTCGACATATCCTTCCAAACTTATCCGTGTAAGTTTGAGGAAA  630
 
 Query  121  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>  180
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-Sbjct  631  <font color="#000000">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</font>  690
+Sbjct  631  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  690
 
 Query  181  GGGACATCGGACAACTCGAGATATTCATTTCGAACAGGCCTGTAGACCGAAAGAATTCTT  240
             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
@@ -90,6 +91,9 @@ Query  301  ACAGGACGTGAACGTAGTTC  320
             ||||||||||||||||||||
 Sbjct  811  ACAGGACGTGAACGTAGTTC  830
 
+
+><a title="Show report for AB111111.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/AB111111.1?report=genbank&log$=nuclalign&blast_rank=2&RID=0" >AB111111.1</a><a name=1234></a> a
+Length=830
 
  Score = 665 bits (360),  Expect = 0.0
  Identities = 360/360 (100%), Gaps = 0/360 (0%)

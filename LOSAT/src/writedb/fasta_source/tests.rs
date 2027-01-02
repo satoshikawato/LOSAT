@@ -2,12 +2,11 @@
 //! `-parse_seqids`).
 //!
 //! The expected values are what makeblastdb printed and what its databases hold
-//! (`makeblastdb_cases`, and the values cited in the tests). The tests add the part of
-//! `CBuildDatabase::AddSequences` that decides whether a sequence is stored (`run`), so
-//! that a whole input compares with makeblastdb's messages and database.
+//! (`LOSAT/tests/unit/makeblastdb_cases/fasta.tsv`, and the values cited in the tests). The
+//! tests add the part of `CBuildDatabase::AddSequences` that decides whether a sequence is
+//! stored (`run`), so that a whole input compares with makeblastdb's messages and database.
 
-mod makeblastdb_cases;
-
+use crate::utils::case_file_tests::CaseFile;
 use crate::utils::random_tests::Random;
 use std::io::Read;
 
@@ -16,29 +15,49 @@ use super::*;
 use crate::seqdb::{SeqDb, SeqType};
 
 /// A sequence of a makeblastdb database.
-pub(super) struct Rec {
+struct Rec {
     /// The title of the header file.
-    pub(super) title: &'static [u8],
-    pub(super) length: u64,
+    title: Vec<u8>,
+    length: u64,
     /// The residues as letters (NCBIstdaa or the bases with their ambiguity codes).
-    pub(super) residues: &'static str,
+    residues: String,
     /// Whether the sequence has an ambiguity block (possibly an empty one).
-    pub(super) ambiguity: bool,
+    ambiguity: bool,
 }
 
 /// One input and what makeblastdb made of it.
-pub(super) struct Case {
-    pub(super) name: &'static str,
-    pub(super) protein: bool,
-    pub(super) input: &'static [u8],
+struct Case {
+    name: String,
+    protein: bool,
+    input: Vec<u8>,
     /// The reader's warnings, in order.
-    pub(super) warnings: &'static [&'static str],
+    warnings: Vec<String>,
     /// `Ignoring sequence '<id>' as it has no sequence data`.
-    pub(super) ignored: &'static [&'static str],
+    ignored: Vec<String>,
     /// The text after `BLAST Database creation error: `.
-    pub(super) error: Option<&'static str>,
+    error: Option<String>,
     /// The sequences of the database; `None` when makeblastdb wrote none.
-    pub(super) records: Option<&'static [Rec]>,
+    records: Option<Vec<Rec>>,
+}
+
+/// The cases of `fasta.tsv`; `none<TAB>title` stands for no database.
+fn makeblastdb_cases() -> Vec<Case> {
+    let text = include_str!("../../../tests/unit/makeblastdb_cases/fasta.tsv");
+    CaseFile::new("fasta.tsv", text).cases(|file, name| Case {
+        name,
+        protein: file.parsed("protein"),
+        input: file.bytes("input"),
+        warnings: file.list("warning", CaseFile::text),
+        ignored: file.list("ignored", CaseFile::text),
+        error: file.optional("error", CaseFile::text),
+        records: Some(file.list("title", |file, key| Rec {
+            title: file.bytes(key),
+            length: file.parsed("length"),
+            residues: file.text("residues"),
+            ambiguity: file.parsed("ambiguity"),
+        }))
+        .filter(|records| !records.is_empty()),
+    })
 }
 
 /// What makeblastdb reports for an input, and the sequences it stores.
@@ -224,14 +243,14 @@ fn differences(case: &Case, outcome: &Outcome) -> Vec<String> {
             outcome.ignored, case.ignored
         ));
     }
-    if outcome.error.as_deref() != case.error {
+    if outcome.error != case.error {
         found.push(format!(
             "error {:?}, makeblastdb {:?}",
             outcome.error, case.error
         ));
     }
     // A database is written only without an error.
-    let Some(records) = case.records else {
+    let Some(records) = &case.records else {
         return found;
     };
     if outcome.added.len() != records.len() {
@@ -247,7 +266,7 @@ fn differences(case: &Case, outcome: &Outcome) -> Vec<String> {
             found.push(format!(
                 "sequence {index}: title {:?}, makeblastdb {:?}",
                 String::from_utf8_lossy(&bioseq.title),
-                String::from_utf8_lossy(record.title)
+                String::from_utf8_lossy(&record.title)
             ));
         }
         if bioseq.length != record.length {
@@ -280,14 +299,16 @@ fn differences(case: &Case, outcome: &Outcome) -> Vec<String> {
 #[test]
 fn makeblastdb_cases_match() {
     let mut failures = Vec::new();
-    for case in makeblastdb_cases::CASES {
-        let outcome = run(case.input, case.protein);
+    let cases = makeblastdb_cases();
+    assert_eq!(cases.len(), 178);
+    for case in &cases {
+        let outcome = run(case.input.as_slice(), case.protein);
         for difference in differences(case, &outcome) {
             failures.push(format!("{}: {difference}", case.name));
         }
         let short = run(
             ShortReads {
-                rest: case.input,
+                rest: &case.input,
                 step: 0,
             },
             case.protein,
@@ -297,7 +318,6 @@ fn makeblastdb_cases_match() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert!(makeblastdb_cases::CASES.len() > 150);
 }
 
 /// A gap line's modifier value or name that a warning quotes stays as it is, also where it reads

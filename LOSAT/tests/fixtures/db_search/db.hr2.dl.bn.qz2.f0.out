@@ -18,32 +18,31 @@ Length=240
                                                                       Score     E
 Sequences producing significant alignments:                          (Bits)  Value
 
-XX_000009.1 X copy in Y                                               444     3e-129
+XX_000001.1 X protein                                                 444     3e-129
 
 
->YA_000001.1 Y protein
- XX_000009.1 X copy in Y
+>XX_000001.1 X protein
 Length=240
 
  Score = 444 bits (240),  Expect = 3e-129
- Identities = 67/240 (28%), Gaps = 0/240 (0%)
+ Identities = 240/240 (100%), Gaps = 0/240 (0%)
  Strand=Plus/Plus
 
 Query  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
-              |              |  |    |               |   |    |  |      
-Sbjct  1    TCTAAAACCAACTTTCCGGCTAACTCTAAACGTTACATTGTTGCTTACTTTCGTAACGGT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    CGTGTTCGTCGTACCTGGCATGGTACCTCTTACGGTGAACGTCTGTTTGATGTTTGTTAC  60
 
 Query  61   CCGCGTTACGGTTACGCTACCGATTGTTGTCATATTTACGCTCGTATGCGTTGGCATACC  120
-              || ||   |  | | ||||        |  |  |  |  |  |  ||||   ||    
-Sbjct  61   ATGCATTGTTGGCATGATACCATGCCGGATGCTTGTACCATTGATCAGCGTGAACAGTTT  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CCGCGTTACGGTTACGCTACCGATTGTTGTCATATTTACGCTCGTATGCGTTGGCATACC  120
 
 Query  121  ATTCTGTCTGCTGATCGTAAACAGGTTGATAAAATGATTACCCTGGCTGATTGGGAACCG  180
-             || |||  | || | ||         |||           |    || |   ||   | 
-Sbjct  121  GTTATGTACGTTGGTTGTGTTGGTACCGATCCGTACCAGTACTCTTCTTACCCGGTTGCT  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  ATTCTGTCTGCTGATCGTAAACAGGTTGATAAAATGATTACCCTGGCTGATTGGGAACCG  180
 
 Query  181  GAACTGCCGGATGCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  240
-            || |      |     | |   |      |  |    |    |||            | |
-Sbjct  181  GATCATAAAAACAACCCGCTGGAAAAAATTATGAACAACACCTGGACCGGTGCTCCGCAG  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  GAACTGCCGGATGCTGCTCATCATTGTTCTCCGCCGCAGGATTGGCATAAAATGGATCTG  240
 
 
 

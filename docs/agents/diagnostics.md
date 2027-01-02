@@ -7353,11 +7353,13 @@ Scheduling (each value computed by one thread with the original function; order 
   x1.00, 10,000 bases x0.99 and x1.00, 50,000 bases x0.99 and x1.00; 300 bases x1.01 on Neoverse N2 (65 ms), x0.98 on
   x86-64 with `=0` too. On N2 the searches of tblastn and blastx take 1.7 to 4.3 % more instructions, one protein's 0.1 to
   0.2 % fewer. tblastx on x86-64 (arm64 keeps NCBI's loop): AP027131 x AP027133 and 50,000 bases
-  against EDL933 x0.98 to 0.99. Max RSS x0.992 to 1.013: on arm64 128 KB more in most tblastn
-  and blastx searches, with `=0` too but for the 40 proteins; on x86-64 within the spread of the rounds. The 128 KB are
-  file-backed pages of the program and its libraries, the only files mapped: on Neoverse N2 the private memory (`RssAnon`)
-  is the same as dev's with one and with 40 proteins against EDL933 and with 300 bases (GitHub run 53227433444, medians of
-  21 rounds).
+  against EDL933 x0.98 to 0.99. Max RSS x0.992 to 1.013. On arm64 it is 128 KB
+  higher in most tblastn and blastx searches, with `=0` too (40 proteins: 128 KB less in one run, 256 more in another):
+  pages of the program and its libraries, the only files mapped. At the peak, on Neoverse N2, `RssAnon` is the same as dev's
+  and `RssFile` 128 KB higher with one and with 40 proteins against EDL933 and 64 KB with blastx's 300 and 1,500 bases
+  (GitHub run 53229009851, both values of one read of `/proc/<pid>/status`, medians of 25 rounds; max RSS moves in steps of
+  128 KB there). On x86-64 tblastn's medians are 0.04 to 0.5 MB higher in 17 of 18 cases, in rounds that lie 2 MB apart in
+  every arm; blastx's are not.
 - `LOSAT_X_LISTSTEP=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2026-11-23;
   `=0` turns it off; `tblastx/x_scan_byte_vector.rs` `list_mask`, `X_MASK_POS`, `opaque_entry`, `opaque_bits`,
   `X_LIST_STEP`; `x_scan_byte_lanes.rs` `put_lanes16`, `bits_set`): the vector candidate stage of the scan on presence

@@ -562,20 +562,20 @@ def test_the_phi_blast_rounds_subjects_have_the_rows_of_their_occurrence():
     assert len(set(found)) == len(found)
 
 
-def test_the_phi_blast_subjects_under_a_query_without_letters_have_rows_without_a_cover():
-    # NCBI's reports name the hits of the second query by the record without letters before it
-    # (`Query= e1 empty`), whose length 0 divides no Query Cover; the queries after have one.
+def test_the_phi_blast_subjects_after_a_query_without_letters_have_their_own_querys_cover():
+    # The hits of the second query stand under it, not under the record without letters before it
+    # as in NCBI's reports, so each has a Query Cover of the query that was searched.
     outcome = Search("psiblast").run(
         Sequences.from_fasta(engine_file("fasta/psiblast/ps8_e1_q3.faa")),
         Database(engine_file("db_search/paja")),
         phi_pattern=engine_file("fixtures/phi/c2c.pat"),
         subject_rows=True,
     )
-    first, second, *others = [query.subjects() for query in outcome.queries()]
-    assert first and not second and any(others)
-    assert all(hits.row.query_cover is None for hits in first)
-    assert {hits.row.text().query_cover for hits in first} == {"N/A"}
-    assert all(hits.row.query_cover is not None for hits in itertools.chain(*others))
+    queries = outcome.queries()
+    first, second, *others = [query.subjects() for query in queries]
+    assert not first and queries[0].stats is None
+    assert second and any(others)
+    assert all(hits.row.query_cover is not None for hits in itertools.chain(second, *others))
     assert pickle.loads(pickle.dumps(outcome)) == outcome
 
 

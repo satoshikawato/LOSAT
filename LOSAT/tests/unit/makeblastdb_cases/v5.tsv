@@ -13,8 +13,9 @@
 # by `D/d3/oid/gen_oid_cases.py`); do not edit by hand. `<D>` is the output directory, `<T>`
 # the build time and `<S>` the seconds of the timed line; in the index file of a column (`.?aa`, `.?ba`, ...) the creation time of the column is `<C>`.
 #
-# The format, and what each field is: LOSAT/src/writedb/tests/case_files.rs. The generator wrote a
-# Rust table, which moved to this file on 2027-01-02 with every value as it was.
+# The format: LOSAT/src/utils/case_file_tests.rs; what each field is:
+# LOSAT/src/writedb/tests/case_files.rs. The generator wrote a Rust table, which moved to this file
+# on 2027-01-02 with every value as it was.
 case	L_new
 run
 word	-in

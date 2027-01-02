@@ -14,7 +14,7 @@ use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::seqdb::SeqType;
 use crate::utils::test_dir::TempDir;
 
-pub(super) mod case_files;
+mod case_files;
 use case_files::{
     app_cases, fix_cases, parse_cases, v5_cases, Expected, FixCase, ParseCase, V5Case,
 };

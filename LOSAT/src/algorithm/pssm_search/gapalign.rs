@@ -911,6 +911,9 @@ pub(crate) struct PssmTraceback {
 /// absolute query position.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4599-4718
+// Never inlined: in a caller's loop over profiles its inner loop took other registers when that loop
+// changed (rpstblastn +0.27 % instructions for one test before each profile).
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pssm_gapped_alignment_with_traceback<R: PssmRows>(
     rows: &R,

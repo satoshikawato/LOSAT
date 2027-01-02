@@ -305,9 +305,11 @@ pub(super) struct RpsSearched {
     pub(super) moved_lengths: Vec<(usize, ContextEffLengths)>,
     /// The number of volumes searched.
     pub(super) volumes: usize,
-    /// The HSPs of each query's profiles that the alias files' OID range leaves out past the
-    /// formatter's cut (`report_ordinal_ids`), which left the hit lists: outfmt 7's count and the
-    /// prefetch's limit count them (`report_prep::report_values`). Empty where none left.
+    /// The HSPs of each query's profiles that left the hit lists past the formatter's cut
+    /// (`report_ordinal_ids`: RPSBLAST's whose definition lines the alias files all remove, over
+    /// several volumes, and in DELTABLAST's domain search those out of the OID range too): outfmt
+    /// 7's count and the prefetch's limit count them (`report_prep::report_values`). Empty where
+    /// none left.
     pub(super) unlisted: Vec<usize>,
 }
 
@@ -743,9 +745,10 @@ pub(super) fn rps_search(
     }
     drop(workers);
     // The reports look the profiles up by ordinal id (`report_ordinal_ids`), batch after batch as
-    // NCBI's loop reports them, up to a batch whose search failed: a profile that they would not
-    // find among those they report (the first `-max_target_seqs` of each query's merged list)
-    // ends the run at its batch; one past that cut leaves the list, its HSPs counted
+    // NCBI's loop reports them, up to a batch whose search failed: a profile that LOSAT refuses
+    // among those they report (the first `-max_target_seqs` of each query's merged list; RPSBLAST:
+    // one whose definition lines the alias files all remove, over several volumes) ends the run at
+    // its batch; such a one past that cut leaves the list, its HSPs counted
     // (`RpsSearched::unlisted`). A batch whose merge compared a Seq-align without its E-value is
     // refused before its reports (`merge_evalue_absent_refusal`). Either refusal ends the run
     // after the reports of the batches before (`batch_report_error`), as RPSTBLASTN's `replay`,

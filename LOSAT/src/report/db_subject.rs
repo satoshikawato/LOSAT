@@ -14919,11 +14919,11 @@ impl HitLoads {
     /// that load it: the call's answer, which is each report's ([`HitLoads::thrown_in`]) where the
     /// call's reports are of one batch's scope (the scope finds the subject in every report of it
     /// that shows it, or in none: the walk records no throw for a found subject). The writers read
-    /// `thrown_in`, but the default rows of BLASTN, TBLASTX, TBLASTN and BLASTX, BLASTX's rows of
-    /// a field list, `blast_xml::HitNames::of`, the organism report (`report::tax_report`) and
-    /// BLASTX's description lines of found queries (`report::pairwise`'s
-    /// `BlastxSections::labels_of`), which read this. Every table row asks this: a run without a load that throws makes the one
-    /// test here, in the caller.
+    /// `thrown_in`, but `common::tabular::stopped_subject`, the XML and JSON of every program
+    /// (`report::blast_xml::subjects::HitNames::of`) and the organism report
+    /// (`report::tax_report`), which read this.
+    /// Every table row asks this: a run without a load that throws makes the one test here, in the
+    /// caller.
     #[inline]
     pub fn thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
         if self.throws.is_empty() {

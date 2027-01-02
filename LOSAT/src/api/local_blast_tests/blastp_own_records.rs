@@ -184,7 +184,8 @@ fn try_report(words: &[&str], outfmt: &str) -> Result<String, String> {
         Commands::Psiblast(args) => crate::algorithm::psiblast::run(args, settings),
         Commands::Deltablast(args) => crate::algorithm::deltablast::run(args, settings),
         Commands::Rpsblast(args) => crate::algorithm::rpsblast::run(args, settings),
-        _ => unreachable!("the four programs of blastp's engine"),
+        Commands::Rpstblastn(args) => crate::algorithm::rpstblastn::run(args, settings),
+        _ => unreachable!("the programs of blastp's engine, and rpstblastn"),
     };
     let report = std::fs::read(&out).unwrap_or_default();
     let _ = std::fs::remove_file(&out);
@@ -773,6 +774,19 @@ fn a_querys_masks_lie_on_its_own_row() {
     }
 }
 
+/// A gene of `protein`: one codon for each residue.
+fn gene(protein: &str) -> String {
+    const CODONS: [&str; 20] = [
+        "GCT", "TGT", "GAT", "GAA", "TTT", "GGT", "CAT", "ATT", "AAA", "CTG", "ATG", "AAT", "CCT",
+        "CAA", "CGT", "TCT", "ACT", "GTT", "TGG", "TAT",
+    ];
+    let codon = |residue: u8| {
+        let at = RESIDUES.iter().position(|&it| it == residue);
+        CODONS[at.expect("one of the 20 residues")]
+    };
+    protein.bytes().map(codon).collect()
+}
+
 /// The alias file `range.pal` over the profile databases `names`, whose range has the ordinal ids from
 /// `first` to `last`, or all without one: the value of `-db`.
 fn alias(folder: &Folder, names: &str, range: Option<(u32, u32)>) -> String {
@@ -786,9 +800,9 @@ fn alias(folder: &Folder, names: &str, range: Option<(u32, u32)>) -> String {
 
 // RPS-BLAST's search reads every profile of a volume, also one that the alias file's range leaves out. NCBI
 // BLAST+ 2.17.0 looks such a hit up by its Seq-id among the profiles of the range: it finds none (`Unknown`,
-// or an exception), another profile, or a copy of the record. rpsblast writes the profile itself: the report
-// of the alias file without the range, as NCBI's of 2027-01-01 for a range over one volume and three, and
-// for a copy.
+// or an exception), another profile, or a copy of the record. rpsblast and rpstblastn write the profile
+// itself: the report of the alias file without the range, as NCBI's of 2027-01-01 (rpsblast) and 2027-01-02
+// (rpstblastn) for a range over one volume and three, and rpsblast's for a copy.
 #[test]
 fn a_profile_that_an_alias_range_leaves_out_is_shown_as_itself() {
     let (a, b) = (query_letters(), longer_letters());
@@ -802,11 +816,12 @@ fn a_profile_that_an_alias_range_leaves_out_is_shown_as_itself() {
         let folder = Folder::new();
         folder.profiles("a", (&format!("{shared} record a"), &a));
         folder.profiles("b", (&format!("{id} {title}"), letters));
-        let query = folder.fasta("q", &[("qry the query", &a)]);
-        let reports = |range: Option<(u32, u32)>| {
+        let protein = folder.fasta("q", &[("qry the query", &a)]);
+        let gene = folder.fasta("g", &[("qry the query", &gene(&a))]);
+        let reports = |program: &str, query: &str, range: Option<(u32, u32)>| {
             let database = alias(&folder, "a b", range);
             let words = [
-                "rpsblast", "-query", &query, "-db", &database, "-evalue", "1e-5",
+                program, "-query", query, "-db", &database, "-evalue", "1e-5",
             ];
             let table = report(&words, FIELDS);
             let shown = REPORTS.map(|outfmt| {
@@ -816,13 +831,18 @@ fn a_profile_that_an_alias_range_leaves_out_is_shown_as_itself() {
             });
             (table, shown)
         };
-        let (table, shown) = reports(Some((1, 1)));
         let own = row((id, title), letters, 0..200, &a);
-        assert_eq!(table, format!("{row_a}{own}"), "{left_out}");
-        let (all, whole) = reports(None);
-        assert_eq!(table, all, "{left_out}");
-        for ((shown, whole), outfmt) in shown.iter().zip(&whole).zip(REPORTS) {
-            assert!(shown == whole, "{left_out} -outfmt {outfmt}\n{shown}");
+        for (program, query) in [("rpsblast", &protein), ("rpstblastn", &gene)] {
+            let (table, shown) = reports(program, query, Some((1, 1)));
+            assert_eq!(table, format!("{row_a}{own}"), "{program} {left_out}");
+            let (all, whole) = reports(program, query, None);
+            assert_eq!(table, all, "{program} {left_out}");
+            for ((shown, whole), outfmt) in shown.iter().zip(&whole).zip(REPORTS) {
+                assert!(
+                    shown == whole,
+                    "{program} {left_out} -outfmt {outfmt}\n{shown}"
+                );
+            }
         }
     }
 }

@@ -1904,7 +1904,8 @@ the key, two siblings over one volume). `neg.txt` and `pos.txt` are the seqid li
 `rps/tx3v{00,01,02}.{phr,pin,pot,ptf}.gz` are the files of the volumes `rps_mini3v.00` to `.02` made as `rps/build.sh` makes
 them, with `makeprofiledb -taxid` 9606, 10090 and 562 (the other files are `rps_mini3v`'s; probe
 `PS/scripts/impl15b2_rps18_probe.sh` of line PS): row `db.ps15b2.rps.tax3v.18`, the organism report of the merged
-volumes at `-max_target_seqs 1` with the taxonomy database `tests/seqdb/taxdb/good`.
+volumes at `-max_target_seqs 1` with the taxonomy database `tests/seqdb/taxdb/good`; rows `db.rps.3v.fo11.tax.mts1.18` and
+`db.rpstbn.3v.fo11.tax.mts1.18`, the same through `rps/fo11rps3v.pal`, whose range leaves two of the three profiles out.
 `omb` (`make_oidmask.sh`) holds the byte 0x80 in the titles of two predicted lines, patched into its `.phr` after a
 build with `#` there, behind `ombx.pal` (`OID_MASK_TYPE 1`): row `db.om.bp.rej.omb.6` and A271. `ompart.pal` (`nol.msk`:
 OIDs 0, 3, 4, 6 and 7, each left with a line under the type) is the input of makeblastdb case `B_al_om`; `ompartn.nal`
@@ -2366,8 +2367,8 @@ most 9 in BLOSUM62).
   and 5, `l400`, `l1000`, `l2p30`, `l2p31`, `l2p63` and `l2p63p1` `LENGTH` 400, 1000, 2^30, 2^31, 2^63 and 2^63 + 1 (the last
   two 0 and negative as NCBI's `Int8`), `nm300` and `nm562` `NSEQ` -300 and -562, `l400n200`, `l0n600` and `l2p63p1n600`
   `LENGTH` 400, 0 and 2^63 + 1 with `NSEQ` 200, 600 and 600. The rows `db.rps.{1v,2v,3v}.*`, `db.rpstbn.{1v,3v}.*`,
-  `db.rpstbn.fo11.e5.6`, `db.{rps,rpstbn}.{empty,nolet}.*`, the row `db.rps.rej.fo22` and the rejection rows `db.rps.rej.{l0,nm300,l2p30,l2p31,over,n5.over,l563n0.oldfsc}`,
-  `db.rpstbn.rej.{l0,nm300,fo22,l563n0.oldfsc}` search them (NCBI's search units of item D1a-4: one volume is searched with
+  `db.rpstbn.fo11.e5.6`, `db.{rps,rpstbn}.{empty,nolet}.*`, the rows `db.rps.rej.fo22`, `db.rpstbn.rej.fo22` and the rejection rows `db.rps.rej.{l0,nm300,l2p30,l2p31,over,n5.over,l563n0.oldfsc}`,
+  `db.rpstbn.rej.{l0,nm300,l563n0.oldfsc}` search them (NCBI's search units of item D1a-4: one volume is searched with
   all its keys, its `LENGTH` plus `NSEQ` the concatenated length of the search, several volumes each bare under the
   database's length and count; the queries `tests/fasta/rps/lc403.faa`, `lcm2.faa`, `lc403.fna` and `over.faa` are records
   of `q40.faa` and `nq.fna` whose trees end below the rows, or whose extension runs past the last profile; fix round 1 of
@@ -5173,7 +5174,8 @@ be gone, or have lost its `.reject` ending; the rows of the other programs are a
 - The rows that keep `.reject` (`db.hr2.bp.gmi3.b1.6.reject`, `db.id.blastp.joined.qcovs.6.reject`, `db.id.blastp.look.held.pdb.6.reject`,
   `db.x7.bp.qid2.b1.f5.reject`, `db.x7.bp.b2.bs1.f6.reject`, `db.x7.bp.case2.b1.f6.reject`, `db.x7.bp.tax.b1.f5.reject`,
   `db.x7.s7.v.bp.map1.reject`) are read or named by that name in the tests; they are no refusals any more. Nor are
-  `db.rps.rej.fo22`, `db.ol.rps.rej.only2w` and `db.ol.rps.rej.no2w`, whose names keep `.rej.`.
+  `db.rps.rej.fo22`, `db.ol.rps.rej.only2w` and `db.ol.rps.rej.no2w`, nor `rpstblastn`'s `db.rpstbn.rej.fo22`,
+  `db.rpstbn.rej.fo22.c1` and `db.ol.rtbn.rej.no2w`, whose names keep `.rej.`.
 - `dbmaskp/own_a`, `own_b`, `own_s` (each `gb|KPA00001.1|`; `own_a` and `own_b` hold a filler too), `own_q.faa`, `own_sq.faa` (the
   query `gb|KPA00001.1|`): rows `db.dbmaskp.own.*`, a sequence with the database masks of another one that has its id. The masks are the
   lower-case letters of the FASTA files. In `dbmaskp/`, for X of `a`, `b`, `s`:

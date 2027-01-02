@@ -542,7 +542,7 @@ fn a_profile_with_score_0_alone_posts_its_title_in_each_batch() {
 
 // NCBI reads the header of such a profile also where the alias file's range leaves it out.
 // (rpstblastn is not run over the first: it aligns a profile out of the range there, where NCBI
-// crashes and LOSAT refuses.)
+// crashes: PD-LOSAT-NCBI-DEFECTS #2788.)
 #[test]
 fn a_profile_out_of_the_range_with_score_0_alone_posts_its_title() {
     let first = Profiles {

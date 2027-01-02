@@ -7354,8 +7354,9 @@ Scheduling (each value computed by one thread with the original function; order 
   x86-64 with `=0` too. On N2 the searches of tblastn and blastx take 1.7 to 4.3 % more instructions, one protein's 0.1 to
   0.2 % fewer. tblastx on x86-64 (arm64 keeps NCBI's loop): AP027131 x AP027133 and 50,000 bases
   against EDL933 x0.98 to 0.99. Max RSS x0.992 to 1.013. On arm64 it is 128 KB
-  higher in most tblastn and blastx searches, with `=0` too (40 proteins: 128 KB less in one run, 256 more in another):
-  pages of the program and its libraries, the only files mapped. At the peak, on Neoverse N2, `RssAnon` is the same as dev's
+  higher in most tblastn and blastx searches, with `=0` too (40 proteins: 128 KB less in one run; 256 KB more in two
+  others, there with 188 KB more `RssAnon`). With the switch on the rise is pages of the program and its libraries, the only
+  files mapped. At the peak, on Neoverse V3, `RssAnon` is the same as dev's
   and `RssFile` 128 KB higher with one and with 40 proteins against EDL933 and 64 KB with blastx's 300 and 1,500 bases
   (GitHub run 53229009851, both values of one read of `/proc/<pid>/status`, medians of 25 rounds; max RSS moves in steps of
   128 KB there). On x86-64 tblastn's medians are 0.04 to 0.5 MB higher in 17 of 18 cases, in rounds that lie 2 MB apart in

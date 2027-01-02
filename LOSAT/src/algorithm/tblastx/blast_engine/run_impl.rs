@@ -56,6 +56,9 @@ pub use x_seed_release::print_summary as x_seed_release_print_summary;
 // No NCBI counterpart: a timer; it computes no value NCBI computes and none the search reads.
 #[path = "../x_search_timing.rs"]
 mod x_search_timing;
+// What each format of a call reads for its report.
+#[path = "../format_reads.rs"]
+mod format_reads;
 // EXPERIMENT (LOSAT_X_TBXQFRAMES): the SEG of a query batch's frames on the search pool, one task
 // per frame (see tblastx/x_query_frames.rs). A child module of this file, as x_seed_release is.
 //
@@ -2326,16 +2329,11 @@ pub(crate) struct TblastxReportRun<'a> {
     /// The subject set's numbers (the BLAST XML computes a query's length adjustment again
     /// from them).
     pub numbers: &'a SubjectSetNumbers,
-    /// `-db`, XML2 and JSON: the taxid of each reported sequence by rank and what the taxonomy
-    /// database says about it (empty for the other formats).
-    pub xml_taxa: &'a super::super::database::XmlTaxa,
+    /// What each format of the call shows of the taxonomy database, in order.
+    pub names: &'a [format_reads::FormatNames],
     /// `-db`, a custom tabular report that shows a taxonomy field: the taxonomy of each reported
     /// sequence by rank (`TblastxDatabase::tabular_taxonomy`; empty otherwise).
     pub tabular_taxonomy: &'a [crate::report::tabular::TabularTaxonomy],
-    /// `-db`: the names of the taxonomy database that the rows of the run's custom report (the
-    /// command line's one `-outfmt`) look up (`TblastxDatabase::tabular_names`); `None`: every
-    /// lookup fails (no name field, no `taxdb.bti`, `-subject`).
-    pub tabular_names: Option<&'a crate::report::tabular::TabularNames>,
     /// `-db`, a custom tabular report whose fields read the definition line: NCBI's posts of each
     /// read of a reported sequence's by a row, by rank (`TblastxDatabase::title_decodes`,
     /// `QueryWarnings::title_read`).
@@ -2974,6 +2972,7 @@ fn write_tblastx_outputs(
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:68-93
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
         let side_sink = format.sink.side_files().cloned();
+        let names = &run.names[format_index];
         // The format's report, whose error goes to its refusal (below).
         let written = (|| -> anyhow::Result<()> {
             let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
@@ -3247,7 +3246,7 @@ fn write_tblastx_outputs(
                     xml_only_xml2,
                     &mut writer,
                     (&hits, seqalign_identities.as_deref()),
-                    run,
+                    (run, &names.xml_taxa),
                     warnings.as_mut(),
                 )?,
                 // The XML2 and JSON documents (outfmt 16 and 15, and 14 and 13 as side files next to
@@ -3265,7 +3264,7 @@ fn write_tblastx_outputs(
                         xml_only_xml2,
                         &mut writer,
                         (&hits, None),
-                        run,
+                        (run, &names.xml_taxa),
                         warnings.as_mut(),
                     )?
                 }
@@ -3280,6 +3279,7 @@ fn write_tblastx_outputs(
                             query_titles: &query_titles,
                             database: &database,
                             subject_ids: &subject_ids,
+                            names: names.tabular.as_ref(),
                             unsearched: &unsearched,
                         },
                         &mut writer,
@@ -5469,21 +5469,6 @@ impl BatchReports<'_> {
                 )
             }
         };
-        // `-db`, XML2 and JSON: the taxid of each reported sequence, and what the taxonomy
-        // database says about it (the refusals of both come before any byte).
-        let xml_taxa = match (&self.subjects, &database) {
-            (ShownSubjects::Database { database, .. }, Some(shown))
-                if outputs.formats.iter().any(|format| {
-                    matches!(
-                        report::output_format(format.outfmt),
-                        report::TblastxOutputFormat::Xml2(_)
-                    )
-                }) =>
-            {
-                database.read_taxids(shown.reported, &hits)?
-            }
-            _ => Default::default(),
-        };
         // `-db`, a custom tabular report that shows `staxid`, `staxids` or a taxonomy name: the
         // taxonomy of each reported sequence (a header that does not decode is refused before
         // any byte, `tabular`).
@@ -5500,28 +5485,20 @@ impl BatchReports<'_> {
             }
             _ => Vec::new(),
         };
-        // And the names of the taxonomy database that its rows look up (with their refusals,
-        // before any byte).
-        let custom_tabular = outputs
-            .formats
-            .iter()
-            .find_map(|format| match report::output_format(format.outfmt) {
-                report::TblastxOutputFormat::CustomTabular(spec) => Some(spec),
-                _ => None,
-            });
-        // A `-subject` search's organism report (outfmt 18) looks names up in the run's
-        // database.
-        let tabular_names = match (&self.subjects, custom_tabular) {
-            (ShownSubjects::Database { database, .. }, Some(spec)) => {
-                database.tabular_names(spec, &tabular_taxonomy)?
+        // And what each format shows of the taxonomy database (with the refusals, before any byte).
+        let source = match (&self.subjects, &database) {
+            (ShownSubjects::Database { database, .. }, Some(shown)) => {
+                Some((*database, shown.reported))
             }
-            (_, Some(_)) => self
-                .args
-                .subject_taxdb
-                .as_ref()
-                .map(|taxdb| taxdb.report_names(Some(self.args.app().ncbi_name()))),
             _ => None,
         };
+        let names = format_reads::names_of_formats(
+            self.args,
+            source,
+            &mut outputs.formats,
+            &hits,
+            &tabular_taxonomy,
+        )?;
         // NCBI's posts of each read of a reported sequence's definition line by the rows or the
         // pairwise report, made where the database has a title that posts (`shared::title_decodes`);
         // each reader asks whether its read posts (`TabularWriter::title_posts`,
@@ -5556,9 +5533,8 @@ impl BatchReports<'_> {
                 epilog,
                 queries_before: first,
                 numbers: self.numbers,
-                xml_taxa: &xml_taxa,
+                names: &names,
                 tabular_taxonomy: &tabular_taxonomy,
-                tabular_names: tabular_names.as_ref(),
                 title_decodes: &title_decodes,
                 archive_spans: &done.spans,
                 x_pool: crate::algorithm::tblastx::x_rpt_par::pool(self.x_search_pool),

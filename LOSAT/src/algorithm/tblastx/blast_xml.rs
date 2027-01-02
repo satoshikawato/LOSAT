@@ -167,20 +167,19 @@ pub(crate) fn xml2_run(run: &TblastxReportRun<'_>) -> Xml2Run {
 /// subject title that NCBI crashes on (`names::Refusal`) is refused before the first byte; every
 /// other text is written as NCBI's streams write it. `all_masks`: the masks of every searched
 /// query are listed (XML2 and JSON), not those of the queries with hits alone (outfmt 5).
-/// `run.xml_taxa` holds the taxids of the database sequences that XML2 and JSON show.
+/// `taxa` holds the taxids of the database sequences that XML2 and JSON show.
 pub(crate) fn write_tblastx_xml<W: StructuredXml>(
     document: &mut W,
     all_masks: bool,
     only_xml2: bool,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     (hits, identities): (&[TblastxHsp], Option<&[u32]>),
-    run: &TblastxReportRun<'_>,
+    (run, taxa): (&TblastxReportRun<'_>, &super::database::XmlTaxa),
     mut warnings: Option<&mut QueryWarnings<'_>>,
 ) -> Result<()> {
     let args = run.args;
     // The name in LOSAT's refusals: the running application's.
     let program = args.app().name();
-    let taxa = run.xml_taxa;
     let (db_name, db_num, db_len, db_len_overflow, db_lines) = match &run.database {
         Some(database) => (
             database.name,

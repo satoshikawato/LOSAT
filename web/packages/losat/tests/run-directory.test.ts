@@ -6,7 +6,7 @@
 // reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DirectoryFrame } from '../src/domain/tool-frames.ts';
-import { CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, OUTSIDE_DIRECTORY, OUTSIDE_FD, PAGE_BYTES, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES } from '../src/infra/reactor/run-directory.ts';
+import { CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, OUTSIDE_DIRECTORY, OUTSIDE_FD, PAGE_BYTES, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, START_BYTES, TABLE_BYTES } from '../src/infra/reactor/run-directory.ts';
 import type { BlobReader } from '../src/infra/reactor/input-source.ts';
 
 const ERRNO = {
@@ -300,17 +300,17 @@ describe("the run's working directory", () => {
     expect(reader.reads).toEqual([]);
   });
 
-  it("reads few pages twice where a run fetches a database's sequences in score order, each in several passes, beyond KEEP_BYTES", () => {
+  it("reads few pages twice where a run fetches a database's sequences in score order, each in several passes, beyond START_BYTES", () => {
     // blast_formatter of a -db archive (M1B, 2026-12-22): each subject's last byte, its sequence, its last byte again, in
     // the order of the scores (random places of the .nsq), and the subjects again in a second pass; 3,749 reads of the
     // Blobs for 500 subjects before, as each tiny read was a piece of its own and 64 pieces kept.
-    const nsq = new Uint8Array(12 * MIB).map((_, i) => (i * 3 + (i >> 9)) % 247);
+    const nsq = new Uint8Array(40 * MIB).map((_, i) => (i * 3 + (i >> 9)) % 247);
     const { directory, reader, pread } = preadOf('db.nsq', nsq);
     let seed = 7;
     const next = () => (seed = (seed * 48271) % 2147483647);
-    const subjects = Array.from({ length: 600 }, () => (next() % (nsq.length / PAGE_BYTES)) * PAGE_BYTES + (next() % (PAGE_BYTES - 300)));
+    const subjects = Array.from({ length: 1200 }, () => (next() % (nsq.length / PAGE_BYTES)) * PAGE_BYTES + (next() % (PAGE_BYTES - 300)));
     const blocks = new Set(subjects.map((at) => Math.floor(at / PAGE_BYTES)));
-    expect(blocks.size * PAGE_BYTES).toBeGreaterThan(KEEP_BYTES);
+    expect(blocks.size * PAGE_BYTES).toBeGreaterThan(START_BYTES);
     const reads: number[] = [];
     // Each look at the clock is 0.1 ms after the last: the reads of the Blob take a large share of the run.
     let now = 0;
@@ -325,7 +325,7 @@ describe("the run's working directory", () => {
     }
     // The run keeps more as it reads again what went: the third pass finds every page.
     expect(reads[2]).toBe(0);
-    expect(directory.keptBytes).toBeGreaterThan(KEEP_BYTES);
+    expect(directory.keptBytes).toBeGreaterThan(START_BYTES);
   });
 
   it("reads each place of a file ahead, however the reads of its places alternate (a database's index read in two places)", () => {

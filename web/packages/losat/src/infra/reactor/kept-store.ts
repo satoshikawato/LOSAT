@@ -26,8 +26,8 @@
 // read at most a quarter of what the store begins with ahead (one read for each thread), so that the letters read ahead
 // are still kept when their read comes, also beside the reads of an index.
 //
-// Memory. A run begins with KEEP_BYTES for each of its threads. A page that must make room is one that no thread used
-// lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have
+// Memory. A run begins with KEEP_BYTES for each of its threads, at least START_BYTES. A page that must make room is one that
+// no thread used lately (`frame`, the clock algorithm). A page that was used, went and is read again shows that more memory would have
 // saved the read, if the store had room for all that went since (as Linux decides from its refault distance,
 // mm/workingset.c). The store takes that memory, up to STORE_BYTES, where such reads take a larger share of the threads'
 // time than it is of WORTH_BYTES. All such reads count together, also those that would have needed more memory than the one
@@ -41,19 +41,20 @@
 
 /** The bytes of a page: a read of a Blob costs the same up to 64 KiB (1.1-1.4 ms in Chromium, 0.67 ms in Firefox). */
 export const PAGE_BYTES = 64 * 1024;
-/** What a run may keep from its start on, for each of its threads. */
+/** What a run may keep from its start on, for each of its threads, and with few of them: room for eight reads ahead. */
 export const KEEP_BYTES = 8 * 1024 * 1024;
+export const START_BYTES = 32 * 1024 * 1024;
 /** The most that a run keeps, reached only by one that reads again what went. */
 export const STORE_BYTES = 1024 * 1024 * 1024;
 /**
- * The most that a read takes ahead; 1 MiB in a run of one thread. A thread that needs a page waits for the whole read that
- * takes it: with 16 threads on a database of 27 GB, Firefox is faster with smaller reads and Chromium with larger ones,
- * from 1 to 8 MiB.
+ * The most that a read takes ahead, with any number of threads. A larger read costs less for its bytes (one thread reads
+ * Swiss-Prot in 0.46 s with 4 MiB and in 0.67 s with 1 MiB), and a thread that needs a page waits for the whole read that
+ * takes it: with 16 threads on a database of 27 GB, Firefox was slower with 8 MiB.
  */
-export const AHEAD_BYTES = 2 * 1024 * 1024;
+export const AHEAD_BYTES = 4 * 1024 * 1024;
 /**
- * What all of the threads' time is worth in memory (`grow`), a choice: with one thread, which begins with 8 MiB, a database
- * of 250 MiB is kept where reading it again takes 3 % of the time. It is more than a browser takes, as each read of a Blob
+ * What all of the threads' time is worth in memory (`grow`), a choice: with one thread, which begins with 32 MiB, a database
+ * of 275 MiB is kept where reading it again takes 3 % of the time. It is more than a browser takes, as each read of a Blob
  * takes about 6 KiB of Chromium's own process, which it does not give back during the search: one thread that searches
  * Swiss-Prot with 250 proteins takes 2.2 GiB there with 76,000 reads, and 1.7 GiB with 15,000, when it keeps more of what
  * it read.
@@ -135,15 +136,17 @@ function allocate(files: number, pages: number, frames: number, shared: boolean)
 
 /**
  * The store of a run of `threads` threads for its files, of these sizes, in the order of the run's list; `most`: the most
- * bytes that it may keep.
+ * bytes that it may keep, at least KEEP_BYTES for each thread.
  */
 export function makeStore(sizes: readonly number[], threads: number, shared: boolean, most = STORE_BYTES): ArrayBuffer | SharedArrayBuffer {
   if (!Number.isInteger(threads) || threads < 1) throw new Error(`a run has 1 thread or more, not ${threads}`);
   const pages = sizes.reduce((sum, size) => sum + pagesOf(size), 0);
-  const own = (threads * KEEP_BYTES) / PAGE_BYTES;
-  const wanted = Math.min(pages, Math.max(own, most / PAGE_BYTES));
+  const own = threads * KEEP_BYTES;
+  const kept = Math.max(own, most);
+  const wanted = Math.min(pages, kept / PAGE_BYTES);
   const { buffer, frames } = allocate(sizes.length, pages, wanted, shared);
-  const start = frames < wanted ? Math.min(own, frames) : own;
+  const begin = Math.max(own, Math.min(START_BYTES, kept)) / PAGE_BYTES;
+  const start = frames < wanted ? Math.min(begin, frames) : begin;
   const ints = new Int32Array(buffer, 0, HEAD_INTS + sizes.length + 1);
   ints[FILES] = sizes.length;
   ints[PAGES] = pages;

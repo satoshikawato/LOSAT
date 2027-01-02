@@ -25,4 +25,6 @@ Accession                                 Description                           
 
                                 Mus musculus (house mouse) [rodents]                                
  NP_100001 xtitle holder with the letters of qp1                                       630   0.0     
- NP_100001 xtitle holder with the letters of qp1                                       135   7e-44   
+
+                                   Homo sapiens (human) [primates]                                   
+ NP_100001 vtitle 1 unversioned                                                        135   7e-44   

@@ -55,20 +55,20 @@
               "num": 2,
               "description": [
                 {
-                  "id": "gb|KCW91004.2|",
+                  "id": "gb|KCW91004|",
                   "accession": "KCW91004",
-                  "title": "q weak_unver v2 pos2"
+                  "title": "kc12c weak_unver subject"
                 }
               ],
-              "len": 320,
+              "len": 120,
               "hsps": [
                 {
                   "num": 1,
                   "bit_score": 259.225,
                   "score": 661,
                   "evalue": 1.08439e-91,
-                  "identity": 3,
-                  "positive": 15,
+                  "identity": 120,
+                  "positive": 120,
                   "query_from": 201,
                   "query_to": 320,
                   "hit_from": 1,
@@ -76,8 +76,8 @@
                   "align_len": 120,
                   "gaps": 0,
                   "qseq": "FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKRYIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA",
-                  "hseq": "WFLQPTYNMSNPIDVQAKLYSRRITNQFTHAFWLHDMIIFGDNSISDCFPHLNEEPSPASQHMYLRRSNKFMAVEGVAPGWEKCQCVGANPAPKCTIPQNCGRCIASSSQFVISQTDAYC",
-                  "midline": "+        +   +             +      +  +              +                      G     +       +   K        +     ++    Q     "
+                  "hseq": "FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKRYIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA",
+                  "midline": "FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKRYIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA"
                 }
               ]
             }

@@ -29,6 +29,9 @@ use crate::report::record::SubjectNames;
 
 /// What the sections of a BLASTP report read (module doc).
 pub(super) struct AnchoredSequences<'a> {
+    /// Whether every hit is shown as its own sequence (`ResolvedBlastpArgs::shows_own_records`):
+    /// no subject is the query's record, and the query's masks lie on the query's rows alone.
+    pub(super) own_records: bool,
     pub(super) contexts: &'a [QueryContext],
     /// The query records (their letters, with a PSSM query's Bioseq letters, and their labels).
     pub(super) queries: ShownQueries<'a>,
@@ -52,8 +55,6 @@ pub(super) struct AnchoredSequences<'a> {
     pub(super) show_gis: bool,
     pub(super) query_masks: Option<&'a [Vec<(i32, i32)>]>,
     pub(super) subject_masks: HashMap<(u32, u32), Vec<(i32, i32)>>,
-    /// `ResolvedBlastpArgs::rows_match_by_id` of the run.
-    pub(super) rows_match_by_id: bool,
 }
 
 /// Appends the masks `masks` as positions.
@@ -67,7 +68,7 @@ fn push_masks(masks: &[(i32, i32)], out: &mut Vec<Mask>) {
 
 impl ReportSequences for AnchoredSequences<'_> {
     fn rows_match_by_id(&self) -> bool {
-        self.rows_match_by_id
+        !self.own_records
     }
 
     /// A `-subject` record read with `-parse_deflines` that is the query's record, or for which
@@ -75,6 +76,9 @@ impl ReportSequences for AnchoredSequences<'_> {
     /// item X7-6), or a database sequence for which it finds the query's own Bioseq
     /// (`report_prep::HeldLetters::found_is_query`, line RG item X7-3).
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
+        if self.own_records {
+            return false;
+        }
         match self.names {
             SubjectNames::Records(_) | SubjectNames::Coded(_) => {
                 let records = self.names.records();

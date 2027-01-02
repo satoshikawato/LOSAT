@@ -107,26 +107,26 @@ pub(crate) fn profile_bounds(files: &RpsVolumeFiles) -> Vec<(i64, i32)> {
 }
 
 /// The check of every cell with hits, as a search makes it of the words that its queries have
-/// (`rps_search::cell_check`): the refusal of the first bad one, the cells not in groups of buckets in
-/// order, and where there are such cells the regrouped table, which a search can ask for beside a bad
+/// (`rps_search::cell_check`): the refusal of the first bad one, the cells whose hits are not
+/// ascending, and where there are such cells the sorted table, which a search can ask for beside a bad
 /// cell that it does not meet.
 fn read_table(files: &RpsVolumeFiles, trace: &mut Trace) {
     let mut bad = None;
-    let mut ungrouped = Vec::new();
+    let mut unordered = Vec::new();
     for cell in 0..RPS_BACKBONE_SIZE {
         if files.pv()[cell / 64] >> (cell % 64) & 1 == 0 {
             continue;
         }
         match files.check_cell(cell) {
             Ok(true) => {}
-            Ok(false) => ungrouped.push(cell),
+            Ok(false) => unordered.push(cell),
             Err(what) => bad = bad.or(Some(what)),
         }
     }
     trace.note(&bad);
-    trace.note(&ungrouped);
-    if !ungrouped.is_empty() {
-        let table = files.grouped_table();
+    trace.note(&unordered);
+    if !unordered.is_empty() {
+        let table = files.sorted_table();
         trace.read(table.map(|(cells, overflow)| table_sums(cells, overflow)));
     }
 }

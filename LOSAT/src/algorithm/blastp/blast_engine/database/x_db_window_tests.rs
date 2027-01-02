@@ -7,8 +7,7 @@ impl PrelimSink for NoSink {
 
 fn window(sink: &mut NoSink, width: usize, floor: usize, max: usize) -> XWindow<'_, NoSink> {
     XWindow {
-        next_ordinal: 0,
-        diag_offset: 0,
+        units: XUnits::new(0, 0, 1),
         taken: 0,
         merged: 0,
         slots: std::iter::repeat_with(|| None).take(width).collect(),
@@ -71,9 +70,10 @@ fn the_bytes_of_a_block_count_its_vectors() {
     result.x_compact_hsp_lists.push((0, list));
     let block = vec![result];
     let blocks = block.capacity() * size_of::<BlastpSubjectResult>();
-    assert_eq!(
-        x_kept_bytes(&Ok((block, ScanEnd::default()))),
-        hsps + lists + blocks
-    );
-    assert_eq!(x_kept_bytes(&Err(anyhow::anyhow!("failed"))), 0);
+    let found = XFound {
+        results: block,
+        ..XFound::default()
+    };
+    assert_eq!(x_kept_bytes(&found), hsps + lists + blocks);
+    assert_eq!(x_kept_bytes(&XFound::default()), 0);
 }

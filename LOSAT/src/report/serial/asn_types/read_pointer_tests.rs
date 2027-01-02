@@ -585,7 +585,7 @@ fn the_seq_id_reader_takes_the_tables_order_and_pointer_forms() {
     assert_eq!(pdb("Seq-id ::= pdb { mol \"1ABC\", rel NULL }").rel, None);
     assert_eq!(
         pdb("Seq-id ::= pdb { mol \"1ABC\", rel :Date str \"x\" }").rel,
-        Some(Date::Str(b"x".to_vec()))
+        Some(Box::new(Date::Str(b"x".to_vec())))
     );
     let e = serial(read(
         named::SEQ_ID,

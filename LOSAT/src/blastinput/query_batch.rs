@@ -1552,10 +1552,7 @@ impl SubjectFinds {
         let finds_another_first = |query: &crate::seqid::ParsedSeqId| {
             held.get_or_init(|| {
                 let records: Vec<_> = (listed.clone()).map(|(_, subject)| Some(subject)).collect();
-                let listing = crate::report::db_subject::archive_listed(
-                    &records,
-                    crate::report::db_subject::ArchiveQueries::Unknown,
-                );
+                let listing = crate::report::db_subject::archive_listed(&records);
                 ListedSubjects::of(
                     (records.iter().flatten().enumerate())
                         .filter(|&(index, _)| listing.listed(index) == index)

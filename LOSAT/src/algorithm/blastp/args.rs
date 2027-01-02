@@ -920,12 +920,14 @@ pub struct ResolvedBlastpArgs {
 }
 
 impl ResolvedBlastpArgs {
-    /// `ImportRun::rows_match_by_id` of the run.
-    pub(crate) fn rows_match_by_id(&self) -> bool {
-        crate::report::archive::read::import::ImportRun::rows_match_by_id(
-            self.subject_ids_read,
-            self.parse_deflines,
-        )
+    /// Whether the call writes every hit with the record of the sequence that it is aligned to
+    /// (`report::db_subject::ParsedSubject::into_own`; `PD-LOSAT-NCBI-DEFECTS`), and two sequences
+    /// as two hits: blastp and rpsblast. psiblast and deltablast still write what NCBI BLAST+
+    /// 2.17.0's lookup by the Seq-id gives, deltablast also in its domain search and sections, which
+    /// are rpsblast's calls (`RpsSearch::domain_search`).
+    pub(crate) fn shows_own_records(&self) -> bool {
+        !self.app.is_psi()
+            && (self.rps_search.as_deref()).is_none_or(|search| !search.domain_search)
     }
 
     /// Program name for LOSAT's refusal messages, the program the user ran: `"DELTABLAST"` in

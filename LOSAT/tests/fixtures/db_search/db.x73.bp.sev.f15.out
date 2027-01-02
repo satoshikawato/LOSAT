@@ -27,10 +27,11 @@
               "description": [
                 {
                   "id": "kco1",
-                  "title": "q own_lcl pos1"
+                  "accession": "kco1",
+                  "title": "kc12c own_lcl subject"
                 }
               ],
-              "len": 160,
+              "len": 120,
               "hsps": [
                 {
                   "num": 1,

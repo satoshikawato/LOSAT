@@ -1,1 +1,1 @@
-Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a blastx, rpstblastn, tblastn or tblastx Seq-align in the query-anchored output formats whose query Seq-id names another sequence than its block's query are not supported by LOSAT's BLAST_FORMATTER
+Error: the archive does not tell which query each hit or mask is of: queries have one Seq-id or like ones (such as gb|X| and gb|X.1|), or the hits are in another order than the queries; run the search again with the wanted -outfmt

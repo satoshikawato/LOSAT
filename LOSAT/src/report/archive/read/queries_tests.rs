@@ -1050,7 +1050,7 @@ fn the_setup_reads_a_subject_whole_and_a_row_its_letters() {
             .item(0)
             .expect("one entry");
         let bioseq = Bioseq::of(entry.choice().1);
-        let setup = match check_setup_letters(bioseq, bioseq, protein) {
+        let setup = match check_setup_letters(bioseq, protein) {
             Ok(SubjectSetup::Read) => "ok".to_string(),
             Ok(SubjectSetup::Empty) => "empty".to_string(),
             Err(RenderError::Exception(e)) => String::from_utf8_lossy(e.get_msg()).into_owned(),
@@ -1916,7 +1916,11 @@ fn every_first_word_that_the_reader_takes_comes_back_from_a_strategy() {
             };
             let mut text = b"Bioseq ::= ".to_vec();
             let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut text);
-            crate::report::archive::bioseq::write_bioseq(&mut enc, &record.bioseq(protein));
+            crate::report::archive::bioseq::write_bioseq(
+                &mut enc,
+                &record.bioseq(protein),
+                &mut |_| {},
+            );
             assert_eq!(enc.error(), None);
             let (value, _) = read_document(&text, named::BIOSEQ, Names::STRATEGY);
             let value = value.unwrap_or_else(|error| panic!("{word}: {error:?}"));

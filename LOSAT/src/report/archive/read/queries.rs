@@ -201,7 +201,7 @@ pub(crate) fn render_subjects(
             descriptors = read;
             Ok(title)
         })?;
-        check_setup_letters(bioseq, bioseq, protein)?;
+        check_setup_letters(bioseq, protein)?;
         check_subject_letters(
             &sequence_map(sequence.inst, sequence.length)?,
             sequence.length,
@@ -1038,30 +1038,21 @@ impl LetterSink for Lines<'_> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:502-521
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1162-1207
 /// The read of a subject Bioseq by the search setup of NCBI's formatter in its scan mode
-/// (`SetupSubjects_OMF`: `GetBlastSequence` of the location of the subject `asker`, as many
-/// letters as it declares, in the Bioseq `found` that its scope finds for the location's Seq-id:
-/// `asker` itself, or an earlier one of the same Seq-id; the letters from the first, in NCBI4na
-/// for a search of nucleotide subjects, in NCBIstdaa for one of proteins, `protein`): the throws
-/// of the found one's sequence map (`seq_vector::SeqMap`), a location of 0 letters
-/// (`SubjectSetup::Empty`, the setup's warning; the found one's map is not made for it unless it
-/// has 0 letters too), the exceptions of the read of the location's letters (`letters_in`: where
-/// the found one ends before them, `cannot locate segment at <its length>`; its fills, from the
-/// first letter, are the setup's: `of6_slen_short` of agent E3, 2026-11-27, `reference out of
+/// (`SetupSubjects_OMF`: `GetBlastSequence` of the location of the whole subject `bioseq`; the
+/// letters from the first, in NCBI4na for a search of nucleotide subjects, in NCBIstdaa for one of
+/// proteins, `protein`): the throws of its sequence map (`seq_vector::SeqMap`), a location of 0
+/// letters (`SubjectSetup::Empty`, the setup's warning), the exceptions of the read of its letters
+/// (`letters_in`; its fills, from the first letter, are the setup's: `of6_slen_short` of agent E3, 2026-11-27, `reference out of
 /// range of Seq-inst data: 1024`; a coding that does not convert, `of6_c_*`: `Incompatible
 /// sequence codings: 8 -> 4`), then for a protein the residues past NCBIstdaa's 28 codes
 /// (`invalid_residues`, `of6_s_*`).
 pub(crate) fn check_setup_letters(
-    asker: Bioseq<'_>,
-    found: Bioseq<'_>,
+    bioseq: Bioseq<'_>,
     protein: bool,
 ) -> Result<SubjectSetup, RenderError> {
-    let asked = asker.length();
-    if asked == Some(0) && found.length() != asked {
-        return Ok(SubjectSetup::Empty);
-    }
-    let map = seq_vector::SeqMap::of(found)?;
+    let map = seq_vector::SeqMap::of(bioseq)?;
     // A location of `kInvalidSeqPos` letters is as long as the Bioseq that it is read from.
-    let length = match asked.map(seq_length).transpose()? {
+    let length = match bioseq.length().map(seq_length).transpose()? {
         Some(length) if length != INVALID_SEQ_POS => length,
         _ => map.length()?,
     };
@@ -1421,7 +1412,7 @@ fn far_pointer() -> RenderError {
 
 /// `Seq-inst.repr` values.
 const REPR_NOT_SET: i64 = 0;
-pub(super) const REPR_VIRTUAL: i64 = 1;
+const REPR_VIRTUAL: i64 = 1;
 const REPR_SEG: i64 = 3;
 const REPR_MAP: i64 = 7;
 

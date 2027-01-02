@@ -102,7 +102,7 @@ impl FormatterOptions {
             gap_extend,
             word_threshold,
             window_size,
-            gapped: options.program != EProgram::Tblastx,
+            gapped: gapped_search(options),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1463-1471
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blastx_options.cpp:86-90
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/tblastn_options.cpp:67-71
@@ -127,7 +127,6 @@ impl FormatterOptions {
                 Setter::GapExtensionCost(value) => values.gap_extend = *value,
                 Setter::WordThreshold(value) => values.word_threshold = *value,
                 Setter::WindowSize(value) => values.window_size = *value,
-                Setter::GappedMode(gapped) => values.gapped = *gapped,
                 Setter::SumStatisticsMode(on) => values.sum_statistics = *on,
                 Setter::EvalueThreshold(value) => values.expect = *value,
                 Setter::CompositionBasedStats(value) => values.cbs = *value,
@@ -194,7 +193,7 @@ impl FormatterOptions {
 /// `GetMatrixName()` of the options `options`: the last `MatrixName` setter, else the factory's:
 /// BLOSUM62 for the protein handles; none for the nucleotide handles (`SetMatrixName` with a null
 /// name leaves the scoring options' NULL) and for RPS-BLAST's (whose defaults set no matrix).
-fn matrix_name(options: &BuiltOptions) -> Option<Vec<u8>> {
+pub(super) fn matrix_name(options: &BuiltOptions) -> Option<Vec<u8>> {
     let set = options
         .setters
         .iter()
@@ -217,6 +216,22 @@ fn matrix_name(options: &BuiltOptions) -> Option<Vec<u8>> {
         )
         .then(|| b"BLOSUM62".to_vec())
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:812
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/tblastx_options.cpp:73
+/// `GetGappedMode` of the options: the last setter's, else the program's default, gapped but for
+/// TBLASTX.
+pub(super) fn gapped_search(options: &BuiltOptions) -> bool {
+    let set = options
+        .setters
+        .iter()
+        .rev()
+        .find_map(|setter| match setter {
+            Setter::GappedMode(gapped) => Some(*gapped),
+            _ => None,
+        });
+    set.unwrap_or(options.program != EProgram::Tblastx)
 }
 
 #[cfg(test)]

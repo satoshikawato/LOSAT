@@ -880,6 +880,9 @@ S1.blastn.useidx_force_noname.f11	blastn	-import_search_strategy {ss}/blastn.use
 # query range (PD-LOSAT-NCBI-DEFECTS exception #2626): the bytes are NCBI's run of the row's arguments with that range
 # as -query_loc (10-100; blastx 10-300, tblastx 10-129) beside them, because NCBI leaves the range's last letter out
 # when it reads it from the strategy (probe of 2026-12-31, NCBI BLAST+ 2.17.0).
+# The row D.blastp.subown.found.pd, whose query has the id Subject_2 of a strategy's subject (PD-LOSAT-NCBI-DEFECTS
+# exception #2709; NCBI lists the query in the place of that subject, as in D.blastn.subown.found.pd): the bytes are NCBI's
+# run with the query id Subjeqq_2, and Subject_2 put back in its output (probe of 2027-01-02, NCBI BLAST+ 2.17.0).
 # D58 rows (probe of 2026-12-08, NCBI BLAST+ 2.17.0): query sets nested in the query set, with
 # descriptors on the sets and on the queries (the generator reads a query's parents' descriptors).
 D58.n__own_est	blastn	-import_search_strategy {ss}/d58.n__own_est.ss	0	55aa4c27f554b59e	c7d9e175b47ef7bc
@@ -1078,7 +1081,7 @@ D.tblastx.sub.pd	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -outfmt 11 
 D.tblastx.subown	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11	0	43bdffb2c0d23b3f	d6dbca01209bf9a6
 D.tblastx.subown.pd	tblastx	-import_search_strategy {ss}/tblastx.subown.ss -outfmt 11 -parse_deflines	0	cf4026fc5e13b845	d6dbca01209bf9a6
 D.blastn.subown.found.pd	blastn	-import_search_strategy {ss}/blastn.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.fna -outfmt 11 -parse_deflines	0	2cfb24fdedee9de0	5fb617f6dbc5f542
-D.blastp.subown.found.pd	blastp	-import_search_strategy {ss}/blastp.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.faa -outfmt 11 -parse_deflines	0	59ac2375132bd724	e5bce639ec191b67
+D.blastp.subown.found.pd	blastp	-import_search_strategy {ss}/blastp.subown.ss -query tests/fixtures/strategy/import/in/q_subject2.faa -outfmt 11 -parse_deflines	0	5c575c3127ebf292	e5bce639ec191b67
 E.blastn.trunc_half.f11	blastn	-import_search_strategy {ss}/craft/blastn.trunc_half -outfmt 11	1	c994855b1cccf991	4b99724f194e543c
 E.blastn.badservice.f11	blastn	-import_search_strategy {ss}/craft/blastn.badservice -outfmt 11	3	149957b1269fe99d	a11af125f2e4f727
 E.blastn.nofile.f11	blastn	-import_search_strategy nosuch.ss -outfmt 11	1	b125bf8c006b8c1e	36a42b9d4533f25d

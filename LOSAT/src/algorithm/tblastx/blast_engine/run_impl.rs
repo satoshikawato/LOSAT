@@ -3110,7 +3110,6 @@ fn write_tblastx_outputs(
                             // the windows before were written.
                             let shown = report::PairwiseRows::new(
                                 run.queries,
-                                run.subjects,
                                 run.subject_letters,
                                 run.query_stats,
                                 &query_code,
@@ -3546,7 +3545,6 @@ fn report_counts<S: TbxScore>(
                 seqalign_identities.as_deref(),
                 &report::PairwiseRows::new(
                     run.queries,
-                    run.subjects,
                     run.subject_letters,
                     run.query_stats,
                     query_code,
@@ -3561,7 +3559,6 @@ fn report_counts<S: TbxScore>(
                 hits,
                 seqalign_identities.as_deref(),
                 run.queries,
-                run.subjects,
                 run.subject_letters,
                 run.query_stats,
                 query_code,

@@ -22,6 +22,7 @@ pub(crate) mod scan;
 pub(crate) mod score_check;
 pub(crate) mod scoring;
 pub(crate) mod traceback;
+pub(crate) mod unit_scoring;
 pub(crate) mod volumes;
 pub(crate) mod wordfinder;
 pub(crate) mod x_pair;

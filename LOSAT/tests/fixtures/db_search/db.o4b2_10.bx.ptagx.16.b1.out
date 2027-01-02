@@ -30,6 +30,132 @@
         <Results>
           <search>
             <Search>
+              <query-id>Query_1</query-id>
+              <query-title>qa part of the sequence with the text tag</query-title>
+              <query-len>300</query-len>
+              <query-masking>
+                <Range>
+                  <from>39</from>
+                  <to>69</to>
+                </Range>
+                <Range>
+                  <from>16</from>
+                  <to>154</to>
+                </Range>
+                <Range>
+                  <from>250</from>
+                  <to>295</to>
+                </Range>
+                <Range>
+                  <from>221</from>
+                  <to>296</to>
+                </Range>
+              </query-masking>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|BL_ORD_ID|x002</id>
+                    </HitDescr>
+                  </description>
+                  <len>100</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>187.963</bit-score>
+                      <score>476</score>
+                      <evalue>1.72996e-68</evalue>
+                      <identity>100</identity>
+                      <positive>100</positive>
+                      <query-from>1</query-from>
+                      <query-to>300</query-to>
+                      <query-frame>1</query-frame>
+                      <hit-from>1</hit-from>
+                      <hit-to>100</hit-to>
+                      <align-len>100</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MGTCPCVDKWANSesaeeeiehveTCSCISNSVRDKGDMKACRTTSNYGTAFWRELSMPAQIKWKDTNRVKEDVVPLAHCIHKYHPADLNIAIAPLLHNM</qseq>
+                      <hseq>MGTCPCVDKWANSESAEEEIEHVETCSCISNSVRDKGDMKACRTTSNYGTAFWRELSMPAQIKWKDTNRVKEDVVPLAHCIHKYHPADLNIAIAPLLHNM</hseq>
+                      <midline>MGTCPCVDKWANSESAEEEIEHVETCSCISNSVRDKGDMKACRTTSNYGTAFWRELSMPAQIKWKDTNRVKEDVVPLAHCIHKYHPADLNIAIAPLLHNM</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>gb|FFF00096.1|</id>
+                    </HitDescr>
+                  </description>
+                  <len>100</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>13.4678</bit-score>
+                      <score>23</score>
+                      <evalue>1.27891</evalue>
+                      <identity>4</identity>
+                      <positive>6</positive>
+                      <query-from>5</query-from>
+                      <query-to>22</query-to>
+                      <query-frame>-3</query-frame>
+                      <hit-from>49</hit-from>
+                      <hit-to>54</hit-to>
+                      <align-len>6</align-len>
+                      <gaps>0</gaps>
+                      <qseq>QHTDRY</qseq>
+                      <hseq>QYTERY</hseq>
+                      <midline>Q+T+RY</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>2</db-num>
+                  <db-len>200</db-len>
+                  <hsp-len>15</hsp-len>
+                  <eff-space>14450</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastx</program>
+      <version>BLASTX 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>tests/db_search/ids/ptagx_t5</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>L;</filter>
+          <cbs>2</cbs>
+          <query-gencode>1</query-gencode>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
               <query-id>Query_2</query-id>
               <query-title>qb part of the other sequence</query-title>
               <query-len>300</query-len>

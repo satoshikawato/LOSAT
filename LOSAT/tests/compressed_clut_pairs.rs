@@ -1,20 +1,21 @@
 //! The neighbouring words of the compressed lookup tables take the cells of their two innermost
-//! positions from a row per pair of query letters (`LOSAT_X_CLUTPAIRS`,
-//! `src/algorithm/tblastx/lookup/x_clut_direct.rs` `XPairRow`, `XWords::neighbors_paired`) on whole
-//! searches of the three programs that build those tables.
+//! positions from a row per pair of query letters (`src/algorithm/tblastx/lookup/x_clut_direct.rs`
+//! `XPairRow`, `XWords::neighbors`, `neighbors_below_last`) on whole searches of the three programs
+//! that build those tables.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1019-1053
-//! The switch is in the strict set (on unless it is `0`). A query offset gets the same cells as
-//! from the loops, in another order within the offset, which changes no table (the lib tests
-//! `paired_cells_are_the_loops_cells` and `pair_tables_hold_every_matrix` compare the cells and the
-//! rows with the loops'), so the property under test is that the report and the messages do not
-//! depend on it: blastp `-task blastp-fast`, blastx `-task blastx-fast` and tblastn `-task
-//! tblastn-fast` (word size 5), blastx and tblastn with `-word_size 6`, at 1 and 2 threads (the
-//! serial builders and the pool's). That reports equal NCBI's is the business of the programs'
-//! fixtures.
+//! A query offset gets the same cells as from NCBI's loops, in another order within the offset,
+//! which changes no table (the lib tests `paired_cells_are_the_loops_cells` and
+//! `pair_tables_hold_every_matrix` compare the cells and the rows with the loops'), so the property
+//! under test is that the report and the messages are those of the reference compressed table
+//! (`LOSAT_X_BPCLUT=0`), which is built by the loops: blastp `-task blastp-fast`, blastx `-task
+//! blastx-fast` and tblastn `-task tblastn-fast` (word size 5), blastx and tblastn with `-word_size
+//! 6` (tblastn's table is built in waves, blastx's for a query of this length in one pass), at 1
+//! and 2 threads (the serial builders and the pool's). That reports equal NCBI's is the business of
+//! the programs' fixtures.
 //!
 //! With `LOSAT_X_STATS` the `[X_STATS] CLUTPAIRS tables= rows=` line counts the pair tables and the
-//! rows the searches made, so the default arm is shown to read the rows, and the `=0` arm prints no
+//! rows the searches made, so the default is shown to read the rows; the reference table prints no
 //! such line. `LOSAT_X_STATS` changes neither the report nor the other messages. A build without
 //! the `parallel` feature runs the one-thread cases only.
 //!
@@ -25,7 +26,7 @@
 use crate::support::nucl::RelatedGenomes;
 use crate::support::{argument, counts, losat, LosatCommand, Run};
 
-const OFF: (&str, &str) = ("LOSAT_X_CLUTPAIRS", "0");
+const REFERENCE_TABLE: (&str, &str) = ("LOSAT_X_BPCLUT", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 
 /// Standard error without the `[X_STATS]` lines.
@@ -49,10 +50,11 @@ fn run(program: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
     losat().arg(program).args(args).vars(env).run()
 }
 
-/// Default and `=0` give the same report and messages for the compressed tables of blastp,
-/// blastx and tblastn, at 1 and 2 threads; the default reads pair rows, `=0` none.
+/// The default and the reference table give the same report and messages for the compressed tables
+/// of blastp, blastx and tblastn, at 1 and 2 threads; the default reads pair rows, the reference
+/// table none.
 #[test]
-fn compressed_table_reports_do_not_depend_on_the_pair_rows() {
+fn compressed_table_reports_are_those_of_the_reference_table() {
     let inputs = RelatedGenomes::new("losat_compressed_clut_pairs");
     let (proteins, subjects) = (argument(&inputs.proteins), argument(&inputs.subjects));
     let (genome, subject_genome) = (argument(&inputs.genome), argument(&inputs.subject_genome));
@@ -123,10 +125,6 @@ fn compressed_table_reports_do_not_depend_on_the_pair_rows() {
                 None,
                 "{case}: a CLUTPAIRS line without LOSAT_X_STATS"
             );
-            let off = run(program, &args, &[OFF]);
-            assert_eq!(off.code, Some(0), "{case} off: {}", off.stderr);
-            assert!(off.stdout == on.stdout, "{case} off: report differs");
-            assert_eq!(off.stderr, on.stderr, "{case} off: messages");
             let counted = run(program, &args, &[STATS]);
             assert_eq!(counted.code, Some(0), "{case} stats: {}", counted.stderr);
             assert!(counted.stdout == on.stdout, "{case} stats: report differs");
@@ -137,12 +135,12 @@ fn compressed_table_reports_do_not_depend_on_the_pair_rows() {
                 tables >= 1 && rows >= 1,
                 "{case}: tables {tables} rows {rows}"
             );
-            let off_counted = run(program, &args, &[OFF, STATS]);
-            assert!(
-                off_counted.stdout == on.stdout,
-                "{case} off stats: report differs"
-            );
-            assert_eq!(pairs(&off_counted), None, "{case} off: pair rows read");
+            let reference = run(program, &args, &[REFERENCE_TABLE, STATS]);
+            let msg = format!("{case} reference table: {}", reference.stderr);
+            assert_eq!(reference.code, Some(0), "{msg}");
+            assert!(reference.stdout == on.stdout, "{msg}: report differs");
+            assert_eq!(messages(&reference), on.stderr, "{msg}: messages");
+            assert_eq!(pairs(&reference), None, "{msg}: pair rows read");
         }
     }
 }

@@ -11132,9 +11132,8 @@ fn rps_request_spaces(
     rps_units: Option<&crate::algorithm::rps_search::volumes::RpsUnits>,
     args: &ResolvedBlastpArgs,
     contexts: &[QueryContext],
-    gapped_params: &KarlinParams,
 ) -> Result<Option<Vec<Option<i64>>>> {
-    let Some(units) = rps_units else {
+    let (Some(units), Some(rps)) = (rps_units, args.rps_search.as_deref()) else {
         return Ok(None);
     };
     let mut spaces = vec![None; contexts.len()];
@@ -11142,8 +11141,8 @@ fn rps_request_spaces(
         spaces[first] = Some(rps_hooks::request_space(
             units,
             args,
+            rps,
             &contexts[first],
-            gapped_params,
         )?);
     }
     Ok(Some(spaces))
@@ -11161,7 +11160,6 @@ fn set_call_searched(
         Option<&phi_hooks::PhiCall>,
     ),
     contexts: &[QueryContext],
-    gapped_params: &KarlinParams,
     (query_valid, query_batch_skipped): (&[bool], &[bool]),
     (exact_search_spaces, search_spaces): (&[Option<i64>], &[SearchSpace]),
 ) -> Result<()> {
@@ -11169,13 +11167,7 @@ fn set_call_searched(
         call.set_searched(|first| phi_hooks::request_searched(phi, contexts, query_valid, first));
         return Ok(());
     }
-    let rps_request_spaces = rps_request_spaces(
-        call.batch_firsts(),
-        rps_units,
-        args,
-        contexts,
-        gapped_params,
-    )?;
+    let rps_request_spaces = rps_request_spaces(call.batch_firsts(), rps_units, args, contexts)?;
     call.set_searched(|first| {
         (!query_batch_skipped[first]).then(|| {
             let mut context0 = context0_searched(
@@ -11959,7 +11951,7 @@ fn archive_found<'a>(
     };
     super::archive::FoundQueries {
         archived: finds.archived(),
-        records: super::archive::FoundRecords::From(records, first),
+        records: super::archive::FoundRecords(records, first),
     }
 }
 
@@ -14983,7 +14975,6 @@ fn search_head<'a>(
             &args,
             (rps_units, phi_call.as_ref()),
             &contexts,
-            &gapped_params,
             (&query_valid, &query_batch_skipped),
             (&exact_search_spaces, &search_spaces),
         )?;
@@ -16955,7 +16946,6 @@ fn report_call(
         rps_units,
         args,
         contexts,
-        &gapped_params,
     )?;
     let first_contexts = FirstContexts {
         contexts,

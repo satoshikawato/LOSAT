@@ -3,8 +3,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::super::{RpsPastRows, RpsRows, RpsRowsWhole};
 use super::*;
 use crate::algorithm::pssm_search::ungapped::pssm_extend_two_hit;
-use crate::algorithm::pssm_search::ungapped::tests::{exact, Draws, DROPOFFS};
+use crate::algorithm::pssm_search::ungapped::tests::{exact, random_cell, DROPOFFS};
 use crate::core::blast_util::BLASTAA_SIZE;
+use crate::utils::random_tests::Random;
 
 fn past_rows<'a>(row: &'a [Option<i32>; BLASTAA_SIZE], concat_length: i32) -> RpsPastRows<'a> {
     RpsPastRows {
@@ -22,25 +23,26 @@ fn past_rows<'a>(row: &'a [Option<i32>; BLASTAA_SIZE], concat_length: i32) -> Rp
 /// alike; against the exact sums where the row after the rows has every letter and is the last).
 #[test]
 fn extend_pair_matches_the_general_two_hit_extension() {
-    let mut draws = Draws(0x5eed_c11d_0000_0001);
+    let mut random = Random::lcg(0x5eed_c11d_0000_0001);
     let mut turns = [0usize; 4];
     for round in 0..120_000 {
         let huge = [0, 3, 12, 40][round % 4];
-        let rows_count = draws.range(3, 64) as usize;
+        let rows_count = random.between(3, 64) as usize;
         let rows: Vec<[i32; BLASTAA_SIZE]> = (0..rows_count)
-            .map(|_| std::array::from_fn(|_| draws.cell(huge)))
+            .map(|_| std::array::from_fn(|_| random_cell(&mut random, huge)))
             .collect();
-        let subject: Vec<u8> = (0..draws.range(3, 64))
-            .map(|_| draws.next() as u8 % BLASTAA_SIZE as u8)
+        let subject: Vec<u8> = (0..random.between(3, 64))
+            .map(|_| random.next() as u8 % BLASTAA_SIZE as u8)
             .collect();
-        let s_off = draws.range(0, subject.len() as i32 - 3);
-        let q_off = draws.range(0, rows_count as i32 - 3);
-        let first_end = draws.range(-4, s_off + 4);
-        let dropoff = DROPOFFS[draws.next() as usize % DROPOFFS.len()];
+        let s_off = random.between(0, subject.len() as i32 - 3);
+        let q_off = random.between(0, rows_count as i32 - 3);
+        let first_end = random.between(-4, s_off + 4);
+        let dropoff = DROPOFFS[random.next() as usize % DROPOFFS.len()];
         let past: [Option<i32>; BLASTAA_SIZE] = std::array::from_fn(|_| {
-            (round % 3 == 0 || !draws.next().is_multiple_of(3)).then(|| draws.cell(huge))
+            (round % 3 == 0 || !random.next().is_multiple_of(3))
+                .then(|| random_cell(&mut random, huge))
         });
-        let concat_length = rows_count as i32 + draws.range(0, 5);
+        let concat_length = rows_count as i32 + random.between(0, 5);
         let case = format!(
             "rows={rows_count} s={s_off} q={q_off} first_end={first_end} x={dropoff} \
              subject={subject:?}"
@@ -65,7 +67,7 @@ fn extend_pair_matches_the_general_two_hit_extension() {
 
         let short = RpsRows {
             rows: &rows,
-            length: draws.range(0, rows_count as i32) as usize,
+            length: random.between(0, rows_count as i32) as usize,
             past: None,
         };
         assert_eq!(

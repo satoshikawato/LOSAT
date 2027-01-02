@@ -1524,7 +1524,9 @@ lookups of its taxids. `tests/taxonomy_read_order.rs` compares LOSAT's merged st
 (`tests/fixtures/taxonomy_read_order`) in the six programs, with `ids/prd_txself` for a plural name's open, and
 `ids/txr_s` and `ids/txr_sn` (`make_ids.py --taxrow-only`; F `gb|FFF00001.1|` taxid 99990, a fragment of the query that
 `-sorthits 3` puts before A) for the order of the pairwise report's reads (line DBID taxrow2): `bad_magic`'s open comes
-before F's description line, where the sorted report reads first.
+before F's description line, where the sorted report reads first. With `-db "ids/txr_p ids/txr_s"` and `-db "ids/txr_n
+ids/txr_sn"` (A in both), and with `ids/pdup_tu`, `ids/pdupe_at` and `ids/ndup_at`, two copies of one record are one hit:
+NCBI loads the first database's copy alone (BLASTX and TBLASTX; cases `*.pf*` with the prefetch on).
 
 Review 3 of pssmread (rows `db.id.prd3.*`; `ids/prd_np` and its version 4 copy `ids/prd_np_4` from `ids/prd_np.faa`, A and B
 without `-parse_seqids` and taxid 99990 by `-taxid 99990`, and `ids/prd_tc` from `ids/prd_tc.faa`, A taxid 99990 and B taxid
@@ -2227,7 +2229,10 @@ most 9 in BLOSUM62).
   rps-other-matrix-databases, frozen 2026-12-26). `rps_b45_19_1.aux` is `rps_b45.aux` with the gap costs 19/1, whose
   gapped Lambda moves at the scale 100 (rows `*.mat.b45_19_1.*`, frozen 2026-12-30); LOSAT refuses `rps_ident.aux`, the
   matrix `IDENTITY`, and `rps_b45_late.aux`, `rps_b45.aux` after 5,000 empty lines (rows `db.rps.rej.mat.*`,
-  `db.rpstbn.rej.mat.*`). `rps_mini_cols.wcounts.gz` is `rps_mini.freq` with each column of zeros filled
+  `db.rpstbn.rej.mat.*`). The rows `db.vmat.rps.*` and `db.vmat.rpstbn.*` (line RL4 item
+  rps-volumes-of-different-matrices, frozen 2027-01-01 and 02) put these files in place of one or two of `rps_mini3v`'s `.aux`
+  files (cell `rps-gz:rps_mini3v!NN.aux=FILE`), so that its volumes have different matrices or gap costs; with `@mat2v`
+  they search its first two volumes (`mat2v.pal`, below). `rps_mini_cols.wcounts.gz` is `rps_mini.freq` with each column of zeros filled
   with the counts of the nearest later column that has some, or of the last one before it (deltablast refuses a column
   of zeros; each profile's end row stays) (rows `db.dl.mat.*.sh.*`). `empty.aux` is an empty
   file (0 bytes), put in place of `rps_mini.aux` for NCBI's engine error of a `.aux` without a matrix name (row
@@ -2303,8 +2308,9 @@ most 9 in BLOSUM62).
   NCBI's scope takes for the first query of a run read without `-parse_deflines`; the PSSM is the one of
   `PR/followups/rps_lcl_query_title.md`'s fixture, `tests/fasta/rps/col_qp.faa` the protein of it, `col_qn.fna` its
   back-translation). Rows `db.rps.of11.col` and `db.rpstbn.of11.col` are NCBI's archive; `db.rps.of5col` and `db.rps.of15col` NCBI's
-  BLAST XML and JSON, which show the query's Bioseq for the entry (line RG item X7-2c); `db.rpstbn.rej.of5col` is
-  LOSAT's refusal of BLAST XML (NCBI's rpstblastn stops with an exception after half a document). The files keep their original names
+  BLAST XML and JSON, which show the query's Bioseq for the entry (line RG item X7-2c); `db.rpstbn.rej.of15col` is
+  RPSTBLASTN's JSON with the profile as itself (NCBI's own run ends with exit status 0 and an empty document,
+  `{ "BlastOutput2": [ ] }`, the exception on standard error). The files keep their original names
   (`rpscol`): the `.pin` and the `.aux` name them.
 - `rpscoltax` (PS15a-2, review S1): `rpscol`'s profile made again with the taxid 9606: only its
   `.phr`, `.pin`, `.pdb`, `.pot` and `.ptf` are here (the `.pin` names the `.pdb`, so the files keep that name); a row's
@@ -2344,6 +2350,8 @@ most 9 in BLOSUM62).
 - `rps/uneq2.pal` (item PS15a-1, review S1 and S2; rows `db.rps.of11.udbs`, `db.rpstbn.of5.u2m`, `db.rpstbn.u2m.7`):
   `DBLIST "rps_mini3v.00" "rps_mini"`, two volumes of different size (one profile of 190 letters, three of 560) of which
   CDD:101 and CDD:102 are in both.
+- `rps/mat2v.pal` (line RL4 item rps-volumes-of-different-matrices; rows `db.vmat.*` with `@mat2v`), written by hand:
+  `DBLIST rps_mini3v.00 rps_mini3v.01`, the first two volumes of `rps_mini3v`, one profile each.
 - Alias files (line RG, D1a-3 review 7 S1 and D1a-4), written by hand, each `TITLE t` and a `DBLIST` of `rps_mini`
   (one volume: `*rps.pal`), `rps_mini3v` (three volumes: `*rps3v.pal`) or `rps_mini3v.01 rps_mini3v.02` (two volumes:
   `l0rps2v.pal`) with one or two keys, as named: `l0` `LENGTH 0`, `l0n0` `LENGTH 0` and `NSEQ 0`, `n0` `NSEQ 0`, `nm5`
@@ -4035,10 +4043,10 @@ query's title on its line; the heading `>`, `Length=` and the rows stay the sequ
   `db.x73.rps.weak_unver.mp1d.*` (`../db_search_manifest/rpsblast.x73.tsv`; review B1 of X7-3 PR-B, F3, 2026-12-05,
   against `rps_mini` with `../rps/wk101.*`, whose profile 101 has the unversioned `ref|XP_000101|`): NCBI's scope finds
   the query weakly by the profile's id and writes the query (its ids, title, length and letters), as for an own id.
-- `bx_punct_q.fna` (`>lcl|kco1 , ,`, the letters of `bx_rt1_q.fna`): row `db.x73.bx.own_lcl.punct.f0.reject`
+- `bx_punct_q.fna` (`>lcl|kco1 , ,`, the letters of `bx_rt1_q.fna`): row `db.x73.bx.own_lcl.punct.f0`
   (`../db_search_manifest/blastx.x73.tsv`; line RG-KB item X7-3 PR-D review fix f1c, 2026-12-07, review D4 NEW
   MEDIUM-1), BLASTX against `../kb12c/kcp`: NCBI's scope finds the query for `kco1`, and NCBI BLAST+ 2.17.0 crashes on
-  its title (exit status 139). LOSAT refuses it in BLASTX and RPSTBLASTN, whose databases hold proteins: approved
+  its title (exit status 139). LOSAT refused it, until line OWN-BX wrote the database sequence, in BLASTX and RPSTBLASTN, whose databases hold proteins: approved
   exception 2 of PD-LOSAT-NCBI-DEFECTS, which lets a nucleotide title of punctuation stop at the end of the string, is
   BLASTN's, TBLASTX's and TBLASTN's, and the title's cleaning follows its Bioseq's molecule (DECISIONS KB-F1-5,
   Owner-delegated under the standing rule of 2026-09-29 and 2026-10-07; rejected: extending exception 2 to BLASTX).
@@ -4338,7 +4346,7 @@ status 0; 6: a null pointer exception, which LOSAT refuses as over `dpig`). The 
 `pd`, `pe`), and `dtie_r.pal` (`FIRST_OID 2`, `LAST_OID 2`) keeps `lcl|tin` only. With `qtie.faa` (the 36 letters) the
 three hits tie in E-value and score, and NCBI orders them by OID downwards, `gnl|PIG|xyz`, `lcl|tin`, `gnl|PIG|abc`, the two
 out of the range among them, as over `dtie` itself (`db.dlz.rpig.tie.f0`, `.f5`); rpstblastn with `qtn.fna` (`lcl|qtn`, the 36
-letters back-translated) writes the same order (`db.dlz.rtpig.tie.f0`, `.f5`). dev before the item ended each with
+letters back-translated) writes the same order (`db.dlz.rtpig.tie.f5`). dev before the item ended each with
 LOSAT's database error (exit status 2; probes in `blastdb-ids-20261021/R/ad129/pig/i1/`, `R/ad129/pigr/` and
 `R/ad130/pigr/`).
 Line LIB-DOMAIN (2026-12-31) adds `qabm.faa`, `lcl|qa`'s sequence with letters 9 to 11 in lower case, against `dpig_r23` with
@@ -4365,12 +4373,12 @@ of `dbone.faa`; RPS files `.aux .freq .loo .rps`: makeprofiledb of `../../fixtur
 `dtie`'s `gnl|PIG|xyz`, out. With `-max_target_seqs 1` the hits of `qtie.faa` tie; the merge of the two volumes' lists
 keeps `lcl|one` first, which the formatter reports alone, and `gnl|PIG|xyz` past the cut, whose Seq-align id NCBI's
 prefetch still looks up: the lookup throws on the id and the prefetch warns `Error pre-fetching sequence data` (rpsblast
-`db.dlz.rpig.x13.mts1.f6s`, `.f7s`, `.f0`; rpstblastn with `qtn.fna`, `db.dlz.rtpig.x13.mts1.f6s`, `.f0`). The PR head
+`db.dlz.rpig.x13.mts1.f6s`, `.f7s`, `.f0`; rpstblastn with `qtn.fna`, `db.dlz.rtpig.x13.mts1.f0`). The PR head
 before the fix dropped that list without the lookup: no warning (probes `x13.*` in `blastdb-ids-20261021/R/ad131/pigr/rv1/`).
 rpstblastn over the two volumes without an alias (`-db "dbone dtie"`, `qtn.fna`, `-max_target_seqs 1`; 2026-12-26) writes
-`lcl|one` with the same warning (`db.dlz.rtpig.two.mts1.f0`, `.f6s`, `.f6x` with `staxid`). The organism report takes every
+`lcl|one` with the same warning. The organism report takes every
 hit list, not the cut ones (`CBlastFormat::x_PrintTaxReport`), and writes its table empty with exit status 0
-(`db.dlz.rtpig.two.mts1.f18`, `db.dlz.rtpig.x13.mts1.f18`). `qtxyz.fna` (`gnl|PIG|xyz`) and `qtin.fna` (`lcl|tin`) hold
+(`db.dlz.rtpig.x13.mts1.f18`). `qtxyz.fna` (`gnl|PIG|xyz`) and `qtin.fna` (`lcl|tin`) hold
 `qtn.fna`'s letters under the Seq-id of a profile past the cut: with `-parse_deflines` NCBI's scope finds the query for it,
 loads nothing of the profile, and the report is as without the clash; no prefetch warning where the query hides
 `gnl|PIG|xyz` (`db.dlz.rtpig.two.qxyz.mts1.f0`, `.f6s`; `db.dlz.rtpig.two.qtin.mts2.f6s`). LOSAT before the fix refused
@@ -5138,3 +5146,28 @@ without it; the rows of the other programs are as they were.
   of `docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2579.md`).
 - `db.ldo.tx.drop.6`: `multidb/ldq2n`'s sequence has the second query's generated id, `lcl|Query_2`. The standard error is that of
   NCBI's run after the sequence got another id (`Quera_2`, `Queru_2`: the same bytes) and `multidb/ldan` an accession table.
+
+## BLASTX and RPSTBLASTN rows whose ids meet, or whose id NCBI does not find (line RG-ID item OWN-BX)
+
+BLASTX and RPSTBLASTN write each hit, of `-db` and of `-subject`, with the title, ids, length and letters of the sequence
+that was hit (`AGENTS.md` rule 3). Where the sections above or the comment lines of `db_search_manifest/blastx*.tsv` and
+`rpstblastn*.tsv` say what NCBI's own run writes for a row of these two programs (the query's or another record's title or
+letters, `Unknown`, length 0, a hit left out or joined with the next one, a stop at a database without an accession table,
+the line `Error pre-fetching sequence data`), or that LOSAT refuses the search, the row's frozen bytes are now those of
+NCBI's run in which each hit is found as itself: parts `ncbi-own:` and `ncbi-changed:` of the row's covers cell
+(`db_search_manifest/README.md`). About 380 rows that tested the same thing as a row that is left were taken out, so a row of
+these programs named above may be gone; the rows of the other programs are as they were.
+
+- `dbmaskp/sid_a`, `sid_b` (rows `db.pmask.bx.soft.sid.40.{0,3}`): one record each, both with the id `gb|AAA00001.1|`, of
+  other letters and other stored masks (the lower-case letters of the `.faa` files). `sid_q.fna` is `sid_a`'s record
+  back-translated. Made with NCBI BLAST+ 2.17.0 in `dbmaskp`, for `x` = `a` and `b`:
+
+      convert2blastmask -in sid_x.faa -parse_seqids -masking_algorithm repeat -masking_options x -outfmt maskinfo_asn1_text -out sid_x.asnt
+      makeblastdb -in sid_x.faa -dbtype prot -parse_seqids -title sid_x -mask_data sid_x.asnt -out sid_x
+
+  (`-masking_options x` is the letter x for both.) `sid_c` (rows `db.pmask.bx.soft.copies.40.2` and
+  `db.pmask.bx.hard.copies.40.4`), made the same way, is a copy of `sid_a`'s record with `sid_b`'s masks.
+- `ids/weak_untitled.faa` (row `db.id.blastx.weak_untitled.0`): the two records without masks, the first, `gb|AAA00001.1|`, without
+  a title, the second as `gb|AAA00001|`. NCBI's own run writes `CScope::GetSynonyms: ... is resolved to another Bioseq` on
+  standard error while it makes a title from the first one's ids.
+- `rps/id102v02.{phr,pdb,pos}.gz` (rows `db.rpstbn.sameid.*`): two profiles of two volumes under one id (`rps/build.sh`).

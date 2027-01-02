@@ -1,0 +1,96 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: sid_a; sid_b
+Masked using: 'repeat', options: 'x'
+           2 sequences; 240 total letters
+
+
+
+Query= q1 query
+
+Length=360
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+AAA00001.1 first record                                               248     6e-92
+AAA00001.1 second record                                              241     6e-89
+
+
+>AAA00001.1 first record
+Length=120
+
+ Score = 248 bits (634),  Expect = 6e-92, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    LCMRNWDKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYIWQDYYEKDWNYRVESWFL  180
+            LCMRNWDKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYIWQDYYEKDWNYRVESWFL
+Sbjct  1    LCMRNWDKYRternffngnwfrydgyryymRGRWCIFCWDYIWQDYYEKDWNYRVESWFL  60
+
+Query  181  PYPKIGQGNYITSLPIVNDTFQLCSFRNWYLLKVSYPNNHSNRIYPIMKAPKQVDSREIC  360
+            PYPKIGQGNYITSLPIVNDTFQLCSFRNWYLLKVSYPNNHSNRIYPIMKAPKQVDSREIC
+Sbjct  61   PYPKIGQGNYITSLPIVNDTFQLCSFRNWYLLKVSYPNNHSNRIYPIMKAPKQVDSREIC  120
+
+
+>AAA00001.1 second record
+Length=120
+
+ Score = 241 bits (615),  Expect = 6e-89, Method: Compositional matrix adjust.
+ Identities = 116/120 (97%), Positives = 117/120 (98%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    LCMRNWDKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYIWQDYYEKDWNYRVESWFL  180
+            LCMRN DKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYIWQDYYEKD NYRVESWFL
+Sbjct  1    LCMRNADKYRTERNFFNGNWFRYDGYRYYMRGRWCIFCWDYIWQDYYEKDANYRVESWFL  60
+
+Query  181  PYPKIGQGNYITSLPIVNDTFQLCSFRNWYLLKVSYPNNHSNRIYPIMKAPKQVDSREIC  360
+            PYPKIGQGNYITSLP VNDTFQLCSFRNWYLLKVSYPNNH+NRIYPIMKAPKQVDSREIC
+Sbjct  61   pypkigqgnyitslpavndtfqlcsFRNWYLLKVSYPNNHANRIYPIMKAPKQVDSREIC  120
+
+
+ Score = 12.7 bits (21),  Expect = 4.2, Method: Compositional matrix adjust.
+ Identities = 4/6 (67%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = -3
+
+Query  106  YTNDHA  89
+            Y N+HA
+Sbjct  96   YPNNHA  101
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 20808
+
+
+  Database: sid_a
+  Masked using: 'repeat', options: 'x'
+    Posted date:  Jan 1, 2027  12:20 PM
+  Number of letters in database: 120
+  Number of sequences in database:  1
+
+  Database: sid_b
+  Masked using: 'repeat', options: 'x'
+    Posted date:  Jan 1, 2027  12:20 PM
+  Number of letters in database: 120
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

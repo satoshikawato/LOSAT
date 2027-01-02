@@ -3,4 +3,117 @@
     xmlns="http://www.ncbi.nlm.nih.gov"
     xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
     xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
-></BlastXML2>
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastx</program>
+      <version>BLASTX 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>tests/db_search/multidb/pf3p tests/db_search/multidb/pf3u</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>1e-10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>L;</filter>
+          <cbs>2</cbs>
+          <query-gencode>1</query-gencode>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>pfo_r a query whose report shows pf3p&apos;s hit</query-title>
+              <query-len>450</query-len>
+              <query-masking>
+                <Range>
+                  <from>235</from>
+                  <to>268</to>
+                </Range>
+                <Range>
+                  <from>307</from>
+                  <to>340</to>
+                </Range>
+                <Range>
+                  <from>368</from>
+                  <to>401</to>
+                </Range>
+              </query-masking>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>ref|XP_810001.1|</id>
+                      <accession>XP_810001</accession>
+                      <title>pfoff-3 two copies of segments of pfo_qr</title>
+                    </HitDescr>
+                  </description>
+                  <len>150</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>123.635</bit-score>
+                      <score>309</score>
+                      <evalue>1.70795e-41</evalue>
+                      <identity>58</identity>
+                      <positive>58</positive>
+                      <query-from>271</query-from>
+                      <query-to>450</query-to>
+                      <query-frame>1</query-frame>
+                      <hit-from>1</hit-from>
+                      <hit-to>60</hit-to>
+                      <align-len>60</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MRIPNIQTLTVIHDWWLNCHASYYTWFRYNVTKVDQQACCEEEYPPIRRFPWWHEELGPY</qseq>
+                      <hseq>MRIPWIQTLTVIHDWWLNCHASYYTWFRYNVTKVDQQACCEEENPPIRRFPWWHEELGPY</hseq>
+                      <midline>MRIP IQTLTVIHDWWLNCHASYYTWFRYNVTKVDQQACCEEE PPIRRFPWWHEELGPY</midline>
+                    </Hsp>
+                    <Hsp>
+                      <num>2</num>
+                      <bit-score>122.094</bit-score>
+                      <score>305</score>
+                      <evalue>6.88027e-41</evalue>
+                      <identity>57</identity>
+                      <positive>58</positive>
+                      <query-from>1</query-from>
+                      <query-to>180</query-to>
+                      <query-frame>1</query-frame>
+                      <hit-from>91</hit-from>
+                      <hit-to>150</hit-to>
+                      <align-len>60</align-len>
+                      <gaps>0</gaps>
+                      <qseq>IWVCGTEYVGHAEKMQHNPTFNQPWRLSAHCDYAQSMWQKPMTSECEELMWDMVKHMFIV</qseq>
+                      <hseq>IWVCGTEYVVHAEKMQHNPTFNQPWRLSAHCDYAQSMWQRPMTSECEELMWDTVKHMFIV</hseq>
+                      <midline>IWVCGTEYV HAEKMQHNPTFNQPWRLSAHCDYAQSMWQ+PMTSECEELMWD VKHMFIV</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>2</db-num>
+                  <db-len>245</db-len>
+                  <hsp-len>19</hsp-len>
+                  <eff-space>27117</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

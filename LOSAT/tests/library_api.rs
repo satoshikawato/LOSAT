@@ -6979,7 +6979,7 @@ fn a_help_word_is_the_tools_output_and_the_searchs_error() {
             .unwrap();
         assert_eq!(cli.status.code(), Some(0), "blastp {word}");
         match validate(Program::Blastp, &[word]) {
-            Err(Error::Argv(help)) => assert_eq!(help, cli.stdout, "blastp {word}"),
+            Err(Error::Argv(help)) => assert_eq!(help[..], cli.stdout, "blastp {word}"),
             other => panic!("blastp {word}: {other:?}"),
         }
     }

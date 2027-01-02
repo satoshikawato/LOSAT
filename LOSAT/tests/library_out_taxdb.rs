@@ -4,7 +4,7 @@
 //!
 //! The same words go to the command line and, through `examples/library_command_line`
 //! (`losat::api::run`, `run_to_file` with `-out`), to the library, in the same directory and
-//! environment; a failure of the library ends the example with exit status 1 and the error's
+//! environment; a failure of the library ends the example with the error's exit status and its
 //! message after the call's diagnostics.
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1093-1104 (cited at
@@ -106,18 +106,17 @@ fn text(bytes: &[u8]) -> String {
 }
 
 /// The command line's and the library's runs of `words`: the same standard output and error, and
-/// exit status 0 where the command line's is 0 (1, the example's, for a failure).
+/// the same exit status.
 fn both(dir: &Path, words: &[OsString], envs: &[(&str, OsString)]) -> Output {
     let cli = run_binary_in(Path::new(BIN), dir, words, envs);
     let library = run_binary_in(&example_binary("library_command_line"), dir, words, envs);
-    let status = cli.status.code().map(|code| i32::from(code != 0));
     assert_eq!(
         (
             library.status.code(),
             text(&library.stdout),
             text(&library.stderr)
         ),
-        (status, text(&cli.stdout), text(&cli.stderr)),
+        (cli.status.code(), text(&cli.stdout), text(&cli.stderr)),
         "{words:?} {envs:?}: the library"
     );
     cli

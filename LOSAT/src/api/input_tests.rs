@@ -101,7 +101,7 @@ fn a_file_reads_as_the_command_line_opens_it() {
             b"'",
         ]
         .concat();
-        assert_eq!(error, Error::Input(expected));
+        assert_eq!(error, Error::Input(expected.into()));
     }
     std::fs::remove_dir_all(&directory).unwrap();
 }

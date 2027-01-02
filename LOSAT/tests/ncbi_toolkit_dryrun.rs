@@ -7,8 +7,7 @@
 //! through `examples/library_command_line` (`losat::api::run`, `run_to_file`,
 //! `run_makeblastdb`, `run_blastdbcmd`) in the same directory and environment write nothing, make
 //! no file but the `-logfile` file and read no input; a failure's message is the text that the
-//! command line writes to its standard error (the example ends every failure with exit status
-//! 1).
+//! command line writes to its standard error, and its exit status the command line's.
 //!
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707, 292-296 (cited at
 //! `cli::main_entry`) and 926-1001 (cited at `ncbi_environment::preparse`).
@@ -402,7 +401,7 @@ fn section_report() -> String {
 #[test]
 fn the_configuration_help_and_version_come_as_without_dryrun() {
     let dir = inputs_dir("losat-toolkit-dryrun-conf");
-    // The library's run of `words`: the command line's failure `cli` (exit status 1).
+    // The library's run of `words`: the command line's failure `cli`.
     let library_fails_as = |words: &[&str], cli: &Output| {
         let library = library_in(&dir, words, &[]);
         assert_eq!(
@@ -411,7 +410,7 @@ fn the_configuration_help_and_version_come_as_without_dryrun() {
                 text(&library.stdout),
                 text(&library.stderr)
             ),
-            (Some(1), text(&cli.stdout), text(&cli.stderr)),
+            (cli.status.code(), text(&cli.stdout), text(&cli.stderr)),
             "{words:?}: the library"
         );
     };

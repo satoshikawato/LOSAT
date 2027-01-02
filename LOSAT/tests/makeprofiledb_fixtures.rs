@@ -262,10 +262,7 @@ fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
         }
         let dir = scratch(&format!("makeprofiledb-{tag}-{name}"));
         let got = run_by(binary, &dir, &words);
-        let mut want = expected(&name);
-        if library {
-            want.2 = i32::from(want.2 != 0);
-        }
+        let want = expected(&name);
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\

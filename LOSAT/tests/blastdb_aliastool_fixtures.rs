@@ -301,18 +301,14 @@ fn failed_write_end(dir: &Path, words: &[String], ncbi: Run) -> Run {
     }
 }
 
-/// The rows whose run by `binary` differs from NCBI's (`library`: the example, which ends every
-/// failure with exit status 1).
+/// The rows whose run by `binary` differs from NCBI's (`library`: the example).
 fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
     let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
     for (name, words) in cases() {
         let dir = scratch(&format!("blastdb_aliastool-{tag}-{name}"));
         let got = run(binary, &dir, &words);
-        let mut want = failed_write_end(&dir, &words, paths_on_platform(expected(ncbi_row(&name))));
-        if library {
-            want.2 = i32::from(want.2 != 0);
-        }
+        let want = failed_write_end(&dir, &words, paths_on_platform(expected(ncbi_row(&name))));
         if got != want {
             eprintln!(
                 "--- {name}: LOSAT status {}, NCBI {}\nLOSAT stdout: {:?}\nNCBI stdout:  {:?}\n\

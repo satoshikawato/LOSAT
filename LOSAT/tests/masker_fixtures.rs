@@ -4018,9 +4018,8 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
 // `run_blast_formatter` run NCBI's application start as the command line does
 // (`ncbi_app::run_with`, line RG item E1w-2): the rows of `-logfile`,
 // `-conffile` and `-dryrun` give the command line's bytes through the library too. `-xmlhelp`,
-// whose XML only the command line writes, is refused (line RG DECISIONS E2x-1). The example ends
-// every failure with exit status 1. The rows of `program`'s table whose run through the library
-// differs.
+// whose XML only the command line writes, is refused (line RG DECISIONS E2x-1). The rows of
+// `program`'s table whose run through the library differs.
 fn rows_that_differ_through_the_library(program: &str, refusal_name: &str) -> Vec<String> {
     let example = example_binary("library_command_line");
     let mut differ = Vec::new();
@@ -4067,7 +4066,7 @@ fn rows_that_differ_through_the_library(program: &str, refusal_name: &str) -> Ve
             (
                 map_sections(&out, without_command_lines),
                 expected_short_btd(&ncbi, &err),
-                i32::from(status != 0),
+                status,
             )
         };
         let got = (out, err, status);

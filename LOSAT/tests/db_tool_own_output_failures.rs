@@ -5,8 +5,8 @@
 //! index that lacks the bytes (probes of 2026-12-05, line RG's W2b and W2e). LOSAT's run ends
 //! with its text of a failed write, "BLAST failed to write output", once, and exit status 6 (line
 //! RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A; the producer `cli::NativeError::write_failure`);
-//! through the library (`examples/library_command_line`, which ends every failure with exit
-//! status 1) the run fails too, with the same standard error. The files are written on the run's
+//! through the library (`examples/library_command_line`) the run ends with the same exit status and
+//! standard error. The files are written on the run's
 //! thread, which notes the failure where its file stream meets it (`writedb::ofstream`,
 //! `report::run_files::note_failed_file_write`).
 //!
@@ -227,14 +227,14 @@ fn runs_here(row: &Row) -> bool {
 }
 
 /// What is wrong with the end of `row`'s run, `status` and `stderr`, where the run ends with exit
-/// status `want`: LOSAT's text of a failed write must end the standard error, once, after the
+/// status 6: LOSAT's text of a failed write must end the standard error, once, after the
 /// row's `before`.
-fn wrong_end(row: &Row, (status, stderr): (Option<i32>, String), want: i32) -> Option<String> {
+fn wrong_end(row: &Row, (status, stderr): (Option<i32>, String)) -> Option<String> {
     let text_once = stderr.ends_with(FAILED_WRITE) && stderr.matches(FAILED_WRITE).count() == 1;
     let before_ok = row
         .before
         .is_none_or(|before| stderr == format!("{before}{FAILED_WRITE}"));
-    (status != Some(want) || !text_once || !before_ok)
+    (status != Some(6) || !text_once || !before_ok)
         .then(|| format!("{}: status {status:?}, stderr {stderr:?}", row.name))
 }
 
@@ -244,7 +244,7 @@ fn a_database_tool_s_own_output_that_fails_ends_with_a_failed_write() {
     let failures: Vec<String> = ROWS
         .iter()
         .filter(|row| runs_here(row))
-        .filter_map(|row| wrong_end(row, run(binary, row, "cli"), 6))
+        .filter_map(|row| wrong_end(row, run(binary, row, "cli")))
         .collect();
     assert!(failures.is_empty(), "{failures:#?}");
 }
@@ -255,7 +255,7 @@ fn a_database_tool_s_own_output_that_fails_ends_a_library_run_with_a_failure() {
     let failures: Vec<String> = ROWS
         .iter()
         .filter(|row| row.library && runs_here(row))
-        .filter_map(|row| wrong_end(row, run(&example, row, "lib"), 1))
+        .filter_map(|row| wrong_end(row, run(&example, row, "lib")))
         .collect();
     assert!(failures.is_empty(), "{failures:#?}");
 }

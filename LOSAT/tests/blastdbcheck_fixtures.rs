@@ -478,8 +478,7 @@ const XMLHELP_REFUSAL: &[u8] = b"Error: the option -xmlhelp runs on the command 
     the arguments\n";
 
 /// The rows whose run by `binary` differs from NCBI's, but for those that the clock seeds
-/// (`seed`), which no run of a process repeats (`library`: the example, which ends every failure
-/// with exit status 1).
+/// (`seed`), which no run of a process repeats (`library`: the example).
 fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
     let tag = if library { "lib" } else { "cli" };
     let mut differ = Vec::new();
@@ -513,7 +512,6 @@ fn rows_that_differ(binary: &Path, library: bool) -> Vec<String> {
             expected(&name)
         };
         if library {
-            want.2 = i32::from(want.2 != 0);
             if words(&row.args).iter().any(|word| word == "-xmlhelp") {
                 // The library API writes no XML of the arguments: it refuses the option.
                 want = (Vec::new(), XMLHELP_REFUSAL.to_vec(), 1, String::new());

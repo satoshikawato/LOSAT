@@ -236,8 +236,8 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
 /// E1w-2): a search of records with a `-matrix` that NCBI's tables do not have runs the
 /// application start and looks the file up with its settings, as the command line does
 /// (`TblastxArgs::find_matrix_file`, `ResolvedOptions::find_matrix_file`). Its error is the
-/// command line's text (the example writes a failure's message, status 1; LOSAT's refusal
-/// without the command line's `Error: `), and the prolog is the same.
+/// command line's text (the example writes a failure's message; LOSAT's refusal
+/// without the command line's `Error: `), and the exit status and the prolog are the same.
 fn check_library(args: &[&str], dir: &Path, envs: &[(&str, &str)], cli: &Output, program: &str) {
     let library = run_in(
         &example_binary("library_command_line"),
@@ -258,7 +258,7 @@ fn check_library(args: &[&str], dir: &Path, envs: &[(&str, &str)], cli: &Output,
             String::from_utf8_lossy(&library.stdout)
         ),
         (
-            Some(1),
+            cli.status.code(),
             String::from_utf8_lossy(&cli.stderr).into_owned(),
             String::from_utf8_lossy(&cli.stdout)
         ),

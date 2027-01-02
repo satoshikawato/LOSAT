@@ -1275,7 +1275,7 @@ fn an_argument_error_posts_to_the_calls_logfile() {
             )
             .replace(&rule, "");
         assert_eq!(
-            String::from_utf8(checked).unwrap(),
+            String::from_utf8(checked.into()).unwrap(),
             format!("{usage}{rule}{}", frozen_logfile_case(name, "log")).trim_end_matches('\n'),
             "{name}: validate"
         );

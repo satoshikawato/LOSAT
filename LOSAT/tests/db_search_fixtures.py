@@ -290,8 +290,8 @@ writes the same lines to --out, ends with the line `# rows=R differing=D threads
 only when no row `differs`.
 `--outfmts 5,13` keeps only the rows whose output format (the number that starts the `outfmt` cell) is one of
 those numbers (`check_wasm_threading.py` runs blastx's XML, XML2 and JSON rows through the WASI commands so).
-With `--library` BIN is `examples/library_command_line`, the same search through the library API: a
-failure's exit status counts as any other failure's, a rejection row writes there what the command line
+With `--library` BIN is `examples/library_command_line`, the same search through the library API, which
+ends a failure with its error's exit status: a rejection row writes there what the command line
 writes before its refusal (the library writes to its writers as the command line does, and what was
 written before an error stays, `api::run`: nothing for most rows, the prolog for blastx's `db.x2g.*`
 rows, the reports of the query batches before for the refusals at a later query batch, as tblastn's
@@ -2400,12 +2400,6 @@ def stray_thread_freezes(rows: list[dict[str, str]]) -> list[str]:
     return found
 
 
-def status_differs(observed: int, expected: int, library: bool) -> bool:
-    """Whether a run's exit status is not the frozen one. `examples/library_command_line.rs` ends every
-    failure with status 1: the library API's errors carry the command line's message, not its status."""
-    return (observed != 0) != (expected != 0) if library else observed != expected
-
-
 def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str],
               library: bool = False) -> tuple[str, str]:
     """The row's status (`same`, `rejection`, `differs`, `library-skip`, `library-input-error`, `device-skip`,
@@ -2508,7 +2502,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
                 and run.stderr.startswith(losat_wording.QUERY_ERROR) and expected_text(row, library).encode() not in run.stderr:
             return "library-input-error", ""
         problems = []
-        if status_differs(run.returncode, int(row["rc"]), library):
+        if run.returncode != int(row["rc"]):
             problems.append(f"exit {run.returncode}, expected {row['rc']}")
         # Both paths write the same bytes before a refusal (the library writes to its writers as the
         # command line does, and
@@ -2583,7 +2577,7 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
         problems.append("frozen .out does not match the manifest")
     if (sha256(err) if err else "") != row["stderr_sha256"] or err_path.exists() != bool(row["stderr_sha256"]):
         problems.append("frozen .err does not match the manifest")
-    if status_differs(run.returncode, expected_rc, library):
+    if run.returncode != expected_rc:
         problems.append(f"exit {run.returncode}, expected {expected_rc}: {run.stderr.decode(errors='replace').strip()[:150]!r}")
     # A SAM row differs in the command line of the @PG line only (`strip_sam_cl`).
     if not files:

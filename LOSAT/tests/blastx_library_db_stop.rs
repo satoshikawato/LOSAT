@@ -5,7 +5,7 @@
 //! library writes what the command line writes.
 //!
 //! The library runs are `examples/library_command_line` (the command line's arguments through
-//! `losat::api::run` and `run_to_file`; a failure ends with status 1), each next to the command
+//! `losat::api::run` and `run_to_file`; a failure ends with the error's exit status), each next to the command
 //! line's run of the same arguments, and `losat::api::run` with several formats in one call.
 //! `BATCH_SIZE=1` makes a query batch of each record; a first record without a hit makes the
 //! refusal one of a later batch.
@@ -122,15 +122,12 @@ const NCBI_EXCEPTION_MESSAGE: &str = "Failed to convert symbol to requested enco
 
 /// The library's run ends as the command line's run of the same arguments: the same bytes on
 /// standard output and in the files, and the command line's message (the example writes LOSAT's
-/// own error without the `Error: ` before it, NCBI's exception text and posts with it, and ends
-/// every failure with status 1).
+/// own error without the `Error: ` before it, NCBI's exception text and posts with it), with its
+/// exit status.
 fn same_as_command_line(what: &str, library: &Run, cli: &Run) {
     assert_eq!(
-        library.code == Some(0),
-        cli.code == Some(0),
-        "{what}: status {:?}, the command line's {:?}; stderr {}",
-        library.code,
-        cli.code,
+        library.code, cli.code,
+        "{what}: the exit status; stderr {}",
         library.stderr
     );
     assert_eq!(

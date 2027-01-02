@@ -363,7 +363,7 @@ fn every_call_refuses_records_read_with_other_options() {
     for (search, inputs, words) in cases {
         let refusal = Error::Argv(
             format!("{words}; read the records with a search of the same program and options")
-                .into_bytes(),
+                .into(),
         );
         let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
         let ran = run(search, inputs, &mut [("6", &mut report)], &mut diagnostics);
@@ -488,6 +488,7 @@ fn a_pssm_or_alignment_query_keeps_the_subjects_options() {
             b"the subject records were read for tblastx, not for tblastn; read the records with a \
               search of the same program and options"
                 .to_vec()
+                .into()
         ))
     );
     let records = read(&tblastn, &nucleotides);
@@ -507,6 +508,7 @@ fn a_pssm_or_alignment_query_keeps_the_subjects_options() {
             b"the subject records were read for blastp, not for psiblast; read the records with a \
               search of the same program and options"
                 .to_vec()
+                .into()
         ))
     );
     let records = read(&psiblast, &proteins);

@@ -57,17 +57,32 @@ use losat::api::{
     validate, Error, Inputs, Program, Role,
 };
 
+/// The end of a run that failed: what `main` writes to standard error, and its exit status.
+struct Ended {
+    message: Vec<u8>,
+    status: i32,
+}
+
+impl From<Error> for Ended {
+    fn from(error: Error) -> Self {
+        Ended {
+            message: error.message().to_vec(),
+            status: error.exit_status(),
+        }
+    }
+}
+
 fn main() -> ExitCode {
     match search() {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
+        Err(Ended { message, status }) => {
             let mut stderr = std::io::stderr();
-            let _ = stderr.write_all(error.message());
-            if !error.message().is_empty() && !error.message().ends_with(b"\n") {
+            let _ = stderr.write_all(&message);
+            if !message.is_empty() && !message.ends_with(b"\n") {
                 let _ = stderr.write_all(b"\n");
             }
-            // The command line's exit status, as an exit status holds it (8 bits).
-            ExitCode::from(error.exit_status() as u8)
+            // The command line's exit status, in the 8 bits of one.
+            ExitCode::from(status as u8)
         }
     }
 }
@@ -94,20 +109,24 @@ impl Write for Noted {
 /// run, and NCBI's argument reader's report or LOSAT's refusal of makeblastdb's argv, which the
 /// tool writes as the command line does (`wrote`). A tool writes its help (`-h`, `-help`) to its
 /// output and succeeds, as the command line.
-fn reported(result: Result<(), Error>, wrote: bool) -> Result<(), Error> {
-    match result {
-        Err(Error::Search(_)) => Err(Error::Search(Vec::new())),
-        Err(Error::Argv(_)) if wrote => Err(Error::Argv(Vec::new())),
-        other => other,
-    }
+fn reported(result: Result<(), Error>, wrote: bool) -> Result<(), Ended> {
+    result.map_err(|error| {
+        let written = matches!(error, Error::Search(_)) || wrote;
+        let mut ended = Ended::from(error);
+        if written {
+            ended.message.clear();
+        }
+        ended
+    })
 }
 
-fn search() -> Result<(), Error> {
+fn search() -> Result<(), Ended> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some((program, words)) = args.split_first() else {
         return Err(Error::Argv(
             "usage: library_command_line <program> -query <file> -db <db> [options...]".into(),
-        ));
+        )
+        .into());
     };
     // The tools take the command line's words as they are.
     let words_of_tool: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -124,7 +143,7 @@ fn search() -> Result<(), Error> {
         "blastdbcheck" => run_blastdbcheck,
         "blast_formatter" => run_blast_formatter,
         "rpsbproc" => run_rpsbproc,
-        _ => return search_program(program, words),
+        _ => return Ok(search_program(program, words)?),
     };
     let (mut stdin, mut stdout) = (std::io::stdin(), std::io::stdout());
     let mut stderr = Noted {
@@ -491,7 +510,7 @@ fn web_call(
     let records = reading.records(query, subject);
     let database = inputs.database;
     let command = call_command(command, &settings, &records)
-        .map_err(|error| Error::Search(error_bytes(&error)))?;
+        .map_err(|error| Error::Search(error_bytes(&error).into()))?;
     // The database of the call's searches (below), opened once, as the adapter's run holds it.
     let mut databases = RunDatabases::default();
     // The archive that the argv does not ask for (`-outfmt_alone 11`): its position where it shares
@@ -678,7 +697,7 @@ fn web_call(
     }
     let bytes = error_bytes(&error);
     write_file(&format!("{}.error", call.path), &bytes)?;
-    Err(Error::Search(bytes))
+    Err(Error::Search(bytes.into()))
 }
 
 /// The argv's command `command` as the call takes it, as LOSAT Web's adapter makes it: psiblast's

@@ -435,11 +435,9 @@ fn a_title_in_the_batch_that_a_missing_header_file_fails_is_not_written() {
                 bytes
             };
             let clean = search("none");
-            // The library API ends a failure with status 1.
-            let status = if arm == "library" { 1 } else { 2 };
             assert_eq!(
                 clean.code,
-                Some(status),
+                Some(2),
                 "{}: {}",
                 what("no title"),
                 clean.stderr

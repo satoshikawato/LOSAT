@@ -3,5 +3,5 @@
   `-num_threads`. With a window above 0 (`-task dc-megablast`, or `-window_size`) and queries of more than 8,000
   letters together, both strands counted, two or more threads could report other rows, which changed from run to run,
   when the database has several sequences or one of more than 5,000,000 letters. The first stage of such a search now
-  takes the sequences one after another, and more threads shorten it only where the sequences are long enough to
-  share; searches with masks in order are as fast as before.
+  takes the sequences one after another, and other threads help only inside the one that is searched, so more threads
+  shorten it less than other searches; searches with masks in order are as fast as before.

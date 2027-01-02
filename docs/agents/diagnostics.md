@@ -1962,8 +1962,8 @@ Rebuilding less:
   first (the hand-over closures hold no state of a thread: they add to hit lists and writers). It
   gains nothing at one thread (no driver) and little where the threads are busy to the end (many
   subjects or blocks of even size). `x_reach!` marks the driver at 2 or more threads (its side) and
-  the paths of both callers that run no driver (the reference: one thread, one subject or a database
-  of one sequence, and with `LOSAT_X_BNUNITS=0` `LOSAT_X_BNFEWSUBJ`'s serial subjects). Evidence of the gain: the pull
+  the paths of both callers that run no driver (the reference: one thread, one subject, a database
+  of one sequence or a search on one table (`ScanBatch::one_table`), and with `LOSAT_X_BNUNITS=0` `LOSAT_X_BNFEWSUBJ`'s serial subjects). Evidence of the gain: the pull
   request's A/B against dev (#2601). Evidence that the reports do not change: unit tests that run
   both paths in one process (`x_bnstream_tests.rs`: every test of the driver with and without the
   switch; the `hand_any_*` tests of order and values under random delays and of the first error

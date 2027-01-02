@@ -331,10 +331,11 @@ pub(super) struct ScanBatch<'a> {
     /// order, whatever the number of threads: two hits on the diagonal hash, with ranges that can
     /// step back. What the scan finds after a step back depends on the cells that every earlier
     /// chunk of the search left, and a worker's table has only those of its own. The diagonal
-    /// array and the one-hit hash need no order (`diag_spec.rs`). Each chunk's
-    /// seed stage takes the threads that are idle (LOSAT_X_BNUNITS; with `=0` only where the
-    /// database has one sequence, `PrelimBatch::use_parallel`). The traceback, which scans nothing, is as parallel
-    /// as in any other search.
+    /// array and the one-hit hash need no order (`diag_spec.rs`). The seed stage
+    /// of a discontiguous table takes the threads that are idle (LOSAT_X_BNUNITS; with `=0` only
+    /// where the database has one sequence, `PrelimBatch::use_parallel`); a contiguous table has none
+    /// with two hits, so its scan stays on one thread. The traceback, which scans nothing, is as
+    /// parallel as in any other search.
     pub(super) one_table: bool,
     /// The diagnostics: BLEMIR_DEBUG, LOSAT_DEBUG_BLASTN and either of them (the debug counters),
     /// the trace lines, the debug window, any of these (`diagnostics`), the minimum ungapped score

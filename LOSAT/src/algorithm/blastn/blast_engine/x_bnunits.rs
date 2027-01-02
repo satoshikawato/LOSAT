@@ -41,7 +41,8 @@
 //! The switch (`on`, a strict-set switch). On a pool of two threads or more every chunk asks for
 //! its stage (`prelim_subject::x_stage_wanted`, a discontiguous table's in `disc::run`), one in a stage's scope for helpers, claimants of
 //! its subject and idle threads (`XHelpers::top_up`; a scan of one strip for none), and its
-//! subjects and chunks stay tasks of the pool. With `=0`, and at one thread with either setting,
+//! subjects and chunks stay tasks of the pool (not in a search on one table,
+//! `ScanBatch::one_table`). With `=0`, and at one thread with either setting,
 //! the stages take only a chunk that one subject's owner searches by itself, with every other
 //! thread of the pool and no split, in LOSAT_X_BNFEWSUBJ's shapes
 //! (`x_few_subj.rs`): the scans and stages before the switch (any other dc-megablast chunk its

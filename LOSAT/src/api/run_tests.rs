@@ -1720,24 +1720,35 @@ impl Write for ClosedWriter {
 #[test]
 fn a_callers_writer_that_fails_has_the_exit_status_of_a_failed_write() {
     let text = std::io::Error::from(std::io::ErrorKind::BrokenPipe).to_string();
+    let mut failed = Vec::new();
     for program in POSTING_PROGRAMS {
         let (search, queries, subjects) = queries_that_post(program);
         let inputs = Inputs::new(&queries, &subjects);
         for outfmt in ["0", "5", "6", "7", "10", "11", "15", "16"] {
             let (mut first, mut closed, mut diagnostics) = (Vec::new(), ClosedWriter, Vec::new());
+            let mut whole = Vec::new();
+            let mut report: [(&str, &mut (dyn Write + Send)); 1] = [(outfmt, &mut whole)];
+            crate::api::run(&search, inputs, &mut report, &mut diagnostics).unwrap();
+            // A table without rows writes nothing, so its writer fails nothing.
+            if whole.is_empty() {
+                assert!(matches!(outfmt, "6" | "10"), "{program:?} {outfmt}");
+                continue;
+            }
             let mut reports: [(&str, &mut (dyn Write + Send)); 2] =
                 [("6", &mut first), (outfmt, &mut closed)];
             for from in [1, 0] {
                 let reports = &mut reports[from..];
-                let error = crate::api::run(&search, inputs, reports, &mut diagnostics)
-                    .expect_err("a closed writer");
-                let case = format!("{program:?} {outfmt}: {error:?}");
-                assert!(matches!(error, Error::Search(_)), "{case}");
-                assert_eq!(error.to_string(), text, "{case}");
-                assert_eq!(error.exit_status(), 6, "{case}");
+                let result = crate::api::run(&search, inputs, reports, &mut diagnostics);
+                let ended = result
+                    .as_ref()
+                    .map_err(|error| (error.to_string(), error.exit_status()));
+                if ended != Err((text.clone(), 6)) || !matches!(result, Err(Error::Search(_))) {
+                    failed.push(format!("{program:?} {outfmt} from {from}: {ended:?}"));
+                }
             }
         }
     }
+    assert!(failed.is_empty(), "{failed:#?}");
     let interrupted = CallersWriteFailure::of(std::io::ErrorKind::Interrupted.into());
     assert_eq!(interrupted.kind(), std::io::ErrorKind::Interrupted);
 }

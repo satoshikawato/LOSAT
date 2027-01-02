@@ -214,10 +214,10 @@ impl Error {
     ///
     /// It is 6 for output that is not written: a report that the caller's writer
     /// ([`run`](super::run())) or the file does not take, and a message that the file of
-    /// `-logfile` does not take, where NCBI BLAST+ ends well. A tabular report that the file of
-    /// [`run_to_file`](super::run_to_file) does not take is -6: a negative value `-N` says that
-    /// the command is ended by signal N, as Python's `subprocess` reports it (here SIGABRT, as NCBI
-    /// BLAST+ is).
+    /// `-logfile` does not take, where NCBI BLAST+ ends well. Where the command aborts because the
+    /// file does not take a report (a tabular report among others, as NCBI BLAST+), the error of
+    /// [`run_to_file`](super::run_to_file) has -6: a negative value `-N` says that the command is
+    /// ended by signal N, as Python's `subprocess` reports it (here SIGABRT).
     ///
     /// It is 0 for a help text alone, where the command does not fail: [`validate`](super::validate)
     /// and the search calls give the text of `-h`, `-help` and `-help-full`, which the command

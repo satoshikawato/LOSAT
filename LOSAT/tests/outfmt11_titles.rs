@@ -254,9 +254,9 @@ fn experimental_paths_write_the_plain_runs_bytes() {
 }
 
 /// The library API (`examples/library_command_line`, the command line's arguments through
-/// `losat::api::run`; a failure ends with the error's exit status) reads the whole query before it searches, so
-/// its batches meet no reader error; where the command line meets none either, the two give the
-/// same bytes (and a failing command line a failing library run).
+/// `losat::api::run`; a failure ends with the error's exit status) reads the whole query before it
+/// searches, so its batches meet no reader error; where the command line meets none either, the two
+/// give the same bytes and the same exit status.
 #[test]
 fn the_library_writes_the_command_lines_bytes() {
     let example = example_binary("library_command_line");
@@ -298,13 +298,7 @@ fn the_library_writes_the_command_lines_bytes() {
             let what = format!("library {program} {name}");
             let line = run(program, &query, &subject, &env, "1");
             let api = library(program, &query, &subject, &env);
-            assert_eq!(
-                api.code,
-                Some(if line.code == Some(0) { 0 } else { 1 }),
-                "{what}: status ({:?} on the command line), stderr {}",
-                line.code,
-                api.stderr
-            );
+            assert_eq!(api.code, line.code, "{what}: status, stderr {}", api.stderr);
             assert!(
                 api.stdout == line.stdout,
                 "{what}: standard output ({} and {} bytes)",

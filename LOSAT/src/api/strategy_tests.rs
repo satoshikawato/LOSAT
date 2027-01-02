@@ -321,8 +321,8 @@ fn an_error_of_a_strategys_sequences_comes_after_the_imports_warnings() {
         let search = validate(Program::Blastn, argv).unwrap();
         match search.read_strategy(&strategy) {
             Err(Error::Input(message)) => {
-                // NCBI's engine error, as the command line's run ends.
-                assert_eq!(message.exit_status(), 3, "{message:?}");
+                // `CATCH_ALL`'s end of an exception that is not BLAST's own (`CSeqVectorException`).
+                assert_eq!(message.exit_status(), 255, "{message:?}");
                 String::from_utf8(message.into()).unwrap()
             }
             Err(error) => panic!("{error:?}"),

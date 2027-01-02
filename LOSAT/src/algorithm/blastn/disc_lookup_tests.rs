@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::random_tests::Random;
 
 const ALL_TEMPLATES: [DiscTemplateType; 12] = [
     DiscTemplateType::T11_16Coding,
@@ -31,15 +32,8 @@ fn pack(bases: &[u8]) -> Vec<u8> {
     packed
 }
 
-fn bases(len: usize, mut seed: u64) -> Vec<u8> {
-    (0..len)
-        .map(|_| {
-            seed = seed
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            ((seed >> 33) & 3) as u8
-        })
-        .collect()
+fn bases(len: usize, seed: u64) -> Vec<u8> {
+    Random::lcg(seed).picks(&[0, 1, 2, 3], len)
 }
 
 /// The index of the word at `start` read base by base, as `s_FillDiscMBTable` builds

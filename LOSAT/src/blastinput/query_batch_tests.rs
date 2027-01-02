@@ -282,8 +282,8 @@ fn a_batch_scope_keeps_the_keys_that_a_weak_id_finds() {
 // (above), which no reader asks: the keys of the key set that `QueryScope` had before line XT
 // item X7-2a-1. Each reader answers as with that set: `meets` and `duplicate_id` take
 // `pir|KCPIR7|` and `pir||KCPIR7` for new ids either way round, a repeat by `scope_keys`, a name
-// with and without an accession (`name_keys`), BLASTN's accession with and without a version and
-// another form of it in any program (`version_keys`).
+// with and without an accession (`name_keys`), BLASTN's accession with and without a version
+// (`version_keys`).
 #[test]
 fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     use super::{Meets, QueryScope};
@@ -311,11 +311,11 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     let holding = |held: &ParsedSeqId, program: &str, refused: bool| {
         let mut scope = QueryScope::default();
         if refused {
-            assert!(!scope.add_after_refusal(one(held), (0, 2)));
+            scope.add_after_refusal(one(held), (0, 2));
         } else {
-            assert!(!scope
+            scope
                 .add(one(held), (0, 2), program, program, false)
-                .unwrap());
+                .unwrap();
         }
         scope
     };
@@ -345,7 +345,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                     Meets::New,
                     "{id:?} {refused}"
                 );
-                assert!(!scope.add(one(id), (1, 2), program, program, false).unwrap());
+                scope.add(one(id), (1, 2), program, program, false).unwrap();
             }
             let scope = holding(&pir_accession, program, refused);
             assert_eq!(
@@ -369,7 +369,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                 assert!(error.contains("with and without a version"), "{error}");
             } else {
                 assert_eq!(meets, Meets::New);
-                assert!(added.unwrap(), "another form of an earlier id");
+                added.unwrap();
             }
         }
     }

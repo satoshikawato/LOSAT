@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::support::{
-    assert_formats_as_alone, assert_later_receivers_as_alone, assert_observer_ranges,
-    assert_pairwise_title, assert_receivers_as_alone, assert_rows_show_their_records,
+    assert_formats_as_alone, assert_formats_need_one_hit_list_size,
+    assert_later_receivers_as_alone, assert_observer_ranges, assert_pairwise_title,
+    assert_receivers_as_alone, assert_refused_before_searching, assert_rows_show_their_records,
     assert_tabular_ranges, database_own_records, db_search_volumes, fasta_own_records,
     fixture_letters, reader_records, run_formats, temp_path, OwnRecord, Run, TempFasta, KCN,
 };
@@ -109,19 +110,8 @@ fn a_task_that_is_not_tblastns_is_refused() {
         args.task = task.into();
         let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
         let result = {
-            let mut outputs = ReportOutputs {
-                other_outfmts: &[],
-                html_posts: None,
-                formats: vec![FormatOutput {
-                    outfmt: b"6",
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut sink),
-                }],
-                diagnostics: &mut diagnostics,
-                later_warnings: None,
-                hits: None,
-                observer: None,
-            };
+            let mut outputs =
+                ReportOutputs::single("6", OutputSink::Writer(&mut sink), &mut diagnostics);
             if database {
                 args.db = Some("no_such_database".into());
                 super::support::search_database_alone(
@@ -351,117 +341,32 @@ fn unsupported_formats_fail_before_searching() {
     // "0 qseqid" is outfmt 0. A delimiter that a field separates its entries with is NCBI's
     // error (blast_args.cpp:2753-2792, `s_ValidateCustomDelim`). SAM (17) is BLASTN's alone (TBLASTN
     // writes 1 to 4 since line RG T3b).
-    for outfmt in ["17", "6 delim=; qseqid staxids"] {
-        let (mut valid, mut invalid, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![
-                FormatOutput {
-                    outfmt: b"6",
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut valid),
-                },
-                FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut invalid),
-                },
-            ],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
-        let args = tblastn_args(&query_name, &subject_name, &[]);
-        let result = run_local_tblastn(
-            args,
+    assert_refused_before_searching(&["17", "6 delim=; qseqid staxids"], |outputs| {
+        run_local_tblastn(
+            tblastn_args(&query_name, &subject_name, &[]),
             &queries,
             &crate::api::QueryEnd::Input,
             &subjects,
-            &mut outputs,
-        );
-        drop(outputs);
-        assert!(result.is_err(), "outfmt {outfmt:?} must be rejected");
-        assert!(
-            valid.is_empty() && invalid.is_empty() && diagnostics.is_empty(),
-            "nothing is written when a requested format is invalid"
-        );
-    }
+            outputs,
+        )
+    });
 }
 
-// NCBI derives the hit list size per output format (c++/src/algo/blast/blastinput/blast_args.cpp:2894-2973): with
-// `-num_descriptions 3` it is 250 for outfmt 0 and 500 for outfmt 6. One run searches once,
-// so formats that need different hit list sizes are refused before anything is written
-// (`blastinput/report_counts.rs`), while formats of one hit list size still share a run.
 #[test]
 fn formats_needing_different_hit_list_sizes_are_refused() {
     let inputs = Inputs::new();
     let queries = queries(&inputs.query);
     let subjects = subjects(&inputs.subject);
     let (query_name, subject_name) = inputs.names();
-    let attempt = |formats: &[&str], extra: &[&str]| {
-        let mut sinks: Vec<Vec<u8>> = formats.iter().map(|_| Vec::new()).collect();
-        let mut diagnostics = Vec::new();
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: formats
-                .iter()
-                .zip(sinks.iter_mut())
-                .map(|(outfmt, sink)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(sink),
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
-        let result = run_local_tblastn(
+    assert_formats_need_one_hit_list_size(|extra, outputs| {
+        run_local_tblastn(
             tblastn_args(&query_name, &subject_name, extra),
             &queries,
             &crate::api::QueryEnd::Input,
             &subjects,
-            &mut outputs,
-        );
-        drop(outputs);
-        (result, sinks, diagnostics)
-    };
-    for (formats, extra) in [
-        (&["0", "6"][..], &["-num_descriptions", "3"][..]),
-        (&["6", "0"][..], &["-num_descriptions", "3"][..]),
-        (&["0", "6"][..], &["-num_alignments", "3"][..]),
-        (
-            &["0", "6", "7"][..],
-            &["-num_descriptions", "3", "-num_alignments", "2"][..],
-        ),
-    ] {
-        let (result, sinks, _) = attempt(formats, extra);
-        let error = format!("{:#}", result.expect_err("different hit list sizes"));
-        assert!(
-            error.contains("need different hit list sizes"),
-            "{formats:?} {extra:?}: {error}"
-        );
-        // The option warnings of the first format may precede the refusal (BLASTP's
-        // `check_options`, as the CLI writes a warning before an options error), so the
-        // diagnostics are not checked; no report bytes are written.
-        assert!(
-            sinks.iter().all(Vec::is_empty),
-            "{formats:?} {extra:?}: nothing is written"
-        );
-    }
-    // The same formats without these options, or with one hit list size, run together.
-    for extra in [&[][..], &["-max_target_seqs", "3"][..]] {
-        let (result, sinks, _) = attempt(&["0", "6"], extra);
-        result.unwrap_or_else(|error| panic!("{extra:?}: {error:#}"));
-        assert!(
-            !sinks[0].is_empty(),
-            "{extra:?}: outfmt 0 writes its header"
-        );
-    }
+            outputs,
+        )
+    });
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:219-312 (x_CleanAndCompress) and
@@ -620,10 +525,8 @@ fn pssm_archive_refusal_fails_the_archive_alone() {
     let refusal = "output format 11 with -in_pssm is not supported by LOSAT's TBLASTN";
     for alone in [true, false] {
         let (mut six, mut archive, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![
+        let mut outputs = ReportOutputs::of(
+            vec![
                 FormatOutput {
                     outfmt: b"6",
                     sink: OutputSink::Writer(&mut six),
@@ -639,11 +542,8 @@ fn pssm_archive_refusal_fails_the_archive_alone() {
                     },
                 },
             ],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+            &mut diagnostics,
+        );
         let result = search(&mut outputs);
         if alone {
             result.expect("the archive fails alone");

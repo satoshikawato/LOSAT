@@ -4,13 +4,13 @@
 
 use super::support::{
     assert_failing_first_batch_ends_the_run, assert_formats_as_alone,
-    assert_later_receivers_as_alone, assert_observer_ranges, assert_pairwise_title,
-    assert_rows_show_their_records, assert_tabular_ranges, database_own_records, db_search_volumes,
-    fasta_own_records, fixture_letters, fixture_sequence, reader_records, run_formats, OwnRecord,
-    Run, TempFasta, KCN,
+    assert_formats_need_one_hit_list_size, assert_later_receivers_as_alone, assert_observer_ranges,
+    assert_pairwise_title, assert_refused_before_searching, assert_rows_show_their_records,
+    assert_tabular_ranges, database_own_records, db_search_volumes, fasta_own_records,
+    fixture_letters, fixture_sequence, reader_records, run_formats, OwnRecord, Run, TempFasta, KCN,
 };
 use crate::algorithm::tblastx::TblastxArgs;
-use crate::api::local_blast::{run_local_tblastx, FormatOutput, OutputSink, ReportOutputs};
+use crate::api::local_blast::{run_local_tblastx, OutputSink, ReportOutputs};
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
 use crate::cli::{try_parse_from, Cli, Commands};
 
@@ -129,115 +129,31 @@ fn unsupported_formats_fail_before_searching() {
     let subjects = subjects(&inputs.subject.0);
     // A delimiter that a field separates its entries with is NCBI's error
     // (blast_args.cpp:2753-2792, `s_ValidateCustomDelim`).
-    for outfmt in ["17", "6 delim=; qseqid staxids", "abc"] {
-        let (mut valid, mut invalid, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![
-                FormatOutput {
-                    outfmt: b"6",
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut valid),
-                },
-                FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut invalid),
-                },
-            ],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
-        let result = run_local_tblastx(
+    assert_refused_before_searching(&["17", "6 delim=; qseqid staxids", "abc"], |outputs| {
+        run_local_tblastx(
             inputs.args(&[]),
             &queries,
             &crate::api::QueryEnd::Input,
             &subjects,
-            &mut outputs,
-        );
-        drop(outputs);
-        assert!(result.is_err(), "outfmt {outfmt:?} must be rejected");
-        assert!(
-            valid.is_empty() && invalid.is_empty() && diagnostics.is_empty(),
-            "nothing is written when a requested format is invalid"
-        );
-    }
+            outputs,
+        )
+    });
 }
 
-// NCBI derives the hit list size per output format (c++/src/algo/blast/blastinput/blast_args.cpp:2894-2973): with
-// `-num_descriptions 3` it is 250 for outfmt 0 and 500 for outfmt 6. One run searches once,
-// so formats that need different hit list sizes are refused before anything is written
-// (`blastinput/report_counts.rs`), while formats of one hit list size still share a run.
 #[test]
 fn formats_needing_different_hit_list_sizes_are_refused() {
     let inputs = Inputs::new();
     let queries = queries(&inputs.query.0);
     let subjects = subjects(&inputs.subject.0);
-    let attempt = |formats: &[&str], extra: &[&str]| {
-        let mut sinks: Vec<Vec<u8>> = formats.iter().map(|_| Vec::new()).collect();
-        let mut diagnostics = Vec::new();
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: formats
-                .iter()
-                .zip(sinks.iter_mut())
-                .map(|(outfmt, sink)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(sink),
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
-        let result = run_local_tblastx(
+    assert_formats_need_one_hit_list_size(|extra, outputs| {
+        run_local_tblastx(
             inputs.args(extra),
             &queries,
             &crate::api::QueryEnd::Input,
             &subjects,
-            &mut outputs,
-        );
-        drop(outputs);
-        (result, sinks, diagnostics)
-    };
-    for (formats, extra) in [
-        (&["0", "6"][..], &["-num_descriptions", "3"][..]),
-        (&["6", "0"][..], &["-num_descriptions", "3"][..]),
-        (&["0", "6"][..], &["-num_alignments", "3"][..]),
-        (
-            &["0", "6", "7"][..],
-            &["-num_descriptions", "3", "-num_alignments", "2"][..],
-        ),
-    ] {
-        let (result, sinks, _) = attempt(formats, extra);
-        let error = format!("{:#}", result.expect_err("different hit list sizes"));
-        assert!(
-            error.contains("need different hit list sizes"),
-            "{formats:?} {extra:?}: {error}"
-        );
-        // The option warnings of the first format may precede the refusal (BLASTP's
-        // `check_options`, as the CLI writes a warning before an options error), so the
-        // diagnostics are not checked; no report bytes are written.
-        assert!(
-            sinks.iter().all(Vec::is_empty),
-            "{formats:?} {extra:?}: nothing is written"
-        );
-    }
-    // The same formats without these options, or with one hit list size, run together.
-    for extra in [&[][..], &["-max_target_seqs", "3"][..]] {
-        let (result, sinks, _) = attempt(&["0", "6"], extra);
-        result.unwrap_or_else(|error| panic!("{extra:?}: {error:#}"));
-        assert!(
-            !sinks[0].is_empty(),
-            "{extra:?}: outfmt 0 writes its header"
-        );
-    }
+            outputs,
+        )
+    });
 }
 
 /// Runs `run_local` with one writer per format and returns the outputs, the diagnostics
@@ -252,23 +168,7 @@ fn run_local_outputs(
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
     let result = {
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: formats
-                .iter()
-                .zip(sinks.iter_mut())
-                .map(|(outfmt, sink)| FormatOutput {
-                    outfmt: outfmt.as_bytes(),
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(sink),
-                })
-                .collect(),
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs = ReportOutputs::several(formats, &mut sinks, &mut diagnostics);
         run_local_tblastx(
             inputs.args(extra),
             &queries,
@@ -313,19 +213,8 @@ fn a_word_size_of_zero_is_ncbis_core_error() {
     args.word_size = Some(0);
     let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
     let result = {
-        let mut outputs = ReportOutputs {
-            other_outfmts: &[],
-            html_posts: None,
-            formats: vec![FormatOutput {
-                outfmt: b"6",
-                refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                sink: OutputSink::Writer(&mut sink),
-            }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-        };
+        let mut outputs =
+            ReportOutputs::single("6", OutputSink::Writer(&mut sink), &mut diagnostics);
         run_local_tblastx(
             args,
             &queries(&query.0),
@@ -377,19 +266,8 @@ fn a_word_size_of_one_searches() {
         args.word_size = Some(1);
         let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
         let result = {
-            let mut outputs = ReportOutputs {
-                other_outfmts: &[],
-                html_posts: None,
-                formats: vec![FormatOutput {
-                    outfmt: b"6",
-                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                    sink: OutputSink::Writer(&mut sink),
-                }],
-                diagnostics: &mut diagnostics,
-                later_warnings: None,
-                hits: None,
-                observer: None,
-            };
+            let mut outputs =
+                ReportOutputs::single("6", OutputSink::Writer(&mut sink), &mut diagnostics);
             run_local_tblastx(
                 args,
                 &queries(&query.0),

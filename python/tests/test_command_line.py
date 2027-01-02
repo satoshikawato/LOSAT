@@ -396,7 +396,7 @@ def test_an_exception_has_the_command_lines_exit_status(losat_exit, tmp_path):
         Search("blastp", query_loc="5-3").run(*inputs, outfmt="6")
 
     def no_configuration():
-        Search("blastp", conffile=missing).run(*inputs, outfmt="6")
+        Search.from_argv("blastp", ["-conffile", missing]).run(*inputs, outfmt="6")
 
     def no_format():
         Search("blastp").run(*inputs, outfmt="99")

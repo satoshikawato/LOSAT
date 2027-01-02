@@ -132,7 +132,7 @@ const MININT: i32 = GAP_MININT;
 const PAD: usize = 8;
 const TAIL: usize = 24;
 /// No NCBI counterpart: the cells past `b_size` that a row touches in arrays holding `cells`
-/// cells (LOSAT_X_BPGAPBAND): the column letters are copied up to `need + 56` with `need =
+/// cells: the column letters are copied up to `need + 56` with `need =
 /// b_size + 17` (the sixteen-bit rows; `+ 9` in the 32-bit rows), and `col` keeps `2 + TAIL`
 /// cells past its last cell.
 const ROW_AHEAD: usize = 17 + 56 - (2 + TAIL);
@@ -156,14 +156,6 @@ pub(super) fn x_bpgap16() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BPGAP16"))
 }
 
-// No NCBI counterpart: reads the strict-set switch LOSAT_X_BPGAPBAND once (on: the arrays of
-// `XRestrictedScratch` hold the cells the band reaches, as NCBI's `dp_mem`; off: the subject
-// letters `len2`); it does not change any value NCBI computes.
-pub(super) fn x_bpgapband() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BPGAPBAND"))
-}
-
 // No NCBI counterpart: counters of LOSAT_X_STATS; they do not change any value NCBI computes.
 /// Restricted alignments computed by this module.
 static FAST_CALLS: AtomicU64 = AtomicU64::new(0);
@@ -182,7 +174,8 @@ pub fn print_summary() {
 }
 
 /// Rows and column letters of one restricted alignment (no NCBI counterpart: NCBI keeps them in
-/// `gap_align->dp_mem`; these arrays hold the same values, see the module comment).
+/// `gap_align->dp_mem`; these arrays hold the same values, see the module comment). As `dp_mem`,
+/// they hold the cells the band reaches, not the subject's letters (`restricted_fast`).
 pub(super) struct XRestrictedScratch {
     /// `best` of the previous and the current row (`PAD` cells before cell 0).
     h: [Vec<i32>; 2],
@@ -342,7 +335,6 @@ pub(super) fn restricted_gapped_align_protein_x(
                     &mut scratch.x_restricted,
                     rows,
                     x_bpgap16(),
-                    x_bpgapband(),
                 )
             },
             None => None,
@@ -498,7 +490,7 @@ struct XBand {
 /// Why the rows of `restricted_fast` stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum XStop {
-    /// LOSAT_X_BPGAPBAND: the rows reached the letters `col` holds (`fill_col`); on doubled
+    /// The rows reached the letters `col` holds (`fill_col`); on doubled
     /// arrays they run again from row 0.
     Band,
     /// The rows do not take the problem: a letter code of 28 or more, or (the sixteen-bit rows)
@@ -512,11 +504,10 @@ enum XStop {
 /// on wasm32 simd128 and aarch64); with the AVX2 rows, `narrow` (LOSAT_X_BPGAP16) runs the
 /// sixteen-bit rows first where `fits16` holds, and the 32-bit rows when they stop. The 128-bit rows
 /// (LOSAT_X_BPGAP128) are sixteen-bit rows only: without `narrow`, where `fits16` fails or where
-/// they stop, the problem is not taken. `band` (LOSAT_X_BPGAPBAND) starts the
-/// arrays at the cells the first rows can reach; where the rows reach the letters `col` holds
-/// (`band_col`) they stop, the arrays double and the rows run again from row 0. Without it they
-/// hold `len2` cells. None: the problem is not taken (module comment); nothing outside `sc` has
-/// been changed.
+/// they stop, the problem is not taken. The arrays start at the cells the first rows can reach;
+/// where the rows reach the letters `col` holds (`band_col`) they stop, the arrays double and the
+/// rows run again from row 0. Without a gap extension cost they hold `len2` cells. None: the
+/// problem is not taken (module comment); nothing outside `sc` has been changed.
 ///
 /// # Safety
 /// The CPU runs `rows`: `XRows::Avx2` only where `cpu_has_avx2` holds, `XRows::W128` only where
@@ -536,7 +527,6 @@ unsafe fn restricted_fast(
     sc: &mut XRestrictedScratch,
     rows: XRows,
     narrow: bool,
-    band: bool,
 ) -> Option<(usize, usize, i32)> {
     if !(0..=MAX_GAP_COST).contains(&gap_open)
         || !(0..=MAX_GAP_COST).contains(&gap_extend)
@@ -552,7 +542,7 @@ unsafe fn restricted_fast(
     let tables = x_score_tables(score_matrix)?;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:1040-1051
-    // LOSAT_X_BPGAPBAND: `ahead` bounds the cells past a row's `b_size` that the row and its band
+    // `ahead` bounds the cells past a row's `b_size` that the row and its band
     // extension touch: the row reads `ROW_AHEAD` cells past `b_size`; the extension starts at
     // `b_size` and adds at most `(x_dropoff + 2 * max) / gap_extend + 1` cells and the `MININT`
     // cell (it starts from a score at most `best_score + 2 * max`, module comment: a cell of the
@@ -561,7 +551,7 @@ unsafe fn restricted_fast(
     // the cells held (`band_col`), and where they stop the arrays double, up to `full` cells (the
     // rows then copy every letter, `len2 + 2 + TAIL`), and the rows run again from row 0. Without
     // a gap extension cost the band can run to `len2`, as NCBI's `N + 3`: the arrays hold `len2`.
-    let banded = band && gap_extend > 0;
+    let banded = gap_extend > 0;
     let ahead = if banded {
         ((x_dropoff + 2 * tables.max.max(0)) / gap_extend) as usize + 3 + ROW_AHEAD
     } else {
@@ -657,7 +647,7 @@ unsafe fn restricted_fast(
                 // SAFETY: as for the 32-bit rows below; the 16-bit arrays hold `held` cells and
                 // `col` the letters for them (`band_col`).
                 // `XStop::Decline`: a score came near the 16-bit bound, and the 32-bit rows start
-                // again from row 0; `XStop::Band` (LOSAT_X_BPGAPBAND, arrays short of `len2`): the
+                // again from row 0; `XStop::Band` (arrays short of `len2`): the
                 // rows reached the letters `col` holds, and they run again on doubled arrays.
                 let narrow = unsafe {
                     restricted_rows16_avx2(
@@ -694,7 +684,7 @@ unsafe fn restricted_fast(
         target_arch = "aarch64"
     )))]
     let _ = narrow;
-    // LOSAT_X_BPGAPBAND: the 32-bit rows; where they reach the letters `col` holds (`XStop::Band`,
+    // The 32-bit rows; where they reach the letters `col` holds (`XStop::Band`,
     // arrays short of `len2`) they run again on doubled arrays.
     loop {
         let [row0, row1] = &sc.h;
@@ -793,9 +783,9 @@ unsafe fn restricted_rows_avx2(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:1053-1098
 /// Row 0 and the row loop of `s_RestrictedGappedAlign` (`AVX2`: the vector rows; the caller
-/// guarantees the CPU features and has sized the arrays of `sc` for the cells the band reaches:
-/// `len2`, or with LOSAT_X_BPGAPBAND the letters `col` holds, `fill_col`). `COL`: the instance of
-/// `fill_col` of these rows (`COL32_AVX2` for the vector rows, `COL32` for the scalar ones).
+/// guarantees the CPU features and has sized the arrays of `sc` for the letters `col` holds,
+/// `band_col`). `COL`: the instance of `fill_col` of these rows (`COL32_AVX2` for the vector
+/// rows, `COL32` for the scalar ones).
 /// `XStop::Decline`: a letter code of 28 or more; `XStop::Band`: the rows reached the letters
 /// `col` holds. Nothing outside `sc` has been changed.
 #[inline(always)]
@@ -919,7 +909,7 @@ struct XParams {
     gap_extend: i32,
 }
 
-// No NCBI counterpart (LOSAT_X_BPGAPBAND): the cells the 32-bit arrays hold, by the sizes
+// No NCBI counterpart: the cells the 32-bit arrays hold, by the sizes
 // `restricted_fast` gives them for `cells`: `PAD + cells + 2 + TAIL` rows and `cells /
 // RESTRICT_SIZE + 2` column gaps.
 fn band_cells32(row0: &[i32], row1: &[i32], e10: &[i32]) -> usize {
@@ -931,7 +921,7 @@ fn band_cells32(row0: &[i32], row1: &[i32], e10: &[i32]) -> usize {
     rows.min(gaps)
 }
 
-// No NCBI counterpart (LOSAT_X_BPGAPBAND): as `band_cells32` for the sixteen-bit arrays
+// No NCBI counterpart: as `band_cells32` for the sixteen-bit arrays
 // (`PAD + cells + 2 + TAIL` rows and column gaps).
 #[cfg(any(
     target_arch = "x86_64",
@@ -945,7 +935,7 @@ fn band_cells16(row0: &[i16], row1: &[i16], e16: &[i16]) -> usize {
         .saturating_sub(PAD + 2 + TAIL)
 }
 
-// No NCBI counterpart (LOSAT_X_BPGAPBAND): `col` given the length that bounds the letters the
+// No NCBI counterpart: `col` given the length that bounds the letters the
 // rows copy (`fill_col` stops past `col.len() - 2 - TAIL`). `banded`: arrays holding `held` cells
 // get `held - ahead` letters, since a row and its band extension touch at most `ahead` cells past
 // the row's `b_size` and the rows copy letters past `b_size` before they use them; the length
@@ -964,7 +954,7 @@ fn band_col(col: &mut Vec<u8>, banded: bool, held: usize, ahead: usize, len2: us
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:1261-1269
-// LOSAT_X_BPGAPBAND: the 32-bit arrays grown to twice the `held` cells (at most `full`, where the
+// The 32-bit arrays grown to twice the `held` cells (at most `full`, where the
 // rows copy every letter), as NCBI's `2 * dp_mem_alloc` (`held` is at least `ahead + 100`, so it
 // is also past NCBI's first term).
 // NCBI grows the block within the row loop; here the rows stopped where the letters ran out and
@@ -991,7 +981,7 @@ fn band_grow32(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:1261-1269 (as `band_grow32`)
-// LOSAT_X_BPGAPBAND: `band_grow32` for the sixteen-bit arrays.
+// `band_grow32` for the sixteen-bit arrays.
 #[cfg(any(
     target_arch = "x86_64",
     all(target_arch = "wasm32", target_feature = "simd128"),
@@ -1053,7 +1043,7 @@ fn fill_col<const ROWS: u8>(
     len2: usize,
     reverse: bool,
 ) -> Result<(), XStop> {
-    // LOSAT_X_BPGAPBAND: `col`'s length bounds the letters copied (`band_col`): past it the rows
+    // `col`'s length bounds the letters copied (`band_col`): past it the rows
     // stop (`XStop::Band`), before a row's band passes the cells the arrays hold.
     if to + 2 + TAIL > col.len() {
         return Err(XStop::Band);
@@ -1128,9 +1118,9 @@ fn run_row<const AVX2: bool>(
         // SAFETY: `AVX2` is true only inside `restricted_rows_avx2`, whose caller checked AVX2,
         // BMI1 and LZCNT. `prev` and `cur` hold `PAD` cells before cell 0 and `TAIL` cells after
         // cell `cells + 1`, `col` and `e10` cover every index the row reads (sizes set in
-        // `restricted_fast` for `cells` = `len2`, or with LOSAT_X_BPGAPBAND for `cells` where the
-        // letters `col` holds keep `b_size + ahead` within `cells`, `band_col`; `b_size <= cells +
-        // 1`).
+        // `restricted_fast` for `cells` where the letters `col` holds keep `b_size + ahead` within
+        // `cells`, `band_col`, or without a gap extension cost for `cells` = `len2`; `b_size <=
+        // cells + 1`).
         // SAFETY: `x_avx2::row`'s contract: AVX2, BMI1 and LZCNT, and `prev`, `cur`, `col` and
         // `e10` long enough for `band.b_size` (paragraph above; `col`: `fill_col` succeeded up to
         // `b_size + 9`, which it does only when `to + 2 + TAIL <= col.len()`).

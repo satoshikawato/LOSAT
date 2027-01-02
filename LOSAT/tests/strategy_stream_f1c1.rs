@@ -552,29 +552,6 @@ mod ncbi_frozen {
         out
     }
 
-    fn inflate_rps(spec: &str, dir: &Path) -> PathBuf {
-        // `NAMES-EXT`: the databases without their files of extension EXT (`rps_mini-freq`: no
-        // frequency ratios), as `export_search_strategy.rs` reads it.
-        let (spec, drop) = match spec.split_once('-') {
-            Some((names, extension)) => (names, Some(format!(".{extension}"))),
-            None => (spec, None),
-        };
-        let target = dir.join("rpsdb");
-        std::fs::create_dir_all(&target).unwrap();
-        for name in spec.split('+') {
-            rps::inflate_database(name, &target);
-        }
-        if let Some(extension) = drop {
-            for entry in std::fs::read_dir(&target).unwrap() {
-                let path = entry.unwrap().path();
-                if path.to_string_lossy().ends_with(&extension) {
-                    std::fs::remove_file(path).unwrap();
-                }
-            }
-        }
-        target
-    }
-
     fn frozen(table: Table, name: &str, ext: &str) -> Option<Vec<u8>> {
         let path = fixtures_dir()
             .join(table.0)
@@ -690,7 +667,7 @@ mod ncbi_frozen {
                 if spec == "rps_mini" {
                     rps_shared.to_str().unwrap().to_string()
                 } else {
-                    inflate_rps(spec, &dir).to_str().unwrap().to_string()
+                    rps::databases(spec, &dir).to_str().unwrap().to_string()
                 }
             } else {
                 v.clone()
@@ -861,7 +838,7 @@ mod ncbi_frozen {
             4096,
             "file/append rows require a temporary directory with 4096-byte blocks"
         );
-        let rps_shared = inflate_rps("rps_mini", &root);
+        let rps_shared = rps::databases("rps_mini", &root);
         let work: Vec<(&Case, &str)> = cases
             .iter()
             .flat_map(|case| [(case, "1"), (case, "4")])

@@ -55,23 +55,24 @@
 //! error, line RG-D2 items 5 and 1), checked on a host of at
 //! least that many CPUs (`thread_freeze_support`). An env value `{rps:NAMES[-EXT]}` is a folder of the
 //! run's own with the profile databases NAMES (`+`-separated) of `tests/db_search/rps` inflated,
-//! without their files of extension EXT, and the files NAMES with a `/` copied (`rps_databases`);
+//! without their files of extension EXT, and the files NAMES with a `/` copied
+//! (`support::rps::databases`);
 //! NCBI's messages name it `{RPS}`.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
-mod reach_support;
+use crate::support::formats::archive::first_difference;
+use crate::support::reports::in_losat_words;
+use crate::support::temp::expected_losat_bytes;
+use crate::support::{
+    crate_dir, fixture, losat, rps, scratch, test_file, LosatCommand, Reach, TempPath,
+};
+
 mod thread_freeze_support;
 
-const BIN: &str = env!("CARGO_BIN_EXE_losat");
-
-fn engine() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
 fn fixtures() -> PathBuf {
-    engine().join("tests/fixtures/strategy")
+    fixture("strategy")
 }
 
 struct Case {
@@ -130,8 +131,6 @@ fn frozen_in(dir: &Path, name: &str, ext: &str) -> Option<Vec<u8>> {
     std::fs::read(dir.join(format!("{name}.{ext}"))).ok()
 }
 
-/// One run of the case from `LOSAT/` in a clean environment plus the case's and `extra_env`;
-/// `{ss}` is the file `s.ss` of the run's own folder (`check`). Standard input is empty.
 /// NCBI's messages were frozen on Linux. On Windows LOSAT writes the platform's separators, as
 /// NCBI's Windows build does: `\` in paths and `;` between the directories of a search path
 /// (`in search path [{ENGINE};;]` for Linux's `[{ENGINE}::]`).
@@ -151,53 +150,13 @@ fn unix_separators(text: &str) -> String {
     out
 }
 
-/// `{rps:NAMES[-EXT]}`: the profile databases NAMES (separated by `+`) of `tests/db_search/rps`,
-/// their `NAME.*.gz` files inflated into `dir/rpsdb` without those of extension EXT (`-aux`: no
-/// `.aux` file); a NAME with a `/` is a file of `LOSAT/` copied there (an alias file). The
-/// folder's path.
-fn rps_databases(spec: &str, dir: &Path) -> PathBuf {
-    use std::io::Read;
-    let (names, drop) = match spec.split_once('-') {
-        Some((names, extension)) => (names, Some(format!(".{extension}"))),
-        None => (spec, None),
-    };
-    let target = dir.join("rpsdb");
-    std::fs::create_dir_all(&target).unwrap();
-    for file in names.split('+').filter(|name| name.contains('/')) {
-        let file = Path::new(file);
-        std::fs::copy(engine().join(file), target.join(file.file_name().unwrap())).unwrap();
-    }
-    let source = engine().join("tests/db_search/rps");
-    for entry in std::fs::read_dir(&source).unwrap() {
-        let file = entry.unwrap().file_name().to_string_lossy().into_owned();
-        let Some(stem) = file.strip_suffix(".gz") else {
-            continue;
-        };
-        if !names
-            .split('+')
-            .any(|name| stem.starts_with(&format!("{name}.")))
-            || drop
-                .as_deref()
-                .is_some_and(|extension| stem.ends_with(extension))
-        {
-            continue;
-        }
-        let mut bytes = Vec::new();
-        flate2::read::GzDecoder::new(std::fs::File::open(source.join(&file)).unwrap())
-            .read_to_end(&mut bytes)
-            .unwrap();
-        std::fs::write(target.join(stem), bytes).unwrap();
-    }
-    target
-}
-
-/// The value of an env cell in the run's folder `dir` (`rps_databases`).
+/// The value of an env cell in the run's folder `dir` (`rps::databases`).
 fn env_value(value: &str, dir: &Path) -> String {
     match value
         .strip_prefix("{rps:")
         .and_then(|spec| spec.strip_suffix('}'))
     {
-        Some(spec) => rps_databases(spec, dir)
+        Some(spec) => rps::databases(spec, dir)
             .to_str()
             .expect("UTF-8 path")
             .to_string(),
@@ -205,45 +164,27 @@ fn env_value(value: &str, dir: &Path) -> String {
     }
 }
 
+/// One run of the case from `LOSAT/` in a clean environment plus the case's and `extra_env`;
+/// `{ss}` is the file `s.ss` of the run's own folder (`check`). Standard input is empty.
 fn run(case: &Case, ss: &Path, extra_env: &[(&str, &str)], threads: &str) -> Output {
     let dir = ss.parent().expect("the run's folder");
     let ss = ss.to_str().expect("UTF-8 path");
-    let mut command = Command::new(BIN);
+    let mut command = losat();
     command
-        .current_dir(engine())
+        .current_dir(crate_dir())
         .arg(&case.program)
         .args(case.args.iter().map(|arg| arg.replace("{ss}", ss)))
-        .args(["-num_threads", threads])
+        .threads(threads)
         .stdin(Stdio::null());
-    for (name, _) in std::env::vars() {
-        if name.starts_with("LOSAT_X_")
-            || matches!(
-                name.as_str(),
-                "ARCHIVE_FORMAT" | "BATCH_SIZE" | "CHUNK_SIZE" | "BLASTDB"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
     for (name, value) in &case.env {
         command.env(name, env_value(value, dir));
     }
-    for (name, value) in extra_env {
-        command.env(name, value);
-    }
-    command.output().expect("run losat")
+    command.vars(extra_env).output().expect("run losat")
 }
 
-/// A folder of this run's own (the tests of one binary run at the same time).
-fn run_dir(case: &Case, label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "losat_strategy_{}_{}_{label}",
-        case.name,
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A folder of this run's own.
+fn run_dir(case: &Case, label: &str) -> TempPath {
+    scratch(&format!("losat_strategy_{}_{label}", case.name))
 }
 
 fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
@@ -282,8 +223,7 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
             let written = std::fs::read(&ss).ok();
             // NCBI's file in LOSAT's words: a file that also holds a report (`-out` and
             // `-export_search_strategy` the same file) states LOSAT's version (AGENTS.md rule 8).
-            let want = frozen_in(&freeze, &case.name, "ss")
-                .map(crate::outfmt11_blastx::expected_losat_bytes);
+            let want = frozen_in(&freeze, &case.name, "ss").map(expected_losat_bytes);
             assert_eq!(
                 written.is_some(),
                 want.is_some(),
@@ -295,23 +235,21 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
                     "{label}: strategy file differs ({} bytes, NCBI wrote {}): {}",
                     written.len(),
                     want.len(),
-                    crate::outfmt11_blastx::first_difference(written, want)
+                    first_difference(written, want)
                 );
             }
             // NCBI's bytes on both streams; a `parser` case's are NCBI's argument reader's (its
             // usage and posts on the standard error, nothing on the standard output: line RG item
             // K4i-2b round 2, frozen on the workstation with NCBI BLAST+ 2.17.0).
-            let want_out = crate::outfmt11_blastx::expected_losat_bytes(
-                frozen_in(&freeze, &case.name, "out").unwrap_or_default(),
-            );
+            let want_out =
+                expected_losat_bytes(frozen_in(&freeze, &case.name, "out").unwrap_or_default());
             assert!(
                 output.stdout == want_out,
                 "{label}: stdout differs ({} bytes, NCBI wrote {}): {}",
                 output.stdout.len(),
                 want_out.len(),
-                crate::outfmt11_blastx::first_difference(&output.stdout, &want_out)
+                first_difference(&output.stdout, &want_out)
             );
-            let engine = engine();
             let rps = dir.join("rpsdb");
             let mut stderr = stderr;
             for form in [std::fs::canonicalize(&rps).unwrap_or_default(), rps] {
@@ -319,15 +257,14 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
                     stderr = stderr.replace(form.to_str().unwrap(), "{RPS}");
                 }
             }
-            let stderr = stderr.replace(engine.to_str().unwrap(), "{ENGINE}");
+            let stderr = stderr.replace(crate_dir().to_str().unwrap(), "{ENGINE}");
             let stderr = if cfg!(windows) {
                 unix_separators(&stderr)
             } else {
                 stderr
             };
-            let want_err = crate::outfmt11_blastx::expected_losat_bytes(
-                frozen_in(&freeze, &case.name, "err").unwrap_or_default(),
-            );
+            let want_err =
+                expected_losat_bytes(frozen_in(&freeze, &case.name, "err").unwrap_or_default());
             assert_eq!(
                 stderr,
                 String::from_utf8_lossy(&want_err),
@@ -364,7 +301,7 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
                     "{label}: strategy file differs from {near}'s ({} bytes, NCBI wrote {}): {}",
                     written.len(),
                     want.len(),
-                    crate::outfmt11_blastx::first_difference(written, want)
+                    first_difference(written, want)
                 );
             }
             let want_out = frozen(near, "out").unwrap_or_default();
@@ -373,12 +310,11 @@ fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
                 "{label}: stdout differs from {near}'s ({} bytes, NCBI wrote {}): {}",
                 output.stdout.len(),
                 want_out.len(),
-                crate::outfmt11_blastx::first_difference(&output.stdout, &want_out)
+                first_difference(&output.stdout, &want_out)
             );
         }
         other => panic!("{label}: check {other}"),
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -402,7 +338,7 @@ fn blastp_query_blocks_do_not_change_the_strategy_file() {
         .filter(|case| case.name == "blastp.sub.batches" || case.name == "blastp.db.batches");
     for case in multi {
         for threads in ["1", "4"] {
-            let reach = reach_support::Reach::new("strategy_bp");
+            let reach = Reach::new("strategy_bp");
             check(
                 case,
                 &[("LOSAT_X_BPQBLOCK", "1"), reach.var()],
@@ -465,7 +401,7 @@ fn blastp_query_blocks_do_not_change_the_strategy_file() {
         expect: String::new(),
     };
     let dir = run_dir(&known, "xmlknown");
-    let reach = reach_support::Reach::new("strategy_bp_xml");
+    let reach = Reach::new("strategy_bp_xml");
     let output = run(
         &known,
         &dir.join("s.ss"),
@@ -484,7 +420,6 @@ fn blastp_query_blocks_do_not_change_the_strategy_file() {
         "{}: LOSAT_X_BPQBLOCK did not take the block search: {sides:?}",
         known.name
     );
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// The default-on switches that the strategy's paths cross, at their `0` side (the paths they
@@ -527,10 +462,8 @@ fn switches_off_write_the_same_strategy_files() {
 #[test]
 fn a_piped_query_runs_as_the_regular_file() {
     use std::io::Write;
-    let dir = std::env::temp_dir().join(format!("losat_strategy_pipe_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let rps = rps_databases("rps_mini", &dir);
+    let dir = scratch("losat_strategy_pipe");
+    let rps = rps::databases("rps_mini", &dir);
     let runs: [(&str, &str, &[&str], Option<&Path>); 4] = [
         (
             "blastx",
@@ -558,26 +491,20 @@ fn a_piped_query_runs_as_the_regular_file() {
         ),
     ];
     for (n, (program, path, target, blastdb)) in runs.into_iter().enumerate() {
-        let query = std::fs::read(engine().join(path)).unwrap();
+        let query = std::fs::read(crate_dir().join(path)).unwrap();
         let mut results = Vec::new();
         for piped in [false, true] {
             let ss = dir.join(format!("s{n}_{piped}.ss"));
-            let mut command = Command::new(BIN);
+            let mut command = losat();
             command
-                .current_dir(engine())
+                .current_dir(crate_dir())
                 .args([program, "-query", if piped { "-" } else { path }])
                 .args(target)
                 .args(["-outfmt", "6", "-export_search_strategy"])
                 .arg(&ss)
-                .env_remove("BLASTDB")
+                .env("BATCH_SIZE", "1")
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            for (name, _) in std::env::vars() {
-                if name.starts_with("LOSAT_X_") || name == "BATCH_SIZE" {
-                    command.env_remove(name);
-                }
-            }
-            command.env("BATCH_SIZE", "1");
             if let Some(blastdb) = blastdb {
                 command.env("BLASTDB", blastdb);
             }
@@ -610,7 +537,6 @@ fn a_piped_query_runs_as_the_regular_file() {
         assert_eq!(file.2, pipe.2, "{program} {path}: standard error");
         assert_eq!(file.3, pipe.3, "{program} {path}: exit status");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `-out` with a strategy file and an `-outfmt` that NCBI cannot read (line RG F/d36, fix round
@@ -716,19 +642,14 @@ fn out_is_created_only_where_ncbi_reaches_it() {
             out_made: true,
         },
     ];
-    let dir = std::env::temp_dir().join(format!("losat_strategy_out_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
     for (program, query, subject) in PROGRAMS {
         for (n, kind) in kinds.iter().enumerate() {
             for threads in ["1", "4"] {
-                let run = dir.join(format!("{program}_{n}_{threads}"));
-                let _ = std::fs::remove_dir_all(&run);
-                std::fs::create_dir_all(&run).unwrap();
+                let run = scratch(&format!("losat_strategy_out_{program}_{n}_{threads}"));
                 let (ss, out) = (run.join("s.ss"), run.join("o.txt"));
                 let label = format!("{program} with {} at {threads} threads", kind.name);
-                let output = Command::new(BIN)
-                    .current_dir(engine())
+                let output = losat()
+                    .current_dir(crate_dir())
                     .args([program, "-query", kind.query.unwrap_or(query)])
                     .args(["-subject", kind.subject.unwrap_or(subject)])
                     .args(kind.extra)
@@ -738,13 +659,12 @@ fn out_is_created_only_where_ncbi_reaches_it() {
                     .arg("-out")
                     .arg(&out)
                     .stdin(Stdio::null())
-                    .output()
-                    .expect("run losat");
-                let stderr = String::from_utf8_lossy(&output.stderr);
+                    .run();
                 assert_eq!(
-                    output.status.code(),
+                    output.code,
                     Some(kind.rc),
-                    "{label}: exit status; stderr: {stderr}"
+                    "{label}: exit status; stderr: {}",
+                    output.stderr
                 );
                 assert!(output.stdout.is_empty(), "{label}: standard output");
                 // NCBI's `-out` is there (empty: the run ends before the first byte) or absent.
@@ -763,7 +683,6 @@ fn out_is_created_only_where_ncbi_reaches_it() {
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A run of `-html` whose `./.ncbirc` is malformed (`tests/db_search/html/rc/bad`) ends in NCBI's
@@ -779,7 +698,7 @@ fn out_is_created_only_where_ncbi_reaches_it() {
 /// refusal; the handoff `F/f1w/handoff_T4_html_order.md` of line RG's records).
 #[test]
 fn a_malformed_ncbirc_ends_an_html_run_with_ncbis_prolog() {
-    let folder = engine().join("tests/db_search/html/rc/bad");
+    let folder = test_file("db_search/html/rc/bad");
     for (program, query, subject) in [
         (
             "blastp",
@@ -808,48 +727,35 @@ fn a_malformed_ncbirc_ends_an_html_run_with_ncbis_prolog() {
         ),
     ] {
         let run = |extra: &[&str]| {
-            let mut command = Command::new(BIN);
-            command
+            losat()
                 .current_dir(&folder)
                 .arg(program)
-                .arg("-query")
-                .arg(engine().join(query))
-                .arg("-subject")
-                .arg(engine().join(subject))
-                .args(["-html", "-num_threads", "1"])
+                .query(crate_dir().join(query))
+                .subject(crate_dir().join(subject))
+                .arg("-html")
+                .threads(1)
                 .args(extra)
-                .stdin(Stdio::null());
-            for (name, _) in std::env::vars() {
-                if name.starts_with("LOSAT_X_") || name.starts_with("NCBI") {
-                    command.env_remove(name);
-                }
-            }
-            command.output().expect("run losat")
+                .stdin(Stdio::null())
+                .run()
         };
-        let want = crate::outfmt11_blastx::expected_losat_bytes(
-            std::fs::read(fixtures().join(format!("html_rcbad/{program}.out"))).unwrap(),
-        );
+        let want = in_losat_words(&fixtures().join(format!("html_rcbad/{program}.out")));
         let without = run(&[]);
         let with = run(&["-export_search_strategy", "-"]);
         for (label, output) in [("without the option", &without), ("with -", &with)] {
             assert_eq!(
-                output.status.code(),
+                output.code,
                 Some(255),
                 "{program} {label}: exit status; stderr: {}",
-                String::from_utf8_lossy(&output.stderr)
+                output.stderr
             );
             assert!(
                 output.stdout == want,
                 "{program} {label}: stdout differs ({} bytes, NCBI wrote {}): {}",
                 output.stdout.len(),
                 want.len(),
-                crate::outfmt11_blastx::first_difference(&output.stdout, &want)
+                first_difference(&output.stdout, &want)
             );
         }
-        assert_eq!(
-            String::from_utf8_lossy(&with.stderr),
-            String::from_utf8_lossy(&without.stderr),
-            "{program}: stderr"
-        );
+        assert_eq!(with.stderr, without.stderr, "{program}: stderr");
     }
 }

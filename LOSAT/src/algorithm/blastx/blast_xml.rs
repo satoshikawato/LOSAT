@@ -311,7 +311,7 @@ fn xml_rows(
                 b'-'
             });
             srow.push(if consume_s {
-                crate::report::row_letters::shown_subject_letter(&subject.sequence, si, b'-')
+                subject.sequence[si]
             } else {
                 b'-'
             });
@@ -1198,10 +1198,6 @@ pub(super) struct QueryScan {
     /// Under `-parse_deflines`, the scopes of the queries read, in the search's batches
     /// (`prescan_queries`; `QueryScopes::read_ahead`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
-    /// The queries of the batches read (every query of the run where the read ends at the end of
-    /// the file): with outfmt 5 NCBI's scope keeps their generated ids `Query_1` to `Query_N` for
-    /// the run (`native::reported_batch`, line RG item X7-1).
-    pub queries: usize,
 }
 
 /// Reads the query file once before the search (`scan_queries`), with the search's reader
@@ -1236,7 +1232,6 @@ pub(super) fn prescan_queries(
     holds_back: bool,
     checks_titles: bool,
     query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
-    subject_records: Option<&super::native::SubjectRecords<'_>>,
 ) -> Result<(QueryScan, crate::blastinput::input_files::InputFile)> {
     use std::io::{Seek, SeekFrom};
     let inaccessible = || crate::cli::inaccessible("query", query);
@@ -1245,11 +1240,7 @@ pub(super) fn prescan_queries(
     let scan = if batch_size == 0 {
         QueryScan::default()
     } else {
-        let (mut stream, ids) = settings.stream_in_copy(file, Default::default());
-        // The command line's one format fails the run (`FormatRefusal::FailsCall`).
-        let mut run_formats = [crate::api::local_blast::FormatRefusal::FailsCall];
-        let mut run_refusals = &mut run_formats[..];
-        let scan_refusals: &mut dyn crate::report::query_bioseq::FormatRefusals = &mut run_refusals;
+        let mut stream = settings.stream_before_search(file, Default::default());
         let scan = scan_query_stream(
             &mut stream,
             options,
@@ -1259,9 +1250,6 @@ pub(super) fn prescan_queries(
             holds_back,
             checks_titles,
             query_scopes,
-            ids.as_deref()
-                .zip(subject_records)
-                .map(move |(ids, records)| (ids, records, scan_refusals)),
         )?;
         file = stream.into_input();
         scan
@@ -1270,16 +1258,6 @@ pub(super) fn prescan_queries(
         .map_err(|_| inaccessible())?;
     Ok((scan, file))
 }
-
-/// `-subject` under `-parse_deflines`, for the read before the search (`scan_queries`): the read's
-/// copy of the search's ids, the run's records and the refusals of the run's formats as the read
-/// judges them (the command line's one format, which fails the run; a library call's formats,
-/// held apart from the call's, `query_bioseq::HeldRefusals`).
-pub(super) type SubjectScan<'a> = Option<(
-    &'a crate::seqid::id_scope::IdScope,
-    &'a super::native::SubjectRecords<'a>,
-    &'a mut dyn crate::report::query_bioseq::FormatRefusals,
-)>;
 
 /// The read of `prescan_queries` on its stream of the query file.
 #[allow(clippy::too_many_arguments)]
@@ -1292,14 +1270,12 @@ fn scan_query_stream<R: std::io::Read>(
     holds_back: bool,
     checks_titles: bool,
     query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
-    subject_finds: SubjectScan<'_>,
 ) -> Result<QueryScan> {
     scan_queries(
         options,
         holds_back,
         checks_titles,
         query_scopes,
-        (subject_finds, None),
         &mut |deliver| {
             stream.read_batches(
                 lowercase,
@@ -1336,25 +1312,12 @@ fn scan_query_stream<R: std::io::Read>(
 /// line WQA D10 round 4, 2026-11-20). A refusal that the run's XML failure for its matrix name may
 /// take (`ScopeRefusal::xml_takes`) does not end the read: the search's add of its batch decides
 /// (`native::add_batch_scope`). The batches are the reader's (`read`), as NCBI counts them
-/// (`query_batch::BatchCount`). With `-subject` (`subject_finds`: the read's copy of the search's
-/// ids, the run's records and its formats' refusals, `SubjectScan`) the read ends at the batch
-/// whose find of a `-subject` record the search refuses (`native::SubjectRecords::resolve`, line
-/// RG-XT item X7-6), before that batch's other refusals, as the search gives them: a find that
-/// fails the call, not one that only formats which fail alone refuse (the search goes on with the
-/// others); a found record that `-query_loc` skipped, whose Bioseq the archive among the formats
-/// writes, is read again (`earlier`: the library's records in memory; the command line's read
-/// writes no archive).
+/// (`query_batch::BatchCount`).
 pub(super) fn scan_queries(
     options: &ResolvedOptions,
     holds_back: bool,
     checks_titles: bool,
     mut query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
-    (mut subject_finds, earlier): (
-        SubjectScan<'_>,
-        Option<
-            &crate::blastinput::earlier_records::EarlierRecords<'_, super::held_record::HeldRecord>,
-        >,
-    ),
     read: &mut dyn FnMut(&mut dyn FnMut(&[FastaRecord]) -> Result<()>) -> Result<()>,
 ) -> Result<QueryScan> {
     let mut scan = QueryScan::default();
@@ -1362,9 +1325,6 @@ pub(super) fn scan_queries(
     // that the document holds back (the last query's, with those before it whose results it
     // joins, `XmlShow::joins_held`), made when that report is written.
     let mut written = 0usize;
-    // The input records of the batches added to the scopes (`input::scope_records`), whose
-    // numbers the finds of the `-subject` records read.
-    let mut inputs = 0usize;
     let mut held: Vec<Result<()>> = Vec::new();
     // The batches added to the scopes, and the refusals of the batches: those that the run's XML
     // failure for its matrix name may take (`ScopeRefusal::xml_takes`), after which the read goes
@@ -1383,22 +1343,6 @@ pub(super) fn scan_queries(
                     .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
             );
-            if let Some((ids, subjects, refusals)) = subject_finds.as_mut() {
-                if subjects
-                    .resolve(
-                        ids,
-                        scopes,
-                        (batch, &ordered),
-                        (written, inputs),
-                        refusals,
-                        earlier,
-                    )
-                    .is_err()
-                {
-                    anyhow::bail!("LOSAT refuses this batch");
-                }
-            }
-            inputs += ordered.len();
             if let Err(error) = added {
                 let xml_takes = crate::blastinput::query_batch::ScopeRefusal::of(&error)
                     .is_some_and(crate::blastinput::query_batch::ScopeRefusal::xml_takes);
@@ -1465,7 +1409,6 @@ pub(super) fn scan_queries(
         Ok(())
     });
     scan.query_scopes = query_scopes.map(|scopes| scopes.read_ahead(refusals));
-    scan.queries = written;
     match scanned {
         Err(error) if error.is::<XmlRefusal>() => Err(error),
         // The end of the queries: the epilog writes the held report.
@@ -1705,13 +1648,8 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
     buf.clear();
     let mut texts: Vec<QueryText> = Vec::new();
     let mut subject_cache: HashMap<usize, HitNames> = HashMap::new();
-    // What the reports do at the `Hit` of each subject (`HitLoads`, the one answer of the batch:
-    // a subject whose `Hit` throws, one that no report loads); a subject set's are all loaded.
-    let every_loaded = crate::report::db_subject::HitLoads::default();
-    let loads = match shown {
-        ShownSubjects::Database { reported, .. } => reported.loads(),
-        ShownSubjects::Fasta { .. } => &every_loaded,
-    };
+    // Every subject is loaded as itself.
+    let loads = crate::report::db_subject::HitLoads::default();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-711
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2362
     // Every document writes the lists of each query that the cut to the hit list size keeps
@@ -1765,9 +1703,6 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 if let std::collections::hash_map::Entry::Vacant(slot) =
                     subject_cache.entry(list.oid)
                 {
-                    // A subject whose lookup throws where its `Hit` loads it has the names of
-                    // NCBI's `catch` with the exception; one that no report loads gets no names
-                    // (`HitNames::of`).
                     let parsed = match shown {
                         ShownSubjects::Database { reported, .. } => {
                             reported.parsed_subject(list.oid)
@@ -1775,7 +1710,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         ShownSubjects::Fasta { .. } => None,
                     };
                     slot.insert(HitNames::of(
-                        loads,
+                        &loads,
                         list.oid,
                         parsed,
                         None,
@@ -1885,14 +1820,24 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 );
                 let title_decodes = shown.title_decodes();
                 for range in hits {
-                    let first = lists[range.start].oid;
+                    // The copies of a database record that one `Hit` shows have the names of the one
+                    // that NCBI's lookup gives first.
+                    let named = match shown {
+                        ShownSubjects::Database { .. } => lists[range.clone()]
+                            .iter()
+                            .filter(|list| reported(list, options.gapped))
+                            .map(|list| list.oid)
+                            .min()
+                            .unwrap_or(lists[range.start].oid),
+                        ShownSubjects::Fasta { .. } => lists[range.start].oid,
+                    };
                     let names = subject_cache
-                        .get(&first)
+                        .get(&named)
                         .context("names of a subject with hits")?
                         .names()?;
                     let hit = XmlHit::of(
                         names,
-                        i64::from(i32::try_from(subjects[first].placement().length)?),
+                        i64::from(i32::try_from(subjects[named].placement().length)?),
                     );
                     // NCBI's messages about the taxonomy database: opening and the volume's
                     // lookup at the first `Hit` that needs them, the lookup of the `Hit` every
@@ -1900,7 +1845,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                     posts.hit(
                         sink.position(),
                         &hit,
-                        first as u32,
+                        named as u32,
                         title_decodes,
                         |texts| taxdb_printer.at_names(names, texts),
                     )?;

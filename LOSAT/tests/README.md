@@ -511,19 +511,24 @@ checks that every file is in exactly one binary. Plain `cargo test` runs a suite
 the CPU count at once; pass `-- --test-threads N` on a busy machine.
 What the tests share is in `tests/support/`: the binary in a cleaned environment (`losat()`), the ends
 of a run (`.run()`, `.ok()`, `.silent()`), `makeblastdb`, the paths of the test files, FASTA text and
-scratch directories. A suite root declares it once (`#[path = "../support/mod.rs"] mod support;`) and
-its files write `use crate::support::{losat, LosatCommand};`. Every suite declares it, and
-a new file uses it; a run that starts the binary through another program gives that command to `clean`
-(the binary's path: `losat().get_program()`). A test that every program's output format file repeats has one
+scratch directories. A suite root declares it once (`#[path = "../support/mod.rs"] mod support;`), as does
+`blastn_report_stream_api.rs`, a binary of its own (`mod support;`), and the files write
+`use crate::support::{losat, LosatCommand};`. Every suite declares it, and a new file uses it; a run
+that starts the binary through another program gives that command to `clean` (the binary's path:
+`losat().get_program()`). A test that every program's output format file repeats has one
 body in `support/formats/`, one that the `run_local_<program>.rs` files repeat in
 `support/run_local_bodies.rs`; the program's file keeps the `#[test]` function and calls it. The files
 that clean the environment themselves or declare the older helper directories (`temp_support/`,
-`reach_support/`, `run_local_support/`) are not converted yet. A helper module is compiled once per file that
+`reach_support/`) are not converted yet. A helper module is compiled once per file that
 declares it, so a `static` in it is per copy, and a name it makes needs `module_path!()`.
 
 The files that still start `losat` themselves or declare an older helper directory are the ones that did
 so before `check_support_module.py` (a row of `run_checks.py`, compared with the base commit): it fails
 for any other, a new file or one that goes back.
+
+A unit test below `LOSAT/src/` draws its pseudorandom numbers from `crate::utils::random_tests::Random`
+(`Random::xorshift(seed)`, `xorshift_star`, `lcg`, `splitmix`); the same check fails for a file that gets a
+generator of its own.
 
 The tables of rows frozen from NCBI BLAST+ 2.17.0 that `masker_fixtures.rs` runs from `cases.tsv`
 (dustmasker, segmasker, windowmasker, convert2blastmask and blast_formatter) are one per program:

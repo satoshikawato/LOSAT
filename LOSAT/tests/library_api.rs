@@ -6109,13 +6109,13 @@ fn cli_output(program: &str, words: &[&str]) -> std::process::Output {
 /// (`"losat"`), or the reader's error of a file that does not open (`read_input_file`: an
 /// `Error::Input` of NCBI's `Command line argument error: `) without its last newlines
 /// (`"reader"`); `None` when none gives it, or when the command line `cli` ended with another exit
-/// status than the error's.
+/// status than the error's (the negative signal where one ended it: SIGABRT of `std::terminate`).
 pub(crate) fn failure_rule(
     cli: &std::process::Output,
     diagnostics: &[u8],
     error: &Error,
 ) -> Option<&'static str> {
-    if cli.status.code() != Some(error.exit_status()) {
+    if ended(&cli.status) != Some(error.exit_status()) {
         return None;
     }
     let tail = cli.stderr.strip_prefix(diagnostics)?;
@@ -6133,6 +6133,16 @@ pub(crate) fn failure_rule(
     } else {
         None
     }
+}
+
+/// The exit status of a command line's run, or the negative number of the signal that ended it
+/// (`Error::exit_status`).
+fn ended(status: &std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(status).map(|signal| -signal);
+    #[cfg(not(unix))]
+    let signal = None;
+    status.code().or(signal)
 }
 
 /// `bytes` without its last newlines (the command line's text of a reader's or a tool's error).

@@ -204,20 +204,26 @@ impl Error {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-264
     /// The exit status with which the `losat` command ends for the same failure. Where NCBI BLAST+
-    /// reports the failure it is NCBI BLAST+'s: a search's is 1 for the arguments, the options or
-    /// the input sequences, 2 for the database or a configuration file that does not parse, 3 for
-    /// the engine, 4 out of memory, and 255 for any other, such as an `-outfmt` value out of
-    /// range or a `-conffile` that does not open; a tool has its own. It is 6 for output that is
-    /// not written, also where NCBI BLAST+ ends well (a message that the file of `-logfile` does
-    /// not take), and 1 for LOSAT's own refusals, those that only the library makes included. An
-    /// error made from text has 1.
+    /// reports the failure it is NCBI BLAST+'s, which follows the part of NCBI BLAST+ that reports
+    /// it: for a search, 1 an option's value or an input that the reader refuses, 2 a database
+    /// that does not open or a configuration file that does not parse, 3 the engine (also a
+    /// `-query_loc` range that is not in the query, a query without letters, or the missing
+    /// database of `rpsblast`), 4 out of memory, and 255 any other, such as an `-outfmt` value out
+    /// of range or a `-conffile` that does not open; a tool has its own. LOSAT's own refusals have
+    /// 1, those that only the library makes included, and so has an error made from text.
+    ///
+    /// It is 6 for output that is not written: a report that the caller's writer
+    /// ([`run`](super::run())) or the file does not take, and a message that the file of
+    /// `-logfile` does not take, where NCBI BLAST+ ends well. A tabular report that the file of
+    /// [`run_to_file`](super::run_to_file) does not take is -6: a negative value `-N` says that
+    /// the command is ended by signal N, as Python's `subprocess` reports it (here SIGABRT, as NCBI
+    /// BLAST+ is).
     ///
     /// It is 0 for a help text alone, where the command does not fail: [`validate`](super::validate)
     /// and the search calls give the text of `-h`, `-help` and `-help-full`, which the command
     /// prints, as an [`Error::Argv`]. A search strategy that ends right after its header, with
     /// which the command ends well without a word, is a refusal of the library's
-    /// ([`Search::read_strategy`](super::Search::read_strategy)), 1. A negative value `-N` says
-    /// that the command is ended by signal N, as Python's `subprocess` reports it.
+    /// ([`Search::read_strategy`](super::Search::read_strategy)), 1.
     pub fn exit_status(&self) -> i32 {
         self.held().exit_status()
     }
@@ -232,11 +238,14 @@ impl Error {
     /// command line writes them, other errors without the command line's `Error: ` and newline, the
     /// error and its causes joined by `: ` (anyhow's alternate form), the shape of LOSAT Web ABI v2
     /// (docs/web/abi_v2.md §4).
+    /// Its exit status is the command line's (`cli::exit_status`); a failed write of a writer that
+    /// the caller gave (`CallersWriteFailure`) has that of the command line's failed write.
     pub(crate) fn search(error: &anyhow::Error) -> Self {
-        Error::Search(ErrorMessage::of_run(
-            chain_bytes(error),
-            crate::cli::exit_status(error),
-        ))
+        let status = match CallersWriteFailure::is_in(error) {
+            true => crate::cli::NativeError::write_failure().exit,
+            false => crate::cli::exit_status(error),
+        };
+        Error::Search(ErrorMessage::of_run(chain_bytes(error), status))
     }
 
     /// The error of a run that failed with the exit status `status` after writing `text` to its
@@ -267,6 +276,41 @@ impl Error {
         }
     }
 }
+
+// No NCBI counterpart: the writers of the library's callers.
+/// The failed write or flush of a report's writer that the caller gave (`run`): the writer's error,
+/// whose kind and text it keeps.
+#[derive(Debug)]
+pub(crate) struct CallersWriteFailure(std::io::Error);
+
+impl CallersWriteFailure {
+    /// `error` of the caller's writer, marked. A write that was interrupted is no failure
+    /// (`write_all` retries it).
+    pub(crate) fn of(error: std::io::Error) -> std::io::Error {
+        match error.kind() {
+            std::io::ErrorKind::Interrupted => error,
+            kind => std::io::Error::new(kind, CallersWriteFailure(error)),
+        }
+    }
+
+    /// Whether the run's error `error` is such a failure, anywhere in its chain.
+    fn is_in(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .and_then(std::io::Error::get_ref)
+                .is_some_and(|inner| inner.is::<CallersWriteFailure>())
+        })
+    }
+}
+
+impl fmt::Display for CallersWriteFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for CallersWriteFailure {}
 
 /// The bytes of `error` in anyhow's alternate form (the error and its causes joined by `: `), with
 /// the bytes of each `cli::NativeError` and `NcbiException` of the chain, the text the command

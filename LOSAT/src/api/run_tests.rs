@@ -1714,6 +1714,35 @@ impl Write for ClosedWriter {
     }
 }
 
+// A report's writer that fails ends the call with the writer's own text and the exit status of the
+// command line's failed write, 6, in every program and format that writes to it, alone and beside
+// another format (`Session::run` has the same entry, `run_in`). A write that was interrupted is no
+// failure (`write_all` writes again).
+#[test]
+fn a_callers_writer_that_fails_has_the_exit_status_of_a_failed_write() {
+    let text = std::io::Error::from(std::io::ErrorKind::BrokenPipe).to_string();
+    for program in POSTING_PROGRAMS {
+        let (search, queries, subjects) = queries_that_post(program);
+        let inputs = Inputs::new(&queries, &subjects);
+        for outfmt in ["0", "5", "6", "7", "10", "11", "15", "16"] {
+            let (mut first, mut closed, mut diagnostics) = (Vec::new(), ClosedWriter, Vec::new());
+            let mut reports: [(&str, &mut (dyn Write + Send)); 2] =
+                [("6", &mut first), (outfmt, &mut closed)];
+            for from in [1, 0] {
+                let reports = &mut reports[from..];
+                let error = crate::api::run(&search, inputs, reports, &mut diagnostics)
+                    .expect_err("a closed writer");
+                let case = format!("{program:?} {outfmt}: {error:?}");
+                assert!(matches!(error, Error::Search(_)), "{case}");
+                assert_eq!(error.to_string(), text, "{case}");
+                assert_eq!(error.exit_status(), 6, "{case}");
+            }
+        }
+    }
+    let interrupted = CallersWriteFailure::of(std::io::ErrorKind::Interrupted.into());
+    assert_eq!(interrupted.kind(), std::io::ErrorKind::Interrupted);
+}
+
 // A format after the archive that fails (its writer closed) ends the call the same way whichever
 // format came first: the archive written after another format (`[6, 11, 7]`) gives the bytes of
 // the archive that came first (`[11, 7]`), its posts held and saved where it reached its queries,

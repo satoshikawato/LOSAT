@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::alone::{self, SpanCalls};
-use super::error::Error;
+use super::error::{CallersWriteFailure, Error};
 use super::held::HeldDatabases;
 use super::id::Id;
 use super::input::{is_protein, report_id, Inputs, ReadOptions, Role};
@@ -1712,10 +1712,11 @@ fn pssm_file_option(command: &Commands) -> Option<&'static str> {
 ///
 /// The error is the command line's: the message of its parser or of the engine
 /// (`Error::Search`). The search writes nothing to the process's standard output or error, and
-/// never ends the process. An error ends the call before its later searches, but for those of a
-/// format that stands before the failing one in the call (`run_collect`). What was written before
-/// an error stays in the writers; [`run_collect_written`] returns the same bytes with the error
-/// ([`Failed`]).
+/// never ends the process. Where a writer of `reports` fails, the error is the writer's, with the
+/// exit status 6 of the command line's failed write. An error ends the call before its later
+/// searches, but for those of a format that stands before the failing one in the call
+/// (`run_collect`). What was written before an error stays in the writers;
+/// [`run_collect_written`] returns the same bytes with the error ([`Failed`]).
 pub fn run(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1727,6 +1728,43 @@ pub fn run(
 
 /// [`run`] over `opening`.
 pub(super) fn run_in(
+    search: &Search,
+    inputs: Inputs<'_>,
+    reports: &mut [(&str, &mut (dyn Write + Send))],
+    diagnostics: &mut (dyn Write + Send),
+    opening: Opening<'_>,
+) -> Result<(), Error> {
+    let mut writers: Vec<(&str, CallersWriter<'_>)> = reports
+        .iter_mut()
+        .map(|(outfmt, writer)| (*outfmt, CallersWriter(&mut **writer)))
+        .collect();
+    let mut reports: Vec<(&str, &mut (dyn Write + Send))> = writers
+        .iter_mut()
+        .map(|(outfmt, writer)| (*outfmt, writer as &mut (dyn Write + Send)))
+        .collect();
+    run_to_writers(search, inputs, &mut reports, diagnostics, opening)
+}
+
+/// A report's writer that the caller gave (`run`): its failure is marked
+/// (`error::CallersWriteFailure`), so that the call's error has the exit status of a failed write.
+struct CallersWriter<'a>(&'a mut (dyn Write + Send));
+
+impl Write for CallersWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.write(bytes).map_err(CallersWriteFailure::of)
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.write_all(bytes).map_err(CallersWriteFailure::of)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush().map_err(CallersWriteFailure::of)
+    }
+}
+
+/// [`run_in`] to the writers `reports`.
+fn run_to_writers(
     search: &Search,
     inputs: Inputs<'_>,
     reports: &mut [(&str, &mut (dyn Write + Send))],

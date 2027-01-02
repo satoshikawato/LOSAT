@@ -51,9 +51,10 @@ class LosatError(Exception):
     message_bytes: bytes
     exit_status: int
     """The exit status with which the `losat` command ends for the same failure: NCBI BLAST+'s for a
-    failure that NCBI BLAST+ reports, 1 for LOSAT's own refusals (those that only pylosat makes
-    included). 0 for the help text of `-h` and `-help`, which a search raises as an
-    `ArgumentError` and the command prints. A negative value `-N` says that the command is ended by
+    failure that NCBI BLAST+ reports, 6 for output that is not written (also where NCBI BLAST+ ends
+    well), 1 for LOSAT's own refusals (those that only pylosat makes included). 0 for the help text
+    of `-h`, `-help` and `-help-full`, which a search raises as an `ArgumentError` and the command
+    prints. A negative value `-N` says that the command is ended by
     signal N, as in `subprocess`."""
     diagnostics_bytes: bytes
     """What the call wrote to its diagnostics before the failure: what the command line writes to

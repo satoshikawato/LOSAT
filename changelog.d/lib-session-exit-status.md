@@ -7,8 +7,8 @@
   `[u8]`, is made from text or bytes with `into()`, and `Vec::from` takes the bytes. Code that
   matches the kinds, calls `message()` or makes an error with `into()` compiles as before. Code that
   makes an `Error` from a `Vec<u8>`, or takes the `Vec<u8>` out of one, adds `.into()`; code that
-  compares the message itself with a `Vec<u8>`, iterates over it with `for`, or changes it in place
+  compares the message itself with bytes, iterates over it with `for`, or changes it in place
   takes its bytes first (`&message[..]`, `message.iter()`, `Vec::from(message)`).
-- Library API and pylosat: a search strategy that ends right after its header (`Blast4-request ::= `)
+- Library API: a search strategy that ends right after its header (`Blast4-request ::= `)
   is refused with a text, `the search strategy ends before its first value`. The error had no text;
   the `losat` command ends well there without a word, as NCBI BLAST+ does.

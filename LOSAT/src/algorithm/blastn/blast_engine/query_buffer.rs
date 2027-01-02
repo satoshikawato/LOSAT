@@ -101,7 +101,10 @@ pub(super) fn context_bytes<'b>(
     written: &mut usize,
     range: Range<usize>,
 ) -> &'b mut [u8] {
-    if *written < range.start {
+    if *written + 1 == range.start {
+        // one sentinel between two contexts, as a batch lays them out: no call
+        bytes[*written] = NUCL_SENTINEL;
+    } else if *written < range.start {
         bytes[*written..range.start].fill(NUCL_SENTINEL);
     }
     *written = range.end.max(*written);

@@ -4869,7 +4869,7 @@ fn a_sequence_that_the_domain_database_serves_does_not_throw() {
         }
         let parsed = || titles.parsed.iter().flatten();
         let held = (0..titles.parsed.len())
-            .filter_map(|rank| titles.held_hit(rank, &HitLoads::default()).subject)
+            .filter_map(|rank| titles.held_hit(rank).subject)
             .filter(|subject| subject.lookup_throws().is_some())
             .count();
         (
@@ -4930,48 +4930,6 @@ fn a_sequence_that_the_domain_database_serves_does_not_throw() {
     }
     let served = subject(&pair, 0, Some("pdbdualnorm"));
     assert!(served.lookup_throws().is_none() && !served.throw_keeps_length());
-}
-
-#[test]
-fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_named() {
-    // deltablast's domain section (`others_made`: its report's `-db` `Hit`s were made before
-    // this walk) whose report fails at a carried `Hit`'s load: NCBI loads none of the report's
-    // `Hit`s, which LOSAT refuses, naming the program; a throw at the walk's own `Hit`, or a
-    // run whose other `Hit`s are not made before (psiblast's epilog), is not this refusal.
-    use crate::report::db_subject::{HeldKey, HeldMade, HitLoad, HitLoads};
-    let database = open("prot_v4");
-    // The first `Hit`'s load throws (`HitLoads::make_held` keeps its exception with `thrown`).
-    let made = |hits: Vec<HeldKey>| {
-        HitLoads::making(vec![HeldMade {
-            at: 0,
-            hits,
-            answers: vec![HitLoad::Throws],
-            thrown: Some(0),
-            exception: Some(crate::ncbi_exception::NcbiException::new(
-                crate::seqdb::GET_BIOSEQ_SITE,
-                crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
-            )),
-            made_first: false,
-        }])
-    };
-    let carried_first = made(vec![HeldKey::Carried(0), HeldKey::Key(1)]);
-    // `MadeRecord` has no `Debug`: no `expect_err`.
-    let Err(error) = database.check_held_in(&[], &carried_first, Some("DELTABLAST"), None) else {
-        panic!("a carried Hit that throws first is refused");
-    };
-    let words = error.to_string();
-    assert!(
-        words.contains("-show_domain_hits")
-            && words.ends_with("this is not supported by LOSAT's DELTABLAST"),
-        "{words}"
-    );
-    assert!(database
-        .check_held_in(&[], &carried_first, None, None)
-        .is_ok());
-    let own_first = made(vec![HeldKey::Key(1), HeldKey::Carried(0)]);
-    assert!(database
-        .check_held_in(&[], &own_first, Some("DELTABLAST"), None)
-        .is_ok());
 }
 
 // Line DBID hlb step 2b-1: the records that a subject's checks made in the scopes that read it

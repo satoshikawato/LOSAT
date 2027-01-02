@@ -204,13 +204,10 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     // prefetched `emb||LOCUSZ` (query 0's subject 0 above) weakly.
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:370-381 (cited at
-// `BlastpReports::held_of`).
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:370-381
 // A deltablast `-show_domain_hits` domain section's XML2 and JSON report is joined by its query's
 // round 1, a later call's result: the section's call continues the documents that the run's
-// calls continue, as a round's call does, and hands its kept `Search`es on to the call that makes
-// the report (that call failed with LOSAT's internal error that its held report is never made);
-// its `Hit`s are the domain database's, whose walk loads them.
+// calls continue, as a round's call does.
 #[test]
 fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
     let carries = crate::algorithm::blastp::held_report::HeldCarries::default();
@@ -254,114 +251,9 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         dropped: None,
         next: None,
     };
-    let reports = section.reports(&batches, &[], scope_records, (None, None));
+    let reports = section.reports(&batches, &[], scope_records, (&[], None));
     assert!(reports.psi_round.is_none());
     assert!(reports.xml2_carries.is_some());
-    assert_eq!(
-        reports.held_of(),
-        crate::algorithm::blastp::held_report::HeldOf::Domain
-    );
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,489-491 (cited at
-// `phase_error`).
-// Line PS (deltablast -show_domain_hits -num_iterations 2 of two queries, the second's `-db`
-// prefetch failing with `DB contains no accession info.`; NCBI BLAST+ 2.17.0 writes the second's
-// domain section, whose arrival makes the first query's held XML2 and JSON report, before it
-// fails): the walk of `-db` that the failed call made before it failed is the one that its query's
-// section makes that report with (`failed_db_walk`, `section_db_walk`); a section of another
-// query takes none, nor does a failure whose call made none or one of another kind.
-#[test]
-fn a_domain_section_takes_the_walk_of_its_query_s_failed_call() {
-    use crate::algorithm::blastp::held_report::{HeldCarries, MadeFirstWalk};
-    use crate::report::db_subject::HeldMade;
-    let carries = HeldCarries::default();
-    let record_hits = super::super::RunRecords::default();
-    let section = |query: usize| DomainCall {
-        query,
-        ordinal: query,
-        formatted: 0,
-        query_input: seq_range::QueryInput::default(),
-        subject_placements: seq_range::Placements::default(),
-        lists: &[],
-        gapped_k: None,
-        moved_lengths: None,
-        xml2_carries: &carries,
-        scope_next: None,
-        record_hits: &record_hits,
-        apart: &[],
-        followed: false,
-        before_prefetch: true,
-        prefetch: super::super::DomainPrefetch::Batch(0),
-        batch_others: super::super::BatchOthers::default(),
-    };
-    let made = HeldMade {
-        at: 0,
-        hits: Vec::new(),
-        answers: Vec::new(),
-        thrown: None,
-        exception: None,
-        made_first: true,
-    };
-    let failed = |walk: Option<MadeFirstWalk>| {
-        ErrorAfterBatchReports::with_made_first_walk(
-            ErrorAfterBatchReports::of_batch(1, anyhow::anyhow!("stop")).into(),
-            walk,
-        )
-    };
-    let error = failed(Some(MadeFirstWalk {
-        made: vec![made.clone()],
-        records: Vec::new(),
-    }));
-    let walk = failed_db_walk(&error, 1);
-    let (walk_made, walk_records) = section_db_walk(&section(1), walk).expect("its query's walk");
-    assert_eq!(walk_made, std::slice::from_ref(&made));
-    assert!(walk_records.is_empty());
-    assert!(section_db_walk(&section(0), walk).is_none());
-    assert!(failed_db_walk(&failed(None), 1).is_none());
-    assert!(failed_db_walk(&anyhow::anyhow!("stop"), 1).is_none());
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417 (cited at
-// `reports_sections`).
-// Line PS (deltablast -show_domain_hits with rounds and -outfmt 13 to 16, a failure that comes
-// before any walk of `-db`): the first section's arrival would make the report that the run holds,
-// whose `-db` `Hit`s no walk has checked, so the sections are left out. With a walk, or where the
-// run holds no `-db` `Hit` (nothing, a report without `Hit`s, a domain section's `Hit`s alone),
-// they are reported.
-#[test]
-fn a_failure_without_a_walk_leaves_a_held_report_s_unchecked_hits_unwritten() {
-    use crate::algorithm::blastp::held_report::tests::search;
-    use crate::algorithm::blastp::held_report::{HeldCarries, HeldOf, HeldSearch};
-    let holds = |searches: Vec<HeldSearch>| {
-        let carries = HeldCarries::default();
-        carries.put_kept(1, searches);
-        carries
-    };
-    let no_hits = || HeldSearch {
-        hits: Vec::new(),
-        ..search(false)
-    };
-    let domain = || HeldSearch {
-        of: HeldOf::Domain,
-        ..search(false)
-    };
-    let walk: Option<NextDbWalk<'_>> = Some((1, (&[], &[])));
-    for carries in [
-        HeldCarries::default(),
-        holds(vec![no_hits()]),
-        holds(vec![domain(), no_hits()]),
-    ] {
-        assert!(reports_sections(None, &carries));
-        assert!(reports_sections(walk, &carries));
-    }
-    for carries in [
-        holds(vec![search(false)]),
-        holds(vec![domain(), no_hits(), search(true)]),
-    ] {
-        assert!(!reports_sections(None, &carries));
-        assert!(reports_sections(walk, &carries));
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504 (cited at
@@ -388,50 +280,6 @@ fn ncbi_s_own_error_of_round_one_follows_the_domain_sections() {
     assert!(!fails_after_sections(&anyhow::anyhow!(
         "this is not supported by LOSAT's deltablast"
     )));
-}
-
-// Line PS, PS15b-7 (deltablast -show_domain_hits -num_iterations 0 with batches of several
-// queries whose batch's last query has domain Hits, NCBI BLAST+ 2.17.0 rows
-// `db.dl15b6.hm.it0.b2sw.15` and `.16`): the first query's round 1 follows the last section of its
-// batch, another query's, and its arrival makes that section's report; the section's domain
-// `Hit`s that the run's carry still holds are that report's, made first by the next walk of the
-// domain database (`HeldCarry::made_first`), whose writer (the next batch's first section's) then
-// reads none of them as its own report's (`blast_xml::own_made_at`). Taking them as its own failed
-// that section's report after output ("keeps 0 Hits where NCBI makes 3"). A round that follows
-// its own section joins its report, whose domain `Hit`s the next section's arrival makes.
-#[test]
-fn a_round_after_another_query_s_section_hands_its_domain_hits_on_as_made_first() {
-    use crate::algorithm::blastp::held_report::{HeldCarries, HeldOf};
-    use crate::report::db_subject::{HeldCarry, HeldHit};
-    let noted = |before: Option<(usize, bool)>, query: usize| {
-        let carries = HeldCarries::default();
-        let hits = (0..3)
-            .map(|ordinal| HeldHit {
-                subject: None,
-                ordinal,
-                written: None,
-            })
-            .collect();
-        carries.put_held_hits(
-            HeldOf::Domain,
-            HeldCarry {
-                hits,
-                ..HeldCarry::default()
-            },
-        );
-        note_section_made(&carries, before, query);
-        assert!(!carries.take_held_hits(HeldOf::Db).made_first);
-        let domain = carries.take_held_hits(HeldOf::Domain);
-        assert_eq!(domain.hits.len(), 3);
-        domain.made_first
-    };
-    // The first query's round 1 after the batch's last section, of query 1.
-    assert!(noted(Some((1, true)), 0));
-    // A round after its own query's section (one round, or a batch of one query).
-    assert!(!noted(Some((0, true)), 0));
-    // A round after another query's round, or the run's first result.
-    assert!(!noted(Some((1, false)), 0));
-    assert!(!noted(None, 0));
 }
 
 // PS8a-5: the PSSM reads a database subject's stored residues (`ShownLetters::Stored`) where they
@@ -628,14 +476,12 @@ fn a_line_apart_keeps_its_formats_round_counts_to_the_runs_end() {
         let count = end_line_apart(&mut outputs, &mut apart, (first, &[2], count + ALONE[2][1]));
         assert_eq!(apart, [0, -1, 2]);
         assert_eq!(before(count, &apart), alone_before(2), "the run's end");
-        let held = crate::report::db_subject::HeldCarry::default();
         let ends = RoundEnds {
             rounds: count,
             result_sets: count,
             apart: &apart,
             xml2_carries: &crate::algorithm::blastp::held_report::HeldCarries::default(),
-            held: &held,
-            domain_held: &held,
+            held: &[],
             xml_fails_at_end: false,
         };
         write_round_epilogs(
@@ -669,22 +515,19 @@ fn end_xml2_line_apart(
     first_held: bool,
     line_held: bool,
 ) -> (Result<[usize; 3], String>, Vec<bool>, Vec<isize>, bool) {
-    use crate::algorithm::blastp::held_report::{HeldCarries, HeldOf};
+    use crate::algorithm::blastp::held_report::HeldCarries;
     use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
-    use crate::report::db_subject::{HeldCarry, HeldHit};
-    let held = |holds: bool| HeldCarry {
-        hits: match holds {
-            true => vec![HeldHit {
-                subject: None,
-                ordinal: 0,
-                written: None,
-            }],
-            false => Vec::new(),
-        },
-        ..HeldCarry::default()
+    use crate::report::db_subject::HeldHit;
+    let held = |holds: bool| match holds {
+        true => vec![HeldHit {
+            subject: None,
+            ordinal: 0,
+            written: None,
+        }],
+        false => Vec::new(),
     };
     let carries = HeldCarries::default();
-    carries.put_held_hits(HeldOf::Db, held(first_held));
+    carries.put_hits(held(first_held));
     let mut diagnostics: Vec<u8> = Vec::new();
     let formats = ["8", "16", "6"]
         .into_iter()
@@ -699,15 +542,14 @@ fn end_xml2_line_apart(
         .collect();
     let mut outputs = ReportOutputs::of(formats, &mut diagnostics);
     let mut apart: Vec<isize> = Vec::new();
-    let first_end = LineEnd::of(&carries, [2; 3], [held(line_held), held(false)]);
+    let first_end = LineEnd::of(&carries, [2; 3], held(line_held));
     let ended = first_end
         .end(&mut outputs, &carries, &[0], [3; 3], &mut apart)
         .map_err(|error| format!("{error:#}"));
     let refused = (outputs.formats.iter())
         .map(|output| output.refusal.refused())
         .collect();
-    let goes_on_with_first =
-        carries.take_held_hits(HeldOf::Db).hits.len() == usize::from(first_held);
+    let goes_on_with_first = carries.take_hits().len() == usize::from(first_held);
     (ended, refused, apart, goes_on_with_first)
 }
 
@@ -838,7 +680,7 @@ fn a_line_aparts_lines_are_no_copies_of_the_diagnostics() {
 
 // Line RG item X7-2h PR 2, lead item b2p (option B1); lead ruling of 2026-12-17 04:54 (known
 // difference K-6, for v0.2.1): the run hands one held report of the XML2 and JSON documents from
-// call to call (`HeldCarries::take_held_hits`), which the next call's walk loads, so an XML2 or
+// call to call (`HeldCarries::take_hits`), so an XML2 or
 // JSON format of a line apart where either line holds a report fails as LOSAT's refusal, alone or
 // the call's; the line's other formats keep their own counts, and the run goes on with the first
 // line's held report. No Web search reaches it (the Web searches psiblast's outfmt 13 to 16 apart,

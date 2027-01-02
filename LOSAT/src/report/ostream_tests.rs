@@ -3331,3 +3331,31 @@ fn a_failed_write_of_the_held_bytes_at_a_restart_is_made_again() {
     drop((stream, handle));
     assert_eq!(*lock(&taken), b"hel");
 }
+
+/// The start of blastx's document (`NcbiOstream::begin`) waits before an output without a stream of
+/// NCBI's: LOSAT's flush before a post writes it, but not to a file, where the run's end writes it
+/// (`release`) or loses it (`lose_start`).
+#[test]
+fn a_start_waits_for_the_flush_before_a_post_or_in_a_file_for_the_end() {
+    for (file, lost, at_flush, at_end) in [
+        (false, true, "start", "start"),
+        (true, false, "", "start"),
+        (true, true, "", ""),
+    ] {
+        let taken = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut device = Writes2(taken.clone());
+        let mut sink = crate::api::local_blast::OutputSink::Writer(&mut device);
+        let mut ostream = NcbiOstream::sink(&mut sink).unwrap();
+        ostream.file = file;
+        ostream.begin(b"start".to_vec()).unwrap();
+        ostream.flush().unwrap();
+        assert_eq!(*lock(&taken), at_flush.as_bytes(), "file {file}");
+        assert_eq!(ostream.holds_start(), file);
+        match lost {
+            true => ostream.lose_start(),
+            false => ostream.release().unwrap(),
+        }
+        ostream.flush().unwrap();
+        assert_eq!(*lock(&taken), at_end.as_bytes(), "file {file}, lost {lost}");
+    }
+}

@@ -318,7 +318,6 @@ fn run_inner(
         &outfmt_bytes,
         strategy.as_ref(),
     );
-    let report_stream = device.handle();
     let stream = crate::cli::NcbiOstream::report(device);
     // The run keeps its output in the caller's slot: an error of NCBI's own is followed by the
     // error archive in the same output (`run`).
@@ -627,7 +626,7 @@ fn run_inner(
     if let Some(xml2) = xml2.borrow_mut().as_mut() {
         let mut start = Vec::new();
         xml2.document_mut().start(&mut start);
-        writer.write_all(&start)?;
+        writer.begin(start)?;
     }
     // NCBI writes the prolog out before it searches the first batch, so the warnings of the
     // batch come after it when both streams go to one place.
@@ -879,14 +878,7 @@ fn run_inner(
     // The start of an XML2 or JSON document waits in NCBI's buffer of the stream from the prolog
     // (`PrintProlog`) until the first flush: a report's, or on standard output a tie's (a
     // warning, a read of standard input). LOSAT's refusal of a report ends the run as NCBI's crash
-    // at a title does (`blast_xml::refuses_report`): what the buffer holds then is never written.
-    let lose_start = |error: &anyhow::Error| {
-        if super::blast_xml::xml2_kind(options.outfmt).is_some()
-            && super::blast_xml::refuses_report(error)
-        {
-            report_stream.lose_buffered();
-        }
-    };
+    // at a title does (`blast_xml::end_start`): what the buffer holds then is never written.
     // RPSTBLASTN's search of the query batches takes the place of BLASTX's, once per run
     // (`args::RpsTblastnSearch`, DECISIONS 38 D1).
     let processed = match &options.rpstblastn {
@@ -913,10 +905,13 @@ fn run_inner(
             },
             archive.as_ref(),
         ),
+    };
+    if let Err(error) = &processed {
+        super::blast_xml::end_start(&mut *writer, Some(error))?;
     }
-    .inspect_err(lose_start)?;
+    let processed = processed?;
     let x_t = super::x_timing::lap();
-    report::write_epilog(
+    let ended = report::write_epilog(
         &mut *writer,
         &mut *stderr,
         &options,
@@ -926,8 +921,11 @@ fn run_inner(
         xml2.borrow_mut().as_mut(),
         xml_failing,
     )
-    .map_err(report_error)
-    .inspect_err(lose_start)?;
+    .map_err(report_error);
+    if let Err(error) = &ended {
+        super::blast_xml::end_start(&mut *writer, Some(error))?;
+    }
+    ended?;
     writer.flush()?;
     super::x_timing::run(XRun::Epilog, x_t);
     super::x_timing::run(XRun::Total, x_t_run);

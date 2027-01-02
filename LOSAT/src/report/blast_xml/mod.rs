@@ -10,12 +10,10 @@ pub mod hsp;
 pub mod matrix;
 pub mod names;
 pub mod records;
-mod start_first;
 pub mod subjects;
 pub mod writer;
 
 pub use records::{HitTaxonomy, QueryMask, ResultSet, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
-pub(crate) use start_first::StartFirst;
 pub use subjects::{
     hit_ranges, try_hit_ranges, FoundHits, MadeNames, SubjectNameCache, XmlSubjects,
 };

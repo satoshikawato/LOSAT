@@ -450,7 +450,7 @@ pub trait StructuredXml {
     /// which NCBI sums when it formats the first query's report (after its own errors of the
     /// search), are refused here, before the first byte (`common::database::check_sums_of`; but
     /// the start that BLASTX made with the prolog waits in the stream's buffer,
-    /// `ostream::ReportHandle::lose_buffered`, and stands where a warning, a read of standard input
+    /// `ostream::NcbiOstream::begin`, and stands where a warning, a read of standard input
     /// or a terminal flushed it).
     fn start(&mut self, reported: Option<&XmlRun<'_>>, out: &mut Vec<u8>) -> Result<()>;
 

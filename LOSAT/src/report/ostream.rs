@@ -2264,7 +2264,7 @@ impl ReportHandle {
     /// The run ends here as a crash of NCBI's: what its buffer of the stream holds is never written
     /// (LOSAT's refusal of a report, `blastx::blast_xml::refuses_report`, before the first flush of
     /// an XML2 or JSON document, whose start `PrintProlog` left there). What the device took stays.
-    pub(crate) fn lose_buffered(&self) {
+    fn lose_buffered(&self) {
         let mut core = lock(&self.0);
         core.held.clear();
         core.update_room();
@@ -2365,7 +2365,7 @@ impl ReportHandle {
     }
 
     #[inline]
-    pub(crate) fn insert(&self, buf: &[u8]) -> std::io::Result<()> {
+    fn insert(&self, buf: &[u8]) -> std::io::Result<()> {
         lock(&self.0).insert(buf)
     }
 
@@ -3711,10 +3711,10 @@ impl<W: std::io::Write + ?Sized> Insertion<'_, W> {
 /// places where a buffer could come between the report's insertions and NCBI's buffer
 /// (`ReportStream`, which counts each write as one insertion). A format's sink (`sink`: the
 /// command line's `ReportStream`, `OutputSink::Report`, the same stream of the library's
-/// `run_to_file`, or the library's and LOSAT Web's writers), such a writer of blastx's behind the
-/// start of its document (`behind_start`), blastx's command line (`report`), and blast_formatter's
-/// stream of one archive object (`formatter`). Only the command line's `-out` and standard output
-/// streams and the `-out` stream of `run_to_file` take NCBI's regions and flushes (`ReportWrite`).
+/// `run_to_file`, or the library's and LOSAT Web's writers), blastx's command line (`report`), and
+/// blast_formatter's stream of one archive object (`formatter`). Only the command line's `-out` and
+/// standard output streams and the `-out` stream of `run_to_file` take NCBI's regions and flushes
+/// (`ReportWrite`).
 pub struct NcbiOstream<'a> {
     out: Box<dyn std::io::Write + 'a>,
     /// The report stream that `out` is, written without `out`.
@@ -3722,6 +3722,11 @@ pub struct NcbiOstream<'a> {
     /// blast_formatter's stream (`formatter`), which takes the regions and flushes in order with
     /// its bytes.
     hold: Option<Box<dyn ReportWrite + 'a>>,
+    /// Once the prolog has made the start of blastx's XML2 or JSON document (`begin`): what of it
+    /// waits before `out` (nothing where the report stream took it).
+    start: Option<Vec<u8>>,
+    /// `out` is a file that a library call makes, which no post on `cerr` flushes.
+    file: bool,
 }
 
 impl<'a> NcbiOstream<'a> {
@@ -3736,11 +3741,14 @@ impl<'a> NcbiOstream<'a> {
         sink: &'a mut crate::api::local_blast::OutputSink<'_>,
     ) -> std::io::Result<Self> {
         let report = sink.report_handle();
+        let file = sink.is_file();
         let out = sink.open()?;
         Ok(NcbiOstream {
             out,
             report,
             hold: None,
+            start: None,
+            file,
         })
     }
 
@@ -3752,6 +3760,8 @@ impl<'a> NcbiOstream<'a> {
             out: Box::new(stream),
             report: Some(report),
             hold: None,
+            start: None,
+            file: false,
         }
     }
 
@@ -3764,17 +3774,69 @@ impl<'a> NcbiOstream<'a> {
             out: Box::new(stream.clone()),
             report: None,
             hold: Some(Box::new(stream)),
+            start: None,
+            file: false,
         }
     }
 
-    /// A writer of `sink`'s without a stream of NCBI's, behind the start of its XML2 or JSON
-    /// document (`blastx::document_starts`), which comes before the first write.
-    pub(crate) fn behind_start(output: impl std::io::Write + 'a) -> Self {
-        NcbiOstream {
-            out: Box::new(output),
-            report: None,
-            hold: None,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:360-367
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
+    /// The prolog of blastx's XML2 or JSON document writes its start `start`, which NCBI leaves in
+    /// its stream's buffer before the search (`PrintProlog`). The report stream takes it into that
+    /// buffer; before an output without one it waits here for the first bytes of a report or, but
+    /// for a file, for LOSAT's flush before a post (`flush`: a post on `cerr` flushes NCBI's
+    /// standard output).
+    pub(crate) fn begin(&mut self, start: Vec<u8>) -> std::io::Result<()> {
+        if let Some(report) = &self.report {
+            report.insert(&start)?;
+            self.start = Some(Vec::new());
+        } else {
+            self.start = Some(start);
         }
+        Ok(())
+    }
+
+    /// Whether the start of the document waits here.
+    pub(crate) fn holds_start(&self) -> bool {
+        self.start.as_ref().is_some_and(|start| !start.is_empty())
+    }
+
+    /// Writes the start that waits here, if any.
+    fn write_start(&mut self) -> std::io::Result<()> {
+        match &mut self.start {
+            Some(start) if !start.is_empty() => self.out.write_all(&std::mem::take(start)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The run ends as at NCBI's exit, which flushes its stream: a start that waits here is
+    /// written (the report stream's own end writes what it holds).
+    pub(crate) fn release(&mut self) -> std::io::Result<()> {
+        if self.holds_start() {
+            self.write_start()?;
+            self.out.flush()?;
+        }
+        Ok(())
+    }
+
+    /// The run ends as at a crash of NCBI's: of a document that has begun, what waits here or in
+    /// the report stream's buffer (`ReportHandle::lose_buffered`) is never written.
+    pub(crate) fn lose_start(&mut self) {
+        if let Some(start) = &mut self.start {
+            start.clear();
+            if let Some(report) = &self.report {
+                report.lose_buffered();
+            }
+        }
+    }
+
+    /// Writes `buf` to `out`, after the start of the document (`begin`).
+    #[inline]
+    fn write_out(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        if !buf.is_empty() {
+            self.write_start()?;
+        }
+        self.out.write_all(buf)
     }
 
     /// The command line's report stream behind this one (`report`, `sink`).
@@ -3795,7 +3857,7 @@ impl std::io::Write for NcbiOstream<'_> {
     fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
         match &self.report {
             Some(report) => report.insert(buf),
-            None => self.out.write_all(buf),
+            None => self.write_out(buf),
         }
     }
 
@@ -3803,7 +3865,12 @@ impl std::io::Write for NcbiOstream<'_> {
         match &self.report {
             // LOSAT's flushes of the command line's stream hold (`ReportStream`'s).
             Some(_) => Ok(()),
-            None => self.out.flush(),
+            None => {
+                if !self.file {
+                    self.write_start()?;
+                }
+                self.out.flush()
+            }
         }
     }
 }
@@ -3831,7 +3898,7 @@ impl ReportWrite for NcbiOstream<'_> {
         }
         match &self.report {
             Some(stream) => lock(&stream.0).insert_cut_run(report, from, cuts, to),
-            None => self.out.write_all(&report[from..to.max(from)]),
+            None => self.write_out(&report[from..to.max(from)]),
         }
     }
 
@@ -3841,7 +3908,7 @@ impl ReportWrite for NcbiOstream<'_> {
         }
         match &self.report {
             Some(stream) => lock(&stream.0).insert_write_ends(report, deltas),
-            None => self.out.write_all(report),
+            None => self.write_out(report),
         }
     }
 

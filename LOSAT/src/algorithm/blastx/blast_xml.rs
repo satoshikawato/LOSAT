@@ -19,7 +19,7 @@
 //! with another writer: `write_blastx_xml` is generic over `StructuredXml`, and the run keeps
 //! one `Xml2Writer` across the query batches (`xml2_writer`), as it passes `queries_before` to
 //! outfmt 5's. Its document start is made with the prolog, before the first batch, and waits in
-//! NCBI's buffer of the stream (a library call: `document_starts`).
+//! NCBI's buffer of the stream (`NcbiOstream::begin`).
 //!
 //! LOSAT's refusals (`refuses_report`) come after the output of the batches before, as BLASTN's
 //! (`blastn::blast_xml`):
@@ -112,11 +112,26 @@ impl XmlRefusal {
 /// XML2 or JSON document, which stands only where something flushed it (on standard output a
 /// warning before, the read of a query from standard input, a terminal). After any other error the
 /// start stands, as NCBI's exit flushes it.
-pub(super) fn refuses_report(error: &anyhow::Error) -> bool {
+fn refuses_report(error: &anyhow::Error) -> bool {
     error.is::<XmlRefusal>()
         || error.is::<crate::algorithm::common::database::ReportSumRefusal>()
         || error.is::<crate::algorithm::common::database::ParsedRefusal>()
         || (error.is::<TaxonomyRefusal>() && !TaxonomyRefusal::fails_its_batch(error))
+}
+
+/// The run of the format of `writer` ends with `error`: after a refusal of a report
+/// (`refuses_report`) a start of its document that still waits is lost, after any other error it
+/// stands. `None`: the format's run alone follows a library call's shared search
+/// (`FormatRefusal::ends_alone`) and makes the start again.
+pub(super) fn end_start(
+    writer: &mut crate::cli::NcbiOstream<'_>,
+    error: Option<&anyhow::Error>,
+) -> std::io::Result<()> {
+    if error.is_some_and(|error| !refuses_report(error)) {
+        return writer.release();
+    }
+    writer.lose_start();
+    Ok(())
 }
 
 /// `refusal` of `what`, naming `program` (the running application's, `Program::name`).
@@ -802,7 +817,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
     }
     // The refusal of the database counts that the written reports would print, and the start of
     // BLAST XML; that of an XML2 or JSON document is made with the run's prolog, and waits in
-    // NCBI's buffer of the stream or the library's place of it (`document_starts`).
+    // NCBI's buffer of the stream (`NcbiOstream::begin`).
     let mut buf: Vec<u8> = Vec::new();
     document.start((reports > 0).then_some(&run), &mut buf)?;
     if !buf.is_empty() {

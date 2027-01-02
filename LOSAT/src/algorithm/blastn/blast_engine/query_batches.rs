@@ -65,6 +65,7 @@ use crate::algorithm::blastn::x_ungap_count::{
 use crate::algorithm::common::database::PASS_BATCHES;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(test)]
 use std::sync::Arc;
 
 /// The batches of one lookup table, in the order of their queries.

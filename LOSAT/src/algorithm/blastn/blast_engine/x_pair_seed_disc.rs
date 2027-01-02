@@ -47,16 +47,8 @@
 //! statement-for-statement copy of the two-hit diagonal-array branch of
 //! `extend_offset_pairs` (`run_array`, `seed_stage_array`).
 
-<<<<<<< ours
 use super::super::query_batches::{BatchQuery, StageHashes};
-use super::super::x_bnunits::{self, ScanPoint};
-use super::super::x_ctx_o1::{XCtxGet, XNone, XView};
-||||||| base
-use super::super::x_bnunits::{self, ScanPoint};
-use super::super::x_ctx_o1::{XCtxGet, XNone, XView};
-=======
 use super::super::x_bnunits::{self, ChunkStage, ScanPoint, Split};
->>>>>>> theirs
 use super::super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
     packed_kmer_at_seed_mask, type_of_word, BlastnTiming, DiagHashTable, DiagStruct, UngappedHit,
@@ -72,6 +64,7 @@ use crate::algorithm::blastn::disc_lookup::{
 };
 use crate::algorithm::blastn::lookup::x_dc_csr::{Csr, Ring};
 use crate::algorithm::blastn::lookup::{DiscTemplates, XHeadFifo};
+use crate::algorithm::common::database::PASS_BATCHES;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
@@ -860,29 +853,13 @@ impl FoldTable for Latest<'_> {
 /// itself (NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:531, which
 /// returns 1 when the word length equals the lookup table's word length, with `*extended`
 /// set to 0 and the offsets unchanged) when the word lengths are equal, and inlines the insert
-<<<<<<< ours
-/// (`insert_inl`). `MEMO` says the table has the memo of LOSAT_X_DIAGLV2 (`x_last`); without it
-/// the retrieve and the insert do not test for one, so with both off this is the fold before
-/// those switches.
+/// (`insert_inl`); without it this is the fold before that switch.
 ///
 /// `SEVERAL`: the lookup table holds several NCBI batches, and the seeds' extensions read the letters
 /// of their own (`query_batches.rs`).
-||||||| base
-/// (`insert_inl`). `MEMO` says the table has the memo of LOSAT_X_DIAGLV2 (`x_last`); without it
-/// the retrieve and the insert do not test for one, so with both off this is the fold before
-/// those switches.
-=======
-/// (`insert_inl`); without it this is the fold before that switch.
->>>>>>> theirs
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-<<<<<<< ours
-fn fold_two_hit<const PT: bool, const LEAN: bool, const MEMO: bool, const SEVERAL: bool>(
-||||||| base
-fn fold_two_hit<const PT: bool, const LEAN: bool, const MEMO: bool>(
-=======
-fn fold_two_hit<const PT: bool, const LEAN: bool>(
->>>>>>> theirs
+fn fold_two_hit<const PT: bool, const LEAN: bool, const SEVERAL: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     diag_hash: &mut DiagHashTable,
@@ -893,13 +870,7 @@ fn fold_two_hit<const PT: bool, const LEAN: bool>(
     out: &mut part::PartOut,
     pos: &[u32],
 ) {
-<<<<<<< ours
-    fold_two_hit_t::<PT, LEAN, MEMO, true, SEVERAL>(
-||||||| base
-    fold_two_hit_t::<PT, LEAN, MEMO, true>(
-=======
-    fold_two_hit_t::<PT, LEAN, true>(
->>>>>>> theirs
+    fold_two_hit_t::<PT, LEAN, true, SEVERAL>(
         x,
         seeds,
         diag_hash,
@@ -922,19 +893,7 @@ fn fold_two_hit<const PT: bool, const LEAN: bool>(
 /// 2026-11-24). The tests run `fold_two_hit_on` on the chains against this function (hits and
 /// table).
 #[allow(clippy::too_many_arguments)]
-<<<<<<< ours
-fn fold_two_hit_t<
-    const PT: bool,
-    const LEAN: bool,
-    const MEMO: bool,
-    const TRACK: bool,
-    const SEVERAL: bool,
->(
-||||||| base
-fn fold_two_hit_t<const PT: bool, const LEAN: bool, const MEMO: bool, const TRACK: bool>(
-=======
-fn fold_two_hit_t<const PT: bool, const LEAN: bool, const TRACK: bool>(
->>>>>>> theirs
+fn fold_two_hit_t<const PT: bool, const LEAN: bool, const TRACK: bool, const SEVERAL: bool>(
     x: &Inputs<'_>,
     seeds: &[Seed],
     diag_hash: &mut DiagHashTable,
@@ -1604,81 +1563,31 @@ fn seed_stage(
     x: &Inputs<'_>,
     disc: &DiscTemplates,
     threads: usize,
-    mut hashes: StageHashes<'_>,
+    hashes: StageHashes<'_>,
     hits: &mut Vec<UngappedHit>,
     timing: Option<&BlastnTiming>,
     timed: bool,
     fold_part: Option<part::FoldPart<'_>>,
 ) -> StageStats {
-<<<<<<< ours
-    // EXPERIMENT (LOSAT_X_DIAGLV2): the memo, kept by the strips folds only, made again from
-    // the bounds where the reference fold has changed the table since the last stage.
-    let memo = !hashes.lead().x_last.is_empty();
-    if memo {
-        for batch in hashes.searched() {
-            hashes.table(batch).x_lv2_begin();
-        }
-    }
-    let several = hashes.several();
-||||||| base
-    // EXPERIMENT (LOSAT_X_DIAGLV2): the memo, kept by the strips folds only, made again from
-    // the bounds where the reference fold has changed the table since the last stage.
-    let memo = !hash.x_last.is_empty();
-    if memo {
-        hash.x_lv2_begin();
-    }
-=======
->>>>>>> theirs
     let lists = seed_lean_on();
-<<<<<<< ours
-    let stage = match (lean_on(), memo, several) {
-        (false, false, false) => seed_stage_of::<false, false, false, false>,
-        (false, false, true) => seed_stage_of::<false, false, false, true>,
-        (false, true, false) => seed_stage_of::<false, true, false, false>,
-        (false, true, true) => seed_stage_of::<false, true, false, true>,
-        (true, false, false) => seed_stage_of::<true, false, false, false>,
-        (true, false, true) => seed_stage_of::<true, false, false, true>,
-        (true, true, false) => seed_stage_of::<true, true, false, false>,
-        (true, true, true) => seed_stage_of::<true, true, false, true>,
+    let stage = match (lean_on(), hashes.several()) {
+        (false, false) => seed_stage_of::<false, false, false>,
+        (false, true) => seed_stage_of::<false, false, true>,
+        (true, false) => seed_stage_of::<true, false, false>,
+        (true, true) => seed_stage_of::<true, false, true>,
     };
     stage(
         x, disc, threads, hashes, hits, timing, timed, fold_part, lists, None,
     )
-||||||| base
-    match (lean_on(), memo) {
-        (false, false) => seed_stage_of::<false, false, false>(
-            x, disc, threads, hash, hits, timing, timed, fold_part, lists, None,
-        ),
-        (false, true) => seed_stage_of::<false, true, false>(
-            x, disc, threads, hash, hits, timing, timed, fold_part, lists, None,
-        ),
-        (true, false) => seed_stage_of::<true, false, false>(
-            x, disc, threads, hash, hits, timing, timed, fold_part, lists, None,
-        ),
-        (true, true) => seed_stage_of::<true, true, false>(
-            x, disc, threads, hash, hits, timing, timed, fold_part, lists, None,
-        ),
-    }
-=======
-    if lean_on() {
-        seed_stage_of::<true, false>(
-            x, disc, threads, hash, hits, timing, timed, fold_part, lists, None,
-        )
-    } else {
-        seed_stage_of::<false, false>(
-            x, disc, threads, hash, hits, timing, timed, fold_part, lists, None,
-        )
-    }
->>>>>>> theirs
 }
 
 /// EXPERIMENT (LOSAT_X_DCLATEST): `seed_stage` on maps of the latest inserts (`x_dc_latest.rs`)
 /// instead of the diagonal hash `hash`, which the stage neither reads nor changes: with `parts`
 /// (LOSAT_X_PAIRPARFOLD: a scratch and the partition count) each partition's map
-/// (`part::PartState::latest`), else `map`, this thread's. Each starts the stage at `bound0`, the
+/// (`part::PartState::latest`), else `maps`, this thread's, one per NCBI batch. Each starts the stage at `bound0`, the
 /// level bound of the stage's first position (`latest_bound`). A stage from a later point of the
-/// chunk goes on after the one on this thread alone, whose inserts `map` holds: the partitions'
-/// maps take the live ones over (module comment of `x_dc_latest.rs`, (viii)).
+/// chunk goes on after the one on this thread alone, whose inserts `maps` hold: the partitions'
+/// maps take the live ones of their batch over (module comment of `x_dc_latest.rs`, (viii)).
 /// `lean`: LOSAT_X_FOLDLEAN, `lists`: LOSAT_X_DCSEEDLEAN's partitioned stage (`run` passes the
 /// switches).
 #[allow(clippy::too_many_arguments)]
@@ -1686,89 +1595,47 @@ fn seed_stage_latest(
     x: &Inputs<'_>,
     disc: &DiscTemplates,
     threads: usize,
-    mut hashes: StageHashes<'_>,
+    hashes: StageHashes<'_>,
     hits: &mut Vec<UngappedHit>,
     timing: Option<&BlastnTiming>,
     timed: bool,
-    map: &mut DiagLatest,
+    maps: &mut [DiagLatest],
     parts: Option<(&mut PartScratch, usize)>,
     bound0: i32,
     lean: bool,
     lists: bool,
 ) -> StageStats {
     if x.from == ScanPoint::START {
-        map.begin(bound0);
+        for batch in hashes.searched() {
+            maps[batch].begin(bound0);
+        }
     }
     let (fold_part, owner) = match parts {
         Some((scratch, parts)) => {
             let s0 = (x.diag_offset as usize + x.from.s) as i32;
             let start = latest::Start {
                 bound0,
-                from: (x.from != ScanPoint::START).then_some((&*map, s0)),
+                from: (x.from != ScanPoint::START).then_some((&*maps, s0)),
             };
             let fold_part = part::FoldPart {
                 scratch,
                 parts,
                 latest: Some(start),
                 helpers: x.helpers,
-<<<<<<< ours
-            }),
-            None,
-        ),
-        None => {
-            scratch.latest.begin(bound0);
-            latest::take_over_live(hashes.lead(), start, |_, cell, s0| {
-                scratch.latest.take_over(cell, s0, bound0);
-            });
-            (None, Some(&mut scratch.latest))
-||||||| base
-            }),
-            None,
-        ),
-        None => {
-            scratch.latest.begin(bound0);
-            latest::take_over_live(hash, start, |_, cell, s0| {
-                scratch.latest.take_over(cell, s0, bound0);
-            });
-            (None, Some(&mut scratch.latest))
-=======
             };
             (Some(fold_part), None)
->>>>>>> theirs
         }
-        None => (None, Some(map)),
+        None => (None, Some(maps)),
     };
-<<<<<<< ours
     let stage = match (lean, hashes.several()) {
-        (false, false) => seed_stage_of::<false, false, true, false>,
-        (false, true) => seed_stage_of::<false, false, true, true>,
-        (true, false) => seed_stage_of::<true, false, true, false>,
-        (true, true) => seed_stage_of::<true, false, true, true>,
+        (false, false) => seed_stage_of::<false, true, false>,
+        (false, true) => seed_stage_of::<false, true, true>,
+        (true, false) => seed_stage_of::<true, true, false>,
+        (true, true) => seed_stage_of::<true, true, true>,
     };
     stage(
         x, disc, threads, hashes, hits, timing, timed, fold_part, lists, owner,
     )
-||||||| base
-    if lean {
-        seed_stage_of::<true, false, true>(
-            x, disc, threads, hash, hits, timing, timed, fold_part, lists, owner,
-        )
-    } else {
-        seed_stage_of::<false, false, true>(
-            x, disc, threads, hash, hits, timing, timed, fold_part, lists, owner,
-        )
-    }
-=======
-    if lean {
-        seed_stage_of::<true, true>(
-            x, disc, threads, hash, hits, timing, timed, fold_part, lists, owner,
-        )
-    } else {
-        seed_stage_of::<false, true>(
-            x, disc, threads, hash, hits, timing, timed, fold_part, lists, owner,
-        )
-    }
->>>>>>> theirs
 }
 
 /// No NCBI counterpart (scheduling only): the strips of a stage on `threads` threads, two or more.
@@ -1788,16 +1655,11 @@ fn plan_stage(x: &Inputs<'_>, disc: &DiscTemplates, threads: usize) -> Vec<Strip
 /// `seed_stage` for one state of LOSAT_X_FOLDLEAN (`LEAN`); `lists`: LOSAT_X_DCSEEDLEAN's
 /// partitioned stage (`seed_stage_lists`).
 /// EXPERIMENT (LOSAT_X_DCLATEST): with `MAP` the folds keep the maps of the latest inserts
-/// (`seed_stage_latest`: `owner` without partitions), not `hashes`. `SEVERAL`: a table of several
-/// NCBI batches, whose stage has partitions always (`part::SeedParts`).
+/// (`seed_stage_latest`: `owner` without partitions, one per NCBI batch), not `hashes`. `SEVERAL`: a
+/// table of several NCBI batches: without partitions this thread folds the seeds of each batch, in
+/// their order, into the batch's own map or hash, and no seed of a batch that is not searched.
 #[allow(clippy::too_many_arguments)]
-<<<<<<< ours
-fn seed_stage_of<const LEAN: bool, const MEMO: bool, const MAP: bool, const SEVERAL: bool>(
-||||||| base
-fn seed_stage_of<const LEAN: bool, const MEMO: bool, const MAP: bool>(
-=======
-fn seed_stage_of<const LEAN: bool, const MAP: bool>(
->>>>>>> theirs
+fn seed_stage_of<const LEAN: bool, const MAP: bool, const SEVERAL: bool>(
     x: &Inputs<'_>,
     disc: &DiscTemplates,
     threads: usize,
@@ -1807,7 +1669,7 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
     timed: bool,
     fold_part: Option<part::FoldPart<'_>>,
     lists: bool,
-    mut owner: Option<&mut DiagLatest>,
+    mut owner: Option<&mut [DiagLatest]>,
 ) -> StageStats {
     if let Some(fold_part) = fold_part {
         let jobs = plan_stage(x, disc, threads);
@@ -1817,16 +1679,8 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
         // the folds that do not record their buckets.
         if lists {
             crate::utils::xreach::x_reach!("LOSAT_X_DCSEEDLEAN", true);
-<<<<<<< ours
-            let r = seed_stage_lists::<LEAN, MEMO, MAP, SEVERAL>(
+            let r = seed_stage_lists::<LEAN, MAP, SEVERAL>(
                 x, disc, &jobs, threads, hashes, hits, timing, timed, fold_part,
-||||||| base
-            let r = seed_stage_lists::<LEAN, MEMO, MAP>(
-                x, disc, &jobs, threads, hash, hits, timing, timed, fold_part,
-=======
-            let r = seed_stage_lists::<LEAN, MAP>(
-                x, disc, &jobs, threads, hash, hits, timing, timed, fold_part,
->>>>>>> theirs
             );
             part::record(part::TWO_HITS, parts, SEVERAL, &r);
             return StageStats::of_part(jobs.len(), r, timing);
@@ -1855,13 +1709,7 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
                     pos,
                 );
             } else {
-<<<<<<< ours
-                fold_two_hit::<true, LEAN, MEMO, SEVERAL>(
-||||||| base
-                fold_two_hit::<true, LEAN, MEMO>(
-=======
-                fold_two_hit::<true, LEAN>(
->>>>>>> theirs
+                fold_two_hit::<true, LEAN, SEVERAL>(
                     x,
                     seeds,
                     hash,
@@ -1889,21 +1737,7 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
         part::record(part::TWO_HITS, parts, SEVERAL, &r);
         return StageStats::of_part(jobs.len(), r, timing);
     }
-<<<<<<< ours
-    debug_assert!(!SEVERAL, "a stage of several batches without partitions");
-    let hash = hashes.lead();
-    let mut stats = StageStats {
-        strips: jobs.len(),
-        ..StageStats::default()
-    };
-||||||| base
-    let mut stats = StageStats {
-        strips: jobs.len(),
-        ..StageStats::default()
-    };
-=======
     let mut stats = StageStats::default();
->>>>>>> theirs
     let StageStats {
         counts,
         scan_pause_ns,
@@ -1912,14 +1746,15 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
         wait_ns,
         ..
     } = &mut stats;
-    let mut fold = |seeds: &[Seed]| {
-        let t0 = timed.then(std::time::Instant::now);
+    // (the seeds of batch `batch`)
+    let mut fold_batch = |batch: usize, hash: &mut DiagHashTable, seeds: &[Seed]| {
         if MAP {
             // EXPERIMENT (LOSAT_X_DCLATEST): the owner's map.
-            let map = owner
+            let maps = owner
                 .as_deref_mut()
                 .expect("LOSAT_X_DCLATEST: a stage without the owner's map");
-            fold_two_hit_latest::<false, LEAN>(
+            let map = &mut maps[batch];
+            fold_two_hit_latest::<false, LEAN, SEVERAL>(
                 x,
                 seeds,
                 map,
@@ -1931,7 +1766,7 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
                 &[],
             );
         } else {
-            fold_two_hit::<false, LEAN>(
+            fold_two_hit::<false, LEAN, SEVERAL>(
                 x,
                 seeds,
                 hash,
@@ -1942,6 +1777,27 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
                 &mut part::PartOut::default(),
                 &[],
             );
+        }
+    };
+    // (of several batches: one partition each, and its seeds)
+    let mut apart = SEVERAL.then(|| {
+        let parts = part::SeedParts::new(1, &hashes, x.query_batches);
+        (parts, [const { Vec::new() }; PASS_BATCHES])
+    });
+    let mut fold = |seeds: &[Seed]| {
+        let t0 = timed.then(std::time::Instant::now);
+        if let Some((parts, lists)) = &mut apart {
+            for seed in seeds {
+                if let Some(part) = parts.of::<true>(seed) {
+                    lists[part].push(*seed);
+                }
+            }
+            for (batch, seeds) in hashes.searched().zip(lists) {
+                fold_batch(batch, hashes.table(batch), seeds);
+                seeds.clear();
+            }
+        } else {
+            fold_batch(0, hashes.lead(), seeds);
         }
         if let Some(t0) = t0 {
             *fold_ns += t0.elapsed().as_nanos() as u64;
@@ -1962,81 +1818,7 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
         x.helpers,
         AHEAD_PER_THREAD * threads,
         &produce,
-<<<<<<< ours
-        |_, seeds| {
-            let t0 = timed.then(std::time::Instant::now);
-            if MAP {
-                // EXPERIMENT (LOSAT_X_DCLATEST): the owner's map.
-                let map = owner
-                    .as_deref_mut()
-                    .expect("LOSAT_X_DCLATEST: a stage without the owner's map");
-                fold_two_hit_latest::<false, LEAN, SEVERAL>(
-                    x,
-                    seeds,
-                    map,
-                    hits,
-                    timing,
-                    scan_pause_ns,
-                    counts,
-                    &mut part::PartOut::default(),
-                    &[],
-                );
-            } else {
-                fold_two_hit::<false, LEAN, MEMO, SEVERAL>(
-                    x,
-                    seeds,
-                    hash,
-                    hits,
-                    timing,
-                    scan_pause_ns,
-                    counts,
-                    &mut part::PartOut::default(),
-                    &[],
-                );
-            }
-            if let Some(t0) = t0 {
-                *fold_ns += t0.elapsed().as_nanos() as u64;
-            }
-        },
-||||||| base
-        |_, seeds| {
-            let t0 = timed.then(std::time::Instant::now);
-            if MAP {
-                // EXPERIMENT (LOSAT_X_DCLATEST): the owner's map.
-                let map = owner
-                    .as_deref_mut()
-                    .expect("LOSAT_X_DCLATEST: a stage without the owner's map");
-                fold_two_hit_latest::<false, LEAN>(
-                    x,
-                    seeds,
-                    map,
-                    hits,
-                    timing,
-                    scan_pause_ns,
-                    counts,
-                    &mut part::PartOut::default(),
-                    &[],
-                );
-            } else {
-                fold_two_hit::<false, LEAN, MEMO>(
-                    x,
-                    seeds,
-                    hash,
-                    hits,
-                    timing,
-                    scan_pause_ns,
-                    counts,
-                    &mut part::PartOut::default(),
-                    &[],
-                );
-            }
-            if let Some(t0) = t0 {
-                *fold_ns += t0.elapsed().as_nanos() as u64;
-            }
-        },
-=======
         |_, seeds| fold(seeds),
->>>>>>> theirs
         owner_scan_ns,
         wait_ns,
         timed,
@@ -2053,13 +1835,7 @@ fn seed_stage_of<const LEAN: bool, const MAP: bool>(
 /// (`part::seed_stage_part_lists`). Each partition folds the same seeds in the same order.
 /// EXPERIMENT (LOSAT_X_DCLATEST): with `MAP` into the partitions' maps (`seed_stage_latest`).
 #[allow(clippy::too_many_arguments)]
-<<<<<<< ours
-fn seed_stage_lists<const LEAN: bool, const MEMO: bool, const MAP: bool, const SEVERAL: bool>(
-||||||| base
-fn seed_stage_lists<const LEAN: bool, const MEMO: bool, const MAP: bool>(
-=======
-fn seed_stage_lists<const LEAN: bool, const MAP: bool>(
->>>>>>> theirs
+fn seed_stage_lists<const LEAN: bool, const MAP: bool, const SEVERAL: bool>(
     x: &Inputs<'_>,
     disc: &DiscTemplates,
     jobs: &[StripJob],
@@ -2102,13 +1878,7 @@ fn seed_stage_lists<const LEAN: bool, const MAP: bool>(
                 pos,
             );
         } else {
-<<<<<<< ours
-            fold_two_hit_t::<true, LEAN, MEMO, false, SEVERAL>(
-||||||| base
-            fold_two_hit_t::<true, LEAN, MEMO, false>(
-=======
-            fold_two_hit_t::<true, LEAN, false>(
->>>>>>> theirs
+            fold_two_hit_t::<true, LEAN, false, SEVERAL>(
                 x,
                 seeds,
                 hash,
@@ -2199,14 +1969,14 @@ fn run_stages(
 /// above with its two-hit extension) when LOSAT_X_PAIRPARDISC is on and the chunk is in
 /// scope, and where it ran (`run_stages`); `None`: the reference scan takes the chunk.
 /// `fold_scratch` gives the allocations of LOSAT_X_PAIRPARFOLD's partition tables and buffers
-/// (`x_pair_seed_part.rs`), `map` is this thread's map of LOSAT_X_DCLATEST.
+/// (`x_pair_seed_part.rs`), `maps` are this thread's maps of LOSAT_X_DCLATEST, one per NCBI batch.
 pub(super) fn run(
     x: &Inputs<'_>,
     mut diag_hashes: StageHashes<'_>,
     diag_array: DiagArray<'_>,
     ungapped_hits: &mut Vec<UngappedHit>,
     mut fold_scratch: FoldScratch<'_>,
-    map: &mut DiagLatest,
+    maps: &mut [DiagLatest],
 ) -> Option<ChunkStage> {
     // EXPERIMENT (LOSAT_X_PAIRPARDISCARR): a query block of at most 8000 letters has the
     // diagonal array, which the stage below never takes.
@@ -2222,10 +1992,10 @@ pub(super) fn run(
                 disc,
                 threads,
                 went_on,
-                diag_hash,
+                diag_hashes.reborrow(),
                 ungapped_hits,
                 scratch,
-                map,
+                maps,
             )
         })
     } else {
@@ -2248,10 +2018,10 @@ fn stage_of_hash(
     disc: &DiscTemplates,
     threads: usize,
     went_on: bool,
-    diag_hash: &mut DiagHashTable,
+    diag_hashes: StageHashes<'_>,
     ungapped_hits: &mut Vec<UngappedHit>,
     fold_scratch: FoldScratch<'_>,
-    map: &mut DiagLatest,
+    maps: &mut [DiagLatest],
 ) -> StageStats {
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARDISC", true);
     reach_lean(true);
@@ -2274,44 +2044,14 @@ fn stage_of_hash(
         None
     };
     reach_latest(latest.is_some());
-<<<<<<< ours
-    if super::super::x_diag_lv::lv2_on() {
-        // (the maps keep no memo)
-        crate::utils::xreach::x_reach!(
-            "LOSAT_X_DIAGLV2",
-            latest.is_none() && !diag_hashes.lead().x_last.is_empty()
-        );
-    }
-||||||| base
-    if super::super::x_diag_lv::lv2_on() {
-        // (the maps keep no memo)
-        crate::utils::xreach::x_reach!(
-            "LOSAT_X_DIAGLV2",
-            latest.is_none() && !diag_hash.x_last.is_empty()
-        );
-    }
-=======
->>>>>>> theirs
     let timing = x.timing;
     let timed = timing.is_some() || timing_env();
     let t_start = timed.then(std::time::Instant::now);
-<<<<<<< ours
-    // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the fold split over the pool's threads.
-    let mut taken = fold_scratch.take();
-    let fold_scratch: &mut PartScratch = &mut taken;
-    let parts = part::partitions(threads, diag_hashes.several());
-||||||| base
-    // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the fold split over the pool's threads.
-    let mut taken = fold_scratch.take();
-    let fold_scratch: &mut PartScratch = &mut taken;
-    let parts = part::partitions(threads);
-=======
     // EXPERIMENT (LOSAT_X_PAIRPARFOLD): the fold split over the pool's threads; only then the stage
     // takes a scratch.
-    let parts = part::partitions(threads);
+    let parts = part::partitions(threads, diag_hashes.several());
     let mut taken = parts.map(|_| fold_scratch.take());
     let parts = taken.as_deref_mut().zip(parts);
->>>>>>> theirs
     let stats = match latest {
         Some(bound0) => seed_stage_latest(
             x,
@@ -2321,7 +2061,7 @@ fn stage_of_hash(
             ungapped_hits,
             timing,
             timed,
-            map,
+            maps,
             parts,
             bound0,
             lean_on(),

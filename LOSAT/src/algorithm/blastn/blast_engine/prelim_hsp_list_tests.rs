@@ -813,8 +813,8 @@ fn a_chunks_list_cut_down_before_it_waits_gives_the_same_best_hits() {
                     let kept: Vec<KeptChunk> = kept.collect();
                     let waiting: usize = kept.iter().map(|chunk| chunk.hits.len()).sum();
                     let merged = match round % 2 {
-                        0 => merge_settled::<false>(batch, 0, kept),
-                        _ => merge_settled::<true>(batch, 0, kept),
+                        0 => merge_settled::<false>(batch, 0, vec![kept]),
+                        _ => merge_settled::<true>(batch, 0, vec![kept]),
                     };
                     (format!("{merged:?}"), merged, waiting)
                 };

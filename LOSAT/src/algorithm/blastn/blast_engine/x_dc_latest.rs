@@ -129,6 +129,12 @@
 //!   its diagonal's latest insert, the only live entry of it (iv), so the partition's map returns
 //!   for every seed what the one map would: that insert, or something dead. The stage's inserts do
 //!   not go back to the thread's map, whose entries of the chunk are dead at the next chunk (vii).
+//! - (ix) A lookup table of several NCBI batches (`query_batches.rs`). A batch's hash is its own, so its
+//!   maps are: a thread has one for each batch and a partition has the seeds of one batch, and (i) to
+//!   (viii) hold for each batch apart. One map for all would not do: the diagonals count from the one
+//!   concatenated query, so seeds of two batches with different S can have one diagonal, where an
+//!   insert of the one would decide for the other. A stage from a later point gives each batch's
+//!   partitions the live entries of that batch's map.
 //!
 //! The layout: buckets of one cache line, `Bucket`, with 7 slots each (the diagonals, the levels,
 //! and in the eighth lanes the bucket's `stash_until` and its slots' `hit_saved` bits); a home
@@ -243,8 +249,9 @@ pub(super) struct Start<'a> {
     /// The level bound of the stage's first position (`DiagLatest::begin`).
     pub(super) bound0: i32,
     /// A stage from a later point of its chunk (module comment (viii)): the map of the stage before
-    /// the point, whose live entries the maps take over, and the S of the point.
-    pub(super) from: Option<(&'a DiagLatest, i32)>,
+    /// the point for each NCBI batch, whose live entries the batch's partitions take over, and the S
+    /// of the point.
+    pub(super) from: Option<(&'a [DiagLatest], i32)>,
 }
 
 /// No NCBI counterpart: the latest insert of each diagonal (module comment).

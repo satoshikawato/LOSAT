@@ -589,7 +589,7 @@ fn batches_in_one_table_fold_the_strips_of_a_long_subject_as_each_alone() {
                         (None, ChunkStage::Start),
                         (split_at(0), ChunkStage::Split),
                         (split_at(9), ChunkStage::Split),
-                        (split_at(usize::MAX), ChunkStage::Reference),
+                        (split_at(usize::MAX), ChunkStage::Alone),
                     ],
                 );
             }
@@ -598,28 +598,48 @@ fn batches_in_one_table_fold_the_strips_of_a_long_subject_as_each_alone() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:396-449,939-941,1673-1684
-// A subject whose stored soft masks are out of order: the scan ranges step back, so dc-megablast's
-// strips fold into the diagonal hashes and read the memo of their latest inserts (`x_diag_lv.rs`),
-// which the reference scan before the split (three of the ten copies) does not keep: the stage makes
-// the memo of every batch's hash again.
+// A subject with stored soft masks, in their order and out of it. Out of it the scan ranges step back,
+// so dc-megablast's strips fold into the diagonal hashes; else into the maps of their latest inserts
+// (`x_dc_latest.rs`). The threads that come after a split (after three of the ten copies) go on from
+// what the first thread left for each batch.
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
-fn a_stage_after_a_split_makes_the_memo_of_every_batchs_hash_again() {
+fn a_stage_after_a_split_goes_on_from_the_table_of_each_batch() {
     use super::super::x_bnunits::ChunkStage;
     let ([a, b], mut subjects) = matches_of_one_bucket(12_000, true);
     let long = subjects.swap_remove(0);
     assert!(long.len() > 100_000);
-    let masks = [(60_000, 60_099), (20_000, 20_099)];
-    let subjects = Subjects::with_masks("strips_step_back", &[long], &masks);
-    strips_as_each_alone(
-        [&a, &b],
-        (&subjects, "strips_step_back_0", true),
-        (&["dc-megablast", "-db_soft_mask", "11"], "two_stage", true),
-        &[
-            (None, ChunkStage::Start),
-            (split_at(1_300), ChunkStage::Split),
-        ],
-    );
+    for (name, masks) in [
+        ("strips_step_back", [(60_000, 60_099), (20_000, 20_099)]),
+        ("strips_in_order", [(20_000, 20_099), (60_000, 60_099)]),
+    ] {
+        let subjects = Subjects::with_masks(name, &[long.clone()], &masks);
+        for (options, kernel, at) in [
+            (
+                &["dc-megablast", "-db_soft_mask", "11"][..],
+                "two_stage",
+                1_300,
+            ),
+            (&["megablast", "-db_soft_mask", "11"], "two_stage", 70),
+            (&["blastn", "-db_soft_mask", "11"], "two_stage", 300),
+            (
+                &["blastn", "-word_size", "7", "-db_soft_mask", "11"],
+                "na",
+                1_300,
+            ),
+        ] {
+            strips_as_each_alone(
+                [&a, &b],
+                (&subjects, &format!("{name}_0"), true),
+                (options, kernel, true),
+                &[
+                    (None, ChunkStage::Start),
+                    (split_at(at), ChunkStage::Split),
+                    (split_at(usize::MAX), ChunkStage::Alone),
+                ],
+            );
+        }
+    }
 }
 
 /// Three matches of a query with a piece of a subject whose diagonals share a bucket: the letters

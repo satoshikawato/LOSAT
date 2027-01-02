@@ -44,14 +44,8 @@
 //! 8, `-task blastn-short`) goes to the child module `na` (`x_pair_seed_na.rs`,
 //! LOSAT_X_PAIRPARNA, called by `run.rs` as `run_na`).
 
-<<<<<<< ours
 use super::query_batches::{BatchQuery, StageHashes, TableBatches};
-use super::x_bnunits::ScanPoint;
-||||||| base
-use super::x_bnunits::ScanPoint;
-=======
 use super::x_bnunits::{x_scan_segments, ChunkStage, ScanPoint, Split};
->>>>>>> theirs
 use super::DiagStruct;
 use super::{
     first_scan_range, mask_lookup_index, packed_kmer_at_seed_mask, scan_subject_kmers_range,
@@ -2217,18 +2211,19 @@ pub(super) fn run(
     diag_array: DiagArray<'_>,
     ungapped_hits: &mut Vec<UngappedHit>,
     fold_scratch: FoldScratch<'_>,
-    map: &mut DiagLatest,
+    maps: &mut [DiagLatest],
 ) -> Option<ChunkStage> {
     // A discontiguous megablast table: LOSAT_X_PAIRPARDISC (the diagonal hash) or
     // LOSAT_X_PAIRPARDISCARR (the diagonal array) decide.
     if x.two_stage.disc().is_some() {
-<<<<<<< ours
-        return disc::run(x, diag_hashes, diag_array, ungapped_hits, fold_scratch);
-||||||| base
-        return disc::run(x, diag_hash, diag_array, ungapped_hits, fold_scratch);
-=======
-        return disc::run(x, diag_hash, diag_array, ungapped_hits, fold_scratch, map);
->>>>>>> theirs
+        return disc::run(
+            x,
+            diag_hashes,
+            diag_array,
+            ungapped_hits,
+            fold_scratch,
+            maps,
+        );
     }
     if !chunk_free_scope(
         false,

@@ -1,4 +1,5 @@
 use super::super::diag_spec::{HandOver, KeptChunk};
+use super::super::query_batches::BatchChunks;
 use super::super::{x_bnstream, PrelimHit};
 use super::{first_of, note_first, FirstError, ListSteps, Settled};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -64,9 +65,9 @@ fn a_failed_read_in_a_finish_is_the_first_in_item_order_and_leaves_the_other_lis
                     merge_order: Vec::new(),
                     found: HandOver::Nothing,
                 });
-                Settled::Apart(chunks.collect())
+                Settled::Apart(vec![chunks.collect()])
             },
-            finish: |item: usize, chunks: Vec<KeptChunk>| {
+            finish: |item: usize, chunks: BatchChunks| {
                 finishes.fetch_add(1, Ordering::SeqCst);
                 if item == 5 || item == 7 {
                     let start = std::time::Instant::now();
@@ -78,7 +79,8 @@ fn a_failed_read_in_a_finish_is_the_first_in_item_order_and_leaves_the_other_lis
                     later_failed.store(true, Ordering::SeqCst);
                     return Vec::new();
                 }
-                chunks.into_iter().flat_map(|chunk| chunk.hits).collect()
+                let chunks = chunks.into_iter().flatten();
+                chunks.flat_map(|chunk| chunk.hits).collect()
             },
             save: |item: usize, hits: Vec<PrelimHit>| {
                 let hits = hits.iter().map(|hit| (hit.query_idx, hit.context_idx));

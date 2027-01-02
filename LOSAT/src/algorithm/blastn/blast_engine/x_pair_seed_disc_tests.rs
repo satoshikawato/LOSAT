@@ -76,87 +76,15 @@ fn stage_of(
     hits: &mut Vec<UngappedHit>,
     fold_part: Option<part::FoldPart<'_>>,
 ) -> StageStats {
-<<<<<<< ours
-    if !hash.x_last.is_empty() {
-        hash.x_lv2_begin();
-    }
-    match (lean, !hash.x_last.is_empty()) {
-        (false, false) => seed_stage_of::<false, false, false, false>(
-            x,
-            disc,
-            threads,
-            StageHashes::one(hash),
-            hits,
-            None,
-            false,
-            fold_part,
-            lists,
-            None,
-        ),
-        (false, true) => seed_stage_of::<false, true, false, false>(
-            x,
-            disc,
-            threads,
-            StageHashes::one(hash),
-            hits,
-            None,
-            false,
-            fold_part,
-            lists,
-            None,
-        ),
-        (true, false) => seed_stage_of::<true, false, false, false>(
-            x,
-            disc,
-            threads,
-            StageHashes::one(hash),
-            hits,
-            None,
-            false,
-            fold_part,
-            lists,
-            None,
-        ),
-        (true, true) => seed_stage_of::<true, true, false, false>(
-            x,
-            disc,
-            threads,
-            StageHashes::one(hash),
-            hits,
-            None,
-            false,
-            fold_part,
-            lists,
-            None,
-        ),
-||||||| base
-    if !hash.x_last.is_empty() {
-        hash.x_lv2_begin();
-    }
-    match (lean, !hash.x_last.is_empty()) {
-        (false, false) => seed_stage_of::<false, false, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
-        ),
-        (false, true) => seed_stage_of::<false, true, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
-        ),
-        (true, false) => seed_stage_of::<true, false, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
-        ),
-        (true, true) => seed_stage_of::<true, true, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
-        ),
-=======
-    if lean {
-        seed_stage_of::<true, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
-        )
+    let stage = if lean {
+        seed_stage_of::<true, false, false>
     } else {
-        seed_stage_of::<false, false>(
-            x, disc, threads, hash, hits, None, false, fold_part, lists, None,
-        )
->>>>>>> theirs
-    }
+        seed_stage_of::<false, false, false>
+    };
+    let hashes = StageHashes::one(hash);
+    stage(
+        x, disc, threads, hashes, hits, None, false, fold_part, lists, None,
+    )
 }
 
 /// `fold_two_hit` without partitions in the instance of `lean` (LOSAT_X_FOLDLEAN).
@@ -175,73 +103,12 @@ fn fold_serial(
     counts: &mut FoldCounts,
 ) {
     let out = &mut part::PartOut::default();
-<<<<<<< ours
-    match (lean, !hash.x_last.is_empty()) {
-        (false, false) => fold_two_hit::<false, false, false, false>(
-            x,
-            seeds,
-            hash,
-            hits,
-            None,
-            pause,
-            counts,
-            out,
-            &[],
-        ),
-        (false, true) => fold_two_hit::<false, false, true, false>(
-            x,
-            seeds,
-            hash,
-            hits,
-            None,
-            pause,
-            counts,
-            out,
-            &[],
-        ),
-        (true, false) => fold_two_hit::<false, true, false, false>(
-            x,
-            seeds,
-            hash,
-            hits,
-            None,
-            pause,
-            counts,
-            out,
-            &[],
-        ),
-        (true, true) => fold_two_hit::<false, true, true, false>(
-            x,
-            seeds,
-            hash,
-            hits,
-            None,
-            pause,
-            counts,
-            out,
-            &[],
-        ),
-||||||| base
-    match (lean, !hash.x_last.is_empty()) {
-        (false, false) => {
-            fold_two_hit::<false, false, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
-        (false, true) => {
-            fold_two_hit::<false, false, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
-        (true, false) => {
-            fold_two_hit::<false, true, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
-        (true, true) => {
-            fold_two_hit::<false, true, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
-        }
-=======
-    if lean {
-        fold_two_hit::<false, true>(x, seeds, hash, hits, None, pause, counts, out, &[])
+    let fold = if lean {
+        fold_two_hit::<false, true, false>
     } else {
-        fold_two_hit::<false, false>(x, seeds, hash, hits, None, pause, counts, out, &[])
->>>>>>> theirs
-    }
+        fold_two_hit::<false, false, false>
+    };
+    fold(x, seeds, hash, hits, None, pause, counts, out, &[])
 }
 
 #[cfg(all(
@@ -706,36 +573,8 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                 let chunks = [(&x, true), (&x2, false), (&x3, true)];
                 let fold_alone =
                     |xc: &Inputs<'_>, hash: &mut DiagHashTable, hits: &mut Vec<UngappedHit>| {
-<<<<<<< ours
-                        let mut pause = 0u64;
-                        fold_two_hit::<false, false, false, false>(
-                            xc,
-                            &seeds,
-                            hash,
-                            hits,
-                            None,
-                            &mut pause,
-                            &mut FoldCounts::default(),
-                            &mut part::PartOut::default(),
-                            &[],
-                        );
-||||||| base
-                        let mut pause = 0u64;
-                        fold_two_hit::<false, false, false>(
-                            xc,
-                            &seeds,
-                            hash,
-                            hits,
-                            None,
-                            &mut pause,
-                            &mut FoldCounts::default(),
-                            &mut part::PartOut::default(),
-                            &[],
-                        );
-=======
                         let counts = &mut FoldCounts::default();
                         fold_serial(false, xc, &seeds, hash, hits, &mut 0, counts);
->>>>>>> theirs
                     };
                 let mut plain_expected: Vec<(Vec<_>, HashState)> = Vec::new();
                 for levels in [false, true] {
@@ -1298,13 +1137,7 @@ fn copies_agree_in<const PT: bool, const LEAN: bool, const TRACK: bool>(
     let (mut own, mut own_hits, mut own_out) =
         (table(), Vec::new(), part::PartOut::of_test_strip(TRACK));
     let mut own_counts = FoldCounts::default();
-<<<<<<< ours
-    fold_two_hit_t::<PT, LEAN, MEMO, TRACK, false>(
-||||||| base
-    fold_two_hit_t::<PT, LEAN, MEMO, TRACK>(
-=======
-    fold_two_hit_t::<PT, LEAN, TRACK>(
->>>>>>> theirs
+    fold_two_hit_t::<PT, LEAN, TRACK, false>(
         x,
         seeds,
         &mut own,
@@ -1437,13 +1270,7 @@ fn the_fold_on_the_map_makes_the_decisions_of_the_chains() {
                         // the chains' own fold (`fold_two_hit_t`, written out) is that fold
                         let mut own = plain_table(w, diag_offset as i32);
                         let mut own_hits = Vec::new();
-<<<<<<< ours
-                        fold_two_hit_t::<false, false, false, true, false>(
-||||||| base
-                        fold_two_hit_t::<false, false, false, true>(
-=======
-                        fold_two_hit_t::<false, false, true>(
->>>>>>> theirs
+                        fold_two_hit_t::<false, false, true, false>(
                             &xw,
                             &seeds,
                             &mut own,
@@ -1636,7 +1463,7 @@ fn disc_two_hit_stage_on_maps_gives_the_hits_of_the_chains() {
                                     &mut hits,
                                     None,
                                     false,
-                                    &mut map,
+                                    std::slice::from_mut(&mut map),
                                     parts.map(|parts| (&mut scratch, parts)),
                                     bound0,
                                     lean,
@@ -2034,7 +1861,8 @@ fn task_chunks(
             pool: None,
         };
         // (a chunk of a pool that no thread helps: this thread's own stage)
-        let ran = run(&x, &mut hash, arr, &mut hits, fold, &mut map)?;
+        let maps = std::slice::from_mut(&mut map);
+        let ran = run(&x, StageHashes::one(&mut hash), arr, &mut hits, fold, maps)?;
         assert_eq!(ran, ChunkStage::Alone);
         let steps = map.trace.take().map_or(0, |trace| trace.len());
         all.push((hit_keys(&hits), steps));
@@ -2783,281 +2611,6 @@ impl SeedOut for Capped {
     }
 }
 
-<<<<<<< ours
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1106-1144
-// `DcPairs::run` against `seed_of_pair` called for each pair of a run, as `scan_strip_disc_csr`
-// calls it: random runs of query offsets (random, and at the edges: the first and the last offset
-// of a context where a word fits, the first where it does not, sentinels, offsets at and past the
-// contexts' end, which the binary search answers) at random subject offsets (and at the subject's
-// end: the last word that fits and the first that does not), for every form of the context index
-// (`Div`, `Blocks`, `Blocks` with ranks, crowded `Blocks`, the runs, the table; both strands' and
-// one strand's bounds of the binary search) and the templates of lengths 16, 18 and 21. Every
-// field of every seed, in order, after seeds already in the list (a list with no spare room, and
-// one with room), and through `push` alone (`x_push_run`'s default).
-#[test]
-fn the_hoisted_emit_gives_the_seeds_of_seed_of_pair() {
-    let mut rng = Lcg(0xE317_0001);
-    let c = make_case_with(&mut rng, 3000, 1100);
-    let mut forms_seen = std::collections::BTreeSet::new();
-    let (mut kept, mut ctx_dropped, mut s_dropped) = (0usize, 0usize, 0usize);
-    let forms = [
-        HoistForm::Div,
-        HoistForm::Blocks,
-        HoistForm::BlocksRanks,
-        HoistForm::Crowded,
-        HoistForm::Runs,
-        HoistForm::Table,
-    ];
-    for (word_type, template_length) in [
-        (DiscWordType::Coding, 16usize),
-        (DiscWordType::Optimal, 18),
-        (DiscWordType::Coding, 21),
-    ] {
-        let lookup = build_disc_mb_lookup(
-            &ctx_refs(&c),
-            &c.offsets,
-            11,
-            template_length,
-            word_type,
-            &c.masks,
-            c.concat.len(),
-        );
-        let word = lookup.word_length();
-        assert_eq!(word, template_length);
-        for round in 0..60 {
-            let form = forms[round % forms.len()];
-            let cover = 2000 + rng.below(60_000) as usize;
-            let contexts = hoist_layout(&mut rng, form, cover);
-            let one_strand = rng.below(2) == 0;
-            let index = QueryContextIndex::new(&contexts, one_strand);
-            assert_eq!(hoist_form(&index), form, "{:?}", hoist_spans(&contexts));
-            forms_seen.insert(form);
-            let x = Inputs {
-                query_context_index: &index,
-                query_contexts: &contexts,
-                query_batches: TableBatches::one(),
-                ..inputs(&c, &lookup, 0, 40)
-            };
-            let view = index.x_view();
-            let total = contexts
-                .iter()
-                .map(|ctx| ctx.query_offset as usize + ctx.len)
-                .max()
-                .unwrap();
-            // the edges of every context (1-based offsets of the run)
-            let mut edges = vec![1usize, total, total + 1, total + 40];
-            for ctx in &contexts {
-                let start = ctx.query_offset as usize;
-                let end = start + ctx.len;
-                edges.extend([start + 1, end + 1, end + 2]);
-                if ctx.len >= word {
-                    edges.extend([end - word + 1, end - word + 2]);
-                }
-            }
-            for _ in 0..400 {
-                let len = match rng.below(10) {
-                    0 => 0,
-                    1 => 40 + rng.below(60) as usize,
-                    _ => 1 + rng.below(12) as usize,
-                };
-                let run: Vec<u32> = (0..len)
-                    .map(|_| {
-                        if rng.below(3) == 0 {
-                            edges[rng.below(edges.len() as u64) as usize] as u32
-                        } else {
-                            1 + rng.below(total as u64 + 60) as u32
-                        }
-                    })
-                    .collect();
-                let kmer_start = match rng.below(8) {
-                    0 => c.s_len - word,
-                    1 => c.s_len - word + 1,
-                    2 => c.s_len,
-                    3 => 0,
-                    _ => rng.below((c.s_len + 1) as u64) as usize,
-                };
-                let s_range = c.s_len;
-                let prefix: Vec<Seed> = (0..rng.below(4))
-                    .map(|k| Seed {
-                        context: k as u32,
-                        q: 7,
-                        s: 9,
-                        s_range: 11,
-                    })
-                    .collect();
-                let mut want = prefix.clone();
-                for &q_off_1 in &run {
-                    seed_of_pair(&x, q_off_1 as usize - 1, kmer_start, s_range, &mut want);
-                }
-                let pairs = DcPairs::new(&x, s_range);
-                let at = format!("{form:?} word {word} run {run:?} at {kmer_start}");
-                // a list without spare room, then one with room
-                let mut tight = prefix.clone();
-                tight.shrink_to_fit();
-                pairs.run(view, &run, kmer_start, &mut tight);
-                assert_eq!(tight, want, "{at}");
-                let mut roomy = Vec::with_capacity(prefix.len() + run.len() + 5);
-                roomy.extend_from_slice(&prefix);
-                pairs.run(view, &run, kmer_start, &mut roomy);
-                assert_eq!(roomy, want, "{at}");
-                let mut push_only = PushOnly(prefix.clone());
-                pairs.run(view, &run, kmer_start, &mut push_only);
-                assert_eq!(push_only.0, want, "{at}");
-                let added = want.len() - prefix.len();
-                kept += added;
-                if kmer_start + word > s_range {
-                    s_dropped += run.len();
-                } else {
-                    ctx_dropped += run.len() - added;
-                }
-            }
-        }
-    }
-    assert_eq!(forms_seen.len(), forms.len());
-    assert!(
-        kept > 10_000 && ctx_dropped > 1000 && s_dropped > 1000,
-        "{kept} {ctx_dropped} {s_dropped}"
-    );
-}
-
-||||||| base
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1106-1144
-// `DcPairs::run` against `seed_of_pair` called for each pair of a run, as `scan_strip_disc_csr`
-// calls it: random runs of query offsets (random, and at the edges: the first and the last offset
-// of a context where a word fits, the first where it does not, sentinels, offsets at and past the
-// contexts' end, which the binary search answers) at random subject offsets (and at the subject's
-// end: the last word that fits and the first that does not), for every form of the context index
-// (`Div`, `Blocks`, `Blocks` with ranks, crowded `Blocks`, the runs, the table; both strands' and
-// one strand's bounds of the binary search) and the templates of lengths 16, 18 and 21. Every
-// field of every seed, in order, after seeds already in the list (a list with no spare room, and
-// one with room), and through `push` alone (`x_push_run`'s default).
-#[test]
-fn the_hoisted_emit_gives_the_seeds_of_seed_of_pair() {
-    let mut rng = Lcg(0xE317_0001);
-    let c = make_case_with(&mut rng, 3000, 1100);
-    let mut forms_seen = std::collections::BTreeSet::new();
-    let (mut kept, mut ctx_dropped, mut s_dropped) = (0usize, 0usize, 0usize);
-    let forms = [
-        HoistForm::Div,
-        HoistForm::Blocks,
-        HoistForm::BlocksRanks,
-        HoistForm::Crowded,
-        HoistForm::Runs,
-        HoistForm::Table,
-    ];
-    for (word_type, template_length) in [
-        (DiscWordType::Coding, 16usize),
-        (DiscWordType::Optimal, 18),
-        (DiscWordType::Coding, 21),
-    ] {
-        let lookup = build_disc_mb_lookup(
-            &ctx_refs(&c),
-            &c.offsets,
-            11,
-            template_length,
-            word_type,
-            &c.masks,
-            c.concat.len(),
-        );
-        let word = lookup.word_length();
-        assert_eq!(word, template_length);
-        for round in 0..60 {
-            let form = forms[round % forms.len()];
-            let cover = 2000 + rng.below(60_000) as usize;
-            let contexts = hoist_layout(&mut rng, form, cover);
-            let one_strand = rng.below(2) == 0;
-            let index = QueryContextIndex::new(&contexts, one_strand);
-            assert_eq!(hoist_form(&index), form, "{:?}", hoist_spans(&contexts));
-            forms_seen.insert(form);
-            let x = Inputs {
-                query_context_index: &index,
-                query_contexts: &contexts,
-                ..inputs(&c, &lookup, 0, 40)
-            };
-            let view = index.x_view();
-            let total = contexts
-                .iter()
-                .map(|ctx| ctx.query_offset as usize + ctx.len)
-                .max()
-                .unwrap();
-            // the edges of every context (1-based offsets of the run)
-            let mut edges = vec![1usize, total, total + 1, total + 40];
-            for ctx in &contexts {
-                let start = ctx.query_offset as usize;
-                let end = start + ctx.len;
-                edges.extend([start + 1, end + 1, end + 2]);
-                if ctx.len >= word {
-                    edges.extend([end - word + 1, end - word + 2]);
-                }
-            }
-            for _ in 0..400 {
-                let len = match rng.below(10) {
-                    0 => 0,
-                    1 => 40 + rng.below(60) as usize,
-                    _ => 1 + rng.below(12) as usize,
-                };
-                let run: Vec<u32> = (0..len)
-                    .map(|_| {
-                        if rng.below(3) == 0 {
-                            edges[rng.below(edges.len() as u64) as usize] as u32
-                        } else {
-                            1 + rng.below(total as u64 + 60) as u32
-                        }
-                    })
-                    .collect();
-                let kmer_start = match rng.below(8) {
-                    0 => c.s_len - word,
-                    1 => c.s_len - word + 1,
-                    2 => c.s_len,
-                    3 => 0,
-                    _ => rng.below((c.s_len + 1) as u64) as usize,
-                };
-                let s_range = c.s_len;
-                let prefix: Vec<Seed> = (0..rng.below(4))
-                    .map(|k| Seed {
-                        context: k as u32,
-                        q: 7,
-                        s: 9,
-                        s_range: 11,
-                    })
-                    .collect();
-                let mut want = prefix.clone();
-                for &q_off_1 in &run {
-                    seed_of_pair(&x, q_off_1 as usize - 1, kmer_start, s_range, &mut want);
-                }
-                let pairs = DcPairs::new(&x, s_range);
-                let at = format!("{form:?} word {word} run {run:?} at {kmer_start}");
-                // a list without spare room, then one with room
-                let mut tight = prefix.clone();
-                tight.shrink_to_fit();
-                pairs.run(view, &run, kmer_start, &mut tight);
-                assert_eq!(tight, want, "{at}");
-                let mut roomy = Vec::with_capacity(prefix.len() + run.len() + 5);
-                roomy.extend_from_slice(&prefix);
-                pairs.run(view, &run, kmer_start, &mut roomy);
-                assert_eq!(roomy, want, "{at}");
-                let mut push_only = PushOnly(prefix.clone());
-                pairs.run(view, &run, kmer_start, &mut push_only);
-                assert_eq!(push_only.0, want, "{at}");
-                let added = want.len() - prefix.len();
-                kept += added;
-                if kmer_start + word > s_range {
-                    s_dropped += run.len();
-                } else {
-                    ctx_dropped += run.len() - added;
-                }
-            }
-        }
-    }
-    assert_eq!(forms_seen.len(), forms.len());
-    assert!(
-        kept > 10_000 && ctx_dropped > 1000 && s_dropped > 1000,
-        "{kept} {ctx_dropped} {s_dropped}"
-    );
-}
-
-=======
->>>>>>> theirs
 /// The pieces of the scan `scan` of a strip from `start` into sinks of `limit` seeds, as
 /// LOSAT_X_SEEDPIECE cuts a strip: each piece's seeds and where it stopped.
 fn pieces_of(
@@ -3082,331 +2635,6 @@ fn pieces_of(
     }
 }
 
-<<<<<<< ours
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
-// `scan_strip_disc_csr` with `HOIST` against it without on CSR tables (a query of 2 x 560,000
-// letters: above LOSAT_X_DCCSR's size rule for 4^11 cells; repeats give runs of 20 and more) of
-// the templates of lengths 18 and 21, the strips of 1, 5 and 33 per subject of the strips stage
-// (`plan_strips`), the subject whole and masked (scanned in its ranges), the contexts of the
-// search and contexts of every form of the index laid over the same query: the same seeds in the
-// same order, field by field. Then in pieces of 1, 2, 3 and 7 seeds (LOSAT_X_SEEDPIECE's cut:
-// `Cut::fit` and its `Err` path `Cut::run_cold`, which stops inside a run): the same seeds in each
-// piece and the same stop.
-#[test]
-fn the_hoisted_csr_scan_gives_the_seeds_and_stops_of_the_csr_scan() {
-    let mut rng = Lcg(0xE317_0002);
-    let q_len = 560_000;
-    let c = make_case_with(&mut rng, 1000, q_len);
-    // a subject of diverged copies of the query's repeat (`make_case_with`: at offset 0, twenty
-    // times in its first 2,000 letters) and of other pieces of both strands
-    let plus: Vec<u8> = c.ctx_seqs[0].iter().map(|&b| b"ACGT"[b as usize]).collect();
-    let minus = reverse_complement(&plus);
-    let mut subject = Vec::new();
-    while subject.len() < 24_000 {
-        let src = if rng.below(2) == 0 { &plus } else { &minus };
-        let len = 30 + rng.below(800) as usize;
-        let at = match rng.below(3) {
-            0 => rng.below(2000) as usize,
-            1 => q_len - 2000 + rng.below(1000) as usize,
-            _ => rng.below((q_len - len) as u64) as usize,
-        };
-        for &b in &src[at..(at + len).min(q_len)] {
-            if rng.below(100) < 6 {
-                subject.push(b"ACGT"[rng.below(4) as usize]);
-            } else {
-                subject.push(b);
-            }
-        }
-    }
-    let s_len = subject.len();
-    let packed = encode_subject_ncbi2na_packed(&subject);
-    let whole = vec![(0i32, s_len as i32)];
-    let mut ranges = Vec::new();
-    let mut at = rng.below(30) as usize;
-    while at < s_len {
-        let len = if rng.below(10) == 0 {
-            1 + rng.below(20) as usize
-        } else {
-            30 + rng.below(2000) as usize
-        };
-        let end = (at + len).min(s_len);
-        ranges.push((at as i32, end as i32));
-        at = end + 1 + rng.below(120) as usize;
-    }
-    // the search's contexts (`Div`: both strands of one query), and others over the same offsets
-    let mut layouts = vec![c.contexts.clone()];
-    for form in [
-        HoistForm::Blocks,
-        HoistForm::BlocksRanks,
-        HoistForm::Crowded,
-        HoistForm::Runs,
-    ] {
-        let contexts = hoist_layout(&mut rng, form, c.concat.len());
-        let index = QueryContextIndex::new(&contexts, false);
-        assert_eq!(hoist_form(&index), form, "{:?}", hoist_spans(&contexts));
-        layouts.push(contexts);
-    }
-    let (mut seeds_n, mut stops_in_runs) = (0usize, 0usize);
-    for (word_type, template_length) in [
-        (DiscWordType::Optimal, 18usize),
-        (DiscWordType::Coding, 18),
-        (DiscWordType::Coding, 21),
-    ] {
-        let lookup = build_disc_mb_lookup(
-            &ctx_refs(&c),
-            &c.offsets,
-            11,
-            template_length,
-            word_type,
-            &c.masks,
-            c.concat.len(),
-        );
-        let disc = lookup.disc().expect("a discontiguous table");
-        let Some(csr) = disc.x_csr() else {
-            assert_eq!(
-                std::env::var("LOSAT_X_DCCSR").as_deref(),
-                Ok("0"),
-                "no CSR table"
-            );
-            return;
-        };
-        assert!(
-            (1..1u32 << 22).any(|cell| csr.run(cell as usize).len() >= 20),
-            "no long run"
-        );
-        for (masked, seq_ranges) in [(false, &whole), (true, &ranges)] {
-            for (li, contexts) in layouts.iter().enumerate() {
-                let index = QueryContextIndex::new(contexts, false);
-                let x = Inputs {
-                    search_seq_packed: &packed,
-                    s_len,
-                    subject_seq_ranges: seq_ranges,
-                    subject_masked: masked,
-                    query_context_index: &index,
-                    query_contexts: contexts,
-                    query_batches: TableBatches::one(),
-                    ..inputs(&c, &lookup, 0, 40)
-                };
-                for strips in [1usize, 5, 33] {
-                    let jobs = plan_strips(
-                        seq_ranges,
-                        s_len,
-                        template_length,
-                        template_length,
-                        1,
-                        masked,
-                        strips,
-                        ScanPoint::START,
-                    );
-                    assert!(!jobs.is_empty());
-                    for (j, job) in jobs.iter().enumerate() {
-                        let at = format!(
-                            "template {template_length} masked {masked} layout {li} strips {strips} job {j} {job:?}"
-                        );
-                        let from = Resume::at(job.start);
-                        let mut want: Vec<Seed> = Vec::new();
-                        let r = scan_strip_disc_csr::<_, false>(
-                            &x, disc, csr, job, from, &mut want, false,
-                        );
-                        assert_eq!(r, None, "{at}");
-                        let mut got: Vec<Seed> = Vec::new();
-                        let r = scan_strip_disc_csr::<_, false>(
-                            &x, disc, csr, job, from, &mut got, true,
-                        );
-                        assert_eq!(r, None, "{at}");
-                        assert_eq!(got, want, "{at}");
-                        seeds_n += got.len();
-                        // pieces (one layout, the subject whole and masked, one strip count)
-                        if li > 1 || strips != 5 {
-                            continue;
-                        }
-                        for limit in [1usize, 2, 3, 7] {
-                            let want = hoist_pieces(limit, job.start, |from, out| {
-                                scan_strip_disc_csr::<_, true>(&x, disc, csr, job, from, out, false)
-                            });
-                            let got = hoist_pieces(limit, job.start, |from, out| {
-                                scan_strip_disc_csr::<_, true>(&x, disc, csr, job, from, out, true)
-                            });
-                            assert_eq!(got, want, "{at} pieces of {limit}");
-                            stops_in_runs += got
-                                .iter()
-                                .filter(|(_, stop)| stop.is_some_and(|r| r.skip > 0))
-                                .count();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    assert!(
-        seeds_n > 100_000 && stops_in_runs > 1000,
-        "{seeds_n} seeds, {stops_in_runs} stops inside runs"
-    );
-}
-
-||||||| base
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
-// `scan_strip_disc_csr` with `HOIST` against it without on CSR tables (a query of 2 x 560,000
-// letters: above LOSAT_X_DCCSR's size rule for 4^11 cells; repeats give runs of 20 and more) of
-// the templates of lengths 18 and 21, the strips of 1, 5 and 33 per subject of the strips stage
-// (`plan_strips`), the subject whole and masked (scanned in its ranges), the contexts of the
-// search and contexts of every form of the index laid over the same query: the same seeds in the
-// same order, field by field. Then in pieces of 1, 2, 3 and 7 seeds (LOSAT_X_SEEDPIECE's cut:
-// `Cut::fit` and its `Err` path `Cut::run_cold`, which stops inside a run): the same seeds in each
-// piece and the same stop.
-#[test]
-fn the_hoisted_csr_scan_gives_the_seeds_and_stops_of_the_csr_scan() {
-    let mut rng = Lcg(0xE317_0002);
-    let q_len = 560_000;
-    let c = make_case_with(&mut rng, 1000, q_len);
-    // a subject of diverged copies of the query's repeat (`make_case_with`: at offset 0, twenty
-    // times in its first 2,000 letters) and of other pieces of both strands
-    let plus: Vec<u8> = c.ctx_seqs[0].iter().map(|&b| b"ACGT"[b as usize]).collect();
-    let minus = reverse_complement(&plus);
-    let mut subject = Vec::new();
-    while subject.len() < 24_000 {
-        let src = if rng.below(2) == 0 { &plus } else { &minus };
-        let len = 30 + rng.below(800) as usize;
-        let at = match rng.below(3) {
-            0 => rng.below(2000) as usize,
-            1 => q_len - 2000 + rng.below(1000) as usize,
-            _ => rng.below((q_len - len) as u64) as usize,
-        };
-        for &b in &src[at..(at + len).min(q_len)] {
-            if rng.below(100) < 6 {
-                subject.push(b"ACGT"[rng.below(4) as usize]);
-            } else {
-                subject.push(b);
-            }
-        }
-    }
-    let s_len = subject.len();
-    let packed = encode_subject_ncbi2na_packed(&subject);
-    let whole = vec![(0i32, s_len as i32)];
-    let mut ranges = Vec::new();
-    let mut at = rng.below(30) as usize;
-    while at < s_len {
-        let len = if rng.below(10) == 0 {
-            1 + rng.below(20) as usize
-        } else {
-            30 + rng.below(2000) as usize
-        };
-        let end = (at + len).min(s_len);
-        ranges.push((at as i32, end as i32));
-        at = end + 1 + rng.below(120) as usize;
-    }
-    // the search's contexts (`Div`: both strands of one query), and others over the same offsets
-    let mut layouts = vec![c.contexts.clone()];
-    for form in [
-        HoistForm::Blocks,
-        HoistForm::BlocksRanks,
-        HoistForm::Crowded,
-        HoistForm::Runs,
-    ] {
-        let contexts = hoist_layout(&mut rng, form, c.concat.len());
-        let index = QueryContextIndex::new(&contexts, false);
-        assert_eq!(hoist_form(&index), form, "{:?}", hoist_spans(&contexts));
-        layouts.push(contexts);
-    }
-    let (mut seeds_n, mut stops_in_runs) = (0usize, 0usize);
-    for (word_type, template_length) in [
-        (DiscWordType::Optimal, 18usize),
-        (DiscWordType::Coding, 18),
-        (DiscWordType::Coding, 21),
-    ] {
-        let lookup = build_disc_mb_lookup(
-            &ctx_refs(&c),
-            &c.offsets,
-            11,
-            template_length,
-            word_type,
-            &c.masks,
-            c.concat.len(),
-        );
-        let disc = lookup.disc().expect("a discontiguous table");
-        let Some(csr) = disc.x_csr() else {
-            assert_eq!(
-                std::env::var("LOSAT_X_DCCSR").as_deref(),
-                Ok("0"),
-                "no CSR table"
-            );
-            return;
-        };
-        assert!(
-            (1..1u32 << 22).any(|cell| csr.run(cell as usize).len() >= 20),
-            "no long run"
-        );
-        for (masked, seq_ranges) in [(false, &whole), (true, &ranges)] {
-            for (li, contexts) in layouts.iter().enumerate() {
-                let index = QueryContextIndex::new(contexts, false);
-                let x = Inputs {
-                    search_seq_packed: &packed,
-                    s_len,
-                    subject_seq_ranges: seq_ranges,
-                    subject_masked: masked,
-                    query_context_index: &index,
-                    query_contexts: contexts,
-                    ..inputs(&c, &lookup, 0, 40)
-                };
-                for strips in [1usize, 5, 33] {
-                    let jobs = plan_strips(
-                        seq_ranges,
-                        s_len,
-                        template_length,
-                        template_length,
-                        1,
-                        masked,
-                        strips,
-                        ScanPoint::START,
-                    );
-                    assert!(!jobs.is_empty());
-                    for (j, job) in jobs.iter().enumerate() {
-                        let at = format!(
-                            "template {template_length} masked {masked} layout {li} strips {strips} job {j} {job:?}"
-                        );
-                        let from = Resume::at(job.start);
-                        let mut want: Vec<Seed> = Vec::new();
-                        let r = scan_strip_disc_csr::<_, false>(
-                            &x, disc, csr, job, from, &mut want, false,
-                        );
-                        assert_eq!(r, None, "{at}");
-                        let mut got: Vec<Seed> = Vec::new();
-                        let r = scan_strip_disc_csr::<_, false>(
-                            &x, disc, csr, job, from, &mut got, true,
-                        );
-                        assert_eq!(r, None, "{at}");
-                        assert_eq!(got, want, "{at}");
-                        seeds_n += got.len();
-                        // pieces (one layout, the subject whole and masked, one strip count)
-                        if li > 1 || strips != 5 {
-                            continue;
-                        }
-                        for limit in [1usize, 2, 3, 7] {
-                            let want = hoist_pieces(limit, job.start, |from, out| {
-                                scan_strip_disc_csr::<_, true>(&x, disc, csr, job, from, out, false)
-                            });
-                            let got = hoist_pieces(limit, job.start, |from, out| {
-                                scan_strip_disc_csr::<_, true>(&x, disc, csr, job, from, out, true)
-                            });
-                            assert_eq!(got, want, "{at} pieces of {limit}");
-                            stops_in_runs += got
-                                .iter()
-                                .filter(|(_, stop)| stop.is_some_and(|r| r.skip > 0))
-                                .count();
-                        }
-                    }
-                }
-            }
-        }
-    }
-    assert!(
-        seeds_n > 100_000 && stops_in_runs > 1000,
-        "{seeds_n} seeds, {stops_in_runs} stops inside runs"
-    );
-}
-
-=======
->>>>>>> theirs
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
 /// `scan_strip_disc_csr` as it was before its words went through `x_csr_words` in blocks
 /// (origin/dev b86a9f5e6c): the scan's closure pushes each word with hits into the ring itself,
@@ -3874,16 +3102,8 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                     stops += 1;
                     let mut prefix_hash = new_hash();
                     let mut prefix_hits = Vec::new();
-<<<<<<< ours
-                    // as the reference fold: without the memo, and with its mark
-                    fold_two_hit::<false, false, false, false>(
-||||||| base
-                    // as the reference fold: without the memo, and with its mark
-                    fold_two_hit::<false, false, false>(
-=======
                     // as the reference fold
-                    fold_two_hit::<false, false>(
->>>>>>> theirs
+                    fold_two_hit::<false, false, false>(
                         &x,
                         &prefix,
                         &mut prefix_hash,
@@ -3960,7 +3180,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                         let alone = |hits: &mut Vec<UngappedHit>| {
                             let mut map = DiagLatest::default();
                             map.begin(latest_bound(&x).expect("a chunk with bounds"));
-                            fold_two_hit_latest::<false, true>(
+                            fold_two_hit_latest::<false, true, false>(
                                 &x,
                                 &prefix,
                                 &mut map,
@@ -4002,7 +3222,7 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
                                     &mut hits,
                                     None,
                                     false,
-                                    &mut map,
+                                    std::slice::from_mut(&mut map),
                                     parts.map(|parts| (&mut scratch, parts)),
                                     bound0,
                                     lean,
@@ -4151,3 +3371,216 @@ fn stage_from_a_stop_point_completes_the_reference_scan() {
 // The block scan of LOSAT_X_DCEMITHOIST (`x_dc_emit.rs`) against `scan_strip_disc_ref`.
 #[path = "x_dc_emit_tests.rs"]
 mod emit_blocks;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:361-449,825-941
+// The stage of a lookup table of two NCBI batches (here a query's strands), on the maps and on the
+// chains, on one thread and split over several, from the chunk's start and from a later point, where
+// the partitions take over what this thread's fold left: each batch has the hits of its own seeds
+// folded into a hash of its own, and on the chains that hash. Most copies in the subject run from the
+// end of the first batch's letters into the second's, where seeds of both have one diagonal at
+// different subject offsets: folded into one hash they give other hits.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn a_stage_of_two_batches_gives_each_the_hits_of_its_own_hash() {
+    let mut rng = Lcg(0xBA7C_0001);
+    let (mut differs, mut taken) = (0, [0; 2]);
+    for (case_no, (word_type, template_length)) in [
+        (DiscWordType::Coding, 16usize),
+        (DiscWordType::Optimal, 18),
+        (DiscWordType::TwoTemplates, 21),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let query = random_dna(&mut rng, 1_500);
+        let end = query.len();
+        let letters = [&query[..], b"A", &reverse_complement(&query)].concat();
+        let mut subject = Vec::new();
+        while subject.len() < 20_000 {
+            let len = 30 + rng.below(200) as usize;
+            subject.extend(random_dna(&mut rng, len));
+            let from = end - 20 - rng.below(100) as usize;
+            let to = end + 20 + rng.below(100) as usize;
+            for &letter in &letters[from..to] {
+                let other = rng.below(100) < 15;
+                subject.push(if other {
+                    b"ACGT"[rng.below(4) as usize]
+                } else {
+                    letter
+                });
+            }
+        }
+        let c = case_of(&query, &subject);
+        let lookup = build_disc_mb_lookup(
+            &ctx_refs(&c),
+            &c.offsets,
+            11,
+            template_length,
+            word_type,
+            &c.masks,
+            c.concat.len(),
+        );
+        let disc = lookup.disc().expect("a discontiguous table");
+        let batches = TableBatches::new(&c.contexts, &[1, 2], c.concat.len());
+        let (offset, window) = (1_000, 40);
+        let x = Inputs {
+            query_batches: &batches,
+            ..inputs(&c, &lookup, offset as isize, window)
+        };
+        let bound0 = latest_bound(&x).expect("a chunk with bounds");
+        let seeds = all_seeds(&c, &lookup, &x);
+        let fold = |x: &Inputs<'_>, seeds: &[Seed], hash: &mut DiagHashTable| {
+            let (mut hits, out) = (Vec::new(), &mut part::PartOut::default());
+            let counts = &mut FoldCounts::default();
+            fold_two_hit::<false, true, true>(
+                x,
+                seeds,
+                hash,
+                &mut hits,
+                None,
+                &mut 0,
+                counts,
+                out,
+                &[],
+            );
+            hits
+        };
+        let of_batch = |seeds: &[Seed], batch: usize| -> Vec<Seed> {
+            let of = |seed: &&Seed| seed_context(&x, seed) == batch;
+            seeds.iter().filter(of).copied().collect()
+        };
+        // (a context is a batch)
+        let keys_of = |hits: &[UngappedHit], batch: usize| {
+            let mut keys = hit_keys(hits);
+            keys.retain(|key| key.0 as usize == batch);
+            keys
+        };
+        let want = [0, 1].map(|batch| {
+            let mut hash = plain_table(window, offset);
+            let hits = fold(&x, &of_batch(&seeds, batch), &mut hash);
+            assert!(hits.len() > 10, "case {case_no}: {} hits", hits.len());
+            (hit_keys(&hits), hash_state(&hash))
+        });
+        let in_one = fold(&x, &seeds, &mut plain_table(window, offset));
+        differs += (0..2)
+            .filter(|&batch| keys_of(&in_one, batch) != want[batch].0)
+            .count();
+        for from in [0, 7_003, 15_000] {
+            let x = Inputs {
+                from: ScanPoint { range: 0, s: from },
+                ..x
+            };
+            let (before, _): (Vec<Seed>, Vec<Seed>) =
+                seeds.iter().partition(|seed| (seed.s as usize) < from);
+            for (threads, parts) in [(1, None), (3, None), (3, Some(1)), (3, Some(3))] {
+                // (on one thread a stage starts with its chunk)
+                if threads == 1 && from > 0 {
+                    continue;
+                }
+                let pool = (rayon::ThreadPoolBuilder::new().num_threads(threads))
+                    .build()
+                    .unwrap();
+                for (map, lists, searched) in [
+                    (true, true, &[0, 1][..]),
+                    (true, false, &[0, 1]),
+                    (false, true, &[0, 1]),
+                    (false, false, &[0, 1]),
+                    (true, true, &[1]),
+                    (false, false, &[1]),
+                ] {
+                    let at = format!(
+                        "case {case_no} from {from} threads {threads} parts {parts:?} map {map} \
+                         lists {lists} searched {searched:?}"
+                    );
+                    let mut hashes = [0, 1].map(|_| plain_table(window, offset));
+                    let mut maps = [0, 1].map(|_| DiagLatest::default());
+                    let mut hits = Vec::new();
+                    for &batch in searched {
+                        let own = of_batch(&before, batch);
+                        if map {
+                            maps[batch].begin(latest_bound(&x).unwrap());
+                            let (out, counts) =
+                                (&mut part::PartOut::default(), &mut FoldCounts::default());
+                            fold_two_hit_latest::<false, true, true>(
+                                &x,
+                                &own,
+                                &mut maps[batch],
+                                &mut hits,
+                                None,
+                                &mut 0,
+                                counts,
+                                out,
+                                &[],
+                            );
+                            let s0 = latest_bound(&x).unwrap();
+                            maps[batch].each_live(s0, |_, _, _| taken[batch] += 1);
+                        } else {
+                            hits.extend(fold(&x, &own, &mut hashes[batch]));
+                        }
+                    }
+                    let mut scratch = PartScratch::default();
+                    let parts = parts.map(|parts| (&mut scratch, parts));
+                    let stage_hashes = StageHashes::of_searched(&mut hashes, searched);
+                    pool.install(|| {
+                        if map {
+                            let bound0 = if from == 0 {
+                                bound0
+                            } else {
+                                latest_bound(&x).unwrap()
+                            };
+                            seed_stage_latest(
+                                &x,
+                                disc,
+                                threads,
+                                stage_hashes,
+                                &mut hits,
+                                None,
+                                false,
+                                &mut maps,
+                                parts,
+                                bound0,
+                                true,
+                                lists,
+                            );
+                        } else {
+                            let fold_part = parts.map(|(scratch, parts)| part::FoldPart {
+                                scratch,
+                                parts,
+                                latest: None,
+                                helpers: None,
+                            });
+                            seed_stage_of::<true, false, true>(
+                                &x,
+                                disc,
+                                threads,
+                                stage_hashes,
+                                &mut hits,
+                                None,
+                                false,
+                                fold_part,
+                                lists,
+                                None,
+                            );
+                        }
+                    });
+                    for batch in 0..2 {
+                        let keys = keys_of(&hits, batch);
+                        if !searched.contains(&batch) {
+                            assert!(keys.is_empty(), "{at}");
+                            continue;
+                        }
+                        assert_eq!(keys, want[batch].0, "{at} batch {batch}");
+                        if !map {
+                            assert_eq!(hash_state(&hashes[batch]), want[batch].1, "{at}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(differs > 0, "one hash gives both batches their hits");
+    assert!(taken[0] > 0 && taken[1] > 0, "{taken:?} entries taken over");
+}

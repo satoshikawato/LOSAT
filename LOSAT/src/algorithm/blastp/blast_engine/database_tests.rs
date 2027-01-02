@@ -1330,7 +1330,9 @@ mod x_db_cut_blocks {
                         assert_eq!(listed, reference.1, "{context}");
                         assert_eq!(
                             end.counted,
-                            crate::algorithm::common::database::one_batch(u64::from(database.db.num_seqs())),
+                            crate::algorithm::common::database::one_batch(u64::from(
+                                database.db.num_seqs()
+                            )),
                             "{context}"
                         );
                     }

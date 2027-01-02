@@ -123,8 +123,9 @@ fn switch_on() -> bool {
 /// thread, at most one per bucket), or `None` when the switch is off or the pool has one
 /// thread (the owner folds).
 ///
-/// The hashes of several NCBI batches (`several`) are folded in partitions always, those of each
-/// batch apart (`SeedParts`): then the count is the partitions of each batch, at least one.
+/// The hashes of several NCBI batches (`several`) are folded in partitions on every pool, those of
+/// each batch apart (`SeedParts`): then the count is the partitions of each batch, at least one. (A
+/// stage on one thread folds them itself, `disc::seed_stage_of`.)
 pub(super) fn partitions(threads: usize, several: bool) -> Option<usize> {
     if switch_on() {
         // A stage on a pool has two threads or more; one thread in the dc-megablast stages
@@ -133,7 +134,7 @@ pub(super) fn partitions(threads: usize, several: bool) -> Option<usize> {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPARFOLD", threads >= 2);
     }
     let parts = (switch_on() && threads >= 2).then(|| threads.min(DIAGHASH_NUM_BUCKETS));
-    if several {
+    if several && threads >= 2 {
         parts.or(Some(1))
     } else {
         parts
@@ -1825,7 +1826,8 @@ fn run_participants(
 /// (`DiagHashTable::x_begin_part`).
 /// EXPERIMENT (LOSAT_X_DCLATEST): with `latest` the partitions fold into their maps instead, which
 /// start the stage (`DiagLatest::begin`; from a later point of the chunk with the live entries of
-/// their buckets in the thread's map, `DiagLatest::take_over`), and the tables are not copied.
+/// their buckets in the thread's map of their batch, `DiagLatest::take_over`), and the tables are not
+/// copied.
 fn rebuild(
     scratch: &mut PartScratch,
     hashes: &mut StageHashes<'_>,
@@ -1875,27 +1877,12 @@ fn rebuild_batch(
         t.max_level.clone_from(&hash.max_level);
         t.x_begin_part(hash);
     }
-<<<<<<< ours
-    if let Some(start) = latest {
-        let parts = states.len();
-        super::latest::take_over_live(hash, start, |bucket, cell, s0| {
-            states[bucket % parts]
-                .latest
-                .take_over(cell, s0, start.bound0);
-||||||| base
-    if let Some(start) = latest {
-        let states = &mut scratch.parts;
-        super::latest::take_over_live(hash, start, |bucket, cell, s0| {
-            states[bucket % parts]
-                .latest
-                .take_over(cell, s0, start.bound0);
-=======
     if let Some((bound0, (alone, s0))) = latest.and_then(|start| Some((start.bound0, start.from?)))
     {
-        alone.each_live(bound0, |diag, level, saved| {
-            let part = &mut scratch.parts[bucket_of_diag(diag) % parts];
+        let parts = states.len();
+        alone[batch].each_live(bound0, |diag, level, saved| {
+            let part = &mut states[bucket_of_diag(diag) % parts];
             part.latest.take_over(diag, level, saved, s0, bound0);
->>>>>>> theirs
         });
     }
 }

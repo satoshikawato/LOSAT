@@ -4440,10 +4440,10 @@ struct SubjectScratch {
     // next stage's start (`DiagLatest::begin`).
     // Empty with the switch off or a batch's `x_pair_seed::PartPool`. No NCBI counterpart.
     x_pair_fold: x_pair_seed::PartScratch,
-    // EXPERIMENT (LOSAT_X_DCLATEST, `x_dc_latest.rs`): this thread's map of the latest inserts, for
-    // the stages it folds alone; its entries are carried as the partitions' maps carry theirs.
-    // No NCBI counterpart.
-    x_dc_latest: x_pair_seed::DiagLatest,
+    // EXPERIMENT (LOSAT_X_DCLATEST, `x_dc_latest.rs`): this thread's map of the latest inserts, one
+    // per NCBI batch of the lookup table, for the stages it folds alone; its entries are carried as
+    // the partitions' maps carry theirs. No NCBI counterpart.
+    x_dc_latest: Vec<x_pair_seed::DiagLatest>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:159-176
     diag_table_offset: i32,
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:109-157
@@ -4485,7 +4485,7 @@ impl SubjectScratch {
             diag_hashes: query_batches::BatchHashes::new(window_size as i32, batches),
             // No NCBI counterpart: empty until a partitioned stage runs (LOSAT_X_PAIRPARFOLD).
             x_pair_fold: x_pair_seed::PartScratch::default(),
-            x_dc_latest: x_pair_seed::DiagLatest::default(),
+            x_dc_latest: (0..batches).map(|_| Default::default()).collect(),
             diag_table_offset: window_size as i32,
             neg: Vec::new(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:991-1041

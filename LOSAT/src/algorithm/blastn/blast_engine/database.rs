@@ -2335,7 +2335,8 @@ where
 /// the worker that searches them (the stored 2-bit data and the BLASTNA letters with the
 /// ambiguity codes, `XListedLetters::x_blastna_whole` or `x_blastna_ranges`, dropped after the
 /// sequence), and
-/// what `traceback` returns of each, in the order of `listed`. With `parallel` the
+/// what `traceback` returns of each, in the order of `listed`; what was kept of a sequence is
+/// dropped when it is traced, while the results of all stay. With `parallel` the
 /// sequences are searched in parallel, and each takes a scratch that no worker holds (or makes
 /// one when none is idle) and gives it back when its traceback ends: the stage makes at most one
 /// scratch per worker (a worker that waits for other threads inside a sequence's traceback runs no
@@ -2397,7 +2398,10 @@ where
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1518-1521
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:91-96,599-603
 /// The parallel iterator gives each thread runs of neighbours in listed (ordinal id) order, as
-/// NCBI's guided OpenMP schedule over its batches, which are in that order, does. Handing out the
+/// NCBI's guided OpenMP schedule over its batches, which are in that order, does. A thread without
+/// one takes any sequence of another's run that is not begun (`with_max_len(1)`): without that, rayon
+/// stops to cut at runs of a few sequences, and the thread with the run of the largest ones (the
+/// chromosomes, listed first) traced them one after another while the others waited. Handing out the
 /// heaviest first instead traces the largest sequences at the same time, whole decodes included:
 /// more memory, no time saved (measured 2026-12-26).
 #[allow(clippy::too_many_arguments)]
@@ -2407,7 +2411,7 @@ pub(super) fn traceback_listed<T, P, R, I, K, S, G, L>(
     hard_mask: Option<i32>,
     pool: &SearchPool<'_>,
     parallel: bool,
-    listed: &[(u32, P)],
+    listed: Vec<(u32, P)>,
     new_scratch: &I,
     traceback: &K,
     spans: &S,
@@ -2416,7 +2420,7 @@ pub(super) fn traceback_listed<T, P, R, I, K, S, G, L>(
 ) -> Result<Vec<R>>
 where
     T: Send,
-    P: Sync,
+    P: Send + Sync,
     R: Send + std::fmt::Debug,
     I: Fn() -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R> + Sync + Send,
@@ -2623,13 +2627,13 @@ where
         };
         let found: Vec<Result<Option<Traced<R>>>> = pool.install(|| {
             listed
-                .par_iter()
+                .into_par_iter()
                 .with_max_len(1)
                 .map(|entry| {
                     // The lock is released before a new scratch is made.
                     let held = idle().pop();
                     let mut scratch = held.unwrap_or_else(new_scratch);
-                    let result = one(&mut scratch, entry);
+                    let result = one(&mut scratch, &entry);
                     idle().push(scratch);
                     result
                 })
@@ -2646,7 +2650,7 @@ where
     let mut scratch = new_scratch();
     let mut results = Vec::new();
     for entry in listed {
-        Traced::put(one(&mut scratch, entry)?, &mut results);
+        Traced::put(one(&mut scratch, &entry)?, &mut results);
     }
     Ok(results)
 }

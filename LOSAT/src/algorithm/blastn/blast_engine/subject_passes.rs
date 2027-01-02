@@ -1376,7 +1376,7 @@ impl SubjectPasses<'_> {
                     self.db_hard_mask,
                     parallel_pool,
                     use_parallel,
-                    &listed,
+                    listed,
                     &new_scratch,
                     &|state: &mut SubjectState,
                       ordinal: u32,

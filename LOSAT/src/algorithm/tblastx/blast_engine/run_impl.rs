@@ -6253,9 +6253,8 @@ fn search_query_batch<S: TbxScore>(
         let x_units_stage = x_seed_batch.units.enter(s_idx);
         let lookup_ref: &crate::algorithm::tblastx::lookup::BlastAaLookupTable =
             x_seed_stage.tables();
-        // A subject after a read of the database that failed, or after the caller stopped the
-        // search, is not searched; it leaves through the stages above, as a subject too short to
-        // search does.
+        // A subject after a failed read of the database or the caller's stop is not searched; it
+        // leaves through the stages above, as a subject too short to search does.
         if x_read_failure.skips(s_idx) {
             subject_emit.emit(st, s_idx);
             return;

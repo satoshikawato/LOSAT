@@ -44,7 +44,7 @@ use crate::report::pairwise::SumN;
 use crate::report::query_warnings::{MessageSeverity, SearchMessage};
 use crate::report::subject_scores::SubjectScores;
 use crate::report::PairwiseHit;
-use crate::utils::stop::{self, Stop};
+use crate::utils::stop::{self, Stop, StopSignal};
 
 /// One report of a search: the bytes that the command line writes to `-out` for this
 /// `-outfmt`, and where each HSP of `Outcome::hsps` lies in them.
@@ -2228,6 +2228,8 @@ impl SharedRecords {
 /// `occurrences`: PHI-BLAST's result of each HSP by its index (`FormatObserver::phi_occurrences`),
 /// whose query is the record's (the query that NCBI's reports name, `PhiOccurrence::query`, with
 /// its `query_length`) and whose pattern occurrence is its `occurrence`; `None` in every other search.
+/// Once the caller asked to stop (`Inputs::stop`), the records left are left out: the call asks
+/// after it, before it gives any.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn records(
     program: Program,
@@ -2254,9 +2256,22 @@ pub(super) fn records(
     if subject_base == 0 {
         ranks.clear();
     }
+    let signal = inputs.stop.cloned();
+    let stop = Stop::of(&signal);
     let mut records: Vec<HspRecord> = hits
         .into_iter()
         .enumerate()
+        .take_while(|&(index, _)| {
+            if index % stop::LOOK_ROWS != 0 {
+                return true;
+            }
+            if stop.asked() {
+                return false;
+            }
+            #[cfg(test)]
+            stop.note("records");
+            true
+        })
         .map(|(index, record)| {
             let hit = &record.hit;
             let occurrence = occurrences.and_then(|occurrences| occurrences.get(index));
@@ -2738,6 +2753,14 @@ fn collect(
             .finish_with_rows(search.program(), inputs, Vec::new(), None, None, 0)
             .expect("no hit list"),
     };
+    if inputs.stop.is_some_and(StopSignal::is_stopped) {
+        // `Failed` keeps the messages, whose queries are the inputs' by now.
+        if let Some(first) = searched.first_mut() {
+            first.ordinals = None;
+            first.recorder.parts.messages = finished.query_messages;
+        }
+        return Err(Error::Stopped);
+    }
     let hsps = finished.hsps;
     let mut reports: Vec<Option<Report>> = (0..formats.len()).map(|_| None).collect();
     for (ordinal, (group, done)) in groups.iter().zip(searched.iter_mut()).enumerate() {

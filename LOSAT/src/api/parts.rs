@@ -103,7 +103,7 @@ pub(super) struct Parts {
     pssm_query: Option<Box<FastaRecord>>,
     /// The search messages of the queries, in the order of the events: `q_idx` counts the
     /// searched queries until the search ends (`take_messages`).
-    messages: Vec<QueryMessage>,
+    pub(super) messages: Vec<QueryMessage>,
     /// A result whose events came without its beginning (`round_result`): `finish` fails.
     fault: Option<String>,
 }
@@ -280,7 +280,8 @@ impl Parts {
 
     /// `finish`, and the rows of the subjects of the records in the description table where the
     /// calls handed over its values (`SubjectRow`, in the order of their first records; empty
-    /// where none did).
+    /// where none did). Once the caller of `inputs` asked to stop, records are left out
+    /// (`run::records`): the call asks after it.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_with_rows(
         mut self,

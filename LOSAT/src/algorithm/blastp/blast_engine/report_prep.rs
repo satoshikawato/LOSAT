@@ -47,6 +47,7 @@ use crate::blastinput::seq_range::RangedBatch;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_warnings::SubjectReads;
 use crate::report::subject_titles::SubjectTitles;
+use crate::utils::stop::Stop;
 
 /// What the three functions of this module that run after the rows of the reports read of
 /// `run_call`: each field is `run_call`'s value of the same name, by reference where it is not `Copy` (`outputs` for its formats only;
@@ -1138,7 +1139,7 @@ fn pairwise_hits(
     query: usize,
     engine_counts: &EngineCounts,
 ) -> impl Iterator<Item = (u32, (crate::common::Hit, usize))> {
-    collect_hits_and_methods_from_hit_lists(shown, query, engine_counts)
+    collect_hits_and_methods_from_hit_lists(shown, query, engine_counts, Stop::NONE)
         .into_iter()
         .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident)))
 }
@@ -6398,6 +6399,7 @@ impl HeldLetters {
         for lists in occurrences {
             recount_of_call(true, lists, letters, counted, engine_counts);
         }
+        crate::utils::stop::check()?;
         Ok(held)
     }
 
@@ -8247,6 +8249,7 @@ pub(super) fn report_values<'a>(
             engine_counts,
         }
     });
+    crate::utils::stop::check()?;
     Ok(ReportValues {
         prefetch_format,
         batches_prefetch,

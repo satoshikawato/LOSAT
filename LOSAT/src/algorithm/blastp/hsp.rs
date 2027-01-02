@@ -1411,10 +1411,12 @@ impl<H: HitListHsp> BlastpHitList<H> {
 /// (`PairwiseHit::seqalign_num_ident`): the engine's identities that `engine_counts` keeps
 /// where the display recount replaced them, else the HSP's. `first_query` is the index of the
 /// query of `hit_lists[0]` (the keys of `engine_counts` count the queries from the run's first).
+/// Once the caller asked to `stop`, the subjects left are left out (a `check` comes after it).
 pub(crate) fn collect_hits_and_methods_from_hit_lists(
     hit_lists: &[Option<BlastpHitList>],
     first_query: usize,
     engine_counts: &super::seqalign::EngineCounts,
+    stop: crate::utils::stop::Stop<'_>,
 ) -> Vec<(Hit, u8, usize, i32)> {
     let reported = |hit_list: &BlastpHitList| {
         hit_list
@@ -1434,8 +1436,11 @@ pub(crate) fn collect_hits_and_methods_from_hit_lists(
             .hsplist_array
             .iter()
             .take(hit_list.hsplist_count)
+            .take_while(|_| !stop.asked())
             .enumerate()
         {
+            #[cfg(test)]
+            stop.note("collected subjects");
             for (hsp_index, hsp) in hsp_list.hsps.iter().enumerate() {
                 let seqalign_num_ident = engine_counts
                     .num_ident((q_idx, list_index as u32, hsp_index as u32), hsp.num_ident);

@@ -38,6 +38,7 @@ use crate::report::blast_xml::XmlStats;
 use crate::report::query_warnings::SearchMessage;
 use crate::report::subject_scores::{SubjectScores, TableRow};
 use crate::report::PairwiseHit;
+use crate::utils::stop::StopSignal;
 
 /// The results of one query batch of a search (`run_batches`).
 #[derive(Debug, Clone, PartialEq)]
@@ -1013,6 +1014,11 @@ impl Batches<'_> {
                 return Err(Error::Search(fault.into()));
             }
         };
+        if inputs.stop.is_some_and(StopSignal::is_stopped) {
+            self.failed_diagnostics = bytes;
+            self.failed_query_messages = in_the_inputs(finished.query_messages, range.start);
+            return Err(Error::Stopped);
+        }
         let mut hsps = finished.hsps;
         if let Some((asked, (writers, rows))) = self.columns.as_mut().zip(column_reports) {
             let cut =

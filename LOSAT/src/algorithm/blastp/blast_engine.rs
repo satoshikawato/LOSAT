@@ -3998,6 +3998,9 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
 /// final HSP's counts, which compare the rows the same way (`phi_hooks::padded_final_hsp`).
 ///
+/// Once the caller of a library call asked to stop, the subjects left keep the counts they have: a
+/// `utils::stop::check` comes before anything reads them.
+///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687-3733
 fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
     hit_lists: &mut [Option<BlastpHitList>],
@@ -4015,6 +4018,8 @@ fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
     let x_once = x_bprecounto();
     let mut x_query_o = Vec::new();
     let mut x_subject_o = Vec::new();
+    let signal = crate::utils::stop::current();
+    let stop = crate::utils::stop::Stop::of(&signal);
     for (q_idx, hit_list) in hit_lists.iter_mut().enumerate() {
         let Some(hit_list) = hit_list else {
             continue;
@@ -4022,8 +4027,11 @@ fn recount_shown_identities<const PHI: bool, const HAS_HELD: bool>(
         let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
         for (list_index, hsp_index, hsp) in hit_list.hsplist_array[..count]
             .iter_mut()
+            .take_while(|_| !stop.asked())
             .enumerate()
             .flat_map(|(list_index, hsp_list)| {
+                #[cfg(test)]
+                stop.note("recounted subjects");
                 hsp_list
                     .hsps
                     .iter_mut()
@@ -17781,7 +17789,11 @@ impl<'a> RowBuildInputs<'a> {
         first: usize,
         engine_counts: &super::seqalign::EngineCounts,
     ) -> Result<Vec<PairwiseHit>> {
-        let mut hits = collect_hits_and_methods_from_hit_lists(lists, first, engine_counts);
+        // No NCBI counterpart: a library call's caller can ask to stop while the rows are made.
+        let signal = crate::utils::stop::current();
+        let stop = crate::utils::stop::Stop::of(&signal);
+        let mut hits = collect_hits_and_methods_from_hit_lists(lists, first, engine_counts, stop);
+        stop.check()?;
         for (hit, _, _, _) in hits.iter_mut() {
             let q_shift = self
                 .ranges
@@ -17794,9 +17806,6 @@ impl<'a> RowBuildInputs<'a> {
             hit.s_start -= s_shift;
             hit.s_end -= s_shift;
         }
-        // No NCBI counterpart: a library call's caller can ask to stop while the rows are made.
-        let signal = crate::utils::stop::current();
-        let stop = crate::utils::stop::Stop::of(&signal);
         let threads = self.x_rows_pool.map_or(1, |pool| pool.threads());
         let look_rows = crate::utils::stop::LOOK_ROWS * threads;
         let mut rows = stop.owned_parts(hits, look_rows, |hits| {

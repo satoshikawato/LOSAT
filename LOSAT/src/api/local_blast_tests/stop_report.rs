@@ -8,7 +8,9 @@ use std::path::Path;
 
 use super::stop_support::{part, search, step, watched, Case};
 use super::support::{fixture_letters, fixture_sequence, read_records, temp_path};
-use crate::api::{run, run_batches, run_collect, run_to_file, Error, Program, StopSignal};
+use crate::api::{
+    run, run_batches, run_collect, run_collect_written, run_to_file, Error, Program, StopSignal,
+};
 use crate::lib_child_support;
 
 /// The library's programs that search sequences, each with the options of its searches here
@@ -142,7 +144,13 @@ fn walks_loads(program: Program) -> bool {
 /// one format (the loads of formats that end apart where a load throws, `FormatThrow::and`, take
 /// another walk, `UNORDERED`), whose short report may be one write.
 fn paths(program: Program, database: bool) -> Vec<&'static str> {
-    let mut paths = vec!["rows"];
+    let mut paths = vec!["rows", "records"];
+    if matches!(
+        program,
+        Program::Blastp | Program::Psiblast | Program::Deltablast
+    ) {
+        paths.extend(["recounted subjects", "collected subjects"]);
+    }
     if !database {
         paths.push("writes");
     }
@@ -336,7 +344,7 @@ fn a_stop_after_the_search_of_a_batch_ends_its_records() {
             for threads in [1, 4] {
                 let search = search(program, options, threads);
                 let name = format!("run_batches of {}", program.name());
-                let paths = ["rows", "library subjects"];
+                let paths = ["rows", "library subjects", "records"];
                 ends_at(&mut wrong, &name, threads, &paths, &|signal| {
                     let mut batches =
                         run_batches(&search, case.inputs().stop(signal)).expect("start");
@@ -348,6 +356,49 @@ fn a_stop_after_the_search_of_a_batch_ends_its_records() {
         }
         let _ = std::fs::remove_dir_all(&folder);
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// A stop while the library makes the records of a search that has ended: no record is given, and
+/// the failure holds what the whole call wrote, with the messages of its queries.
+#[test]
+fn a_stop_in_the_records_keeps_what_the_call_wrote() {
+    watched("a_stop_in_the_records", || {
+        for (program, options) in PROGRAMS {
+            let case = case(program).after_query_with_warning();
+            let search = search(program, options, 1);
+            let name = program.name();
+            let whole = run_collect(&search, case.inputs(), &["6"]).expect("search");
+            assert!(!whole.query_messages.is_empty(), "{name}: a warning");
+            let signal = StopSignal::at_path("records");
+            let failed = run_collect_written(&search, case.inputs().stop(&signal), &["6"])
+                .expect_err("a stop");
+            assert_eq!(failed.error, Error::Stopped, "{name}");
+            assert!(
+                failed.reports[0].bytes == whole.reports[0].bytes,
+                "{name}: the report"
+            );
+            assert_eq!(failed.diagnostics, whole.diagnostics, "{name}");
+            assert_eq!(failed.query_messages, whole.query_messages, "{name}");
+
+            let whole = run_batches(&search, case.inputs())
+                .expect("start")
+                .map(|batch| batch.expect("a batch"))
+                .find(|batch| !batch.hsps.is_empty())
+                .expect("a batch with hits");
+            let signal = StopSignal::at_path("records");
+            let mut batches = run_batches(&search, case.inputs().stop(&signal)).expect("start");
+            let error = batches.find_map(Result::err);
+            assert_eq!(error, Some(Error::Stopped), "{name}: run_batches");
+            assert_eq!(batches.failed_diagnostics(), whole.diagnostics, "{name}");
+            assert_eq!(
+                batches.failed_query_messages(),
+                whole.query_messages,
+                "{name}"
+            );
+            assert!(batches.next().is_none(), "{name}: a batch after the end");
+            step();
+        }
     });
 }
 

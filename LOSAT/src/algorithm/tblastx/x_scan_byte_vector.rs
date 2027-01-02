@@ -532,8 +532,8 @@ unsafe fn copy_block_hold(
 /// rest). A larger cell has four pairs or more, so what the first step wrote is still there in the
 /// second, which reads the chain's cursor, its hit count and the subject offset from it and writes
 /// the chain's pairs in their place, four at a time: the first `X_CHAIN_FIXED` whatever the count,
-/// each four moved back to end at the chain's last hit where it would pass it, and the rest by
-/// loops over the count, eight a step and then the last fours moved back in the same way.
+/// each four moved back to end at the chain's last hit where it would pass it, and the rest by a
+/// loop over the count.
 ///
 /// # Safety
 /// As `copy_block` with `VECTOR`; the chain of a cell of more than `AA_HITS_PER_CELL` hits lies in
@@ -621,17 +621,6 @@ unsafe fn copy_two(
             let from = i.min(last);
             put_four(d.add(from), src.add(from), high);
             i += 4;
-        }
-        // Most chains of a short query's table end here, after one test.
-        if numhits <= X_CHAIN_FIXED {
-            continue;
-        }
-        // A long chain's hits, eight a step with one test and no `min`: most of the hits of a long
-        // query's table lie here.
-        while i + 8 <= numhits {
-            put_four(d.add(i), src.add(i), high);
-            put_four(d.add(i + 4), src.add(i + 4), high);
-            i += 8;
         }
         while i < numhits {
             let from = i.min(last);

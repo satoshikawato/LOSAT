@@ -241,7 +241,7 @@ fn x_scan_byte_equals_ncbi_scan_on_random_subjects() {
         let threshold = [11, 13, 15][case % 3];
         let lookup = lookup_for(&queries, threshold);
         assert!(fits(&lookup), "tblastn's table must fit");
-        let presence = build_presence(&lookup, None);
+        let presence = build_presence(&lookup);
         big_cells += lookup
             .backbone
             .iter()
@@ -343,7 +343,7 @@ fn table_takes_follows_the_presence_bytes() {
             .collect();
         let lookup = lookup_for(&queries, [11, 13, 15][case % 3]);
         assert!(fits(&lookup), "a tblastn-shaped table fits");
-        let bytes = build_presence(&lookup, None);
+        let bytes = build_presence(&lookup);
         let ones = bytes.iter().filter(|&&b| b == 1).count();
         assert_eq!(presence_ones(&lookup), ones, "case {case}");
         for mode in modes {
@@ -377,7 +377,7 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
     let letters: Vec<u8> = (0..X_BLOCK + 2).map(|_| rng.next() as u8).collect();
     // Test protein: the first residues of E. coli AsnA (RefSeq NP_418200.1).
     let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
-    let presence = build_presence(&lookup, None);
+    let presence = build_presence(&lookup);
     assert_eq!(presence.len(), X_MASK + 1);
     for ix in 0..=X_MASK {
         let bit = lookup
@@ -666,7 +666,7 @@ fn the_last_overflow_chain_is_copied_exactly() {
             continue;
         }
         tails += 1;
-        let presence = build_presence(&lookup, None);
+        let presence = build_presence(&lookup);
         // The chain's word three times, then the sentinel.
         let word = [(ix >> 10) as u8, ((ix >> 5) & 31) as u8, (ix & 31) as u8];
         let mut subject: Vec<u8> = word.repeat(3);
@@ -994,8 +994,8 @@ fn presence_bytes_are_rebuilt_for_another_table() {
     let same = |table: &Arc<BlastAaLookupTable>| {
         let bytes = presence_bytes(XScanByte::On { vector: false }, table);
         assert_eq!(
-            **bytes.expect("this mode takes every table"),
-            *build_presence(table, None)
+            *bytes.expect("this mode takes every table"),
+            *build_presence(table)
         );
     };
     same(&one);
@@ -1004,28 +1004,6 @@ fn presence_bytes_are_rebuilt_for_another_table() {
     drop(one);
     let three = Arc::new(lookup_for(&[b"PPPPGGGGAAAA".to_vec()], 11));
     same(&three);
-}
-
-// No NCBI counterpart: where the bytes of a tblastx table lie; they are the same bytes.
-#[test]
-fn presence_bytes_lie_in_the_regions_of_their_table() {
-    let mut lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
-    let own = x_build_presence(&lookup);
-    assert!(own.bytes.x_regions().is_none(), "a table of vectors");
-    let regions = XRegions::new();
-    let mut cells = XStore::<BackboneCell>::x_zeroed(&regions, lookup.backbone.len());
-    cells.copy_from_slice(&lookup.backbone);
-    lookup.backbone = cells;
-    let carved = x_build_presence(&lookup);
-    assert!(carved
-        .bytes
-        .x_regions()
-        .is_some_and(|of| Arc::ptr_eq(of, &regions)));
-    assert_eq!(*carved, *own);
-    // The bytes hold the regions, as every block does, so they outlive the table.
-    drop(lookup);
-    assert_eq!(Arc::strong_count(&regions), 2);
-    assert_eq!(*carved, *own);
 }
 
 // No NCBI counterpart: a table is sparse when at most three tenths of its backbone cells have
@@ -1041,7 +1019,7 @@ fn one_protein_makes_a_sparse_table_and_many_do_not() {
         11,
     ));
     for (table, want) in [(&one, true), (&many, false)] {
-        let bytes = build_presence(table, None);
+        let bytes = build_presence(table);
         let ones = bytes.iter().filter(|&&b| b == 1).count();
         let cells = table.backbone.len();
         assert_eq!(sparse(table), ones * 10 <= cells * X_SPARSE_TENTHS);

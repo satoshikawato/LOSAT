@@ -1313,23 +1313,20 @@ struct XGroup {
     scan_bf: bool,
     /// The presence-vector rank of a compacted table, empty for a table of the full backbone.
     rank: Vec<u32>,
-    /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table, always of the full
-    /// backbone, that the scan on presence bytes takes (`x_scan_bf::x_tbx_scans_byte`), `None` for
-    /// the others. `XPairPar::x_with_presence` makes them when every table of the batch
-    /// is built; they are freed with the table, whose regions hold them
-    /// (`x_scan_byte::x_build_presence`; a table filtered out of the batch's has none, and its
-    /// bytes are a vector of their own).
+    /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table, always of the full backbone,
+    /// that the scan on presence bytes takes (`x_scan_bf::x_tbx_scans_byte`), `None` for the
+    /// others. `XPairPar::x_with_presence` makes them when every table of the batch is built; they
+    /// are freed with the table.
     ///
-    /// Before the tables had regions, bytes made where each table was built (#1228: 32 KiB a table)
-    /// sat between the group tables, which a batch builds one after the other on one thread, in
-    /// that thread's heap. On Sakai x MG1655 `-subject` at 16 threads (84 slice tables of
-    /// LOSAT_X_TBXQSLICE, 2.6 MiB of bytes) glibc then kept the freed tables in the main heap after
-    /// the seed release (`[heap]` 624 MiB to the end of the run, 58 MiB with the switch off), and
-    /// max RssAnon was 2,225 MiB against 1,984 MiB with the switch off. `x_held`
-    /// reads this field once per unit and table. A lazy cell read in `scan` (made by its first
-    /// call) had given the same memory as the switch off but changed the code of the units' scan
-    /// loops (`scan_unit_bf`: two stack reloads per hit, 1.6 % more instructions on ViPTreeGen's
-    /// Begomovirus.40).
+    /// Bytes made where each table was built (#1228: 32 KiB a table) sat between the group tables,
+    /// which a batch builds one after the other on one thread, in that thread's heap. On Sakai x
+    /// MG1655 `-subject` at 16 threads (84 slice tables of LOSAT_X_TBXQSLICE, 2.6 MiB of bytes)
+    /// glibc then kept the freed tables in the main heap after the seed release (`[heap]` 624 MiB
+    /// to the end of the run, 58 MiB with the switch off), and max RssAnon was 2,225 MiB against
+    /// 1,984 MiB with the switch off. `x_held` reads this field once per unit and table. A lazy
+    /// cell read in `scan` (made by its first call) had given the same memory as the switch off but
+    /// changed the code of the units' scan loops (`scan_unit_bf`: two stack reloads per hit, 1.6 %
+    /// more instructions on ViPTreeGen's Begomovirus.40).
     presence: Option<crate::algorithm::tblastx::x_scan_byte::XPresence>,
 }
 

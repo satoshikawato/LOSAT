@@ -182,7 +182,6 @@ use crate::algorithm::tblastx::blast_aascan::{
 use crate::algorithm::tblastx::lookup::{
     BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
-use crate::utils::x_regions::{XRegions, XStore};
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -363,20 +362,18 @@ pub(super) fn fits(lookup: &BlastAaLookupTable) -> bool {
 /// at and past it are 0. Only `build_presence` makes them, so the scan may move its list of
 /// candidates on by a word's byte without a test (`list`), and reads the cell of a candidate
 /// unchecked in a table of at least `cells` cells (`XByteTable::new` checks that once, and an
-/// `XScanHeldOf` scans that one checked pair for its life). The bytes lie in a block of their own,
-/// or in the regions of a tblastx query batch's tables and go with them (`x_build_presence`).
+/// `XScanHeldOf` scans that one checked pair for its life).
+#[derive(Clone)]
 pub(crate) struct XPresence {
-    /// `X_MASK + 1` bytes.
-    bytes: XStore<u8>,
+    bytes: Arc<[u8; X_MASK + 1]>,
     cells: usize,
 }
 
 impl std::ops::Deref for XPresence {
     type Target = [u8; X_MASK + 1];
 
-    #[inline(always)]
     fn deref(&self) -> &Self::Target {
-        (&*self.bytes).try_into().expect("one byte per index")
+        &self.bytes
     }
 }
 
@@ -384,20 +381,23 @@ impl std::ops::Deref for XPresence {
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the presence vector of `lookup` with one byte per index of
 /// the 15-bit space: 1 where `pv` has the bit and the backbone has the cell, 0 elsewhere (a bit is
 /// set only for a cell with hits, so this is `pv`; the second test keeps every candidate's cell
-/// inside the backbone whatever `pv` holds). The bytes are carved from `regions`, or a vector of
-/// their own without them.
-fn build_presence(lookup: &BlastAaLookupTable, regions: Option<&Arc<XRegions>>) -> XPresence {
+/// inside the backbone whatever `pv` holds).
+fn build_presence(lookup: &BlastAaLookupTable) -> XPresence {
     let pv = lookup.x_backbone_pv();
-    let mut bytes = XStore::<MaybeUninit<u8>>::x_uninit(regions, X_MASK + 1);
-    for (ix, byte) in bytes.iter_mut().enumerate() {
-        let bit = pv
-            .get(ix >> PV_ARRAY_BTS)
-            .map_or(0, |word| ((word >> (ix & PV_ARRAY_MASK)) & 1) as u8);
-        byte.write(if ix < lookup.backbone.len() { bit } else { 0 });
-    }
+    let bytes: Arc<[u8]> = (0..=X_MASK)
+        .map(|ix| {
+            let bit = pv
+                .get(ix >> PV_ARRAY_BTS)
+                .map_or(0, |word| ((word >> (ix & PV_ARRAY_MASK)) & 1) as u8);
+            if ix < lookup.backbone.len() {
+                bit
+            } else {
+                0
+            }
+        })
+        .collect();
     XPresence {
-        // SAFETY: the loop above wrote every byte.
-        bytes: unsafe { bytes.x_assume_init() },
+        bytes: bytes.try_into().expect("one byte per index"),
         cells: lookup.backbone.len(),
     }
 }
@@ -408,7 +408,7 @@ fn build_presence(lookup: &BlastAaLookupTable, regions: Option<&Arc<XRegions>>) 
 type PresenceEntry = (
     std::sync::Weak<BlastAaLookupTable>,
     XScanByte,
-    Option<Arc<XPresence>>,
+    Option<XPresence>,
 );
 
 /// The entry `presence_bytes` gave last on this thread (its bytes are those of `SHARED`).
@@ -435,7 +435,7 @@ static SHARED: std::sync::Mutex<Vec<PresenceEntry>> = std::sync::Mutex::new(Vec:
 pub(super) fn presence_bytes(
     mode: XScanByte,
     lookup: &Arc<BlastAaLookupTable>,
-) -> Option<Arc<XPresence>> {
+) -> Option<XPresence> {
     PRESENCE.with(|kept| {
         let mut kept = kept.borrow_mut();
         if let Some((table, asked, bytes)) = &*kept {
@@ -453,7 +453,7 @@ pub(super) fn presence_bytes(
 // computes.
 /// The `SHARED` entry of `lookup` for `mode`, made now if there is none; the entries of tables that
 /// are gone go first.
-fn shared_presence(mode: XScanByte, lookup: &Arc<BlastAaLookupTable>) -> Option<Arc<XPresence>> {
+fn shared_presence(mode: XScanByte, lookup: &Arc<BlastAaLookupTable>) -> Option<XPresence> {
     let mut shared = SHARED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -464,7 +464,7 @@ fn shared_presence(mode: XScanByte, lookup: &Arc<BlastAaLookupTable>) -> Option<
     {
         return bytes.clone();
     }
-    let bytes = x_table_presence(mode, lookup).map(Arc::new);
+    let bytes = x_table_presence(mode, lookup);
     shared.push((Arc::downgrade(lookup), mode, bytes.clone()));
     bytes
 }
@@ -510,22 +510,17 @@ pub(crate) fn x_table_takes(mode: XScanByte, lookup: &BlastAaLookupTable) -> boo
 // No NCBI counterpart: the presence vector in another layout; it does not change any value NCBI
 // computes.
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table that `fits` (`build_presence`),
-/// for a caller that decided with `x_table_takes`, carved from the regions that hold the table's
-/// backbone (`utils/x_regions.rs`), so that they are returned with the batch's tables wherever the
-/// heap's other blocks lie.
+/// for a caller that decided with `x_table_takes`.
 pub(crate) fn x_build_presence(lookup: &BlastAaLookupTable) -> XPresence {
     debug_assert!(fits(lookup), "presence bytes of a table that does not fit");
-    build_presence(lookup, lookup.backbone.x_regions())
+    build_presence(lookup)
 }
 
 // No NCBI counterpart: chooses LOSAT's scan; it does not change any value NCBI computes.
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the presence bytes for `x_scan_one_range_byte` when `mode`
 /// scans `lookup` this way (it is on, the table `fits`, and it is sparse if `mode` asks), else
 /// `None` (the scan before).
-pub(crate) fn x_presence(
-    mode: XScanByte,
-    lookup: &Arc<BlastAaLookupTable>,
-) -> Option<Arc<XPresence>> {
+pub(crate) fn x_presence(mode: XScanByte, lookup: &Arc<BlastAaLookupTable>) -> Option<XPresence> {
     if !mode.on() || !fits(lookup) {
         return None;
     }
@@ -538,7 +533,7 @@ pub(crate) fn x_presence(
 /// scans it on them (`x_table_takes`), else `None` (the scan before; no bytes are built), for a
 /// caller that keeps them with the table (blastx's `Lookup`).
 pub(crate) fn x_table_presence(mode: XScanByte, lookup: &BlastAaLookupTable) -> Option<XPresence> {
-    x_table_takes(mode, lookup).then(|| build_presence(lookup, None))
+    x_table_takes(mode, lookup).then(|| build_presence(lookup))
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
@@ -725,7 +720,10 @@ impl<'a> XByteTable<'a> {
             presence.cells,
             lookup.backbone.len()
         );
-        XByteTable { lookup, presence }
+        XByteTable {
+            lookup,
+            presence: &presence.bytes,
+        }
     }
 }
 

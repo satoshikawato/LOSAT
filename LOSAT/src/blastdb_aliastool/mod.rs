@@ -13,9 +13,7 @@ mod work;
 
 pub(crate) use work::{aggregate_names, alias_mode, AliasMode, AliasOptions, AliasPlan};
 
-use std::ffi::OsString;
-
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{App, Tool};
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "BLASTDB_ALIASTOOL";
@@ -45,23 +43,8 @@ pub(crate) static TOOL: Tool = Tool {
 };
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:704-708
-/// Runs `blastdb_aliastool` with `words` (the command line after `losat blastdb_aliastool`),
-/// after its application start `start`, on the process's standard streams; the exit status.
-pub(crate) fn run(
-    words: &[OsString],
-    start: &crate::blastinput::ncbi_environment::ApplicationStart,
-) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, work::run)
-}
-
-/// The run of one command line with `input` as its standard input, its output on `out` and its
-/// errors on `err`; the exit status (NCBI's application around blastdb_aliastool's `Run`:
-/// `ncbi_app::run_with`). The library API's `run_blastdb_aliastool`.
-pub(crate) fn run_with(
-    words: &[OsString],
-    input: &mut dyn std::io::Read,
-    out: &mut dyn std::io::Write,
-    err: &mut dyn std::io::Write,
-) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run)
-}
+/// blastdb_aliastool with its `Run`.
+pub(crate) static APP: App = App {
+    tool: &TOOL,
+    body: work::run,
+};

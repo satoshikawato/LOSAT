@@ -4016,7 +4016,7 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
 
 // `run_dustmasker`, `run_segmasker`, `run_windowmasker`, `run_convert2blastmask` and
 // `run_blast_formatter` run NCBI's application start as the command line does
-// (`ncbi_app::run_with`, line RG item E1w-2): the rows of `-logfile`,
+// (`ncbi_app::App::run_with`, line RG item E1w-2): the rows of `-logfile`,
 // `-conffile` and `-dryrun` give the command line's bytes through the library too. `-xmlhelp`,
 // whose XML only the command line writes, is refused (line RG DECISIONS E2x-1). The example ends
 // every failure with exit status 1. The rows of `program`'s table whose run through the library

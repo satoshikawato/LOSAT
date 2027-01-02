@@ -19,6 +19,8 @@
 
 use std::ffi::OsString;
 
+use crate::ncbi_app::{App, Body};
+
 // The command line's arguments (`cli.rs`): the option types of every program, how NCBI's reader
 // and LOSAT's refusals end an argv (the text that the command line prints where its reader
 // stopped at a help word, an argument error's report, a refusal), and the command line's own
@@ -556,7 +558,7 @@ pub fn run_windowmasker(
 
 /// Runs `blast_formatter` with `words` (the command line after `blast_formatter`), its written
 /// files going to `files`, `input` as its standard input, `out` as its standard output and `err`
-/// as its standard error; the exit status (`blast_formatter::run_in`).
+/// as its standard error; the exit status (`blast_formatter::APP`).
 pub fn run_blast_formatter(
     words: &[&str],
     files: &RunFiles,
@@ -565,15 +567,16 @@ pub fn run_blast_formatter(
     err: &mut dyn std::io::Write,
 ) -> i32 {
     let words: Vec<OsString> = words.iter().map(OsString::from).collect();
-    crate::blast_formatter::run_in(&words, files, input, out, err)
+    crate::blast_formatter::APP.run_in(&words, files, input, out, err)
 }
 
-/// Runs a tool's `check_in` with a `FileReceiver` capturing `-logfile` bytes and carrying
-/// `(read, out_read)` so self-referencing `-logfile`/`-out` names are refused.
+/// Runs the checks `check` of the tool `app` (`App::check_in`) with a `FileReceiver` capturing
+/// `-logfile` bytes and carrying `(read, out_read)` so self-referencing `-logfile`/`-out` names are refused.
 fn check_tool_in(
     words: &[&str],
     read_files: fn(&[OsString]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>),
-    check_in: fn(&[OsString], &RunFiles, &mut dyn std::io::Write, &mut dyn std::io::Write) -> i32,
+    app: &App,
+    check: Body,
 ) -> Result<(), String> {
     use std::sync::{Arc, Mutex};
     struct Log {
@@ -607,7 +610,8 @@ fn check_tool_in(
     });
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = check_in(&words, &RunFiles::receiver(log.clone()), &mut out, &mut err);
+    let files = RunFiles::receiver(log.clone());
+    let status = app.check_in(check, &words, &files, &mut out, &mut err);
     if status == 0 {
         return Ok(());
     }
@@ -634,20 +638,20 @@ pub fn check_windowmasker(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::windowmasker::read_files,
-        |words, files, out, err| {
-            crate::windowmasker::APP.check_in(crate::windowmasker::CHECK, words, files, out, err)
-        },
+        &crate::windowmasker::APP,
+        crate::windowmasker::CHECK,
     )
 }
 
 /// Checks `words` (the command line after `blast_formatter`) as the command line reads them before
-/// `blast_formatter` opens `-archive` (`blast_formatter::check_in`). `Err` with what the command
+/// `blast_formatter` opens `-archive` (`blast_formatter::CHECK`). `Err` with what the command
 /// line writes for the words that it refuses, without the last line end.
 pub fn check_blast_formatter(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::blast_formatter::read_files,
-        crate::blast_formatter::check_in,
+        &crate::blast_formatter::APP,
+        crate::blast_formatter::CHECK,
     )
 }
 
@@ -676,9 +680,8 @@ pub fn check_dustmasker(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::dustmasker::read_files,
-        |words, files, out, err| {
-            crate::dustmasker::APP.check_in(crate::dustmasker::CHECK, words, files, out, err)
-        },
+        &crate::dustmasker::APP,
+        crate::dustmasker::CHECK,
     )
 }
 
@@ -712,9 +715,8 @@ pub fn check_segmasker(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::segmasker::read_files,
-        |words, files, out, err| {
-            crate::segmasker::APP.check_in(crate::segmasker::CHECK, words, files, out, err)
-        },
+        &crate::segmasker::APP,
+        crate::segmasker::CHECK,
     )
 }
 
@@ -748,15 +750,8 @@ pub fn check_convert2blastmask(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::convert2blastmask::read_files,
-        |words, files, out, err| {
-            crate::convert2blastmask::APP.check_in(
-                crate::convert2blastmask::CHECK,
-                words,
-                files,
-                out,
-                err,
-            )
-        },
+        &crate::convert2blastmask::APP,
+        crate::convert2blastmask::CHECK,
     )
 }
 
@@ -791,9 +786,8 @@ pub fn check_blastdbcmd(words: &[&str]) -> Result<(), String> {
     check_tool_in(
         words,
         crate::blastdbcmd::read_files,
-        |words, files, out, err| {
-            crate::blastdbcmd::APP.check_in(crate::blastdbcmd::CHECK, words, files, out, err)
-        },
+        &crate::blastdbcmd::APP,
+        crate::blastdbcmd::CHECK,
     )
 }
 

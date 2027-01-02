@@ -93,7 +93,7 @@ fn a_name_that_is_not_utf8_is_read_by_its_bytes() {
     let run = |key: &str| {
         let words = vec![OsString::from(key), OsString::from_vec(name.clone())];
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = super::run_with(&words, &mut std::io::empty(), &mut out, &mut err);
+        let status = super::APP.run_with(&words, &mut std::io::empty(), &mut out, &mut err);
         (status, out, String::from_utf8_lossy(&err).into_owned())
     };
     let (status, out, err) = run("-db");

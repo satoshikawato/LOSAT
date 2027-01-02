@@ -1,10 +1,10 @@
 //! NCBI's application (`CNcbiApplication::AppMain`, c++/src/corelib/ncbiapp.cpp) for the programs
 //! that NCBI's application starts and runs: `losat blastdbcmd`, `losat dustmasker`, `losat
 //! segmasker`, `losat convert2blastmask`, `losat makembindex`, `losat windowmasker` and the other
-//! programs of `TOOLS`, and `losat rpsbproc` (`rpsbproc::run`; its arguments are on
+//! programs of `TOOLS`, and `losat rpsbproc` (`rpsbproc::APP`; its arguments are on
 //! `cli::reader`). Each
 //! program is a `Tool` (its name, version, frozen `-help` text; its argument XML is NCBI's) and
-//! a body, its `Run`; `run_with` does what NCBI's application does around it,
+//! a body, its `Run` (`App`); `App::run_with` does what NCBI's application does around it,
 //! in NCBI's order: the diagnostics of `-logfile`, the words taken before the reader (`-version`,
 //! `-conffile`, `-dryrun`), the configuration load, the arguments (`args`, NCBI's
 //! `CArgDescriptions`), the usage and the report of an argument error, and LOSAT's refusals of
@@ -74,7 +74,7 @@ pub(crate) struct Tool {
 }
 
 /// The programs on this reader, each with its `Tool` (the command line's entry runs each through
-/// its module's `APP` or `run`, `cli::main_entry`); every other program of `cli::ENTRY_NAMES` but
+/// its module's `APP`, `cli::main_entry`); every other program of `cli::ENTRY_NAMES` but
 /// NCBI's `cleanup-blastdb-volumes.py` is on `cli::reader`.
 static TOOLS: [&Tool; 10] = [
     &crate::blastdbcmd::TOOL,
@@ -789,42 +789,6 @@ pub(crate) enum ReadEnd {
     Refused(String),
 }
 
-/// Runs `tool` with `words` (the command line after `losat <program>`), after the command line's
-/// application start `start` of `tool`, and its body `body` on the process's standard streams;
-/// the exit status.
-pub(crate) fn run(
-    tool: &'static Tool,
-    words: &[OsString],
-    start: &ApplicationStart,
-    body: Body,
-) -> i32 {
-    // The process's standard output without Rust's buffer (`cli::standard_output`): the
-    // writers' stream states (`OutputFile`, blastdbcmd's `-metadata`) drop a failed write's bytes
-    // and write nothing after it, as NCBI's streams do.
-    let mut out = crate::cli::standard_output();
-    let stderr = std::io::stderr();
-    let mut err = stderr.lock();
-    debug_assert_eq!(
-        start.program(),
-        tool.program,
-        "the start of another program"
-    );
-    let status = run_app(
-        tool,
-        words,
-        (&mut std::io::stdin(), &mut out, &mut err),
-        body,
-        // The command line's `-xmlhelp`: NCBI's XML without any refused arguments (none of the
-        // `ncbi_app` programs refuses an argument by name or at the run, `ncbi_xmlhelp_tests`).
-        (start, Some(crate::cli::xml_help_text)),
-        &RunFiles::Disk,
-        true,
-    );
-    let _ = out.flush();
-    let _ = err.flush();
-    status
-}
-
 /// A program's `Run`: it gets the arguments, the application's settings, the standard input
 /// (`files::Cin`, what an `eInputFile` argument `-` reads: `files::open_input_file`), the
 /// standard output and the diagnostics, and returns the exit status.
@@ -836,66 +800,6 @@ pub(crate) type Body = fn(
     diag: &mut Diag,
 ) -> i32;
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (`x_TryInit` loads the
-// configuration before the arguments are read; cited at `ApplicationStart`)
-/// The run of `tool` with `words`, its standard input `input`, its output on `out` and its
-/// errors on `err`; the exit status. The library API's run, which runs NCBI's application start
-/// of this process as the command line's entry does (`ApplicationStart::of_process`).
-///
-/// The order is NCBI's: the diagnostic file of `-logfile` is opened first (append; stderr when
-/// it cannot be opened), then `-version` and the full versions are read (the first one is
-/// printed, in the library API too, whatever the bytes of the other words, `ncbi_version::print`),
-/// then the configuration is loaded (the file of `-conffile` in place of `<program>.ini`; its
-/// messages go where the diagnostics go; a `<program>.ini` that NCBI reports as malformed ends the
-/// run with exit status 2: g_reg probes `o2`, `inibad_null`), then the arguments (`read`, which
-/// writes what NCBI writes for a help word and an argument error); `-xmlhelp`, whose XML only the
-/// command line writes, is refused where the reader takes it. `-dryrun` ends the run with exit
-/// status 0 after the arguments and the settings. Then `body` runs, which reads each value that
-/// is not ASCII by its bytes (`Args::bytes`).
-pub(crate) fn run_with(
-    tool: &'static Tool,
-    words: &[OsString],
-    input: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-    body: Body,
-) -> i32 {
-    let start = ApplicationStart::of_process(tool.program, words);
-    run_app(
-        tool,
-        words,
-        (input, out, err),
-        body,
-        (&start, None),
-        &RunFiles::Disk,
-        false,
-    )
-}
-
-/// `run_with` of a run whose files (`-logfile`, the files that the program opens by name for
-/// writing) go to `files`, and which writes NCBI's XML of `-xmlhelp` as the command line does:
-/// LOSAT Web's run of a tool (`web_adapter::run_windowmasker`, line NP WW3a, 2026-11-22), which
-/// reads its input files in the run's working directory and gives the files that it writes to its
-/// host (`RunFiles::Receiver`).
-pub(crate) fn run_in(
-    tool: &'static Tool,
-    words: &[OsString],
-    files: &RunFiles,
-    (input, out, err): (&mut dyn Read, &mut dyn Write, &mut dyn Write),
-    body: Body,
-) -> i32 {
-    let start = ApplicationStart::of_process(tool.program, words);
-    run_app(
-        tool,
-        words,
-        (input, out, err),
-        body,
-        (&start, Some(crate::cli::xml_help_text)),
-        files,
-        false,
-    )
-}
-
 /// A tool with its `Run`: the `APP` of the tool's module. Neither the body nor the body of its
 /// checks is a field of `Tool`, whose table `TOOLS` LOSAT Web's build reads: function pointers in it
 /// would link every tool's run into the engine, where a static is linked only where it is named.
@@ -905,12 +809,59 @@ pub(crate) struct App {
 }
 
 impl App {
-    /// The command line's run, on the process's standard streams (`run`).
+    /// Runs the tool with `words` (the command line after `losat <program>`), after the command
+    /// line's application start `start` of the tool, on the process's standard streams; the exit
+    /// status. A negative status is NCBI's `std::terminate` (blast_formatter's,
+    /// `report::ostream::ReportStream::finish`, its report already written): the process aborts, as
+    /// NCBI's does (SIGABRT).
     pub(crate) fn run(&self, words: &[OsString], start: &ApplicationStart) -> i32 {
-        run(self.tool, words, start, self.body)
+        // The process's standard output without Rust's buffer (`cli::standard_output`): the
+        // writers' stream states (`OutputFile`, blastdbcmd's `-metadata`) drop a failed write's
+        // bytes and write nothing after it, as NCBI's streams do.
+        let mut out = crate::cli::standard_output();
+        let stderr = std::io::stderr();
+        let mut err = stderr.lock();
+        debug_assert_eq!(
+            start.program(),
+            self.tool.program,
+            "the start of another program"
+        );
+        let status = run_app(
+            self.tool,
+            words,
+            (&mut std::io::stdin(), &mut out, &mut err),
+            self.body,
+            // The command line's `-xmlhelp`: NCBI's XML without any refused arguments (none of the
+            // `ncbi_app` programs refuses an argument by name or at the run,
+            // `ncbi_xmlhelp_tests`).
+            (start, Some(crate::cli::xml_help_text)),
+            &RunFiles::Disk,
+            true,
+        );
+        let _ = out.flush();
+        let _ = err.flush();
+        if status < 0 {
+            std::process::abort();
+        }
+        status
     }
 
-    /// The library API's run (`run_with`).
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (`x_TryInit` loads the
+    // configuration before the arguments are read; cited at `ApplicationStart`)
+    /// The run of the tool with `words`, its standard input `input`, its output on `out` and its
+    /// errors on `err`; the exit status. The library API's run, which runs NCBI's application start
+    /// of this process as the command line's entry does (`ApplicationStart::of_process`).
+    ///
+    /// The order is NCBI's: the diagnostic file of `-logfile` is opened first (append; stderr when
+    /// it cannot be opened), then `-version` and the full versions are read (the first one is
+    /// printed, in the library API too, whatever the bytes of the other words,
+    /// `ncbi_version::print`), then the configuration is loaded (the file of `-conffile` in place of
+    /// `<program>.ini`; its messages go where the diagnostics go; a `<program>.ini` that NCBI
+    /// reports as malformed ends the run with exit status 2: g_reg probes `o2`, `inibad_null`), then
+    /// the arguments (`read`, which writes what NCBI writes for a help word and an argument error);
+    /// `-xmlhelp`, whose XML only the command line writes, is refused where the reader takes it.
+    /// `-dryrun` ends the run with exit status 0 after the arguments and the settings. Then the body
+    /// runs, which reads each value that is not ASCII by its bytes (`Args::bytes`).
     pub(crate) fn run_with(
         &self,
         words: &[OsString],
@@ -918,11 +869,23 @@ impl App {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> i32 {
-        run_with(self.tool, words, input, out, err, self.body)
+        let start = ApplicationStart::of_process(self.tool.program, words);
+        run_app(
+            self.tool,
+            words,
+            (input, out, err),
+            self.body,
+            (&start, None),
+            &RunFiles::Disk,
+            false,
+        )
     }
 
-    /// LOSAT Web's run (`run_in`): the files that the run writes (`-out FILE`, `-logfile FILE`) go
-    /// to `files`, and `-xmlhelp` prints NCBI's XML, as on the command line.
+    /// `run_with` of a run whose files (`-logfile`, the files that the program opens by name for
+    /// writing) go to `files`, and which writes NCBI's XML of `-xmlhelp` as the command line does:
+    /// LOSAT Web's run of a tool (`web_adapter::run_windowmasker`, line NP WW3a, 2026-11-22), which
+    /// reads its input files in the run's working directory and gives the files that it writes to
+    /// its host (`RunFiles::Receiver`).
     pub(crate) fn run_in(
         &self,
         words: &[OsString],
@@ -931,7 +894,16 @@ impl App {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> i32 {
-        run_in(self.tool, words, files, (input, out, err), self.body)
+        let start = ApplicationStart::of_process(self.tool.program, words);
+        run_app(
+            self.tool,
+            words,
+            (input, out, err),
+            self.body,
+            (&start, Some(crate::cli::xml_help_text)),
+            files,
+            false,
+        )
     }
 
     /// LOSAT Web's validation of the words (`web_adapter::check_tool_in`): `run_in` with the body
@@ -945,8 +917,11 @@ impl App {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> i32 {
-        let input = &mut std::io::empty();
-        run_in(self.tool, words, files, (input, out, err), check)
+        let checks = App {
+            tool: self.tool,
+            body: check,
+        };
+        checks.run_in(words, files, &mut std::io::empty(), out, err)
     }
 }
 
@@ -1067,12 +1042,12 @@ impl Write for TiedOut<'_, '_> {
     }
 }
 
-/// The run of `run`, `run_with` and `run_in` after the application start `start`, with the writer
-/// of NCBI's XML of `-xmlhelp` that the command line's `run` has (`xml_help`); the library API's
+/// The run of `App::run`, `App::run_with` and `App::run_in` after the application start `start`, with the writer
+/// of NCBI's XML of `-xmlhelp` that the command line's `App::run` has (`xml_help`); the library API's
 /// run has none and refuses `-xmlhelp` (`cli::xml_help_refusal`, line RG DECISIONS E2x-1), so the
 /// library does not carry the XML. The run's files go to `files`: the file of `-logfile` and the
 /// files that the program opens by name (`Args::files`), through the run's `OpenFiles`.
-/// `command_line`: the run is the command line's process (`run`), whose standard output and `-out`
+/// `command_line`: the run is the command line's process (`App::run`), whose standard output and `-out`
 /// are NCBI's streams tied to its standard error (`OpenFiles::of_command_line`).
 fn run_app(
     tool: &'static Tool,

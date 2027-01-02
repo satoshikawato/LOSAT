@@ -35,7 +35,7 @@ use crate::blastinput::ncbi_environment::{
     log_file, preparse, special_log_target, ApplicationStart, DiagTarget, Preparsed,
 };
 use crate::cli::Commands;
-use crate::ncbi_app::library::LibraryTool;
+use crate::ncbi_app::{library, App};
 use crate::report::run_files::{OpenFiles, RunFiles, ToolLog};
 use crate::writedb::makeblastdb;
 use crate::writedb::time::LocalTime;
@@ -79,14 +79,10 @@ fn outcome(status: i32, diagnostics: Vec<u8>) -> Result<(), Error> {
     Err(Error::written(diagnostics))
 }
 
-/// A tool's run of one command line: the words after the program name, its standard input, output
-/// and error; the exit status (each tool's `run_with`).
-type Run = fn(&[OsString], &mut dyn Read, &mut dyn Write, &mut dyn Write) -> i32;
-
-/// Runs a tool with the words `argv` and gives the result of its exit status and diagnostics
+/// Runs the tool `app` with the words `argv` and gives the result of its exit status and diagnostics
 /// (`outcome`).
 fn run_tool(
-    run: Run,
+    app: &App,
     argv: &[&str],
     input: &mut dyn Read,
     output: &mut dyn Write,
@@ -97,7 +93,7 @@ fn run_tool(
         writer: diagnostics,
         bytes: Vec::new(),
     };
-    let status = run(&words, input, output, &mut recorded);
+    let status = app.run_with(&words, input, output, &mut recorded);
     outcome(status, recorded.bytes)
 }
 
@@ -135,13 +131,7 @@ pub fn run_blastdbcmd(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    run_tool(
-        |words, input, out, err| crate::blastdbcmd::APP.run_with(words, input, out, err),
-        argv,
-        input,
-        output,
-        diagnostics,
-    )
+    run_tool(&crate::blastdbcmd::APP, argv, input, output, diagnostics)
 }
 
 /// Runs `dustmasker` with the words after the program name, as on the command line. `input` is what
@@ -158,13 +148,7 @@ pub fn run_dustmasker(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    run_tool(
-        |words, input, out, err| crate::dustmasker::APP.run_with(words, input, out, err),
-        argv,
-        input,
-        output,
-        diagnostics,
-    )
+    run_tool(&crate::dustmasker::APP, argv, input, output, diagnostics)
 }
 
 /// Runs `segmasker` with the words after the program name, as on the command line: as
@@ -180,13 +164,7 @@ pub fn run_segmasker(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    run_tool(
-        |words, input, out, err| crate::segmasker::APP.run_with(words, input, out, err),
-        argv,
-        input,
-        output,
-        diagnostics,
-    )
+    run_tool(&crate::segmasker::APP, argv, input, output, diagnostics)
 }
 
 /// Runs `windowmasker` with the words after the program name, as on the command line: as
@@ -203,13 +181,7 @@ pub fn run_windowmasker(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    run_tool(
-        |words, input, out, err| crate::windowmasker::APP.run_with(words, input, out, err),
-        argv,
-        input,
-        output,
-        diagnostics,
-    )
+    run_tool(&crate::windowmasker::APP, argv, input, output, diagnostics)
 }
 
 /// Runs `convert2blastmask` with the words after the program name, as on the command line: as
@@ -224,7 +196,7 @@ pub fn run_convert2blastmask(
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
     run_tool(
-        |words, input, out, err| crate::convert2blastmask::APP.run_with(words, input, out, err),
+        &crate::convert2blastmask::APP,
         argv,
         input,
         output,
@@ -245,13 +217,7 @@ pub fn run_makembindex(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    run_tool(
-        crate::makembindex::run_with,
-        argv,
-        input,
-        output,
-        diagnostics,
-    )
+    run_tool(&crate::makembindex::APP, argv, input, output, diagnostics)
 }
 
 /// Runs `makeprofiledb` with the words after the program name, as on the command line: as
@@ -267,8 +233,7 @@ pub fn run_makeprofiledb(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    let run: Run = |words, input, out, err| LibraryTool::Makeprofiledb.run(words, input, out, err);
-    run_tool(run, argv, input, output, diagnostics)
+    run_tool(&library::MAKEPROFILEDB, argv, input, output, diagnostics)
 }
 
 /// Runs `blastdb_aliastool` with the words after the program name, as on the command line: as
@@ -285,9 +250,13 @@ pub fn run_blastdb_aliastool(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    let run: Run =
-        |words, input, out, err| LibraryTool::BlastdbAliastool.run(words, input, out, err);
-    run_tool(run, argv, input, output, diagnostics)
+    run_tool(
+        &library::BLASTDB_ALIASTOOL,
+        argv,
+        input,
+        output,
+        diagnostics,
+    )
 }
 
 /// Runs `blastdbcheck` with the words after the program name, as on the command line: as
@@ -309,8 +278,7 @@ pub fn run_blastdbcheck(
     output: &mut dyn Write,
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
-    let run: Run = |words, input, out, err| LibraryTool::Blastdbcheck.run(words, input, out, err);
-    run_tool(run, argv, input, output, diagnostics)
+    run_tool(&library::BLASTDBCHECK, argv, input, output, diagnostics)
 }
 
 /// Runs `blast_formatter` with the words after the program name, as on the command line: as
@@ -325,7 +293,7 @@ pub fn run_blast_formatter(
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
     run_tool(
-        crate::blast_formatter::run_with,
+        &crate::blast_formatter::APP,
         argv,
         input,
         output,
@@ -354,7 +322,7 @@ pub fn run_rpsbproc(
     diagnostics: &mut dyn Write,
 ) -> Result<(), Error> {
     run_tool(
-        crate::cli::reader::run_rpsbproc_with,
+        &crate::cli::reader::RPSBPROC_APP,
         argv,
         input,
         output,

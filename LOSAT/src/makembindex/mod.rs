@@ -6,10 +6,7 @@
 
 mod work;
 
-use std::ffi::OsString;
-use std::io::{Read, Write};
-
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{App, Tool};
 
 /// The text of `makembindex -help` (NCBI 2.17.0's, frozen). Its part before `OPTIONAL
 /// ARGUMENTS` is the usage that `-h` and the argument errors print.
@@ -38,26 +35,11 @@ pub(crate) static TOOL: Tool = Tool {
     closed_pipe_ends_run: true,
 };
 
-/// Runs `makembindex` with `words` (the command line after `losat makembindex`), after its
-/// application start `start`, on the process's standard streams; the exit status.
-pub(crate) fn run(
-    words: &[OsString],
-    start: &crate::blastinput::ncbi_environment::ApplicationStart,
-) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, work::run)
-}
-
-/// The run of one command line with `input` as its standard input, its output on `out` and its
-/// errors on `err`; the exit status (NCBI's application around makembindex's `Run`:
-/// `ncbi_app::run_with`). The library API's `run_makembindex`.
-pub(crate) fn run_with(
-    words: &[OsString],
-    input: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run)
-}
+/// makembindex with its `Run`.
+pub(crate) static APP: App = App {
+    tool: &TOOL,
+    body: work::run,
+};
 
 #[cfg(test)]
 mod tests;

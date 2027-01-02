@@ -467,7 +467,7 @@ fn assert_database_row_with(archive: &str, db: &str, format: &str, options: &[&s
         .map(std::ffi::OsString::from)
         .collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let status = super::super::run_with(&line, &mut &input[..], &mut out, &mut err);
+    let status = super::super::APP.run_with(&line, &mut &input[..], &mut out, &mut err);
     // NCBI's bytes in LOSAT's words, as the fixture rows compare them (tests/masker_fixtures.rs
     // `expected_row`).
     let want_out = swap_to(
@@ -583,7 +583,7 @@ fn hits_of_queries_whose_ids_match_out_of_the_queries_order_are_refused() {
         let input = swapped(&input, b"../db_search/paja", paja.as_bytes());
         let line = ["-archive", "-", "-outfmt", format].map(std::ffi::OsString::from);
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = super::super::run_with(&line, &mut &input[..], &mut out, &mut err);
+        let status = super::super::APP.run_with(&line, &mut &input[..], &mut out, &mut err);
         let err = String::from_utf8_lossy(&err);
         assert_eq!((status, out.len()), (1, 0), "{archive}: {err}");
         assert!(err.contains("in another order than the queries"), "{err}");

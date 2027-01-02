@@ -1410,7 +1410,7 @@ fn a_biosource_on_a_set_of_the_queries_is_not_read() {
         let mut line: Vec<std::ffi::OsString> = vec!["-archive".into(), "-".into()];
         line.extend(words.iter().map(std::ffi::OsString::from));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = super::super::run_with(&line, &mut archive.as_bytes(), &mut out, &mut err);
+        let status = super::super::APP.run_with(&line, &mut archive.as_bytes(), &mut out, &mut err);
         (status, out, String::from_utf8(err).unwrap())
     };
     // The `-subject` self-hits of `in/self_subj.asn`: each subject is found as its query.
@@ -1677,7 +1677,7 @@ fn a_bioseq_title_that_losat_does_not_make_is_refused_where_it_is_shown() {
         line.extend(["-outfmt", format].into_iter().map(Into::into));
         line.extend(more.split_whitespace().map(Into::into));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = super::super::run_with(&line, &mut &archive[..], &mut out, &mut err);
+        let status = super::super::APP.run_with(&line, &mut &archive[..], &mut out, &mut err);
         (status, out, String::from_utf8(err).unwrap())
     };
     let run = |format: &str, more: &str| {
@@ -1799,7 +1799,7 @@ fn a_record_subject_s_title_of_punctuation_is_its_whole_bioseq_s() {
         .map(Into::into)
         .collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    let status = super::super::APP.run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
     let err = String::from_utf8(err).unwrap();
     assert_ne!(status, 0, "{err}");
     assert!(
@@ -1845,7 +1845,7 @@ fn the_organism_report_refuses_a_protein_whose_title_losat_does_not_make() {
         .map(Into::into)
         .collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    let status = super::super::APP.run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
     let err = String::from_utf8(err).unwrap();
     assert_ne!(status, 0, "{err}");
     assert!(

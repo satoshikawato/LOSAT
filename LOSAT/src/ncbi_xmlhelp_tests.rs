@@ -5,6 +5,7 @@ use super::*;
 use crate::blastinput::ncbi_environment::DiagTarget;
 use crate::cli::{run_refusal, try_parse_from, xml_help_refusal, xml_help_text, ArgvError};
 use crate::ncbi_app::args::{refusal, Refusal};
+use crate::ncbi_app::App;
 use std::ffi::OsString;
 
 /// The programs whose arguments NCBI's reader reads into their options (`cli::reader`).
@@ -204,37 +205,21 @@ fn the_library_refuses_xmlhelp() {
     }
     let value = try_parse_from(["losat", "blastn", "-out", "-xmlhelp"]);
     assert!(!matches!(&value, Err(error) if error.to_string().contains("-xmlhelp")));
-    type RunWith = fn(
-        &[OsString],
-        &mut dyn std::io::Read,
-        &mut dyn std::io::Write,
-        &mut dyn std::io::Write,
-    ) -> i32;
-    let readers: [(&str, RunWith); 10] = [
-        ("BLASTDBCMD", |words, input, out, err| {
-            crate::blastdbcmd::APP.run_with(words, input, out, err)
-        }),
-        ("DUSTMASKER", |words, input, out, err| {
-            crate::dustmasker::APP.run_with(words, input, out, err)
-        }),
-        ("SEGMASKER", |words, input, out, err| {
-            crate::segmasker::APP.run_with(words, input, out, err)
-        }),
-        ("WINDOWMASKER", |words, input, out, err| {
-            crate::windowmasker::APP.run_with(words, input, out, err)
-        }),
-        ("CONVERT2BLASTMASK", |words, input, out, err| {
-            crate::convert2blastmask::APP.run_with(words, input, out, err)
-        }),
-        ("MAKEMBINDEX", crate::makembindex::run_with),
-        ("MAKEPROFILEDB", crate::makeprofiledb::run_with),
-        ("BLASTDB_ALIASTOOL", crate::blastdb_aliastool::run_with),
-        ("BLASTDBCHECK", crate::blastdbcheck::run_with),
-        ("BLAST_FORMATTER", crate::blast_formatter::run_with),
+    let readers: [(&str, &App); 10] = [
+        ("BLASTDBCMD", &crate::blastdbcmd::APP),
+        ("DUSTMASKER", &crate::dustmasker::APP),
+        ("SEGMASKER", &crate::segmasker::APP),
+        ("WINDOWMASKER", &crate::windowmasker::APP),
+        ("CONVERT2BLASTMASK", &crate::convert2blastmask::APP),
+        ("MAKEMBINDEX", &crate::makembindex::APP),
+        ("MAKEPROFILEDB", &crate::makeprofiledb::APP),
+        ("BLASTDB_ALIASTOOL", &crate::blastdb_aliastool::APP),
+        ("BLASTDBCHECK", &crate::blastdbcheck::APP),
+        ("BLAST_FORMATTER", &crate::blast_formatter::APP),
     ];
-    for (shown, run_with) in readers {
+    for (shown, app) in readers {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = run_with(
+        let status = app.run_with(
             &[OsString::from("-xmlhelp")],
             &mut std::io::empty(),
             &mut out,
@@ -257,35 +242,19 @@ fn the_library_refuses_xmlhelp() {
 // `Unknown argument` or a refusal.
 #[test]
 fn the_ncbi_readers_read_every_argument_of_the_xml() {
-    type RunWith = fn(
-        &[OsString],
-        &mut dyn std::io::Read,
-        &mut dyn std::io::Write,
-        &mut dyn std::io::Write,
-    ) -> i32;
-    let readers: [(&str, RunWith); 10] = [
-        ("blastdbcmd", |words, input, out, err| {
-            crate::blastdbcmd::APP.run_with(words, input, out, err)
-        }),
-        ("dustmasker", |words, input, out, err| {
-            crate::dustmasker::APP.run_with(words, input, out, err)
-        }),
-        ("segmasker", |words, input, out, err| {
-            crate::segmasker::APP.run_with(words, input, out, err)
-        }),
-        ("windowmasker", |words, input, out, err| {
-            crate::windowmasker::APP.run_with(words, input, out, err)
-        }),
-        ("convert2blastmask", |words, input, out, err| {
-            crate::convert2blastmask::APP.run_with(words, input, out, err)
-        }),
-        ("makembindex", crate::makembindex::run_with),
-        ("makeprofiledb", crate::makeprofiledb::run_with),
-        ("blastdb_aliastool", crate::blastdb_aliastool::run_with),
-        ("blastdbcheck", crate::blastdbcheck::run_with),
-        ("blast_formatter", crate::blast_formatter::run_with),
+    let readers: [(&str, &App); 10] = [
+        ("blastdbcmd", &crate::blastdbcmd::APP),
+        ("dustmasker", &crate::dustmasker::APP),
+        ("segmasker", &crate::segmasker::APP),
+        ("windowmasker", &crate::windowmasker::APP),
+        ("convert2blastmask", &crate::convert2blastmask::APP),
+        ("makembindex", &crate::makembindex::APP),
+        ("makeprofiledb", &crate::makeprofiledb::APP),
+        ("blastdb_aliastool", &crate::blastdb_aliastool::APP),
+        ("blastdbcheck", &crate::blastdbcheck::APP),
+        ("blast_formatter", &crate::blast_formatter::APP),
     ];
-    for (program, run_with) in readers {
+    for (program, app) in readers {
         for (name, flag) in ncbi_argument_names(program) {
             // blastdb_aliastool's `-gi_file_out` is made as the reader reads it (`fPreOpen`): a
             // file `1` would be left in the test's directory (its reading is the fixture rows' G08,
@@ -299,7 +268,7 @@ fn the_ncbi_readers_read_every_argument_of_the_xml() {
             }
             words.push("-h".into());
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            run_with(&words, &mut std::io::empty(), &mut out, &mut err);
+            app.run_with(&words, &mut std::io::empty(), &mut out, &mut err);
             let err = String::from_utf8_lossy(&err);
             assert!(
                 !err.contains("Unknown argument") && !err.contains("not supported by LOSAT"),

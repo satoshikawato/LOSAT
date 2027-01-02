@@ -685,7 +685,7 @@ fn toolkit_option_name(word: &str) -> &str {
 // No NCBI counterpart: NCBI's application prints the versions before its arguments
 // (ncbiapp.cpp:926-1001, cited at `ncbi_environment::preparse`). The library API of the search
 // programs returns reports and has no place for the text (line RG DECISIONS E3-2; the library's
-// tools print it to their output, `ncbi_app::run_with`, `api::run_makeblastdb`), nor has the Web
+// tools print it to their output, `App::run_with`, `api::run_makeblastdb`), nor has the Web
 // engine's ABI v1. A run of the Web engine's ABI v2 prints it on its stream of the command line's
 // standard output (`api::start::CallerStart::version`; line WQA's D14, 2026-11-20).
 /// LOSAT's refusal of the version word `word` (`-version` or a full version) in the program of
@@ -713,7 +713,7 @@ pub(crate) fn version_word_refusal(tool: &crate::ncbi_app::Tool, word: &str) -> 
 // No NCBI counterpart: NCBI has no library API. NCBI's application prints the XML of `-xmlhelp`
 // (ncbiapp.cpp:685-690, cited at `ncbi_xmlhelp`); LOSAT's library refuses it (line RG DECISIONS
 // E2x-1, the Owner's choice of 2026-11-13). The command line's entries reach the XML
-// (`xml_help_text`, `ncbi_app::run`), and so does a run of the Web engine's ABI v2, which prints it
+// (`xml_help_text`, `App::run`), and so does a run of the Web engine's ABI v2, which prints it
 // on its stream of the command line's standard output (`try_parse_with_printing_start`; line WQA's D14 and Q-XML=A,
 // the Owner's choice of 2026-11-20, which takes the XML into the Web engine where E2x-1 and E2x-2
 // left it out); the library and the Web engine's ABI v1 refuse it.

@@ -136,7 +136,7 @@ fn run_main_entry() -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/main.cpp:51-54
     // `losat makembindex` too.
     if let Some(start) = started("makembindex") {
-        std::process::exit(crate::makembindex::run(&argv[2..], start));
+        std::process::exit(crate::makembindex::APP.run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1920-1923
     // `losat makeprofiledb` too.
@@ -145,7 +145,7 @@ fn run_main_entry() -> Result<()> {
         // that meets a closed pipe ends it where SIGPIPE ends NCBI's, its database files losing
         // what their buffers hold (`writedb::ofstream::end_at_closed_pipe`, line RG item T8c).
         crate::cli::post_errors_in_run();
-        std::process::exit(crate::makeprofiledb::run(&argv[2..], start));
+        std::process::exit(crate::makeprofiledb::APP.run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:704-707
     // `losat blastdb_aliastool` too.
@@ -154,12 +154,12 @@ fn run_main_entry() -> Result<()> {
         // pipe ends it where SIGPIPE ends NCBI's, the GI list that its file stream holds unwritten
         // (`writedb::ofstream::end_at_closed_pipe`, line RG item T8c round 3).
         crate::cli::post_errors_in_run();
-        std::process::exit(crate::blastdb_aliastool::run(&argv[2..], start));
+        std::process::exit(crate::blastdb_aliastool::APP.run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1555-1559
     // `losat blastdbcheck` too.
     if let Some(start) = started("blastdbcheck") {
-        std::process::exit(crate::blastdbcheck::run(&argv[2..], start));
+        std::process::exit(crate::blastdbcheck::APP.run(&argv[2..], start));
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:588-592
     // `losat blast_formatter` too.
@@ -168,12 +168,12 @@ fn run_main_entry() -> Result<()> {
         // and 14 are written in NCBI's pieces, as the search's are
         // (`report::ostream::write_side_file`, line RG item T8e).
         crate::cli::post_errors_in_run();
-        std::process::exit(crate::blast_formatter::run(&argv[2..], start));
+        std::process::exit(crate::blast_formatter::APP.run(&argv[2..], start));
     }
     // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:1870
     // `losat rpsbproc` too.
     if let Some(start) = started("rpsbproc") {
-        std::process::exit(crate::rpsbproc::run(&argv[2..], start));
+        std::process::exit(crate::rpsbproc::APP.run(&argv[2..], start));
     }
     // No NCBI counterpart: makes those names (`cli::install_shims`). Read before the top level
     // (`cli::top_level`), which has no options of its own.

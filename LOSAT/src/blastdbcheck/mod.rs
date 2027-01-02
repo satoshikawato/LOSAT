@@ -13,9 +13,7 @@ mod path;
 mod volume;
 mod work;
 
-use std::ffi::OsString;
-
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{App, Tool};
 
 /// The name in LOSAT's refusals.
 const PROGRAM: &str = "BLASTDBCHECK";
@@ -45,39 +43,23 @@ pub(crate) static TOOL: Tool = Tool {
     closed_pipe_ends_run: true,
 };
 
-/// Runs `blastdbcheck` with `words` (the command line after `losat blastdbcheck`), after its
-/// application start `start`, on the process's standard streams; the exit status.
-pub(crate) fn run(
-    words: &[OsString],
-    start: &crate::blastinput::ncbi_environment::ApplicationStart,
-) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, work::run)
-}
+/// blastdbcheck with its `Run`.
+pub(crate) static APP: App = App {
+    tool: &TOOL,
+    body: work::run,
+};
 
-/// The run of one command line with `input` as its standard input, its output on `out` and its
-/// errors on `err`; the exit status (NCBI's application around blastdbcheck's `Run`:
-/// `ncbi_app::run_with`). The library API's `run_blastdbcheck`.
-pub(crate) fn run_with(
-    words: &[OsString],
-    input: &mut dyn std::io::Read,
-    out: &mut dyn std::io::Write,
-    err: &mut dyn std::io::Write,
-) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run)
-}
-
-/// `run_with` whose `Run` draws its random sample with the seed `seed` (the clock's seconds that
+/// `APP.run_with` whose `Run` draws its random sample with the seed `seed` (the clock's seconds that
 /// NCBI's sample test takes): the tests of the sampled rows.
 #[cfg(test)]
 pub(crate) fn run_seeded(
-    words: &[OsString],
+    words: &[std::ffi::OsString],
     seed: u32,
     out: &mut dyn std::io::Write,
     err: &mut dyn std::io::Write,
 ) -> i32 {
     work::SEED.with(|cell| cell.set(Some(seed)));
-    let status =
-        crate::ncbi_app::run_with(&TOOL, words, &mut std::io::empty(), out, err, work::run);
+    let status = APP.run_with(words, &mut std::io::empty(), out, err);
     work::SEED.with(|cell| cell.set(None));
     status
 }

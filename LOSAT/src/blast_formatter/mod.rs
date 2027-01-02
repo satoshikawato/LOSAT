@@ -24,14 +24,13 @@ mod structured;
 mod tabular;
 
 use std::ffi::{OsStr, OsString};
-use std::io::{Read, Write};
+use std::io::Write;
 
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::NativeError;
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::{self, Cin};
-use crate::ncbi_app::{Diag, Tool};
-use crate::report::run_files::RunFiles;
+use crate::ncbi_app::{App, Body, Diag, Tool};
 
 use refusals::Refusal;
 
@@ -73,63 +72,15 @@ pub(crate) static TOOL: Tool = Tool {
 };
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:588-592
-/// Runs `blast_formatter` with `words` (the command line after `losat blast_formatter`), after
-/// its application start `start`, on the process's standard streams; the exit status. A negative
-/// status is NCBI's `std::terminate` (`report::ostream::ReportStream::finish`, its report already
-/// written): the process aborts, as NCBI's does (SIGABRT).
-pub(crate) fn run(
-    words: &[OsString],
-    start: &crate::blastinput::ncbi_environment::ApplicationStart,
-) -> i32 {
-    let status = crate::ncbi_app::run(&TOOL, words, start, run_body);
-    if status < 0 {
-        std::process::abort();
-    }
-    status
-}
+/// blast_formatter with its `Run`.
+pub(crate) static APP: App = App {
+    tool: &TOOL,
+    body: run_body,
+};
 
-/// The run of one command line with `input` as its standard input, its output on `out` and its
-/// errors on `err`; the exit status (NCBI's application around blast_formatter's `Run`:
-/// `ncbi_app::run_with`). The library API's `run_blast_formatter`.
-pub(crate) fn run_with(
-    words: &[OsString],
-    input: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, run_body)
-}
-
-/// `run_with` of LOSAT Web's run (`ncbi_app::run_in`): the files that the run writes (`-out FILE`,
-/// `-logfile FILE`) go to `files`, and `-xmlhelp` prints NCBI's XML, as on the command line.
-pub(crate) fn run_in(
-    words: &[OsString],
-    files: &RunFiles,
-    input: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_in(&TOOL, words, files, (input, out, err), run_body)
-}
-
-/// The checks of a blast_formatter run before it opens `-archive` (LOSAT Web's validation of the
-/// words, `web_adapter::check_blast_formatter`): `run_in` with `check_body`, which stops where
-/// `Run` would open `-archive`. The standard input is empty; the exit status is 0 for a valid argv
-/// (including help/version words), with errors on `err` and the `-logfile` target in `files`.
-pub(crate) fn check_in(
-    words: &[OsString],
-    run_files: &RunFiles,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_in(
-        &TOOL,
-        words,
-        run_files,
-        (&mut std::io::empty(), out, err),
-        check_body,
-    )
-}
+/// The body of `APP.check_in` (`web_adapter::check_blast_formatter`): `Run` up to where it opens
+/// `-archive`. The exit status is 0 for a valid argv (including help/version words).
+pub(crate) const CHECK: Body = check_body;
 
 pub(crate) use archive::{archive_databases, ArchiveDatabases};
 pub(crate) use formatting::{
@@ -305,7 +256,7 @@ fn run_body(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:499-545
-/// The checks of `run_body` before opening `-archive` (LOSAT Web's validation, `check_in`):
+/// The checks of `run_body` before opening `-archive` (LOSAT Web's validation, `CHECK`):
 /// none when `-archive` is given (the run opens `-out` only once it has read the archive's first
 /// search, so an `-out` that LOSAT Web refuses is the run's refusal, made when the run reaches
 /// `-out`; review of WW4c, F1); without `-archive`, `run_body`'s own `-rid` steps (`rid`), which

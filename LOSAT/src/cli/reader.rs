@@ -118,18 +118,9 @@ pub(crate) const RPSBPROC: Tool = Tool {
     ..tool!("rpsbproc", "rpsbproc", include_str!("../rpsbproc/help.txt"))
 };
 
-/// rpsbproc's run of one command line for the library API (`api::run_rpsbproc`), with the caller's
-/// reader and writers as its standard streams; the exit status. The library names it here, beside
-/// rpsbproc's `Tool`: `api` has no reference to rpsbproc's module
-/// (`tests/check_module_edges.py`).
-pub(crate) fn run_rpsbproc_with(
-    words: &[OsString],
-    input: &mut dyn std::io::Read,
-    out: &mut dyn std::io::Write,
-    err: &mut dyn std::io::Write,
-) -> i32 {
-    crate::rpsbproc::run_with(words, input, out, err)
-}
+/// rpsbproc for the library API (`api::run_rpsbproc`), which names it here, beside rpsbproc's
+/// `Tool`: `api` has no reference to rpsbproc's module (`tests/check_module_edges.py`).
+pub(crate) use crate::rpsbproc::APP as RPSBPROC_APP;
 
 /// The programs on this reader, in the order of `Commands`' variants.
 static TOOLS: [&Tool; 11] = [

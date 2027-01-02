@@ -171,7 +171,7 @@ fn a_location_whose_database_record_was_not_aligned_is_refused() {
     let run = |text: &str, format: &str| {
         let line = ["-archive", "-", "-outfmt", format].map(std::ffi::OsString::from);
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+        let status = super::super::APP.run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
         (status, out.len(), String::from_utf8(err).unwrap())
     };
     let recount = |text: &str| text.replacen("value int 390", "value int 389", 1);
@@ -208,7 +208,7 @@ fn archive(name: &str) -> String {
 fn formatted(text: &str, format: &str) -> (i32, usize, String) {
     let line = ["-archive", "-", "-outfmt", format].map(std::ffi::OsString::from);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    let status = super::super::APP.run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
     (status, out.len(), String::from_utf8(err).unwrap())
 }
 
@@ -216,7 +216,7 @@ fn formatted(text: &str, format: &str) -> (i32, usize, String) {
 fn report_of(text: &str, format: &str) -> String {
     let line = ["-archive", "-", "-outfmt", format].map(std::ffi::OsString::from);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let status = super::super::run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
+    let status = super::super::APP.run_with(&line, &mut text.as_bytes(), &mut out, &mut err);
     assert_eq!(status, 0, "{}", String::from_utf8_lossy(&err));
     String::from_utf8(out).unwrap()
 }

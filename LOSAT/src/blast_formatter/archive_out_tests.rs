@@ -19,7 +19,7 @@ fn run_bytes(input: &[u8], words: &[&str]) -> (i32, Vec<u8>, String) {
     line.extend(words.iter().map(OsString::from));
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = super::super::run_with(&line, &mut &input[..], &mut out, &mut err);
+    let status = super::super::APP.run_with(&line, &mut &input[..], &mut out, &mut err);
     (status, out, String::from_utf8(err).unwrap())
 }
 

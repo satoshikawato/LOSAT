@@ -8,7 +8,7 @@ fn run_words(line: &[&str], input: &[u8]) -> (i32, String, String) {
     let words: Vec<OsString> = line.iter().map(OsString::from).collect();
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = run_with(&words, &mut &input[..], &mut out, &mut err);
+    let status = APP.run_with(&words, &mut &input[..], &mut out, &mut err);
     (
         status,
         String::from_utf8_lossy(&out).into_owned(),
@@ -321,7 +321,7 @@ fn check_in_mirrors_run_before_opening_archive() {
         let words: Vec<OsString> = line.iter().map(OsString::from).collect();
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let status = check_in(&words, &RunFiles::Disk, &mut out, &mut err);
+        let status = APP.check_in(CHECK, &words, &RunFiles::Disk, &mut out, &mut err);
         (status, String::from_utf8(err).unwrap())
     };
     assert_eq!(

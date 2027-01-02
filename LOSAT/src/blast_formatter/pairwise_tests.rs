@@ -1745,7 +1745,7 @@ fn a_query_of_the_other_molecule_is_refused() {
         let bytes = std::fs::read(format!("{rows}/in/{archive}.asn")).unwrap();
         let line = ["-archive", "-", "-outfmt", "1"].map(std::ffi::OsString::from);
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = super::super::run_with(&line, &mut &bytes[..], &mut out, &mut err);
+        let status = super::super::APP.run_with(&line, &mut &bytes[..], &mut out, &mut err);
         let err = String::from_utf8(err).unwrap();
         assert_eq!((status, out.len()), (1, 0), "{err}");
         assert!(err.contains("does not hold the sequence of "), "{err}");
@@ -2678,7 +2678,8 @@ fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
                 .map(OsString::from)
                 .collect();
             let (mut out, mut err) = (Vec::new(), Vec::new());
-            let status = super::super::run_with(&words, &mut edited.as_bytes(), &mut out, &mut err);
+            let status =
+                super::super::APP.run_with(&words, &mut edited.as_bytes(), &mut out, &mut err);
             (status, out.len(), String::from_utf8(err).expect("UTF-8"))
         })
     };

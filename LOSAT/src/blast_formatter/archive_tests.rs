@@ -130,7 +130,7 @@ fn run_on(archive: &[u8], words: &[&str]) -> (i32, Vec<u8>, String) {
     line.extend(words.iter().map(OsString::from));
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = super::super::run_with(&line, &mut &archive[..], &mut out, &mut err);
+    let status = super::super::APP.run_with(&line, &mut &archive[..], &mut out, &mut err);
     (status, out, String::from_utf8(err).unwrap())
 }
 
@@ -219,7 +219,7 @@ fn run_archive_full(words: &[&str]) -> (i32, String) {
     let mut line: Vec<OsString> = vec!["-archive".into(), "-".into()];
     line.extend(words.iter().map(OsString::from));
     let mut err = Vec::new();
-    let status = super::super::run_with(&line, &mut &archive[..], &mut FullDevice, &mut err);
+    let status = super::super::APP.run_with(&line, &mut &archive[..], &mut FullDevice, &mut err);
     (status, String::from_utf8(err).unwrap())
 }
 
@@ -331,7 +331,7 @@ fn non_utf8_outfmt_argument_preserves_raw_bytes_in_error() {
         ];
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let status = super::super::run_with(&line, &mut &archive[..], &mut out, &mut err);
+        let status = super::super::APP.run_with(&line, &mut &archive[..], &mut out, &mut err);
         let expected = [
             b"LOSAT query/options error: '",
             bad,
@@ -382,7 +382,7 @@ fn binary_and_xml_archives_format_identical_to_text_and_match_truncation_quirks(
             .collect();
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let status = super::super::run_with(&line, &mut &bytes[..], &mut out, &mut err);
+        let status = super::super::APP.run_with(&line, &mut &bytes[..], &mut out, &mut err);
         (status, out, String::from_utf8(err).unwrap())
     };
     let invalid = format!(

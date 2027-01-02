@@ -35,10 +35,10 @@ use std::ffi::{OsStr, OsString};
 use std::io::{BufReader, Read, Write};
 use std::rc::Rc;
 
-use crate::blastinput::ncbi_environment::{ApplicationSettings, ApplicationStart};
+use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::{standard_output_file, tool_stream, Cin, OutputFile};
-use crate::ncbi_app::{Diag, Tool};
+use crate::ncbi_app::{App, Diag, Tool};
 use crate::ncbi_exception::{err_post_x, err_post_x_bytes, NcbiException};
 use crate::report::ostream::ReportWrite;
 use crate::report::run_files::{Created, OpenFiles, OpenedFile};
@@ -101,22 +101,11 @@ static TOOL: Tool = Tool {
 };
 
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:1853-1871
-/// Runs `rpsbproc` with `words` (the command line after `losat rpsbproc`), after its application
-/// start `start`, on the process's standard streams; the exit status.
-pub(crate) fn run(words: &[OsString], start: &ApplicationStart) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, run_body)
-}
-
-/// The run of one command line with `input` as its standard input, its output on `out` and its
-/// errors on `err`; the exit status. The library API's `run_rpsbproc`.
-pub(crate) fn run_with(
-    words: &[OsString],
-    input: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, run_body)
-}
+/// rpsbproc with its `Run` (the library API's: `cli::reader::RPSBPROC_APP`).
+pub(crate) static APP: App = App {
+    tool: &TOOL,
+    body: run_body,
+};
 
 /// How a run of rpsbproc ends.
 enum Outcome {

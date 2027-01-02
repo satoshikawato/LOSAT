@@ -172,7 +172,7 @@ fn every_run_refusal_is_in_the_manual_for_its_program() {
 }
 
 // `-version` and the full versions are answered on the command line before the parser
-// (`ncbi_version_request`; blastdbcmd, dustmasker and segmasker in `ncbi_app::run_with`), so
+// (`ncbi_version_request`; blastdbcmd, dustmasker and segmasker in `ncbi_app::App::run_with`), so
 // they are no refusal and the manual lists none of them (line RG item E3).
 #[test]
 fn the_versions_are_answered_by_every_program() {

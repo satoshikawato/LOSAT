@@ -28,14 +28,8 @@ fn run_dustmasker_words(words: Vec<OsString>) -> (i32, Vec<u8>, Vec<u8>) {
         0
     }
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let status = run_with(
-        &TOOL,
-        &words,
-        &mut std::io::empty(),
-        &mut out,
-        &mut err,
-        body,
-    );
+    let app = App { tool: &TOOL, body };
+    let status = app.run_with(&words, &mut std::io::empty(), &mut out, &mut err);
     (status, out, err)
 }
 
@@ -215,7 +209,6 @@ fn a_closed_pipe_at_the_diagnostics_keeps_the_status_of_a_run_in_the_process() {
             Err(std::io::ErrorKind::BrokenPipe.into())
         }
     }
-    type Run = fn(&[OsString], &mut dyn Read, &mut dyn Write, &mut dyn Write) -> i32;
     let dir = crate::utils::test_dir::temp_dir().join(format!(
         "losat-ncbi-app-closed-diag-{}",
         crate::utils::test_dir::process_id()
@@ -240,10 +233,10 @@ fn a_closed_pipe_at_the_diagnostics_keeps_the_status_of_a_run_in_the_process() {
     let words = |words: &[&std::ffi::OsStr]| -> Vec<OsString> {
         words.iter().map(|word| word.to_os_string()).collect()
     };
-    let runs: [(&str, Run, Vec<OsString>, Option<i32>); 2] = [
+    let runs: [(&str, &App, Vec<OsString>, Option<i32>); 2] = [
         (
             "blastdb_aliastool",
-            crate::blastdb_aliastool::run_with,
+            &crate::blastdb_aliastool::APP,
             words(&[
                 "-dblist".as_ref(),
                 missing.as_os_str(),
@@ -258,7 +251,7 @@ fn a_closed_pipe_at_the_diagnostics_keeps_the_status_of_a_run_in_the_process() {
         ),
         (
             "blastdbcheck",
-            crate::blastdbcheck::run_with,
+            &crate::blastdbcheck::APP,
             words(&[
                 "-db".as_ref(),
                 badchar.as_os_str(),
@@ -269,15 +262,15 @@ fn a_closed_pipe_at_the_diagnostics_keeps_the_status_of_a_run_in_the_process() {
             None,
         ),
     ];
-    for (name, run, words, status) in runs {
+    for (name, app, words, status) in runs {
         let (mut out, mut diagnostics) = (Vec::new(), Vec::new());
-        let open = run(&words, &mut std::io::empty(), &mut out, &mut diagnostics);
+        let open = app.run_with(&words, &mut std::io::empty(), &mut out, &mut diagnostics);
         if let Some(status) = status {
             assert_eq!(open, status, "{name}");
         }
         assert!(!diagnostics.is_empty(), "{name}");
         let mut closed_out = Vec::new();
-        let closed = run(&words, &mut std::io::empty(), &mut closed_out, &mut Closed);
+        let closed = app.run_with(&words, &mut std::io::empty(), &mut closed_out, &mut Closed);
         assert_eq!(closed, open, "{name}: a closed pipe");
         assert_eq!(
             String::from_utf8_lossy(&closed_out),

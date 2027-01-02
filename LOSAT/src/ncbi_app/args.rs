@@ -820,7 +820,7 @@ impl Args {
         self.walked.as_deref()
     }
 
-    /// The arguments of a run whose files go to `files` (the application's: `ncbi_app::run_in`).
+    /// The arguments of a run whose files go to `files` (the application's: `App::run_in`).
     pub(crate) fn with_files(self, files: &OpenFiles) -> Self {
         Args {
             files: files.clone(),

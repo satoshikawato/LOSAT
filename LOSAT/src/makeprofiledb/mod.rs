@@ -14,10 +14,7 @@ mod read_set;
 mod rps_files;
 mod work;
 
-use std::ffi::OsString;
-use std::io::{Read, Write};
-
-use crate::ncbi_app::Tool;
+use crate::ncbi_app::{App, Tool};
 
 pub(crate) use read_set::ProfileList;
 
@@ -45,23 +42,8 @@ pub(crate) static TOOL: Tool = Tool {
     closed_pipe_ends_run: true,
 };
 
-/// Runs `makeprofiledb` with `words` (the command line after `losat makeprofiledb`), after its
-/// application start `start`, on the process's standard streams; the exit status.
-pub(crate) fn run(
-    words: &[OsString],
-    start: &crate::blastinput::ncbi_environment::ApplicationStart,
-) -> i32 {
-    crate::ncbi_app::run(&TOOL, words, start, work::run)
-}
-
-/// The run of one command line with `input` as its standard input, its output on `out` and its
-/// errors on `err`; the exit status (NCBI's application around makeprofiledb's `Run`:
-/// `ncbi_app::run_with`). The library API's `run_makeprofiledb`.
-pub(crate) fn run_with(
-    words: &[OsString],
-    input: &mut dyn Read,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> i32 {
-    crate::ncbi_app::run_with(&TOOL, words, input, out, err, work::run)
-}
+/// makeprofiledb with its `Run`.
+pub(crate) static APP: App = App {
+    tool: &TOOL,
+    body: work::run,
+};

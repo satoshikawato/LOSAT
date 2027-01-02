@@ -750,7 +750,7 @@ impl EndNotes {
 pub(crate) struct OpenFiles {
     table: Option<Arc<FileTable>>,
     streams: Arc<RunStreams>,
-    /// The run is the command line's process (`ncbi_app::run`, `of_command_line`): its output
+    /// The run is the command line's process (`ncbi_app::App::run`, `of_command_line`): its output
     /// streams are NCBI's and tied to its standard error (`ncbi_app::files::tool_stream`).
     command_line: bool,
     /// The command line of a run of LOSAT Web (`with_words`), which the run's SAM `@PG` line
@@ -858,14 +858,14 @@ impl OpenFiles {
         }
     }
 
-    /// The run's files as the command line's process's (`ncbi_app::run`): its standard output
+    /// The run's files as the command line's process's (`ncbi_app::App::run`): its standard output
     /// and its `-out` are NCBI's streams, tied to its standard error (`command_line`).
     pub(crate) fn of_command_line(mut self) -> Self {
         self.command_line = true;
         self
     }
 
-    /// The run's files as those of LOSAT Web's run (`ncbi_app::run_in` with a `Receiver`) of
+    /// The run's files as those of LOSAT Web's run (`ncbi_app::App::run_in` with a `Receiver`) of
     /// `program` with `words` (the words after `losat <program>`): the run's command line
     /// (`cmdline_args`) is `losat`, `program` and each word, each followed by one space, as the
     /// command line's process writes its own (`cli::command_line_bytes`).

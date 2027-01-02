@@ -31,7 +31,7 @@ fn run_in_dir(tag: &str, words: &[&str], input: &[u8]) -> (String, String, i32, 
     let mut words: Vec<OsString> = words.iter().map(OsString::from).collect();
     words.extend(["-output".into(), output.clone().into()]);
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let status = run_with(&words, &mut &input[..], &mut out, &mut err);
+    let status = APP.run_with(&words, &mut &input[..], &mut out, &mut err);
     let mut files: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -220,7 +220,7 @@ fn show_filters_on_a_closed_pipe_ends_with_a_failed_write() {
         OsString::from("-show_filters"),
     ];
     let mut err = Vec::new();
-    let status = run_with(&words, &mut std::io::empty(), &mut ClosedPipe, &mut err);
+    let status = APP.run_with(&words, &mut std::io::empty(), &mut ClosedPipe, &mut err);
     assert_eq!(
         (status, String::from_utf8_lossy(&err).as_ref()),
         (6, "BLAST failed to write output\n")
@@ -234,7 +234,7 @@ fn show_filters_on_a_closed_pipe_ends_with_a_failed_write() {
         OsString::from("5"),
     ];
     let mut err = Vec::new();
-    let status = run_with(
+    let status = APP.run_with(
         &words_with_warn,
         &mut std::io::empty(),
         &mut ClosedPipe,

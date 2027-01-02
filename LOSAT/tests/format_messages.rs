@@ -37,14 +37,19 @@ const WORKERS: usize = 4;
 struct Search<'a> {
     program: &'a str,
     dir: &'a Path,
-    dbs: [&'a str; 2],
+    dbs: &'a [&'a str],
     query: &'a Path,
+    /// Further words of the command line.
+    options: &'a [&'a str],
+    /// Variables beside those of the setting.
+    variables: &'a [(&'a str, &'a str)],
 }
 
 /// What decides a search's messages besides its formats.
 struct Setting<'a> {
     search: &'a Search<'a>,
     db: &'a str,
+    /// A taxonomy database of `tests/seqdb/taxdb`, or the path of another.
     taxdb: &'a str,
     /// `PRE_FETCH_SEQS_LIMIT`; `None`: not set.
     limit: Option<&'a str>,
@@ -92,6 +97,8 @@ impl Setting<'_> {
             .db(self.db)
             .query(self.search.query)
             .args(["-evalue", "1e-5"])
+            .args(self.search.options)
+            .vars(self.search.variables)
             .threads(1)
             .arg("-out")
             .arg(out.join("o"))
@@ -266,29 +273,42 @@ fn side_by_side<T: Sync, R: Send>(items: &[T], work: impl Fn(usize, &T) -> R + S
     done.into_iter().map(|(_, result)| result).collect()
 }
 
-/// Every call of `search` on its databases with the damaged taxonomy database, with and without the
-/// prefetch's limit of 1, and one with an undamaged one; fails with all the differences together.
+/// Every call of [`calls`] on the databases of `search` with the damaged taxonomy database, with and
+/// without the prefetch's limit of 1, and one with an undamaged one.
 #[track_caller]
 fn check(search: &Search<'_>) {
+    let good = ("good", &[None][..], vec![vec!["0", NAMES]]);
+    check_settings(search, &[("bad_magic", &LIMITS, calls()), good]);
+}
+
+/// The prefetch's limits: none set, and one that leaves it off.
+const LIMITS: [Option<&str>; 2] = [None, Some("1")];
+
+/// A taxonomy database, the values of `PRE_FETCH_SEQS_LIMIT` and the calls to make with them.
+type Settings<'a> = (&'a str, &'a [Option<&'a str>], Vec<Vec<&'a str>>);
+
+/// Every call of `settings` on each database of `search`; fails with all the differences together.
+#[track_caller]
+fn check_settings(search: &Search<'_>, settings: &[Settings<'_>]) {
     let example = example_binary("library_command_line");
     let dir = unique_dir(&format!("losat-format-messages-{}", search.program));
-    let setting = |db, taxdb, limit| Setting {
-        search,
-        db,
-        taxdb,
-        limit,
-    };
-    let calls = calls();
     let mut differences = Vec::new();
-    for (at, db) in search.dbs.into_iter().enumerate() {
-        for limit in [None, Some("1")] {
-            let runs = dir.join(format!("{at}-{}", limit.unwrap_or("unset")));
-            let setting = setting(db, "bad_magic", limit);
-            differences.extend(setting.differences(&example, &calls, &runs));
+    let mut runs = 0;
+    for (taxdb, limits, calls) in settings {
+        for db in search.dbs {
+            for &limit in *limits {
+                let setting = Setting {
+                    search,
+                    db,
+                    taxdb,
+                    limit,
+                };
+                runs += 1;
+                let runs = dir.join(runs.to_string());
+                differences.extend(setting.differences(&example, calls, &runs));
+            }
         }
     }
-    let good = setting(search.dbs[0], "good", None);
-    differences.extend(good.differences(&example, &[vec!["0", NAMES]], &dir.join("good")));
     assert!(
         differences.is_empty(),
         "{}: {} formats of a call differ from their runs alone:\n{}",
@@ -304,8 +324,10 @@ fn check_ids(program: &str, dbs: [&str; 2], query: &str) {
     check(&Search {
         program,
         dir: &test_file("db_search"),
-        dbs,
+        dbs: &dbs,
         query: &Path::new("ids").join(query),
+        options: &[],
+        variables: &[],
     });
 }
 
@@ -332,8 +354,10 @@ fn check_profiles(program: &str, query: impl Fn(&Path) -> PathBuf) {
     check(&Search {
         program,
         dir: &dir,
-        dbs,
+        dbs: &dbs,
         query: &query(&dir),
+        options: &[],
+        variables: &[],
     });
 }
 
@@ -374,4 +398,109 @@ fn rpsblast_gives_each_format_what_its_run_alone_writes() {
 #[test]
 fn rpstblastn_gives_each_format_what_its_run_alone_writes() {
     check_profiles("rpstblastn", |_| test_file("fasta/rps/n103.fna"));
+}
+
+/// Whether `program` reads nucleotide queries, and nucleotide databases.
+const MOLECULES: [(&str, bool, bool); 5] = [
+    ("blastp", false, false),
+    ("blastx", true, false),
+    ("tblastx", true, true),
+    ("blastn", true, true),
+    ("tblastn", false, true),
+];
+
+/// Copies the database `name` of `tests/db_search/ids` into the new directory `dir/name`, the tax
+/// id 0 of its records from number `from` on changed to 9.
+fn with_taxid(dir: &Path, name: &str, from: usize) {
+    let to = dir.join(name);
+    std::fs::create_dir(&to).unwrap();
+    for file in std::fs::read_dir(test_file("db_search/ids")).unwrap() {
+        let file = file.unwrap().path();
+        if file.file_stem().is_none_or(|stem| stem != name) {
+            continue;
+        }
+        let mut bytes = std::fs::read(&file).unwrap();
+        if (file.extension()).is_some_and(|extension| extension == "phr" || extension == "nhr") {
+            let taxids: Vec<usize> = (bytes.windows(5).enumerate())
+                .filter(|(_, window)| *window == [0xa2, 0x80, 0x02, 0x01, 0x00])
+                .map(|(at, _)| at + 4)
+                .collect();
+            assert_eq!(taxids.len(), 2, "{name}: two records without a tax id");
+            for &at in &taxids[from..] {
+                bytes[at] = 9;
+            }
+        }
+        std::fs::write(to.join(file.file_name().unwrap()), bytes).unwrap();
+    }
+}
+
+/// `-sorthits` puts two copies of a record next to each other, which outfmt 0 to 4 then join into
+/// one hit: they read the first copy's tax id alone, where outfmt 5 reads both. The later copy
+/// alone has one here.
+#[test]
+fn a_report_that_joins_sorted_copies_reads_as_its_run_alone() {
+    for (program, query, db) in MOLECULES {
+        let dir = unique_dir(&format!("losat-format-messages-sorted-{program}"));
+        let db = if db { "nsort" } else { "psort" };
+        with_taxid(&dir, &format!("{db}_a"), 2);
+        with_taxid(&dir, &format!("{db}_b"), 1);
+        let query = if query { "nsort_q.fna" } else { "psort_q.faa" };
+        let pairs = vec![vec!["0", "5"], vec!["5", "0"], vec!["0", TAXIDS]];
+        check_settings(
+            &Search {
+                program,
+                dir: &dir,
+                dbs: &[&format!("{db}_a/{db}_a {db}_b/{db}_b")],
+                query: &test_file("db_search/ids").join(query),
+                options: &["-sorthits", "2"],
+                variables: &[],
+            },
+            &[("bad_magic", &LIMITS, pairs)],
+        );
+    }
+}
+
+/// A later format that LOSAT refuses in the second query batch keeps the messages that its run
+/// writes in the first. The taxonomy database's index names more entries than it has, which makes a
+/// message of the first tax id that is looked up; its names are empty, over which a tax id that the
+/// index has is refused.
+#[test]
+fn a_format_refused_in_a_later_batch_keeps_its_earlier_messages() {
+    for (program, query, db) in MOLECULES {
+        let dir = unique_dir(&format!("losat-format-messages-refused-{program}"));
+        let taxdb = dir.join("taxdb");
+        std::fs::create_dir(&taxdb).unwrap();
+        let index = test_file("seqdb/taxdb/count_larger/taxdb.bti");
+        std::fs::copy(index, taxdb.join("taxdb.bti")).unwrap();
+        std::fs::write(taxdb.join("taxdb.btd"), "").unwrap();
+        let (first, second) = if db {
+            ("nsort_a", "ndup_t")
+        } else {
+            ("psort_a", "pdup_t")
+        };
+        with_taxid(&dir, first, 0);
+        let ids = test_file("db_search/ids");
+        let queries = if query {
+            ["nsort_q.fna", "ndup_q.fna"]
+        } else {
+            ["psort_q.faa", "pdup_q.faa"]
+        };
+        let text = queries.map(|name| std::fs::read_to_string(ids.join(name)).unwrap());
+        std::fs::write(dir.join("q"), text.concat()).unwrap();
+        check_settings(
+            &Search {
+                program,
+                dir: &dir,
+                dbs: &[&format!("{first}/{first} {}", ids.join(second).display())],
+                query: Path::new("q"),
+                options: &[],
+                variables: &[("BATCH_SIZE", "1")],
+            },
+            &[(
+                taxdb.to_str().unwrap(),
+                &LIMITS,
+                vec![vec!["8", "0"], vec!["8", TAXIDS], vec!["8", NAMES]],
+            )],
+        );
+    }
 }

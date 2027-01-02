@@ -613,7 +613,10 @@ describe.skipIf(reactors === undefined)('the serial reactor with its heap above 
 
     it('needs more memory, says a check of it; the next check works', async () => {
       let opened = 0;
+      // The checks that begin with the scans get no engine, and a run's input ends them: those below are asked for.
+      let scanning = true;
       const { data } = engineSession(reactors!.serial.bytes, async () => {
+        if (scanning) throw new Error('no engine yet');
         const { abi } = await instantiateSerial(module!);
         if (opened++ === 0) fill(exportsOf(abi));
         return abi;
@@ -621,6 +624,8 @@ describe.skipIf(reactors === undefined)('the serial reactor with its heap above 
       const reader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
       const ids: string[] = [];
       for (const text of [large, small]) ids.push((await data.indexSource((await data.addSource(new File([text], 'x.fna'))).sourceId, reader)).revisionId);
+      for (const id of ids) await data.buildRunInput([id]);
+      scanning = false;
       await expect(data.checkInput(reader, [ids[0]!])).rejects.toMatchObject({
         name: 'InputMemoryError',
         message: 'This input needs more memory than the browser can give.',

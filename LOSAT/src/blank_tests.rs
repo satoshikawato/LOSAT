@@ -1,13 +1,16 @@
 //! Blank values of the structs that many unit tests build: numbers 0, flags false, options `None`.
 //! A test writes the fields it is about and takes the others from here (`..Hit::blank()`), so that a
 //! new field of a struct is written here and not in every test.
+//! The outputs of a search of several formats (`ReportOutputs`) are here for the same reason.
 //!
 //! No NCBI counterpart: test plumbing. Product code does not use it.
 
 use crate::algorithm::blastn::hsp::BlastnHsp;
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::blastp::hsp::BlastpHsp;
+use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
 use crate::common::Hit;
+use std::io::Write;
 
 impl Hit {
     pub(crate) fn blank() -> Self {
@@ -120,5 +123,42 @@ impl BlastnHsp {
             gap_info: None,
             num_positives: 0,
         }
+    }
+}
+
+/// As `ReportOutputs::single`, which makes the outputs of one format: no records, no observer.
+impl<'a> ReportOutputs<'a> {
+    /// The outputs of `formats`.
+    pub(crate) fn of(
+        formats: Vec<FormatOutput<'a>>,
+        diagnostics: &'a mut (dyn Write + Send),
+    ) -> Self {
+        Self {
+            formats,
+            diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+            other_outfmts: &[],
+            html_posts: None,
+        }
+    }
+
+    /// Each of `outfmts` writes to the writer at its place in `reports`, and its error fails the
+    /// call.
+    pub(crate) fn several(
+        outfmts: &'a [impl AsRef<[u8]>],
+        reports: &'a mut [impl Write + Send],
+        diagnostics: &'a mut (dyn Write + Send),
+    ) -> Self {
+        let formats = outfmts
+            .iter()
+            .zip(reports)
+            .map(|(outfmt, report)| FormatOutput {
+                outfmt: outfmt.as_ref(),
+                sink: OutputSink::Writer(report),
+                refusal: FormatRefusal::FailsCall,
+            });
+        Self::of(formats.collect(), diagnostics)
     }
 }

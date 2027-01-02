@@ -1681,7 +1681,7 @@ fn a_call_over_a_held_start_loads_no_configuration() {
 #[test]
 fn the_commands_of_a_call_share_its_domain_database() {
     use crate::algorithm::common::database::SEARCH_OPENINGS;
-    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink, ReportOutputs};
+    use crate::api::local_blast::{OutputSink, ReportOutputs};
     use std::sync::atomic::Ordering::Relaxed;
     let test = "the_commands_of_a_call_share_its_domain_database";
     if !crate::lib_child_support::in_child(module_path!(), test, &[]) {
@@ -1710,19 +1710,8 @@ fn the_commands_of_a_call_share_its_domain_database() {
         };
         args.rpsdb = format!("{delta}/deltatest").into();
         let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
-        let mut outputs = ReportOutputs {
-            formats: vec![FormatOutput {
-                outfmt: b"6",
-                sink: OutputSink::Writer(&mut report),
-                refusal: FormatRefusal::FailsCall,
-            }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-            other_outfmts: &[],
-            html_posts: None,
-        };
+        let mut outputs =
+            ReportOutputs::single("6", OutputSink::Writer(&mut report), &mut diagnostics);
         let args = args.into_blastp_args().unwrap();
         let end = crate::api::QueryEnd::Input;
         crate::api::local_blast::run_local_blastp(

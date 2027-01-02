@@ -101,10 +101,13 @@ fn a_subject_of_the_profiles_query_id_is_itself() {
                     .replace("Query_9", "Query_1")
             };
             let written = report("shared.fa");
-            assert!(
-                written.contains("a subject named as the PSSM query"),
-                "{query} {outfmt}: {written}"
-            );
+            // The record's own title, or in the rows, which have no title of a `-subject` record
+            // (`N/A`), its own letters.
+            let own = match outfmt.starts_with('6') {
+                true => "VADALTNAWAHVDD",
+                false => "a subject named as the PSSM query",
+            };
+            assert!(written.contains(own), "{query} {outfmt}: {written}");
             assert_eq!(written, report("apart.fa"), "{query} {outfmt}");
         }
     }

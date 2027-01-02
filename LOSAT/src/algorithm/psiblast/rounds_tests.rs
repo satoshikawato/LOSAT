@@ -165,7 +165,10 @@ fn a_later_round_knows_a_copy_of_a_record_and_no_other_sequence_of_its_id() {
     // tests/db_search/ids/pweak_v5: 7 `gb|FFF00043|`, 8 `gb|FFF00043.1|`, 4 `gb|FFF00041.1|`; with a
     // second database of the same records after it.
     let ids = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
-    let copy = std::env::temp_dir().join(format!("losat_psi_copies_{}", std::process::id()));
+    let copy = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_psi_copies_{}",
+        crate::utils::test_dir::process_id()
+    ));
     std::fs::create_dir_all(&copy).unwrap();
     for file in std::fs::read_dir(&ids).unwrap() {
         let file = file.unwrap();

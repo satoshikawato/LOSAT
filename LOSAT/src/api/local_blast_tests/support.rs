@@ -963,6 +963,11 @@ fn search_group(
     let command_of = |files: bool| call_command(&argv, outfmt, files);
     // The call's strategy file is its first search's, as in LOSAT Web.
     let mut command = command_of(!later_search);
+    // So are its PSSM files: LOSAT Web keeps none of a later search's (the library takes no option
+    // of them).
+    if later_search {
+        command = crate::api::alone::rerun_command(command);
+    }
     let program = match command {
         Commands::Blastp(_) if argv[1] != "psiblast" => crate::api::Program::Blastp,
         Commands::Blastn(_) => crate::api::Program::Blastn,

@@ -3013,7 +3013,7 @@ fn pdbchain(names: &str) -> BlastpDatabase {
         .map(|name| dir.join(name).display().to_string())
         .collect();
     BlastpDatabase::open(
-        &paths.join(" "),
+        paths.join(" "),
         &ApplicationSettings::default(),
         "DELTABLAST",
     )

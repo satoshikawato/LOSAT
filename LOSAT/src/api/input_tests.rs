@@ -380,6 +380,7 @@ fn a_gap_and_its_run_are_one_record() {
 #[test]
 fn a_gapped_record_s_other_finds_are_those_of_its_run() {
     use crate::blastinput::app::output_format::TABULAR;
+    use crate::seqid::id_scope::Collision;
     let search = crate::api::validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
     let gapped: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n";
     let run: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n";
@@ -403,9 +404,14 @@ fn a_gapped_record_s_other_finds_are_those_of_its_run() {
     for (query, subject, other_record) in cases {
         let context = String::from_utf8_lossy(query);
         let records = read_input_records(&search, query, subject).unwrap();
-        let scope = records.id_scope.as_deref();
-        let differs = scope.is_some_and(crate::seqid::id_scope::IdScope::differs);
-        assert_eq!(differs, other_record, "{context}");
+        let scope = records.id_scope.as_deref().unwrap();
+        let found_as_another = records.query.iter().any(|record| {
+            record.believed().is_some_and(|believed| {
+                let collision = scope.collision(&believed.ids, "query");
+                matches!(collision, Collision::Differs { .. })
+            })
+        });
+        assert_eq!(found_as_another, other_record, "{context}");
         assert!(read_inputs(&search, query, subject).is_ok(), "{context}");
         let (queries, _) = read_inputs(&search, query, b"").unwrap();
         let (_, subjects) = read_inputs(&search, b"", subject).unwrap();

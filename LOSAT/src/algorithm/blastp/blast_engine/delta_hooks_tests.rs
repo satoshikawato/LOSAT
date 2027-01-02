@@ -205,7 +205,10 @@ fn a_domain_whose_id_the_lookup_throws_on_gives_its_columns() {
 fn a_domain_is_a_profile_with_its_copies() {
     use crate::seqdb::{SeqDb, SeqType};
     let ids = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/ids");
-    let copy = std::env::temp_dir().join(format!("losat_domain_copies_{}", std::process::id()));
+    let copy = crate::utils::test_dir::temp_dir().join(format!(
+        "losat_domain_copies_{}",
+        crate::utils::test_dir::process_id()
+    ));
     std::fs::create_dir_all(&copy).unwrap();
     for file in std::fs::read_dir(&ids).unwrap() {
         let file = file.unwrap();

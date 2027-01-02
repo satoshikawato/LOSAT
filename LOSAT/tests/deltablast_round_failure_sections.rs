@@ -1,16 +1,15 @@
-//! `losat deltablast -show_domain_hits` with rounds, where a query's round 1 fails after its
-//! domain section: NCBI BLAST+ formats a query's domain section before the query's round 1 is
-//! prefetched, so a failure of that prefetch comes after the section, and after the held JSON
-//! report that the section's arrival makes: the reader's error (exit status 2), or NCBI's own read
-//! of `PRE_FETCH_SEQS_LIMIT` there (exit status 255), which the sections do not make. LOSAT writes
-//! the same bytes before it fails with the same exit status: the frozen NCBI runs of the rows
-//! `db.ps15b5.dsf.*` (against `multidb/ldl`, a version 5 database without its accession table, and
-//! `multidb/ldp`) and `db.ps15b5.pfx.*` of `tests/db_search_manifest/deltablast.ps15b5.tsv`, in
-//! LOSAT's words (`losat::wording::losat_output_bytes`). Where NCBI crashes on an empty taxonomy
-//! database after domain sections (rows `db.ps15b5.dsf.tx.*.reject`), LOSAT writes those sections,
-//! the first bytes of NCBI's run without a taxonomy database, then refuses. Where the failure comes
-//! before LOSAT has loaded the `-db` Hits of a held JSON or XML2 report, neither that report nor the
-//! section that makes it is written.
+//! `losat deltablast -show_domain_hits` with rounds: NCBI BLAST+ formats a query's domain section
+//! before the query's round 1 is prefetched, so a failure of that prefetch comes after the section,
+//! and after the held JSON report that the section's arrival makes. NCBI's own read of
+//! `PRE_FETCH_SEQS_LIMIT` fails there (exit status 255), and LOSAT writes the same bytes before it
+//! fails with the same exit status: the frozen NCBI runs of the rows `db.ps15b5.pfx.*` of
+//! `tests/db_search_manifest/deltablast.ps15b5.tsv`, in LOSAT's words
+//! (`losat::wording::losat_output_bytes`). Where NCBI's run ends because it looks a hit up by an id
+//! (the rows `db.ps15b5.dsf.*`, against `multidb/ldl`, a version 5 database without its accession
+//! table, and `multidb/ldp`), LOSAT, which reads the hit's own record, writes the section and goes
+//! on. Where NCBI crashes on an empty taxonomy database in a domain section (the row
+//! `db.ps15b5.dsf.tx.it0.7t.reject`), LOSAT writes the sections before, the first bytes of NCBI's
+//! run without a taxonomy database, then refuses.
 
 use crate::support::{crate_dir, losat, scratch, LosatCommand};
 use std::path::Path;
@@ -47,10 +46,6 @@ const ZQ8: (&str, &str, &str) = (
 /// The search path of the taxonomy database of the rows `db.ps15b5.dsf.tx.*.reject`: an empty
 /// `taxdb.btd`, which NCBI maps as a null pointer and crashes at its first lookup.
 const BTD_EMPTY: &str = "tests/seqdb/taxdb/btd_empty";
-
-/// The exit status of NCBI's runs of the rows `db.ps15b5.dsf.*`, which end at the reader's error of
-/// the failed prefetch.
-const READER_ERROR: Option<i32> = Some(2);
 
 /// The exit status of NCBI's runs of the rows `db.ps15b5.pfx.*`, which end at NCBI's exception of
 /// `PRE_FETCH_SEQS_LIMIT=abc` at round 1's prefetch.
@@ -119,9 +114,21 @@ fn assert_row(root: &Path, (row, cut): (&str, Option<usize>), run: &Run<'_>, sta
     assert_eq!(code, status, "{row}: exit status");
 }
 
+/// The run `run` writes NCBI's frozen bytes of the row `row`, whose round 1 NCBI's lookup by id
+/// ends, and goes on to its end.
+fn assert_goes_on(root: &Path, row: &str, run: &Run<'_>) {
+    let ncbi = frozen(root, row, None);
+    assert!(!ncbi.is_empty(), "{row}: NCBI writes before it fails");
+    let (stdout, code) = deltablast(root, run);
+    let stdout = String::from_utf8_lossy(&stdout);
+    let rest = stdout.strip_prefix(&*String::from_utf8_lossy(&ncbi));
+    assert!(rest.is_some_and(|rest| !rest.is_empty()), "{row}: {stdout}");
+    assert_eq!(code, Some(0), "{row}: exit status");
+}
+
 #[test]
-fn the_domain_section_comes_before_the_failed_round() {
-    // mix2_u's round 1 prefetch fails: NCBI has written its domain section (no hit) before.
+fn the_rounds_follow_the_domain_section_where_ncbis_lookup_ends_the_first() {
+    // NCBI has written mix2_u's domain section (no hit) before its round 1 prefetch fails.
     let root = crate_dir();
     let run = Run {
         inputs: MIX2,
@@ -129,13 +136,13 @@ fn the_domain_section_comes_before_the_failed_round() {
         blastdb: None,
         args: &["-num_iterations", "2", "-outfmt", "7 qseqid slen evalue"],
     };
-    assert_row(root, ("db.ps15b5.dsf.it2.7s", None), &run, READER_ERROR);
+    assert_goes_on(root, "db.ps15b5.dsf.it2.7s", &run);
 }
 
 #[test]
-fn the_next_query_s_domain_section_and_the_held_report_come_before_its_failed_round() {
-    // With -evalue 1e-50 mix2_u's rounds are written; P69905.2's round 1 prefetch fails after its
-    // domain section, whose arrival makes mix2_u's held JSON report first (outfmt 16).
+fn the_next_query_s_rounds_follow_its_domain_section_where_ncbis_lookup_ends_them() {
+    // With -evalue 1e-50 mix2_u's rounds are written; NCBI's round 1 prefetch of P69905.2 fails
+    // after its domain section, whose arrival makes mix2_u's held report first (outfmt 16).
     let root = crate_dir();
     for (row, outfmt) in [
         ("db.ps15b5.dsf.e50.it2.7s", "7 qseqid sseqid slen evalue"),
@@ -154,7 +161,7 @@ fn the_next_query_s_domain_section_and_the_held_report_come_before_its_failed_ro
                 outfmt,
             ],
         };
-        assert_row(root, (row, None), &run, READER_ERROR);
+        assert_goes_on(root, row, &run);
     }
 }
 
@@ -184,16 +191,23 @@ fn the_sections_before_ncbi_s_crash_on_an_empty_taxonomy_database_come_before_th
     // One batch of lcl|zzq and lcl|zz8 with -num_iterations 0, BLASTDB an empty taxdb.btd: NCBI
     // formats each domain section with no prefetch and crashes where it first looks lcl|zz8's
     // taxid 9606 up: in lcl|zz8's section with staxid, after lcl|zzq's (the first 186 bytes of its
-    // run without a taxonomy database), else at round 1's prefetch, after both sections (326
-    // bytes). LOSAT writes those sections, then refuses (exit status 1).
+    // run without a taxonomy database). LOSAT writes that section, then refuses (exit status 1).
+    // Without staxid NCBI crashes at round 1's prefetch: it takes -db's gi|888, which has no taxid,
+    // for the domain's record of that id. LOSAT writes the whole run.
     let root = crate_dir();
-    for (row, cut, outfmt) in [
+    for (row, cut, outfmt, status) in [
         (
             "db.ps15b5.dsf.tx.it0.7t",
-            186,
+            Some(186),
             "7 qseqid sseqid slen staxid",
+            LOSAT_REFUSAL,
         ),
-        ("db.ps15b5.dsf.tx.it0.7s", 326, "7 qseqid slen evalue"),
+        (
+            "db.ps15b5.dsf.tx.it0.7s",
+            None,
+            "7 qseqid slen evalue",
+            Some(0),
+        ),
     ] {
         let run = Run {
             inputs: ZQ8,
@@ -201,19 +215,18 @@ fn the_sections_before_ncbi_s_crash_on_an_empty_taxonomy_database_come_before_th
             blastdb: Some(BTD_EMPTY),
             args: &["-num_iterations", "0", "-outfmt", outfmt],
         };
-        assert_row(root, (row, Some(cut)), &run, LOSAT_REFUSAL);
+        assert_row(root, (row, cut), &run, status);
     }
 }
 
 #[test]
-fn a_held_report_whose_hits_are_not_loaded_is_not_written_before_the_error() {
+fn a_damaged_domain_of_a_hits_id_is_not_read_for_the_held_report() {
     // Two random sequences, a database of both and a query of each. The second query's hit,
     // lcl|888, is also a sequence of the domain database dlz/dg2, whose record of it is damaged
-    // here: the tag of its title (byte 156 of the header file) is an octet string's. LOSAT stops
-    // there with the reader's error, before it loads the Hit of the first query's held JSON report,
-    // whose id (lcl|a2) is the second query's: NCBI BLAST+ 2.17.0 warns, goes on and writes that
-    // Hit with the query's title. LOSAT writes the document's first lines alone, as NCBI's begins,
-    // not the Hit with a title that it has not checked.
+    // here: the tag of its title (byte 156 of the header file) is an octet string's. The first
+    // query's hit, lcl|a2, has the second query's id. NCBI BLAST+ 2.17.0 reads the damaged record
+    // and warns, and writes the first query's Hit with the second query's title. LOSAT writes each
+    // Hit with the title of its own record, as with the whole domain database.
     const A: &str =
         "SSDGTTFDPLVEDGSDRTTREFQWFNHVLYEMCYCCQRKNVGPEHQGKPNNAPHRHWKNMHWSMYEKCDYCGDYLRPNGHQE\
                      IASIRMPA";
@@ -236,13 +249,15 @@ fn a_held_report_whose_hits_are_not_loaded_is_not_written_before_the_error() {
     for entry in std::fs::read_dir(root.join("tests/db_search/dlz")).expect("the fixtures") {
         let path = entry.expect("a fixture").path();
         if path.file_stem().is_some_and(|stem| stem == "dg2") {
+            let extension = path.extension().and_then(|extension| extension.to_str());
+            let extension = extension.expect("a fixture's extension");
             let mut bytes = std::fs::read(&path).expect("reads a fixture");
-            if path.extension().is_some_and(|extension| extension == "phr") {
+            write(&format!("whole.{extension}"), &bytes);
+            if extension == "phr" {
                 assert_eq!(&bytes[156..165], b"\x1a\x07dom loc", "the title of lcl|888");
                 bytes[156] = 0x04;
             }
-            let name = path.file_name().and_then(|name| name.to_str());
-            write(name.expect("a fixture's name"), &bytes);
+            write(&format!("damaged.{extension}"), &bytes);
         }
     }
     losat()
@@ -250,21 +265,27 @@ fn a_held_report_whose_hits_are_not_loaded_is_not_written_before_the_error() {
         .args(["makeblastdb", "-in", "main.faa", "-dbtype", "prot"])
         .args(["-parse_seqids", "-out", "main"])
         .ok();
-    let run = Run {
-        inputs: ("main", "q.faa", "dg2"),
-        prefetch_limit: None,
-        blastdb: None,
-        args: &[
-            "-parse_deflines",
-            "-num_iterations",
-            "2",
-            "-evalue",
-            "1e-10",
-            "-outfmt",
-            "15",
-        ],
-    };
-    let (stdout, code) = deltablast(&dir, &run);
-    assert_eq!(String::from_utf8_lossy(&stdout), "{\n\"BlastOutput2\": [\n");
-    assert_eq!(code, EXCEPTION);
+    let [whole, damaged] = ["whole", "damaged"].map(|domains| {
+        let run = Run {
+            inputs: ("main", "q.faa", domains),
+            prefetch_limit: None,
+            blastdb: None,
+            args: &[
+                "-parse_deflines",
+                "-num_iterations",
+                "2",
+                "-evalue",
+                "1e-10",
+                "-outfmt",
+                "15",
+            ],
+        };
+        let (stdout, code) = deltablast(&dir, &run);
+        assert_eq!(code, Some(0), "{domains}");
+        String::from_utf8(stdout).expect("a report in UTF-8")
+    });
+    for title in ["main record of a2", "main record of 888"] {
+        assert!(whole.contains(title), "{title}: {whole}");
+    }
+    assert_eq!(damaged, whole);
 }

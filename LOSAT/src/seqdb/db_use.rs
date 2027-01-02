@@ -688,14 +688,14 @@ impl DbUse {
     /// [`DbUse::TOOL`].
     pub(crate) fn of_program(program: &str) -> Self {
         match program {
-            "blastn" | "blastp" | "blastx" | "tblastx" => Self::OWN_RECORDS,
-            "tblastn" | "deltablast" => Self::SEARCH,
+            "blastn" | "blastp" | "blastx" | "deltablast" | "tblastx" => Self::OWN_RECORDS,
+            "tblastn" => Self::SEARCH,
             "psiblast" => Self {
                 lookups: TaxNameReads {
                     archive_after_prefetch: true,
                     ..TaxNameReads::NONE
                 },
-                ..Self::SEARCH
+                ..Self::OWN_RECORDS
             },
             "rpsblast" => Self {
                 rps: true,

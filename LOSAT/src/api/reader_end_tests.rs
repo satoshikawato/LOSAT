@@ -434,7 +434,7 @@ fn ends_as_the_command_line(
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-165
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast.cpp:126-142
 // psiblast makes the PSSMs of a query that repeats an earlier record's ids of that record's whole
-// letters (`QueryScopes::first_letters`), which in `run_batches` are another batch's: here 1094
+// letters (`query_batch::repeat_first_letters`), which in `run_batches` are another batch's: here 1094
 // letters, of which the query has the first 364.
 #[test]
 fn psiblast_makes_a_later_batchs_pssms_of_the_earlier_records_letters() {

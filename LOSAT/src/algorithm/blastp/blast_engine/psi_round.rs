@@ -50,7 +50,7 @@ use crate::api::local_blast::ReportOutputs;
 use crate::blastinput::app::CompositionMode;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::{QueryBatches, QueryScopes};
+use crate::blastinput::query_batch::{repeat_first_letters, QueryBatches};
 use crate::blastinput::seq_range;
 use crate::core::psi::KarlinBlk;
 use crate::report::archive::RunDiagnostics;
@@ -3366,7 +3366,7 @@ fn run_queries(
             // 7d: `-num_iterations 2 -outfmt 5`, round 2's kappa is that of the earlier record's
             // PSSM).
             let scope_first =
-                QueryScopes::first_letters(batches.query_scopes.as_ref(), query_records, query);
+                repeat_first_letters(batches.query_scopes.as_ref(), query_records, query);
             // The query's rounds run as lines (`RoundLine`, line RG item X7-2h PR 2, lead item b2p,
             // option B1): the first for every format; where a round's next PSSM reads other
             // letters in some formats' runs (`RoundOutcome::apart`), the later rounds of those

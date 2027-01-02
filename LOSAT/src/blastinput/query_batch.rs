@@ -2703,6 +2703,26 @@ pub(crate) fn repeat_views(
     Some(views)
 }
 
+/// The whole letters of the earlier record whose ids the searched query `query` repeats
+/// (`QueryScopes::repeat`; `None`: it repeats none): of the run's input records `records`, or in a
+/// call of one batch of a run, whose records are the batch's alone, those that came with the repeat
+/// (`BatchScope::Repeats`).
+pub(crate) fn repeat_first_letters<'r>(
+    scopes: Option<&'r QueryScopes>,
+    records: &'r [FastaRecord],
+    query: usize,
+) -> Option<&'r [u8]> {
+    let scopes = scopes?;
+    let at = (scopes.repeats)
+        .binary_search_by_key(&query, |&(searched, _)| searched)
+        .ok()?;
+    if scopes.views_applied {
+        return scopes.first_letters.get(at).map(|letters| &letters[..]);
+    }
+    let first = records.get(scopes.repeats[at].1.first_input);
+    first.map(FastaRecord::seq)
+}
+
 /// `repeat_views` where the program adds the views batch by batch: the repeats of the searched
 /// queries `queries` set up in `views` (by searched query: a copy of the searched records
 /// `searched`, made at the first batch with a repeat), each from its own input record of
@@ -3060,7 +3080,7 @@ pub(crate) enum BatchScope {
         /// input records, which the call does not hold.
         repeats: Vec<(usize, RepeatQuery)>,
         /// The whole letters of the earlier record of each of `repeats`, for a program that reads
-        /// them after the views (psiblast: `QueryScopes::first_letters`); empty for the others.
+        /// them after the views (psiblast: `repeat_first_letters`); empty for the others.
         first_letters: Vec<std::sync::Arc<[u8]>>,
     },
 }
@@ -3290,27 +3310,6 @@ impl QueryScopes {
             return None;
         }
         find_repeat(&scopes.repeats, query)
-    }
-
-    /// The whole letters of the earlier record whose ids the searched query `query` repeats
-    /// (`repeat`; `None`: it repeats none): of the run's input records `records`, or in a call of
-    /// one batch of a run, whose records are the batch's alone, those that came with the repeat
-    /// (`BatchScope::Repeats`).
-    pub(crate) fn first_letters<'r>(
-        scopes: Option<&'r Self>,
-        records: &'r [FastaRecord],
-        query: usize,
-    ) -> Option<&'r [u8]> {
-        let scopes = scopes?;
-        let at = (scopes.repeats)
-            .binary_search_by_key(&query, |&(searched, _)| searched)
-            .ok()?;
-        if scopes.views_applied {
-            return scopes.first_letters.get(at).map(|letters| &letters[..]);
-        }
-        records
-            .get(scopes.repeats[at].1.first_input)
-            .map(FastaRecord::seq)
     }
 
     /// Whether a later batch's query can repeat the ids of an earlier batch's record that the

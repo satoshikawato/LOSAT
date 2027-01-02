@@ -593,9 +593,10 @@ pub(crate) fn search_sets(
 /// each query's list (the hit list size, `PruneSeqalign` with `m_HitlistSize`, which counts
 /// following profiles of one Seq-align id as one subject: `formatter_kept`; outfmt 0's
 /// descriptions and alignments are within it), after outfmt 7 has counted the HSPs of the whole
-/// list. A profile left out among them is LOSAT's refusal of the batch (the D1a-4 entry of
-/// PD-LOSAT-NCBI-DEFECTS, the classes of 1.10 and 1.37: reported sequences; DECISIONS D1a4-4 of
-/// line RG), one text for `rpsblast` and `rpstblastn` (`program`), but one whose Seq-align id's
+/// list. A profile left out among them is written as itself by `rpsblast` and `rpstblastn`
+/// (`own_records`, below). In deltablast's domain search it is LOSAT's refusal of the batch (the
+/// D1a-4 entry of PD-LOSAT-NCBI-DEFECTS, the classes of 1.10 and 1.37: reported sequences;
+/// DECISIONS D1a4-4 of line RG; `program`: the name in its text), but one whose Seq-align id's
 /// lookup throws on the id itself, which NCBI's reports write as an included one
 /// (`Found::ThrowsOnId`). A profile left out past the cut (several volumes, whose merged lists
 /// are longer than the hit list size) leaves its list, but one whose Seq-align id's lookup
@@ -618,7 +619,7 @@ pub(crate) fn search_sets(
 /// ranges does.
 ///
 /// `own_records`: the program writes every hit with the record of the sequence that it is aligned
-/// to (`ResolvedBlastpArgs::shows_own_records`), so a reported profile out of the ranges is that
+/// to (`ResolvedBlastpArgs::shows_own_records`; RPSTBLASTN always), so a reported profile out of the ranges is that
 /// profile, by its ordinal id past the included ones, whatever a lookup of its Seq-id gives.
 pub(crate) fn report_ordinal_ids(
     db: &SeqDb,

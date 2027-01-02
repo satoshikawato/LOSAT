@@ -146,8 +146,8 @@ pub(crate) fn x_tbx_scans_byte(lookup: &BlastAaLookupTable) -> bool {
 // No NCBI counterpart: the presence bytes of a table, made once per table.
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): the presence bytes of a table `x_tbx_scans_byte` took. The
 /// unit path makes them once every table of the batch is built (`x_pair_par.rs`
-/// `XPairPar::prepare`), not between the tables (`XGroup::presence`), and frees them with the
-/// table.
+/// `XPairPar::prepare`), not between the tables (`XGroup::presence`), in the regions that hold the
+/// tables (`x_scan_byte::x_build_presence`), and frees them with the table.
 pub(crate) fn x_tbx_presence(lookup: &BlastAaLookupTable) -> x_scan_byte::XPresence {
     x_scan_byte::x_build_presence(lookup)
 }

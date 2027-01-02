@@ -39,6 +39,8 @@
 //! on their own, and in WebAssembly, which has no mapping, a region is the block asked for and at
 //! most `X_BLOCK_ALIGN` bytes more (from the heap, as the vector it replaces was): the same code,
 //! in effect one block per region (a later block shares one only when it fits in those bytes).
+//! The presence bytes of a batch's tables (LOSAT_X_TBXSCANBYTE, `tblastx/x_scan_byte.rs`
+//! `x_build_presence`) are blocks of the same regions.
 //!
 //! The chains of a BLASTP lookup build where LOSAT_X_BPDBKEEP is on (`tblastx/lookup/backbone.rs`
 //! `XChainArena::x_allocate_unthresholded`) carve their slabs and long chains from an `XRegions`
@@ -131,7 +133,7 @@ impl XRegions {
             ptr: start.cast(),
             len,
             owner: XStoreOwner::Regions {
-                _regions: Arc::clone(self),
+                regions: Arc::clone(self),
             },
         }
     }
@@ -210,8 +212,8 @@ unsafe impl XZeroed for usize {}
 enum XStoreOwner {
     /// A vector's buffer of this capacity (`Vec::from_raw_parts` gives it back).
     Heap(usize),
-    /// A block of these regions, freed with them (the field is only held).
-    Regions { _regions: Arc<XRegions> },
+    /// A block of these regions, freed with them (held for that, and for `x_regions`).
+    Regions { regions: Arc<XRegions> },
 }
 
 /// No NCBI counterpart: an array of a lookup table (module doc), read and written as a slice: a
@@ -346,6 +348,16 @@ impl<T> XStore<T> {
                 Ok(unsafe { Vec::from_raw_parts(me.ptr.as_ptr(), me.len, capacity) })
             }
             XStoreOwner::Regions { .. } => Err(self),
+        }
+    }
+
+    /// No NCBI counterpart: the regions this block is carved from, none for a vector (an empty block
+    /// is one), for a caller that carves more of the same table from them (TBLASTX's presence
+    /// bytes, `tblastx/x_scan_byte.rs` `x_build_presence`).
+    pub(crate) fn x_regions(&self) -> Option<&Arc<XRegions>> {
+        match &self.owner {
+            XStoreOwner::Heap(_) => None,
+            XStoreOwner::Regions { regions } => Some(regions),
         }
     }
 

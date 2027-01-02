@@ -81,7 +81,7 @@ use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{
     iter_set, AlnScores, ListReads, Listed, PairDenseg, ReadAlign, ReadStop, TableValues,
 };
-use crate::report::subject_titles::SubjectTitles;
+use crate::report::subject_titles::{SubjectTitle, SubjectTitles};
 use crate::report::tabular_seqalign::{row_extent, translation_error, GeneticCodes, RowLetters};
 use crate::report::x_pairwise_par::SortReread;
 use crate::seqdb::{RebuildDna, SeqType};
@@ -855,7 +855,7 @@ impl<'a> MatchingRuns<'a> {
 
 /// The values of one source as the writers read them (by source index).
 struct SourceShown {
-    title: Arc<[u8]>,
+    title: SubjectTitle,
     parsed: Option<Arc<ParsedSubject>>,
     source: SourceTaxname,
     length: usize,
@@ -2429,7 +2429,7 @@ pub(super) fn print_object(
     }
 
     let mut q_hits: Vec<PairwiseHit> = Vec::new();
-    let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
+    let mut q_subject_titles: Vec<SubjectTitle> = Vec::new();
     let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut q_subject_sources: Vec<SourceTaxname> = Vec::new();
     let mut q_found: Vec<bool> = Vec::new();
@@ -3629,7 +3629,7 @@ fn run_values(
     shown: &[SourceShown],
     db: Option<&crate::seqdb::SeqDb>,
     (titles, parsed, sources): (
-        &mut Vec<Arc<[u8]>>,
+        &mut Vec<SubjectTitle>,
         &mut Vec<Option<Arc<ParsedSubject>>>,
         &mut Vec<SourceTaxname>,
     ),
@@ -3637,7 +3637,7 @@ fn run_values(
     let runs = &pq.runs;
     let of = |at: &u32| &shown[*at as usize];
     titles.clear();
-    titles.extend(runs.iter().map(|at| Arc::clone(&of(at).title)));
+    titles.extend(runs.iter().map(|at| of(at).title.clone()));
     parsed.clear();
     parsed.extend(pq.subjects_parsed(shown));
     sources.clear();
@@ -5279,7 +5279,7 @@ fn validate_object_hits<'r>(
         let mut q_ranges = Vec::new();
         let mut q_strandless = Vec::new();
         let mut q_unlettered = Vec::new();
-        let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
+        let mut q_subject_titles: Vec<SubjectTitle> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         let mut q_found: Vec<bool> = Vec::new();
         // The merges up to the query whose display throws first (`ended`), whose merge NCBI does
@@ -5354,11 +5354,7 @@ fn validate_object_hits<'r>(
                 continue;
             }
             q_subject_titles.clear();
-            q_subject_titles.extend(
-                pq.runs
-                    .iter()
-                    .map(|&at| Arc::clone(&shown[at as usize].title)),
-            );
+            q_subject_titles.extend(pq.runs.iter().map(|&at| shown[at as usize].title.clone()));
             q_run_parsed.clear();
             q_run_parsed.extend(pq.subjects_parsed(shown));
             build_query_hits(
@@ -7123,7 +7119,7 @@ fn refuse_anchored_aborts(
     // section's subjects (`found_other`, `finds_other_molecule`: a TBLASTN archive's protein
     // query, a BLASTX or RPSTBLASTN one's nucleotide query, in a subject's place) mixes the widths
     // of the merge, which can then fail as with a self-hit: the same check
-    // (`anchored_section_stop`), as the searches ask it (`pairwise::AnchoredFinds::refuse_aborts`).
+    // (`anchored_section_stop`).
     let aborts = match rows {
         _ if !has_self_hit && !found_other => false,
         Some(Translated::Tblastx) => translated_aborts(SectionRows::Tblastx { query_length })?,
@@ -7444,7 +7440,7 @@ fn source_shown(
                         check_shown_protein_title(&stored.title, || oid, PROGRAM)?;
                     }
                     Ok(SourceShown {
-                        title: Arc::from(stored.title.as_slice()),
+                        title: SubjectTitle::from(&stored.title[..]),
                         parsed: None,
                         source: stored.source.clone(),
                         length,
@@ -7473,7 +7469,7 @@ fn source_shown(
                     )?;
                     set_shown_gis(subject);
                     Ok(SourceShown {
-                        title: Arc::from(subject.first_title()),
+                        title: SubjectTitle::from(&*subject),
                         parsed: Some(Arc::clone(subject)),
                         source: SourceTaxname::default(),
                         length,
@@ -7488,7 +7484,7 @@ fn source_shown(
         SubjectSource::NoBioseq(subject) => {
             set_shown_gis(subject);
             Ok(SourceShown {
-                title: Arc::from(&b""[..]),
+                title: SubjectTitle::empty(),
                 parsed: Some(Arc::clone(subject)),
                 source: SourceTaxname::default(),
                 length: 0,
@@ -7558,7 +7554,7 @@ fn source_shown(
                 (_, None) => {}
             }
             Ok(SourceShown {
-                title: Arc::from(title),
+                title: title.into(),
                 parsed: Some(subject),
                 source: SourceTaxname::default(),
                 length: records.lengths[at],

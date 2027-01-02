@@ -535,19 +535,6 @@ pub struct HitList<L> {
 /// The hit list of a query's final HSP lists.
 pub type BlastnHitList = HitList<BlastnHspList>;
 
-/// No NCBI counterpart: reads LOSAT_X_BNHLGROW once. It is a strict-set switch: on unless it is
-/// `0`. With it a hit list's array is not reserved to NCBI's array size (`kStartValue` = 100
-/// lists, then doubled) when a list comes; it grows as lists come (`HitList::x_room_for_one`),
-/// up to that size. NCBI's array holds pointers (800 bytes for 100), LOSAT's holds the lists
-/// (40 bytes each, preliminary and final), so a search of many short queries with few subjects
-/// each kept about 4 KB per query. It changes no value NCBI computes: the array's capacity is
-/// read by nothing but `push`.
-#[inline(always)]
-fn x_bnhlgrow() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNHLGROW"))
-}
-
 pub type BlastnHspCompare = fn(&BlastnHsp, &BlastnHsp) -> Ordering;
 
 impl BlastnHsp {
@@ -802,20 +789,16 @@ impl<L: HitListEntry> HitList<L> {
             let next = self.hsplist_current.saturating_mul(2);
             self.hsplist_current = next.min(self.hsplist_max);
         }
-        // EXPERIMENT (LOSAT_X_BNHLGROW): the array is not reserved to `hsplist_current` here;
-        // `x_room_for_one` grows it as the lists come.
-        if self.hsplist_array.capacity() < self.hsplist_current && !x_bnhlgrow() {
-            self.hsplist_array
-                .reserve(self.hsplist_current - self.hsplist_array.capacity());
-        }
+        // The array is not reserved to this size: `x_room_for_one` grows it as the lists come.
         true
     }
 
-    /// No NCBI counterpart (LOSAT_X_BNHLGROW): room for one more list in a full array below
-    /// `hsplist_current`, NCBI's array size: doubled from 4, never past that size. Without the
-    /// switch `grow_hsplist_array` has reserved `hsplist_current` lists, so no such array is full.
-    /// An array filled by its owner without `update` (its `hsplist_current` stays 0) is left to
-    /// `push`, as before.
+    /// No NCBI counterpart: room for one more list in a full array below `hsplist_current`, NCBI's
+    /// array size: doubled from 4, never past that size. NCBI's array holds pointers (800 bytes
+    /// for its first 100), this one the lists (40 bytes each), so an array of NCBI's size would
+    /// keep about 4 KB for every short query with few subjects. Nothing but `push` reads the
+    /// capacity. An array filled by its owner without `update` (its `hsplist_current` stays 0) is
+    /// left to `push`.
     #[inline]
     fn x_room_for_one(&mut self) {
         let len = self.hsplist_array.len();

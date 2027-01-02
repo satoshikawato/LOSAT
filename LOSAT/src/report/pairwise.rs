@@ -4757,16 +4757,15 @@ fn blastn_row_segments(
 /// of width 3 in the hit's frame of the query's record, a protein subject row; an HSP of length 0,
 /// whose rows the writer reaches as the engine made them, `blastx_mapped_empty_rows`: one segment
 /// of length 0 without widths, `seqalign::empty_row_segments`), for the report
-/// (`BlastxSections::alignments`) and the checks of the search and of the archive
+/// (`BlastxSections::alignments`) and the check of the archive
 /// (`anchored_section_stop`). NCBI adds BLASTX's HSPs of a plus query frame, and one of length 0
 /// (no widths) in any frame, with `fPreserveRows`, so a subject whose Seq-id names the query's own
 /// record (`is_query`: a database sequence of an archive, read by blast_formatter, or of the
 /// search, for which the scope finds the query's own Bioseq, line RG item X7-3) is merged there as
 /// the query's `m_AnotherRow`; those of a minus frame that have letters, with `fNegativeStrand`
 /// (`Hsps::add_flags`), which puts it on the query's own row. `parsed`: the subjects' records, the
-/// records that the report of the section's query writes in their places (`FoundRecords`: the
-/// writer's and the search's check read the one list, `AnchoredFinds::refuse_aborts`; none for an
-/// archive) and the loads of the writer's call, as `section_hsps_of` takes them.
+/// records that the report of the section's query writes in their places (`FoundRecords`; none
+/// for an archive) and the loads of the writer's call, as `section_hsps_of` takes them.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
 pub(crate) fn blastx_section_hsps(
     num_alignments: usize,
@@ -5366,9 +5365,8 @@ impl SectionRows {
 /// those whose translated query row has neither strand (`PairwiseConfig::strandless_query_rows`:
 /// blast_formatter's archive of BLASTX or TBLASTX; a search has none). `parsed` holds
 /// the subjects with parsed Seq-ids by subject index and the records that the query's report
-/// writes in their places (`FoundRecords`: the search's, `AnchoredFinds::refuse_aborts`; none
-/// for an archive), with the loads of a database's subjects, which the section's HSPs read as the
-/// writer's do (`section_hsps_of`).
+/// writes in their places (`FoundRecords`; none for an archive), with the loads of a database's
+/// subjects, which the section's HSPs read as the writer's do (`section_hsps_of`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn anchored_section_stop(
     view: PairwiseView,

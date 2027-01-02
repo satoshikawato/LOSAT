@@ -21,6 +21,10 @@
 //! 2 and 5 kb (presence density 0.16-0.29 of the cells), 0.81 at 10 kb (0.37), 0.91 at 20 kb
 //! (0.44), 0.98 at 40 kb (0.49), 1.000 at 80 kb (0.51), 1.004-1.007 from 160 kb (0.53).
 //!
+//! The unit path's tables of 3-letter words are scanned on presence bytes instead, sparse or not,
+//! where the CPU has the vector forms (LOSAT_X_TBXSCANBYTE, `x_group_on_bytes`): this loop scans its
+//! tables of 2 and 4 letters, and those of 3 elsewhere.
+//!
 //! A group table of the unit path that this loop scans keeps only its cells with entries
 //! (`x_compact`; `x_pair_par.rs` `XGroup::new`): every group had a backbone of 28,540 cells of 16
 //! bytes, and on short query groups (50 cDNAs against a genome: entries in 8-50 % of the cells)
@@ -48,6 +52,7 @@ use super::lookup::{
     BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
 use super::x_aascan_bf::{x_block_candidates, x_scan_one_range_bf_at, X_BLOCK, X_SCAN_BF_SLACK};
+use super::x_scan_byte::{self, XScanByte};
 use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -98,7 +103,7 @@ pub(crate) fn x_offset_pairs_len(array_size: i32) -> usize {
     // EXPERIMENT (LOSAT_X_TBXSCANBYTE): the scan on presence bytes writes up to
     // `X_SCAN_BYTE_SLACK` entries past `array_size`.
     let slack = if x_tbx_scan_byte().on() {
-        slack.max(crate::algorithm::tblastx::x_scan_byte::X_SCAN_BYTE_SLACK)
+        slack.max(x_scan_byte::X_SCAN_BYTE_SLACK)
     } else {
         slack
     };
@@ -107,17 +112,20 @@ pub(crate) fn x_offset_pairs_len(array_size: i32) -> usize {
 
 // No NCBI counterpart: reads LOSAT_X_TBXSCANBYTE once (a switch of the strict set) and detects CPU
 // features.
-/// EXPERIMENT (LOSAT_X_TBXSCANBYTE): how the unit path scans a group table of the full backbone
-/// (the tables NCBI's loop scanned): tblastn's scan on presence bytes (`x_scan_byte::x_mode`). Not
-/// its vector forms on aarch64: nearly every word of these tables is a candidate, and searches took
-/// x1.01-1.03 of the time with NCBI's loop, which stays (`Sparse`: no such table is sparse).
-pub(crate) fn x_tbx_scan_byte() -> crate::algorithm::tblastx::x_scan_byte::XScanByte {
-    use crate::algorithm::tblastx::x_scan_byte::{x_mode, XScanByte};
+/// EXPERIMENT (LOSAT_X_TBXSCANBYTE): how the unit path scans a group table of 3-letter words:
+/// tblastn's scan on presence bytes (`x_scan_byte::x_mode`).
+pub(crate) fn x_tbx_scan_byte() -> XScanByte {
     static MODE: std::sync::OnceLock<XScanByte> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| match x_mode("LOSAT_X_TBXSCANBYTE") {
-        XScanByte::On { vector: true } if cfg!(target_arch = "aarch64") => XScanByte::Sparse,
-        mode => mode,
-    })
+    *MODE.get_or_init(|| x_scan_byte::x_mode("LOSAT_X_TBXSCANBYTE"))
+}
+
+// No NCBI counterpart: chooses LOSAT's scan for the tables of a word length.
+/// EXPERIMENT (LOSAT_X_TBXSCANBYTE): whether the unit path scans every group table of words of
+/// `word_length` letters on presence bytes: 3 letters (`x_scan_byte::fits`), in a mode that takes
+/// every table. Such a table keeps its full backbone: the scan reads no cell of a word without
+/// hits, and finds a cell by its index, with no rank to count (`x_compact`).
+pub(crate) fn x_group_on_bytes(word_length: i32) -> bool {
+    word_length == 3 && matches!(x_tbx_scan_byte(), XScanByte::On { .. })
 }
 
 // No NCBI counterpart: chooses LOSAT's scan for a table, once per table.
@@ -130,7 +138,7 @@ pub(crate) fn x_tbx_scans_byte(lookup: &BlastAaLookupTable) -> bool {
     if !mode.on() {
         return false;
     }
-    let taken = crate::algorithm::tblastx::x_scan_byte::x_table_takes(mode, lookup);
+    let taken = x_scan_byte::x_table_takes(mode, lookup);
     crate::utils::xreach::x_reach!("LOSAT_X_TBXSCANBYTE", taken);
     taken
 }
@@ -140,10 +148,8 @@ pub(crate) fn x_tbx_scans_byte(lookup: &BlastAaLookupTable) -> bool {
 /// unit path makes them once every table of the batch is built (`x_pair_par.rs`
 /// `XPairPar::prepare`), not between the tables (`XGroup::presence`), and frees them with the
 /// table.
-pub(crate) fn x_tbx_presence(
-    lookup: &BlastAaLookupTable,
-) -> crate::algorithm::tblastx::x_scan_byte::XPresence {
-    crate::algorithm::tblastx::x_scan_byte::x_build_presence(lookup)
+pub(crate) fn x_tbx_presence(lookup: &BlastAaLookupTable) -> x_scan_byte::XPresence {
+    x_scan_byte::x_build_presence(lookup)
 }
 
 // No NCBI counterpart: the record of `LOSAT_X_REACH` for a table `x_tbx_presence` is not asked
@@ -157,12 +163,14 @@ pub(crate) fn x_reach_scan_byte_not_taken() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-130 (cited at `x_scan_subject_bf`).
 /// EXPERIMENT (LOSAT_X_TBXSCANBYTE): `s_blast_aa_scan_subject` with each range scanned by
-/// `x_scan_one_range_byte` on `presence` (`x_tbx_presence`). Same arguments, same result, same
-/// `s_range`; `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries.
+/// `x_scan_one_range_held_at` on the table and presence bytes of `held`. Same result, same
+/// `s_range`; `offset_pairs` must hold `array_size + X_SCAN_BYTE_SLACK` entries. A call that stops
+/// on a full offset array leaves its block in `held`, and the next call copies on from there: the
+/// array holds the hits of about 25 words of a genome-long query's table, so without it a block of
+/// 256 words was listed about ten times.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn x_scan_subject_byte(
-    lookup: &BlastAaLookupTable,
-    presence: &crate::algorithm::tblastx::x_scan_byte::XPresence,
+    held: &mut x_scan_byte::XScanHeldRef<'_, '_>,
     subject: &[u8],
     seq_ranges: &[(i32, i32)],
     offset_pairs: &mut [BlastOffsetPair],
@@ -171,18 +179,18 @@ pub(crate) fn x_scan_subject_byte(
     base: u32,
 ) -> i32 {
     let mode = x_tbx_scan_byte();
-    let word_length = lookup.word_length;
+    // The word size of every table of presence bytes (`x_scan_byte::fits`, `XByteTable::new`).
+    let word_length = 3;
     let mut totalhits: i32 = 0;
     while determine_scanning_offsets(seq_ranges, word_length, word_length, s_range) {
         let s_last = s_range[2];
-        totalhits += crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_byte_at(
+        totalhits += x_scan_byte::x_scan_one_range_held_at(
             mode,
-            lookup,
-            presence,
             subject,
             &mut offset_pairs[totalhits as usize..],
             array_size - totalhits,
             s_range,
+            held,
             base,
         );
         if s_range[1] <= s_last {
@@ -193,28 +201,32 @@ pub(crate) fn x_scan_subject_byte(
 }
 
 // No NCBI counterpart: chooses between two scans with the same result (module text).
-/// EXPERIMENT (LOSAT_X_TBXSCANBF): whether `lookup` is scanned by `x_scan_subject_bf`: the switch is
-/// on and fewer than half of the table's backbone cells have their presence bit set.
+/// EXPERIMENT (LOSAT_X_TBXSCANBF): whether the unit path's group table `lookup` takes the
+/// branch-free scan: it is not scanned on presence bytes (`x_group_on_bytes`), the switch is on and
+/// fewer than half of the table's backbone cells have their presence bit set.
 pub(crate) fn x_scan_bf_for(lookup: &BlastAaLookupTable) -> bool {
+    if x_group_on_bytes(lookup.word_length) {
+        return false;
+    }
     let branch_free = x_scan_bf_choice(lookup);
     x_reach_scan_bf(branch_free);
     branch_free
 }
 
-// No NCBI counterpart: the choice of `x_scan_bf_for` without the record of `LOSAT_X_REACH`, for
-// the table of the reference frame loop, which is recorded for a batch without the unit path
-// (`blast_engine/seed_tables.rs` `scan_tables`).
-/// EXPERIMENT (LOSAT_X_TBXSCANBF): `x_scan_bf_for` without the record of `LOSAT_X_REACH`.
+// No NCBI counterpart: the switch's own rule, for the table of the reference frame loop, which is
+// recorded for a batch without the unit path (`blast_engine/seed_tables.rs` `scan_tables`).
+/// EXPERIMENT (LOSAT_X_TBXSCANBF): whether the switch is on and `lookup` has its presence bit in
+/// fewer than half of its backbone cells, without the record of `LOSAT_X_REACH`.
 pub(crate) fn x_scan_bf_choice(lookup: &BlastAaLookupTable) -> bool {
     x_tbx_scan_bf() && x_table_sparse(lookup)
 }
 
-// No NCBI counterpart: `x_scan_bf_choice` from the counts a builder has before it lays a table
-// out (`x_pair_lut.rs` `x_build_group`, which lays such a table out compacted, `x_compact`).
-/// EXPERIMENT (LOSAT_X_TBXSCANBF): `x_scan_bf_choice` of a table of `cells` backbone cells with
-/// entries in `used` of them.
-pub(crate) fn x_scan_bf_takes(used: usize, cells: usize) -> bool {
-    x_tbx_scan_bf() && 2 * used < cells
+// No NCBI counterpart: `x_scan_bf_for` from the counts a builder has before it lays a table out
+// (`x_pair_lut.rs` `x_build_group`, which lays such a table out compacted, `x_compact`).
+/// EXPERIMENT (LOSAT_X_TBXSCANBF): `x_scan_bf_for` of a group table of words of `word_length`
+/// letters, of `cells` backbone cells with entries in `used` of them.
+pub(crate) fn x_scan_bf_takes(word_length: i32, used: usize, cells: usize) -> bool {
+    !x_group_on_bytes(word_length) && x_tbx_scan_bf() && 2 * used < cells
 }
 
 // No NCBI counterpart: records the side the switch took for a table that is scanned
@@ -314,7 +326,8 @@ pub(crate) fn x_scan_subject_bf<B: XScanBase>(
 // No NCBI counterpart: the layout of a sparse group table of the unit path (`x_pair_par.rs`
 // `XGroup`). NCBI's backbone has a cell for every word (blast_aalookup.c:327-333, `bbc` is
 // a `calloc` of `lookup->backbone_size` elements); a group table of a short query group has entries in a
-// tenth to a half of them (the tables `x_scan_bf_for` sends to the branch-free loop), and the
+// tenth to a half of them (`x_scan_bf_for` sends those of 2 and 4 letters, and of 3 where they are
+// not scanned on presence bytes, to the branch-free loop), and the
 // empty cells were most of its memory. The kept cells, their entries, the overflow array and
 // the presence vector are the table's; only the empty cells go.
 /// Drops the cells without entries from `lookup`'s backbone, which then holds the cells whose

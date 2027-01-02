@@ -68,7 +68,7 @@ fn assert_same(g: usize, wide: &XPairLutGroup, mut reference: XPairLutGroup) {
         assert_eq!(wide.rank, rank, "table {g}: rank differs");
     } else {
         assert!(
-            !crate::algorithm::tblastx::x_scan_bf::x_scan_bf_choice(&reference.table),
+            !crate::algorithm::tblastx::x_scan_bf::x_scan_bf_for(&reference.table),
             "table {g}: the wide table is not compacted where the scan takes it"
         );
     }

@@ -697,11 +697,14 @@ impl<M: TbxScore> XPairPar<M> {
             }
             // Initialize `scan_range` to range index 0, start offset, and last word position.
             let mut scan_range: [i32; 3] = [0, seq_ranges[0].0, seq_ranges[0].1 - wordsize];
+            let mut room = crate::algorithm::tblastx::x_scan_byte::XHeldRoom::new();
+            let mut held = slice.x_held(&mut room);
             // Scan batches until the current subject offset advances past the end bound.
             while scan_range[1] <= scan_range[2] {
                 let prev_scan_left = scan_range[1];
                 // Scan the next batch of subject word hits via `scansub` into `offset_pairs`.
                 let hits = slice.scan(
+                    &mut held,
                     subject,
                     &seq_ranges,
                     &mut scratch.offset_pairs[..],

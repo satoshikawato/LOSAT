@@ -1430,7 +1430,11 @@ impl XPairLutQuery {
                     "a stripe of a lookup table of 4-letter words holds at most 2^31 - 1 overflow entries"
                 );
                 let compact = compactable
-                    && crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(used, backbone_size);
+                    && crate::algorithm::tblastx::x_scan_bf::x_scan_bf_takes(
+                        word_length as i32,
+                        used,
+                        backbone_size,
+                    );
                 let backbone_len = if compact { used } else { backbone_size };
                 XWideTable {
                     backbone: match full_blocks {

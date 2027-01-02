@@ -359,7 +359,8 @@ fn bf_scans_equal_the_reference_scans() {
             mask_rule: None,
             extents: Vec::new(),
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         // The default window, the smallest `fits` takes, a wide one, and the smallest of the
         // batched scan.
         let window = [40, 4, 64, 3 + x_tbx_extbatch::BATCH as i32][case % 4];

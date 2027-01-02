@@ -389,7 +389,8 @@ fn check_case(case: &Case, start: DiagStruct, start_offset: i32, stale: bool) ->
         mask_rule: None,
         extents: Vec::new(),
         ctx_of: x_ctx_table(&lookup, true),
-    };
+    }
+    .x_with_presence();
     let mut diag_array = vec![start; size as usize];
     let mut diag_offset = start_offset;
     if stale {
@@ -519,7 +520,8 @@ fn a_walk_past_a_nullb_into_another_group_is_seen_by_its_units() {
                 Vec::new()
             },
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         assert_eq!(pp.x_group_count(), 2);
         assert!((0..2).all(|g| pp.x_group_has_entries(g)));
         let alone = crate::algorithm::tblastx::subjects::XReadFailure::new();
@@ -616,10 +618,12 @@ fn sub_lookup_chains_remerge_to_the_full_chain() {
     let groups = build_groups(&lookup, &contexts, X_MAX_GROUPS);
     assert_eq!(groups.len(), 6);
     // The tables of 300-letter contexts are sparse: with LOSAT_X_TBXSCANBF they keep only
-    // their cells with entries (`XGroup::new`), read here through `XGroup::hits`.
+    // their cells with entries (`XGroup::new`), read here through `XGroup::hits`, where
+    // LOSAT_X_TBXSCANBYTE does not scan them on presence bytes.
     assert_eq!(
         groups.iter().all(|g| !g.rank.is_empty()),
         crate::algorithm::tblastx::x_scan_bf::x_tbx_scan_bf()
+            && !crate::algorithm::tblastx::x_scan_bf::x_group_on_bytes(3)
     );
     for idx in 0..lookup.backbone.len() {
         let full = lookup.get_hits(idx);
@@ -909,7 +913,8 @@ fn units_equal_the_masked_reference_in_band_batches() {
             mask_rule: None,
             extents: Vec::new(),
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         assert_eq!(
             unit_lists(&pp, &inp),
             reference,
@@ -1047,7 +1052,8 @@ fn masked_unit_tables_give_the_unmasked_units() {
             mask_rule: None,
             extents: Vec::new(),
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         // Ratio 1: every unit whose unmasked table is at least the masked one's size.
         let pp = XPairPar {
             groups: build_groups(&lookup, &contexts, X_MAX_GROUPS),
@@ -1062,7 +1068,8 @@ fn masked_unit_tables_give_the_unmasked_units() {
             }),
             extents: x_group_extents(&contexts, X_MAX_GROUPS),
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         assert_eq!(pp.extents.len(), pp.groups.len());
         // Negative control: tables of half the masked size (below extent + window, against
         // the module doc's condition), where the units may differ.
@@ -1079,7 +1086,8 @@ fn masked_unit_tables_give_the_unmasked_units() {
                 .map(|&e| (x_masked_cells(e, window) / 2).saturating_sub(window as usize))
                 .collect(),
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         let chunk = SubjectChunk {
             offset: 0,
             length: s_len,
@@ -1871,7 +1879,8 @@ impl CompactCase {
                 mask_rule: None,
                 extents: Vec::new(),
                 ctx_of: x_ctx_table(&lookup, true),
-            },
+            }
+            .x_with_presence(),
             cutoff_scores: vec![12; contexts.len()],
             x_dropoff_per_context: vec![16; contexts.len()],
             contexts,
@@ -2528,7 +2537,8 @@ fn unmap_case(q_fill: usize, s_len: usize) -> CompactCase {
             mask_rule: None,
             extents: Vec::new(),
             ctx_of: x_ctx_table(&lookup, true),
-        },
+        }
+        .x_with_presence(),
         cutoff_scores: vec![12; contexts.len()],
         x_dropoff_per_context: vec![16; contexts.len()],
         contexts,
@@ -2999,7 +3009,8 @@ fn units_equal_the_masked_reference(
                 Vec::new()
             },
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         assert_eq!(pp.sent, sent_expected, "case {case_no}");
         assert_eq!(
             unit_lists(&pp, &inp),

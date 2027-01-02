@@ -3,18 +3,21 @@
 //! blastx.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:48-131
-//! The switch is in the strict set (on unless it is `0`) and acts wherever a compacted table is
-//! scanned, the group tables of tblastx's short queries, and in the branch-free scan of a table of
-//! the full backbone, which tblastn and blastx's direct seed loop (short queries) use at word sizes
-//! 2 and 4. The scans give the pairs, the return value and `s_range` of `=0` on every call (the lib
-//! tests `x_scan_compact_equals_ncbi_scan_on_made_tables` and
+//! The switch is in the strict set (on unless it is `0`) and acts in the branch-free scans: of a
+//! compacted table, the group tables of tblastx's short queries (of 3 letters only where the CPU
+//! has no vector forms of the scan on presence bytes), and of a table of the full backbone, which
+//! tblastn and blastx's direct seed loop (short queries) use at word sizes 2 and 4. The scans give
+//! the pairs, the return value and `s_range` of `=0` on every call (the lib tests
+//! `x_scan_compact_equals_ncbi_scan_on_made_tables` and
 //! `x_scan_subject_bf_and_compact_equal_ncbi_scan_on_random_subjects`), so the property under test
 //! is that the report does not depend on it: for tblastx one query and five at every word size, for
 //! tblastn and blastx one search at word size 2 and one at 4, at 1 and 4 threads (word size 2 of
 //! the last two at 1). The counter `[X_STATS] TBXCELLCOPY` shows that the default's scans copied
 //! this way and that `=0`'s did not. Two letters have few words: of tblastx's tables only the
-//! shortest query's is compacted there. That reports equal NCBI's is the business of the programs'
-//! fixtures. A build without the `parallel` feature runs the one-thread cases only.
+//! shortest query's is compacted there. At word size 3 tblastx scans every table on presence bytes
+//! where the CPU has the vector forms (`tests/scan_byte_copy_hold.rs`), so those runs have it off
+//! (`LOSAT_X_TBXSCANBYTE=0`). That reports equal NCBI's is the business of the programs' fixtures.
+//! A build without the `parallel` feature runs the one-thread cases only.
 //!
 //! tblastx's queries are five pieces of 1,500 bases of AP027131, and for `-word_size 2` 60 bases of
 //! the subject, the first 40,000 of AP027133, which is tblastn's subject too. tblastn's queries are
@@ -26,6 +29,7 @@ use crate::support::{LosatCommand, Run};
 
 const OFF: (&str, &str) = ("LOSAT_X_TBXCELLCOPY", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
+const NO_BYTES: (&str, &str) = ("LOSAT_X_TBXSCANBYTE", "0");
 
 /// The report does not depend on the copy, which the default's scans use and `=0`'s do not.
 #[test]
@@ -70,6 +74,11 @@ fn reports_do_not_depend_on_the_cell_copy() {
         let tblastx = program == "tblastx";
         // tblastx reports few hits of so short sequences at the default.
         let evalue = if tblastx { "1e6" } else { "10" };
+        let no_bytes: &[_] = if tblastx && word_size == "3" {
+            &[NO_BYTES]
+        } else {
+            &[]
+        };
         for threads in ["1", "4"] {
             // A build without the `parallel` feature refuses four threads.
             if threads == "4" && !cfg!(feature = "parallel") {
@@ -84,6 +93,7 @@ fn reports_do_not_depend_on_the_cell_copy() {
                     .args([program, "-query", query, "-subject", subject])
                     .args(["-word_size", word_size, "-num_threads", threads])
                     .args(["-outfmt", "6", "-evalue", evalue, "-seg", "no"])
+                    .vars(no_bytes)
                     .vars(env)
                     .run();
                 assert_eq!(run.code, Some(0), "{case} {env:?}: {}", run.stderr);

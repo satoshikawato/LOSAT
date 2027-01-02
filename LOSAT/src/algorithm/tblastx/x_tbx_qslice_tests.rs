@@ -285,11 +285,15 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
         let width = [7usize, 60, 150, 1000][case % 4];
         let parts = x_partition(&spans, width, 0)
             .unwrap_or_else(|| spans.iter().map(|&(a, _)| vec![a]).collect());
-        let filtered = build_sliced(&lookup, &parts);
+        let mut filtered = build_sliced(&lookup, &parts);
         let q = XPairLutQuery::x_prepare_for(&queries, threshold, true, matrix, word)
             .expect("direct builder");
         let direct = lut_direct_sliced(&q, &starts, &parts, &serial, false).expect("groups");
         lut_shadow_compare(Some(&direct), Some(&filtered));
+        // The filtered slices are no part of the batch below (`x_with_presence`).
+        for slice in filtered.iter_mut().flat_map(XSliced::slices_mut) {
+            slice.x_make_presence();
+        }
         cut_groups += direct.iter().filter(|g| g.slices.len() > 1).count();
         let groups = build_groups(&lookup, &contexts, X_MAX_GROUPS);
         // The stub's longest_chain over the slices is the full table's.
@@ -316,7 +320,8 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
             mask_rule: None,
             extents: Vec::new(),
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         let window = [40, 3 + BATCH as i32, 64][case % 3];
         let inp = XSubject {
             s_frames_preliminary: &s_frames,
@@ -576,7 +581,8 @@ fn a_kept_scratch_gives_the_init_hsps_of_a_fresh_one() {
             mask_rule: None,
             extents: x_group_extents(&contexts, X_MAX_GROUPS),
             ctx_of: x_ctx_table(&lookup, true),
-        };
+        }
+        .x_with_presence();
         let window = [40, 3 + BATCH as i32, 64][case / 2];
         let inp = XSubject {
             s_frames_preliminary: &s_frames,

@@ -925,7 +925,7 @@ fn extend_pairs_in<const EXT_FIRST: bool, const FULL_WORD: bool, const HISTORY: 
             } else if !use_array_indexing {
                 // (The body of `insert_of`, inlined: with the words of `-task blastn` most
                 // extensions end below the cutoff.)
-                diag_hash.insert_inl::<false, HISTORY>(
+                diag_hash.insert_inl::<HISTORY>(
                     diag as i32,
                     s_end_pos as i32,
                     if hit_ready {

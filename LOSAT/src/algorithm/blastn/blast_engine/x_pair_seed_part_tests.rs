@@ -771,7 +771,7 @@ fn partitioned_in(
                 if op.pass {
                     st.hits.push(hit_of(index));
                     st.out.hit_keys.push(key);
-                    insert_t::<false, true, true>(
+                    insert_t::<false, true>(
                         &mut st.hash,
                         op.diag,
                         op.ungapped_end,
@@ -781,7 +781,7 @@ fn partitioned_in(
                         window,
                     );
                 } else {
-                    insert_t::<false, true, true>(
+                    insert_t::<false, true>(
                         &mut st.hash,
                         op.diag,
                         op.s_end_pos,

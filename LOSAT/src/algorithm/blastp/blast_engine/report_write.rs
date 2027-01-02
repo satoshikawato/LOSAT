@@ -2221,8 +2221,7 @@ fn write_phi_window(
     } = *report_view;
     let row_masks = report_view.row_masks();
     let phi_query_masks = row_masks.of_queries(true);
-    // The report's sequences: the query-anchored sections' (outfmt 1 to 4), and outfmt 0's test
-    // of a subject's Seq-id against the query's (`phi_round::PatternRow::subject_matches`).
+    // The report's sequences: the query-anchored sections' (outfmt 1 to 4).
     let report_sequences = anchored::AnchoredSequences {
         own_records: args.shows_own_records(),
         contexts: report_contexts,

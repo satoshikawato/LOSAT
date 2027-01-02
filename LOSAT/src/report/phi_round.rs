@@ -19,7 +19,6 @@ use super::super::{
 use super::{ReportRound, RoundSections, RoundWriter};
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::{DisplaySeqalign, ReportWrite};
-use crate::report::query_anchored::{SeqKey, Sequences as _};
 use crate::report::query_warnings::ReportPlace;
 use crate::report::subject_titles::SubjectTitles;
 use crate::report::x_pairwise_par::{QueryGroup, QuerySections};
@@ -54,40 +53,24 @@ pub(crate) enum PhiFooter {
 
 /// The `pattern` row of an occurrence's alignments: `*` over the alignment columns of the query's
 /// positions `from..=to` (the occurrence's offsets, which NCBI's feature takes as positions of the
-/// query's record also under `-query_loc`), on the query's row and, in outfmt 0, on an HSP's
-/// subject row where the HSP's subject's Seq-id matches the query's (`subject_matches`;
-/// `x_GetQueryFeatureList` takes the feature to every row of the query's Seq-id; the
-/// query-anchored sections test each row themselves, `query_anchored::prepare_rows`).
+/// query's record also under `-query_loc`), on the query's rows alone. NCBI's
+/// `x_GetQueryFeatureList` takes the feature to every row whose Seq-id matches the query's, so to
+/// a subject's row at the query's positions, which are not the pattern's there.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2142-2150
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4352
 #[derive(Clone, Copy)]
-pub(crate) struct PatternRow<'a> {
+pub(crate) struct PatternRow {
     pub(crate) from: u32,
     pub(crate) to: u32,
-    /// Whether subject `s_idx`'s Seq-id matches the query's
-    /// (`query_anchored::Sequences::rows_match` of the query and the subject), which each HSP's
-    /// outfmt 0 rows ask for the HSP's own subject (`RowDecoration::subject_feature`).
-    pub(crate) subject_matches: &'a dyn Fn(u32) -> bool,
 }
 
-impl RowDecoration for PatternRow<'_> {
+impl RowDecoration for PatternRow {
     const FEATURE_ID: &'static str = "pattern";
     const FEATURE_CHAR: u8 = b'*';
 
     fn feature(&self, rows: &crate::report::query_anchored::HspAlnVec) -> Option<(usize, usize)> {
-        rows.feature_columns(0, self.from, self.to)
-    }
-
-    fn subject_feature(
-        &self,
-        rows: &crate::report::query_anchored::HspAlnVec,
-        subject: u32,
-    ) -> Option<(usize, usize)> {
-        if !(self.subject_matches)(subject) {
-            return None;
-        }
-        rows.feature_columns(1, self.from, self.to)
+        rows.feature_columns(self.from, self.to)
     }
 
     fn query_positions(&self) -> Option<(u32, u32)> {
@@ -102,8 +85,7 @@ impl RowDecoration for PatternRow<'_> {
 /// `QueryWarnings::phi_batch`). No prolog, no epilog. `info` is `None` where NCBI's table had no
 /// Karlin block and nothing was searched: no pattern block, no hits. `sequences`: the report's
 /// sequences, which give outfmt 1 to 4 (`config.view`) the occurrences' alignments, each one
-/// query-anchored section with the pattern's row, and outfmt 0 whether a subject's Seq-id
-/// matches the query's (`PatternRow::subject_matches`). With `-html` the tables' and alignments'
+/// query-anchored section with the pattern's row. With `-html` the tables' and alignments'
 /// links are the psiblast round's.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2047
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2068-2199
@@ -239,16 +221,6 @@ pub(crate) fn write_phi_round_report(
     writeln!(writer)?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2196
     let occurrences = info.map_or(&[][..], |info| &info.occurrences[..]);
-    // An HSP's subject row shows the pattern too where the Seq-id of the HSP's own subject matches
-    // the query's, by the query-anchored rows' test (`query_anchored::prepare_rows`): NCBI makes
-    // each Seq-align's `CAlnVec` and tests its rows, so an HSP of another subject that a hit shows
-    // (`QuerySections::joins`: a `-subject` record whose Seq-align id matches that of the one
-    // before; copies of one database record have one Seq-id) tests that subject's Seq-id, not
-    // the hit's.
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1942-1973
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3961-3965
-    let of_query = crate::report::query_anchored::OfQuery::new(sequences, q_idx);
-    let subject_matches = |s_idx| of_query.rows_match(SeqKey::Query, SeqKey::Subject(s_idx));
     for (index, (group, &(offset, length))) in groups.iter().zip(occurrences).enumerate() {
         write!(
             writer,
@@ -260,7 +232,6 @@ pub(crate) fn write_phi_round_report(
             let pattern = PatternRow {
                 from: offset,
                 to: (offset + length).saturating_sub(1),
-                subject_matches: &subject_matches,
             };
             let aligned = group.aligned(report.num_alignments);
             let end = crate::report::x_pairwise_par::alignment_end(&sections, group);

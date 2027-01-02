@@ -1,6 +1,7 @@
 use super::super::compute_mb_pv_params;
-use super::super::x_mb_lookup_par::tests::{random_case, repeat_case, Lcg};
+use super::super::x_mb_lookup_par::tests::{random_case, repeat_case};
 use super::*;
+use crate::utils::random_tests::Random;
 
 #[derive(PartialEq, Debug)]
 struct Built {
@@ -63,20 +64,14 @@ fn build(words: &Words<'_>, h24: bool, fill: impl FnOnce(&mut XMbTables<'_>)) ->
 /// of both and of the queued loop.
 #[test]
 fn the_run_loop_builds_the_queued_loops_arrays() {
-    let mut rng = Lcg(0x4D42_F111);
+    let mut rng = Random::lcg(0x4D42_F111);
     for case in 0..60 {
         let (queries, offsets, masks, word_length, lut_word_length) = if case % 6 == 4 {
             // fewer words than the queue holds, at the table widths `random_case` leaves out
             let lut = [6usize, 7, 10, 12][(case / 6) % 4];
-            let len = lut + rng.below(60) as usize;
+            let len = lut + rng.below(60);
             let seq: Vec<u8> = (0..len)
-                .map(|_| {
-                    if rng.below(30) == 0 {
-                        14
-                    } else {
-                        rng.below(4) as u8
-                    }
-                })
+                .map(|_| if rng.below(30) == 0 { 14 } else { rng.below(4) })
                 .collect();
             (vec![seq], vec![0], vec![Vec::new()], lut, lut)
         } else if case % 6 == 5 {

@@ -1,4 +1,4 @@
-use super::super::x_mb_lookup_par::tests::{random_case, Lcg};
+use super::super::x_mb_lookup_par::tests::random_case;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -6,6 +6,7 @@ use super::super::x_mb_lookup_par::tests::{random_case, Lcg};
 use super::super::x_mb_narrow;
 use super::super::{build_mb_lookup, MbLookupTable};
 use super::*;
+use crate::utils::random_tests::Random;
 
 /// The room of the kept table (0 when none is kept).
 fn kept(keep: &Keep) -> usize {
@@ -304,7 +305,7 @@ fn with_the_qs_switch_off_no_qs_is_kept() {
 // a chains build can follow a CSR build on one keep; it is the fresh build.
 #[test]
 fn chains_after_a_csr_of_4_12_cells_are_the_fresh_build() {
-    let mut rng = Lcg(0x6b65_6571);
+    let mut rng = Random::lcg(0x6b65_6571);
     let keep = Arc::new(Keep::default());
     let (queries, offsets, masks, word_length, _) = random_case(&mut rng);
     let word_length = word_length.max(12);
@@ -361,7 +362,7 @@ fn chains_after_a_csr_of_4_12_cells_are_the_fresh_build() {
 #[test]
 fn builds_on_a_kept_table_are_the_fresh_builds() {
     const LUTS: [usize; 8] = [11, 8, 11, 11, 4, 12, 9, 12];
-    let mut rng = Lcg(0x6b65_6570);
+    let mut rng = Random::lcg(0x6b65_6570);
     for threads in [1usize, 2, 5] {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)

@@ -86,6 +86,7 @@ fn a_rewritten_protein_title_without_a_word_keeps_the_general_id() {
 }
 
 use super::*;
+use crate::utils::random_tests::Random;
 
 // Probes p5_pr_sum2, p5b_sum_int and p5_neg_2p63 of line RG D1a-3 (NCBI 2.17.0 prints the
 // wrapped sums and `-0`): the report counts LOSAT refuses, by format (not -2^63, whose digits
@@ -1688,19 +1689,13 @@ fn the_check_accepts_the_letters_and_names_the_first_bad_byte() {
 // accepts.
 #[test]
 fn the_check_accepts_what_the_check_before_it_accepted() {
-    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed
-    };
+    let mut random = Random::xorshift(0x9e37_79b9_7f4a_7c15);
     for case in 0..2_000 {
-        let length = (next() % 200) as usize;
-        let mut residues: Vec<u8> = (0..length).map(|_| 1 + (next() % 27) as u8).collect();
+        let length = random.below(200);
+        let mut residues: Vec<u8> = (0..length).map(|_| 1 + random.below(27)).collect();
         if case % 2 == 0 && length > 0 {
-            let at = (next() as usize) % length;
-            residues[at] = [0, 27, 28, 29, 254, 255][(next() % 6) as usize];
+            let at = random.below(length);
+            residues[at] = random.pick(&[0, 27, 28, 29, 254, 255]);
         }
         assert_eq!(
             check(&residues).is_ok(),
@@ -2791,24 +2786,18 @@ fn partial_ranges_are_ncbis() {
 // read, and no others.
 #[test]
 fn held_parts_are_the_ranges_their_fences_and_the_reads() {
-    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-    let mut next = |bound: usize| {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed % bound as u64) as usize
-    };
+    let mut random = Random::xorshift(0x9E37_79B9_7F4A_7C15);
     for case in 0..2_000 {
-        let length = 1 + next(200_000);
+        let length = 1 + random.below(200_000_usize);
         let (mut spans, mut reads) = (Vec::new(), Vec::new());
-        for _ in 0..next(40) {
-            let from = next(length);
-            let to = from + 1 + next((length - from).min(500));
+        for _ in 0..random.below(40) {
+            let from = random.below(length);
+            let to = from + 1 + random.below((length - from).min(500));
             let to = to.min(length);
             spans.push((from, to));
             reads.push((
-                from.saturating_sub(next(6_000)),
-                (to + next(6_000)).min(length),
+                from.saturating_sub(random.below(6_000)),
+                (to + random.below(6_000)).min(length),
             ));
         }
         let (ranges, held) = x_partial_ranges_held(spans.clone(), reads.clone(), length);
